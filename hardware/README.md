@@ -102,19 +102,26 @@ RAM and beam phase are arbitrary.
   instruction zero. Execution of the opcode is still modeled by Step.
 * [StartupBus.deliver](StartupBus.antt) combines two separate obligations.
   `Output` requires the CPU address, data and direction for instruction-final
-  TIA writes. `Transfer` requires bus wiring and latch equations for any
-  selected physical write at a falling PHI2 edge. Neither refers to
-  the other. The clock proof places the final writes at those edges.
-  The cold check sees 140 such transfers. Requiring data agreement
-  throughout a write fails at 33 other samples in that capture.
+  TIA writes. `Transfer` requires the R/W wire, capture network and
+  RSYNC decoder equations at each falling PHI2 edge. Only selected
+  writes need the data bus to propagate from the CPU to the TIA.
+  The cold check tests direction, address retention and the decoder
+  at 5,001 falling edges, including 140 selected writes. Requiring data
+  agreement throughout a write fails at 33 other samples in that capture.
   [Horizontal](Horizontal.antt)
   derives both startup RSYNC pulses at instruction indices 16 and 272.
   [StartupLock](StartupLock.antt) establishes the counter reset.
 * [RasterLock](RasterLock.antt) derives the initial counter state
   for each strip. It needs normal scanning after the second reset and
-  pin agreement for any subsequent RSYNC access, including intermediate
-  stack and read-modify-write accesses. Its history records all writes.
+  CPU address and direction for subsequent RSYNC writes, including
+  intermediate stack and read-modify-write accesses. `receive` derives
+  the corresponding TIA samples from the shared transfer equations.
   A conflicting reset would interrupt that scan.
+* [StripSelect.connect](StripSelect.antt) uses the checked schedule to
+  establish TIA selection on every score write. It derives the strip's
+  TIA samples using the same transfer equations as startup. The CPU
+  still has to drive each write and indicate a read on ordinary read
+  cycles and every extra cycle inserted by WSYNC.
 * [IoSelect](IoSelect.antt) decodes 13 address pads and supplies
   the cartridge interface. Its `read` and `write` lemmas check against
   the behavioral RAM and timer. Other peripheral responses remain

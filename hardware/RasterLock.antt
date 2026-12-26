@@ -20,7 +20,9 @@ from Rattle.dragster.crate.proofs.StripTime use release
 from Rattle.dragster.crate.proofs.Position use boot-ready, emit
 from Rattle.dragster.crate.proofs.StartupLock use anchor
 from Rattle.dragster.crate.proofs.PhaseLock use Origin, lock
-from Rattle.dragster.crate.proofs.ClockRun use Aligned, advance
+from Rattle.dragster.crate.proofs.ClockRun use Aligned, advance, Cable
+from Rattle.dragster.crate.proofs.StartupBus use Transfer, route, capture, decoder
+from Rattle.dragster.crate.proofs.Ready use pads, pad-byte
 from Rattle.dragster.crate.proofs.BoardSync use line, middle
 from Rattle.dragster.crate.proofs.Tia use Wire, Trace, At, zero-six, writing
 from Rattle.dragster.crate.proofs.Tape use run-same
@@ -246,3 +248,34 @@ pub contacts : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (beam : 
 contacts rom keys c d beam clk pins n =
   let b = bus rom keys in let r = run Machine b 273 c d in
   drives beam clk (run Log (record-writes b) n r.0 (r.1, [])).1.1 (pins n)
+
+-- Intermediate writes need CPU address and direction only. The
+-- selected write's data byte can be whatever the CPU is driving.
+abbrev Addresses : (ℕ → Wire) → Writes → Type 0
+Addresses cpu [] = true ≡ true
+Addresses cpu ((a, n) ∷ xs) =
+  let c = cpu (6 * n + 3) in
+  Addresses cpu xs × (selected a ≡ true → (pads c ≡ a) × (c 1156 ≡ false))
+
+abbrev pub Outputs : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → Type 0
+Outputs rom keys c d cpu =
+  let b = bus rom keys in let r = run Machine b 273 c d in
+  (n : ℕ) → Addresses cpu (run Log (record-writes b) n r.0 (r.1, [])).1.1
+
+received : (beam cpu : ℕ → Wire) (xs : Writes) → Clock beam → Cable beam cpu →
+  Transfer beam cpu → Addresses cpu xs → Samples beam xs
+received beam cpu [] clk cable buspins h = refl
+received beam cpu ((a, n) ∷ xs) clk cable buspins h =
+  (received beam cpu xs clk cable buspins h.0, λ sel.
+    let chosen : tia a ≡ true = grind_qf only sel in
+    let addr = h.1 sel in
+    let octet = pad-byte (cpu (6 * n + 3)) in
+    let pins = route beam cpu n a octet clk cable buspins chosen (addr.0,refl,addr.1) in
+    let w = capture beam cpu (6 * n) a octet cable (levels beam n clk) chosen pins in
+    (w.0,decoder beam cpu n clk cable buspins,w.4,w.5))
+
+pub receive : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (beam cpu : ℕ → Wire) →
+  Clock beam → Cable beam cpu → Transfer beam cpu → Outputs rom keys c d cpu → Pins rom keys c d beam
+receive rom keys c d beam cpu clk cable buspins out n =
+  let b = bus rom keys in let r = run Machine b 273 c d in
+  received beam cpu (run Log (record-writes b) n r.0 (r.1, [])).1.1 clk cable buspins (out n)

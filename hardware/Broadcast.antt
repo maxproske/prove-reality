@@ -7,7 +7,7 @@ from Rattle.dragster.crate.proofs.ClockPad use Phi2Pad, phi2
 from std.Path use ap, subst, sym, fun_ext, ◌∙◌
 from Rattle.dragster.specs.Position use DelayCode, Initialized
 from Rattle.dragster.crate.proofs.PhaseLock use Origin
-from Rattle.dragster.crate.proofs.RasterLock use Pins as SyncPins, contacts, setup as align
+from Rattle.dragster.crate.proofs.RasterLock use Pins as SyncPins, Outputs as SyncOutputs, receive, contacts, setup as align
 from Rattle.dragster.crate.proofs.Fetch use ir
 from Rattle.dragster.crate.proofs.StartupLock use anchor as epoch, origin as restart, Reset as Local
 from Rattle.dragster.crate.proofs.Horizontal use Decode, pulses
@@ -19,7 +19,7 @@ from Rattle.dragster.crate.proofs.Playfield use Retained as Saved, Digits, Dot, 
 from RattleGenerated.Prelude use
   List, Bool, refl, cond, ltb, true, false, not, eqb, inl, inr, ℕ, ◌||◌, ◌&&◌, ◌≡◌, ◌≤◌, ◌<◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
 from Rattle.cpu.types use Cpu
-from Rattle.cpu.specs.Step use run
+from Rattle.cpu.specs.Step use run, step
 from Rattle.dragster.specs.Bound use Recorded, time, Bound, Lift, TOP, vector, Wired
 from Rattle.dragster.specs.Rules use Fastest
 from Rattle.dragster.specs.Scope use Hardware, Kernel, Stages
@@ -38,9 +38,9 @@ from Rattle.dragster.crate.proofs.IoSelect use DataPins, offset, cartridge
 from native.List use get_or
 from Rattle.dragster.crate.proofs.Readout use Lane, finish, Storage, Source, Plain, origin, distance, filtered-evidence
 from Rattle.dragster.crate.proofs.ClockRun use Cable
-from Rattle.dragster.crate.proofs.StartupBus use Writes, Output as CpuOutput, Transfer, deliver, contact
+from Rattle.dragster.crate.proofs.StartupBus use decoder as reset-decoder, Writes, Output as CpuOutput, Transfer, deliver, contact
 from Rattle.dragster.crate.proofs.FreeClock use Before, origin as start-index, found, reference, Clock, Edges, early, skip, shifted, later, running as run-clock, wave
-from Rattle.dragster.crate.proofs.StripSelect use Samples
+from Rattle.dragster.crate.proofs.StripSelect use Outputs as StripOutputs, connect as strip-pins
 from Rattle.dragster.crate.proofs.StripBoard use Gaps
 from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty
 from Rattle.dragster.crate.proofs.StripTime use release
@@ -115,7 +115,7 @@ Screen rom keys c d j n x lane beam cpu gain noise =
   let flip = s.1.ram 4 % 256 in let mask-byte = s.1.ram 5 % 256 in
   Values shade flip mask-byte ×
   ((Active flip mask-byte → Lit shade) × (Lit shade → Active flip mask-byte)) ×
-  (Samples beam cpu o hist →
+  (StripOutputs cpu o hist →
   Storage setup (beam (t 225 + 5)) (beam (t 267 + 5)) →
   (At (setup.beam 5) zero-six true → (y : ℕ) → y < 8 → CircuitRow (Retained0 (beam (t 293 + 5))) (Retained1 (beam (t 295 + 5)))
     setup y (scan setup (suc (lines + y)))) →
@@ -154,9 +154,9 @@ pub screen : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : �
   (run Machine (bus rom keys) j c d).0.pc ≡ TOP →
   ((i : ℕ) → j ≤ i → (run Machine (bus rom keys) i c d).0.pc ≡ 0xF226 → j + n ≤ i) →
   Initialized rom → Origin beam (epoch rom keys c d) → SyncPins rom keys c d beam →
-  Writes rom keys c d beam cpu → Cable beam cpu → Bounds gain noise →
+  Writes rom keys c d beam cpu → Cable beam cpu → Transfer beam cpu → Bounds gain noise →
   Screen rom keys c d j n x lane beam cpu gain noise
-screen rom keys c d j n x lane beam cpu gain noise bound reset init code lift fastest safe root earliest initial clock physical board cable bounds
+screen rom keys c d j n x lane beam cpu gain noise bound reset init code lift fastest safe root earliest initial clock physical board cable transfer bounds
     clean over =
   let h = lane.0 in
   let b = bus rom keys in
@@ -170,8 +170,12 @@ screen rom keys c d j n x lane beam cpu gain noise bound reset init code lift fa
     j (j + n) h.0.0.0 root earliest last in
   let match-colours = equivalent shade (s.1.ram 4 % 256) (s.1.ram 5 % 256) exact in
   (exact,match-colours,
-   λ samples storage config before l m r u paint active off pf columns plain drivers lock anchor pos shown.
+   λ outputs storage config before l m r u paint active off pf columns plain drivers lock anchor pos shown.
     let o = release (run Machine b (h.0.3 clean over).0 s.0 s.1).1.beam in
+    let entry = run Machine b (h.0.3 clean over).0 s.0 s.1 in
+    let history = (run (Observed Machine) (tap Machine b) 151 entry.0 (empty entry.1)).1.history in
+    let image = ((h.0.3 clean over).2.4 beam).1 in
+    let samples = strip-pins beam cpu o history board.0 cable transfer image.3 outputs in
     let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
     let setup = origin beam first (distance first o) in
     let signal = output (λ k. mix (beam k)) gain noise in
@@ -576,7 +580,7 @@ pub television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   let c = registers (running cpu 5) in
   let d = record initial { beam = record initial.beam { now = 0 } } in
   CpuOutput rom keys c d (running cpu) →
-  Decode rom keys c d beam → SyncPins rom keys c d beam →
+  SyncOutputs rom keys c d (running cpu) →
   let base = epoch rom keys c d in
   let lines = line beam (6 * base + 5) in let phases = middle beam (6 * base + 5) in
   Trace lines phases → CpuTrace lines phases → Local beam (6 * base - 1) →
@@ -598,7 +602,7 @@ pub television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
    Screen rom keys c d j (m - j) 0 left beam (running cpu) gain noise ×
    Screen rom keys c d j (m - j) 1 right beam (running cpu) gain noise)
 television rom bound lift fastest checks font program hw keys initial chip tia extra gain noise before edges common warm bus-reset networks laws
-    output decoder physical trace clocks local transfer limits k n le top end =
+    output sync-output trace clocks local transfer limits k n le top end =
   let r = cpu-window tia chip in let s = window tia tia in
   let pair = common-clock tia chip extra common in
   let span = pair.0 in let cable = pair.1 in
@@ -623,6 +627,11 @@ television rom bound lift fastest checks font program hw keys initial chip tia e
   let board : Writes rom keys c d beam (running cpu) = (run-clock source clk,drives) in
   let start = boot rom (startup cpu) (connect rom (startup cpu) reset) in
   let pins = wired (running cpu 5) in
+  let physical = receive rom keys c d beam (running cpu) board.0 cable transfer sync-output in
+  let dec = λ (i : ℕ).
+    let z = run Machine (bus rom keys) i c d in
+    reset-decoder beam (running cpu) (step Machine (bus rom keys) z.0 z.1).1.beam.now board.0 cable transfer in
+  let decoder : Decode rom keys c d beam = (dec 16,dec 272) in
   let sync = pulses rom keys c d start pins hw.1.2 beam
     (contact rom keys c d beam (running cpu) board cable) board.0 decoder in
   let lock = restart beam (epoch rom keys c d) omega board.0 trace clocks local sync.1 in
@@ -633,6 +642,6 @@ television rom bound lift fastest checks font program hw keys initial chip tia e
   (start, pins, first-read rom raw bound held tail fall release.1, h.0, h.1, h.2, h.3, h.4, h.5, h.6, h.7,
    (h.8.0,h.8.1,h.8.2,
     show 0 h.8.1 beam (running cpu) gain noise bound start pins hw.1.1
-      lift fastest hw.1.3 h.4 earliest hw.1.2 lock physical board cable limits,
+      lift fastest hw.1.3 h.4 earliest hw.1.2 lock physical board cable transfer limits,
     show 1 h.8.2 beam (running cpu) gain noise bound start pins hw.1.1
-      lift fastest hw.1.3 h.4 earliest hw.1.2 lock physical board cable limits))
+      lift fastest hw.1.3 h.4 earliest hw.1.2 lock physical board cable transfer limits))

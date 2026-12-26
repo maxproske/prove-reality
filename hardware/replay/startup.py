@@ -59,11 +59,17 @@ print("vector", hex(pc), "RSYNC writes", sync, "zero-delay errors", bad)
 tia_addr = [1824, 1088, 52, 1144, 2259, 1156]
 tia_data = [1160, 1577, 1841, 64, 2079, 1647, 2571, 1427]
 storage = [1296, 1634, 733, 2440, 928, 2485, 2092, 160]
-transfers = off_edge = 0
+edges = transfers = off_edge = 0
 for i in range(count-2):
     c, t = row(i)[6:]
     nxt, p = row(i+1)[6:]
     assert c[1171] == t[1123] == c[421] == p[124]
+    if i >= base and c[421] and not nxt[421]:
+        q = row(i+2)[7]
+        assert c[1156] == p[646]
+        assert all(p[n] == q[n] for n in (2559, 2509, 2126, 349, 883, 449, 1813))
+        assert q[826] == (not any(q[n] for n in (947, 2304, 1817, 2659, 2099, 1917, 1123, 465, 2454)))
+        edges += 1
     if i < base or c[1156] or c[1237] or c[1493]:
         continue
     if not c[421] or nxt[421]:
@@ -74,7 +80,8 @@ for i in range(count-2):
     assert byte(c, db) == byte(p, tia_data)
     assert byte(p, storage) == byte(row(i+2)[7], storage)
     transfers += 1
-assert transfers and off_edge
+assert edges == (count-base)//6 and transfers and off_edge
+print("falling edges with retained address and RSYNC decoder", edges)
 print("selected falling-edge transfers", transfers, "off-edge data mismatches", off_edge)
 
 # In this capture the earlier divider pulse is at 196. The board

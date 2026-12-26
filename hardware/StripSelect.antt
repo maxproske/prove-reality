@@ -2,6 +2,10 @@
 -- permitted TIA ports independently of the switches and sampled pads.
 from RattleGenerated.Prelude use
   None, Some, [], true, refl, ℕ, ◌∷◌, ◌≡◌, ◌+◌, ◌*◌, ◌<◌
+from std.Path use ap, ◌∙◌
+from Rattle.dragster.crate.proofs.StartupBus use Store, Transfer, sample, route
+from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.FreeClock use Clock
 from Rattle.dragster.specs.Ntsc use tia
 from Rattle.dragster.crate.proofs.Observe use History, schedule, allowed
 from Rattle.dragster.crate.proofs.Tia use Wire
@@ -47,3 +51,37 @@ samples beam cpu o (Some (a, value) ∷ xs) ok h =
 pub board : (beam cpu : ℕ → Wire) (o : ℕ) (xs : History) →
   (schedule o xs).ok ≡ true → Board beam cpu o xs → Connected beam cpu o xs
 board beam cpu o xs ok h = (h.0, h.1, samples beam cpu o xs ok h.2)
+
+-- The strip obligation describes CPU pins alone, including read
+-- direction in the slots inserted by WSYNC.
+abbrev Reading : (ℕ → Wire) → ℕ → Type 0
+Reading cpu k = cpu (k + 3) 1156 ≡ true
+
+abbrev pub Outputs : (ℕ → Wire) → ℕ → History → Type 0
+Outputs cpu o [] = true ≡ true
+Outputs cpu o (None ∷ xs) =
+  Outputs cpu o xs × Reading cpu (time o (tick xs))
+Outputs cpu o (Some (a, value) ∷ xs) =
+  Outputs cpu o xs × Store (cpu (time o (tick xs) + 3)) a value ×
+  ((j : ℕ) → tick xs < j → j < tick (Some (a, value) ∷ xs) → Reading cpu (time o j))
+
+read-slot : (beam cpu : ℕ → Wire) (n : ℕ) → Clock beam → Cable beam cpu → Transfer beam cpu →
+  Reading cpu (6 * n) → Read beam cpu (6 * n)
+read-slot beam cpu n clk cable pins rd =
+  let h = sample beam cpu n clk cable pins in
+  (h.0, ap (λ i. beam i 646) omega ∙ h.1, rd)
+
+pub connect : (beam cpu : ℕ → Wire) (o : ℕ) (xs : History) →
+  Clock beam → Cable beam cpu → Transfer beam cpu →
+  (schedule o xs).ok ≡ true → Outputs cpu o xs → Samples beam cpu o xs
+connect beam cpu o [] clk cable pins ok h = refl
+connect beam cpu o (None ∷ xs) clk cable pins ok h =
+  (connect beam cpu o xs clk cable pins ok h.0,
+   read-slot beam cpu (o + tick xs + 1) clk cable pins h.1)
+connect beam cpu o (Some (a, value) ∷ xs) clk cable pins ok h =
+  let prev : (schedule o xs).ok ≡ true = grind_qf only ok in
+  let port : allowed a ≡ true = grind_qf only ok in
+  let selected : tia a ≡ true = grind_qf only port in
+  (connect beam cpu o xs clk cable pins prev h.0,
+   route beam cpu (o + tick xs + 1) a value clk cable pins selected h.1,
+   λ j lo hi. read-slot beam cpu (o + j + 1) clk cable pins (h.2 j lo hi))
