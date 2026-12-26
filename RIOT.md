@@ -60,7 +60,7 @@ Run `tools/timing.sh ROM BINARY` with the same 2048-byte NTSC dump and
 binary as `tools/lowest.sh`. The script supplies just the ROM and switch
 levels. The checked [sprint](src/ntsc.rt) computes the device reads,
 including INTIM, and checks [Sprint](specs/Ntsc.antt) on the result of
-2,576,007 instructions. An input row changes on a write asserting VSYNC.
+2,581,055 instructions through the first picture of the result. An input row changes on a write asserting VSYNC.
 Time starts at the first opcode fetch after reset. The CPU starts at
 $F000 with S=$FD, I set and A, X, Y and RAM zero.
 
@@ -77,7 +77,7 @@ number of lines per picture. Both writes of a read-modify-write count.
 | Crosses line | $BA = $61 | 10,270,741 | 0 |
 | Stops | $D2 = 1 | 10,270,817 | — |
 
-At the next $F016 the clock bytes are $05 $57 $78, with disqualification
+At $F016 after the result has been drawn the clock bytes are $05 $57 $78, with disqualification
 clear. Starting at first speed omits the start of the game clock. The
 result is for one input sequence and one timing model.
 
@@ -87,3 +87,20 @@ Startup timer phase, RSYNC, post-underflow INTIM reads and the unused bits
 of TIA reads follow the normalized [Gopher2600](https://github.com/JetSetIlly/Gopher2600/tree/b0ed48a385d1148fb77b982c275ddb648f63a86e)
 run. Only the ports, divider and read addresses needed by this run are
 modeled. Oscillator tolerance and analog video are outside this model.
+
+## From writes to digits
+
+[Video](specs/Video.antt) records the 56 GRP0/GRP1 writes in the eight
+rows of P1's clock through the gear copy, before three clearing writes.
+It checks every register, value and tick against the glyphs in the supplied
+ROM, plus four bit positions that identify each digit and blank uniquely.
+The four samples are sufficient on this alphabet only.
+
+[Scan](proofs/Scan.antt) proves that starting with arbitrary graphics
+latches, these writes yield a blank, 5, 5, 7. The model assumes delayed
+graphics on both players, normal unreflected copies at offsets 0, 8, 24
+and 32, the first starting 81–84 colour clocks into the line, and 0–2
+clocks of transfer delay. The decimal separator is a separate ball.
+Positioning, priority, colour and sync still need a chip-level proof.
+The register model follows the [TIA documentation](https://www.atariage.com/2600/archives/schematics_tia/)
+and [Stella's graphics writes](https://github.com/stella-emu/stella/blob/a1f17ecb22f23cf973169839adb21d852655d58a/src/emucore/tia/TIA.cxx#L938).

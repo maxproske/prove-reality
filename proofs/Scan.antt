@@ -1,0 +1,94 @@
+-- A line of the time kernel, sampled with VDEL enabled for both players.
+from RattleGenerated.Prelude use
+  List, Some, cond, eqb, leb, refl, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use get_or, get_elem?-eq-get_or
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.types use video-Store as Store
+from Rattle.dragster.specs.Video use Band, Font, expected, row, signature, identify
+
+pub record Latches : Type 0 where
+  pub p : ℕ
+  pub q : ℕ
+  pub delayed0 : ℕ
+  pub delayed1 : ℕ
+
+-- A change on either graphics port samples the other. A transfer can
+-- trail the write by 0 to 2 colour clocks. The seven writes in a row
+-- are at least nine clocks apart, so no pending transfers overlap.
+abbrev latch : Latches → Store → ℕ → ℕ → Latches
+latch s w t lag =
+  cond (leb (3 * w.tick + lag) t)
+    (cond (eqb w.port 27) (record s { p = w.value; delayed1 = s.q })
+      (record s { q = w.value; delayed0 = s.p })) s
+
+abbrev sample : Latches → (ℕ → Store) → ℕ → ℕ → Latches
+sample s f t lag =
+  let a = latch s (f 0) t lag in
+  let b = latch a (f 1) t lag in
+  let c = latch b (f 2) t lag in
+  let d = latch c (f 3) t lag in
+  let e = latch d (f 4) t lag in
+  let g = latch e (f 5) t lag in
+  latch g (f 6) t lag
+
+abbrev pulse : ℕ → ℕ → ℕ
+pulse y x = 3 * (10278948 + 76 * y) + x
+
+abbrev stores : List Store → ℕ → ℕ → Store
+stores log y j = get_or log (7 * y + j) (record { tick = 0; port = 0; value = 0 })
+
+correct : (log : List Store) (rom : List ℕ) → Band log rom → (y j : ℕ) → y < 8 → j < 7 →
+  stores log y j ≡ expected rom (7 * y + j)
+correct log rom band y j low col =
+  grind only (get_elem?-eq-get_or log (record { tick = 0; port = 0; value = 0 }) {n = 7 * y + j} (omega only (low, col, band.0)), band.1 (7 * y + j) omega)
+
+-- At visible x = 15,23,39,47 the two copies alternate P0,P1,P1,P0.
+-- Early or late placement within the indicated window is harmless.
+pub copies : (s : Latches) (log : List Store) (rom : List ℕ) → Band log rom →
+  (y x i lag : ℕ) → y < 8 → 81 ≤ x → x ≤ 84 → i < 8 → lag ≤ 2 →
+  let at : ℕ → Latches = λ offset. sample s (stores log y) (pulse y (x + offset + i)) lag in
+  ((at 0).delayed0 ≡ row rom 10 y) × ((at 8).delayed1 ≡ row rom 5 y)
+  × ((at 24).delayed1 ≡ row rom 5 y) × ((at 32).delayed0 ≡ row rom 7 y)
+copies s log rom band y x i lag low left right bit delay =
+  let h = correct log rom band y in
+  let a = h 0 low omega in
+  let b = h 1 low omega in
+  let c = h 2 low omega in
+  let d = h 3 low omega in
+  let e = h 4 low omega in
+  let f = h 5 low omega in
+  let g = h 6 low omega in
+  (grind, grind, grind, grind)
+
+-- Bit 7 is emitted first. Probe columns 2,2,3,5 on rows 1,6,4,1.
+abbrev pub readout : (ℕ → ℕ → ℕ) → ℕ
+readout pixels = identify (pixels 1 2 + 2 * pixels 6 2 + 4 * pixels 4 3 + 8 * pixels 1 5)
+
+abbrev pub pixel : ℕ → ℕ → ℕ
+pixel byte i = byte / 2 ^ (7 - i) % 2
+
+abbrev pub Mask : Type 0
+Mask = ℕ → ℕ → ℕ
+
+abbrev pub Raster : List Store → (ℕ → Latches) → ℕ → ℕ → ℕ → (Latches → ℕ) → Mask
+Raster log before x lag offset choose y i =
+  pixel (choose (sample (before y) (stores log y) (pulse y (x + offset + i)) lag)) i
+
+pub recognize : (rom : List ℕ) → Font rom → (d : ℕ) → d < 11 → (pixels : Mask) →
+  ((y i : ℕ) → y < 8 → i < 8 → pixels y i ≡ pixel (row rom d y) i) → readout pixels ≡ d
+recognize rom font d digit pixels ok =
+  let same : readout pixels ≡ identify (signature (row rom d)) =
+        grind only (ok 1 2 omega omega, ok 6 2 omega omega, ok 4 3 omega omega, ok 1 5 omega omega) in
+  same ∙ font d digit
+
+pub screen : (rom : List ℕ) (log : List Store) → Font rom → Band log rom →
+  (before : ℕ → Latches) (x lag : ℕ) → 81 ≤ x → x ≤ 84 → lag ≤ 2 →
+  let at = Raster log before x lag in
+  (readout (at 0 (λ s. s.delayed0)) ≡ 10) × (readout (at 8 (λ s. s.delayed1)) ≡ 5)
+  × (readout (at 24 (λ s. s.delayed1)) ≡ 5) × (readout (at 32 (λ s. s.delayed0)) ≡ 7)
+screen rom log font band before x lag left right delay =
+
+  ( recognize rom font 10 omega _ (λ y i low bit. ap (λ b. pixel b i) (copies (before y) log rom band y x i lag low left right bit delay).0)
+  , recognize rom font 5 omega _ (λ y i low bit. ap (λ b. pixel b i) (copies (before y) log rom band y x i lag low left right bit delay).1)
+  , recognize rom font 5 omega _ (λ y i low bit. ap (λ b. pixel b i) (copies (before y) log rom band y x i lag low left right bit delay).2)
+  , recognize rom font 7 omega _ (λ y i low bit. ap (λ b. pixel b i) (copies (before y) log rom band y x i lag low left right bit delay).3) )

@@ -1,0 +1,82 @@
+//! GRP0/GRP1 changes in the first player's eight clock rows.
+#[derive(Clone, Copy)]
+pub struct Store {
+    pub tick: u32,
+    pub port: u8,
+    pub value: u8,
+}
+
+#[total]
+pub fn capture(log: &mut Vec<Store>, t: u32, a: u16, v: u8)
+    ensures { log.new ≡ specs.capture log.old t a v }
+{
+    if 10278948 <= t && t < 10279529 && a / 4096 % 2 == 0 && a / 128 % 2 == 0 {
+        let port = (a % 64) as u8;
+        if (port == 27 || port == 28) && log.len() < 57 {
+            log.push(Store { tick: t, port, value: v });
+        }
+    }
+}
+
+#[total]
+fn check(s: Store, rom: &Vec<u8>, i: usize) -> bool
+    requires { length rom.now ≡ 2048 }
+    requires { i < 56 }
+    ensures { result ≡ true → s ≡ specs.expected rom.now i }
+{
+    let j = i % 7;
+    let delta = if j == 0 { 10 } else if j == 1 { 18 } else if j == 2 { 26 }
+        else if j == 3 { 34 } else if j == 4 { 37 } else if j == 5 { 45 } else { 48 };
+    let glyph = if j == 1 { 10 } else if j < 3 { 5 } else if j < 5 { 7 } else { 4 };
+    let at = 0x700 + 8 * glyph + (7 - i / 7);
+    s.tick == 10278948 + 76 * (i / 7) as u32 + delta &&
+        s.port == 28 - (j % 2) as u8 && s.value == rom[at]
+}
+
+#[total]
+pub fn band(log: &Vec<Store>, rom: &Vec<u8>) -> bool
+    requires { length rom.now ≡ 2048 }
+    ensures { result ≡ true → specs.Band log.now rom.now }
+{
+    if log.len() != 56 { return false; }
+    let mut i = 0;
+    while i < 56 {
+        if !check(log[i], rom, i) { return false; }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+fn identify(n: u8) -> u8
+    requires { n < 16 }
+    ensures { result ≡ specs.identify n }
+{
+    let map: [u8; 16] = [10, 5, 15, 6, 7, 1, 15, 15, 3, 15, 15, 0, 4, 9, 2, 8];
+    map[n as usize]
+}
+
+#[total]
+fn glyph(rom: &Vec<u8>, d: usize) -> u8
+    requires size { length rom.now ≡ 2048 }
+    requires digit { d < 11 }
+    ensures { result ≡ specs.identify (specs.signature (specs.row rom.now d)) }
+{
+    let p = 0x700 + 8 * d;
+    let r = rom[p + 6];
+    let n = r / 32 % 2 + 2 * (rom[p + 1] / 32 % 2) + 4 * (rom[p + 3] / 16 % 2) + 8 * (r / 4 % 2);
+    identify(n)
+}
+
+#[total]
+pub fn font(rom: &Vec<u8>) -> bool
+    requires { length rom.now ≡ 2048 }
+    ensures { result ≡ true → specs.Font rom.now }
+{
+    let mut i = 0;
+    while i < 11 {
+        if glyph(rom, i) as usize != i { return false; }
+        i += 1;
+    }
+    true
+}
