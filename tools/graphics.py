@@ -1223,3 +1223,9 @@ disabled{j} w n v h high low =
   let e = reduceEnable{j} v h.3 in
   grind_qf only (held, k.0, high, e, low, h.4)
 """)
+
+# The BL output has a separate two-phase latch after the priority input.
+start = len(used)
+cone("BlankSample", [1064, 1739, 1846, 2534, 1232])
+cone("BlankOutput", [10, 2362])
+print(f"-- {len(used)-start} additional transistor records for the blank output")

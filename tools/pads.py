@@ -434,3 +434,15 @@ realize f old (Some (a, value) ∷ xs) h =
   let w = witness (f (elapsed xs)) (old (elapsed xs)) in
   (realize f old xs h.0, (w.0, w.1, w.2, w.3, w.4 ∙ h.1, w.5 ∙ h.2, w.6 ∙ h.3))
 """)
+
+# Both clock drivers have an active source and a discharge path.
+for n, pull in [(404, 2548), (207, 1902)]:
+    assert pu[n] == 0 and sorted(m for i, g, m in inc(n)) == [vcc, gnd]
+    assert pu[pull] == 1 and len(inc(pull)) == 1
+    net(f"out{n}", [i for i, g, m in inc(n)])
+    net(f"pull{n}", [i for i, g, m in inc(pull)])
+    print(f"""abbrev pub Phase{n} : Wire → Type 0
+Phase{n} v = Driven v out{n} {n} × (v {pull} ≡ high v pull{n} 9999 {pull})
+
+pub phase{n} : (v : Wire) → Phase{n} v → v {n} ≡ not (v 1132)
+phase{n} v h = h.0.0""")

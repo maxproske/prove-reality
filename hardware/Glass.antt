@@ -30,9 +30,9 @@ from Rattle.dragster.specs.Ntsc use Board
 from Rattle.dragster.crate.proofs.Bridge use fixed, wired as wiring
 from Rattle.dragster.crate.proofs.Pads use Coupled
 from Rattle.dragster.crate.proofs.Graphics use Quiet0, Quiet1, disabled0, disabled1, Glyph, Selector0, Selector1, reduceSelector0, reduceSelector1, Trace, Wire, Band0, Band1, band0, band1, Pixels, serial-digits
-from Rattle.dragster.crate.proofs.Positioning use Setup, Row, starts, clocks
+from Rattle.dragster.crate.proofs.Positioning use Setup, Row, starts, clocks, carrier
 
-from Rattle.dragster.crate.proofs.Luma use Path, Visible, dark, digit, bit
+from Rattle.dragster.crate.proofs.Luma use Circuit, Polarity, output, Visible, dark, digit, bit
 
 -- Each digit uses alternating phases of the same scanline. The first
 -- high sample is the last half-clock before the first low pixel.
@@ -93,21 +93,38 @@ abbrev pub Cell : Bool → Setup → ℕ → ℕ → Trace → Type 0
 Cell second s start x r = (y i : ℕ) → y < 8 → i < 8 →
   let t = r y i in
   inactive second (gap s start y) (455 + x + 2 * i - start) (t 0) ×
-  Path (t 0) (t 1) (t 2) (t 3) × (t 3 10 ≡ false)
+  Circuit (t 0) (t 1) (t 2) (t 3)
 
-visible : (second : Bool) (s : Setup) (start x : ℕ) (h r : Trace) → Cell second s start x r →
+abbrev Timed : Trace → Type 0
+Timed r = (y i : ℕ) → y < 8 → i < 8 →
+  let t = r y i in Polarity (t 0) (t 1) (t 2) (t 3)
+
+timed : (s : Setup) (w : ℕ → ℕ → Wire) → ((y : ℕ) → y < 8 → Row s y (w y)) →
+  (x : ℕ) → 83 ≤ x → x ≤ 115 → Timed (light w (2 * x))
+timed s w rows x left right y i row col =
+  let sample = λ (j : ℕ) (small : j < 4).
+    carrier s y (w y) (rows y row) (2 * x + 2 * i + j) (omega only left)
+      (omega only (right, col, small)) in
+  (sample 0 omega ∙ grind, sample 1 omega ∙ grind,
+   sample 2 omega ∙ grind, sample 3 omega ∙ grind)
+
+visible : (second : Bool) (s : Setup) (start x : ℕ) (h r : Trace) → Cell second s start x r → Timed r →
   ((y i : ℕ) → y < 8 → i < 8 → Levels (r y i 0) (gap s start y (455 + x + 2 * i - start))) →
   ((y i : ℕ) → i < 8 → r y i 0 ≡ h y i 7) → Visible second h r
-visible false s start x h r cell phase same y i row col =
+visible false s start x h r cell time phase same y i row col =
   let c = cell y i row col in
+  let t = r y i in
+  let light = output (t 0) (t 1) (t 2) (t 3) c.1 (time y i row col) in
   let off = disabled1 (gap s start y) (455 + x + 2 * i - start) (r y i 0) c.0.1 (phase y i row col).1.1 (phase y i row col).1.0 in
   let e = reduceSelector1 (r y i 0) c.0.0 in
-  (ap (λ (v : Wire). v 1790) (same y i col), grind_qf only (off, e.15, e.16, e.17, e.18), c.1, c.2)
-visible true s start x h r cell phase same y i row col =
+  (ap (λ (v : Wire). v 1790) (same y i col), grind_qf only (off, e.15, e.16, e.17, e.18), light.0, light.1)
+visible true s start x h r cell time phase same y i row col =
   let c = cell y i row col in
+  let t = r y i in
+  let light = output (t 0) (t 1) (t 2) (t 3) c.1 (time y i row col) in
   let off = disabled0 (gap s start y) (455 + x + 2 * i - start) (r y i 0) c.0.1 (phase y i row col).0.1 (phase y i row col).0.0 in
   let e = reduceSelector0 (r y i 0) c.0.0 in
-  (ap (λ (v : Wire). v 2115) (same y i col), grind_qf only (off, e.15, e.16, e.17, e.18), c.1, c.2)
+  (ap (λ (v : Wire). v 2115) (same y i col), grind_qf only (off, e.15, e.16, e.17, e.18), light.0, light.1)
 
 -- At a pixel, clamp future bus events to the sampled low. A GRP
 -- transfer occurs one colour clock after the corresponding CPU tick.
@@ -298,10 +315,10 @@ lane D dev ram timing sync rom cpu state n wait racer font panel shown clean ove
     let p = light w 166 in let q = light w 182 in
     let r = light w 214 in let z = light w 230 in
     (internal, λ ca cb cc cd.
-      let pa = visible false setup 228 166 a p ca (phases setup w 228 83 omega omega omega rows) (last w 166 omega) in
-      let pb = visible true setup 636 182 b q cb (phases setup w 636 91 omega omega omega rows) (last w 182 omega) in
-      let pc = visible true setup 636 214 c r cc (phases setup w 636 107 omega omega omega rows) (last w 214 omega) in
-      let pd = visible false setup 684 230 d z cd (phases setup w 684 115 omega omega omega rows) (last w 230 omega) in
+      let pa = visible false setup 228 166 a p ca (timed setup w rows 83 omega omega) (phases setup w 228 83 omega omega omega rows) (last w 166 omega) in
+      let pb = visible true setup 636 182 b q cb (timed setup w rows 91 omega omega) (phases setup w 636 91 omega omega omega rows) (last w 182 omega) in
+      let pc = visible true setup 636 214 c r cc (timed setup w rows 107 omega omega) (phases setup w 636 107 omega omega omega rows) (last w 214 omega) in
+      let pd = visible false setup 684 230 d z cd (timed setup w rows 115 omega omega) (phases setup w 684 115 omega omega omega rows) (last w 230 omega) in
       ((λ y i low col. bit false a p pa y i low col ∙ digits.0.1 y i low col),
        (λ y i low col. bit true b q pb y i low col ∙ digits.1.1 y i low col),
        (λ y i low col. bit true c r pc y i low col ∙ digits.2.1 y i low col),
