@@ -177,7 +177,7 @@ def declare(i, term):
         return f"h.2.{len(ready_samples) - 1}"
     j = len(given[i])
     given[i].append(term)
-    return f"h.{i - 17}.{j}" if first_phase else f"h.0.{i}.{j}"
+    return f"h.{i - 17}.{j}" if first_phase else f"h.0.0.{i}.{j}"
 
 
 def know(i, n, value, by):
@@ -413,7 +413,7 @@ def timing(j, support):
 # Start hypothesis here would assume the result of the very next read.
 def read_controls():
     # The first sampled low phase retains the initial reset latch.
-    know(20, 1036, True, declare(20, "w20 1036 ≡ true"))
+    know(20, 1036, True, "h.0.1")
     for j in (22, 0):
         transfer(j, 1036, 943)
     for i in (21, 23, 1):
@@ -540,7 +540,7 @@ def emit_reads():
 
 
 def finish(target):
-    print("\nabbrev pub Switches : (ℕ → Wire) → (ℕ → Wire) → Type 0\nSwitches prior cpu =")
+    print("\nabbrev pub Networks : (ℕ → Wire) → (ℕ → Wire) → Type 0\nNetworks prior cpu =")
     for i in range(24):
         print(
             f"  let w{i} = cpu {i} in" if i < 20 else f"  let w{i} = prior {i - 20} in"
@@ -555,6 +555,9 @@ def finish(target):
     print("\nabbrev pub Released : (ℕ → Wire) → Type 0\nReleased cpu =")
     print("  " + " ×\n  ".join(f"(cpu {i} 89 ≡ true)" for i in ready_samples))
     print("""
+abbrev pub Switches : (ℕ → Wire) → (ℕ → Wire) → Type 0
+Switches prior cpu = Networks prior cpu × (prior 0 1036 ≡ true)
+
 abbrev pub Start : (ℕ → Wire) → (ℕ → Wire) → Type 0
 Start prior cpu = Switches prior cpu × Phases prior cpu × Released cpu""")
     print("\nabbrev pub T5 : (ℕ → Wire) → Type 0\nT5 cpu =")
@@ -1699,4 +1702,46 @@ fetch rom prior cpu start rest next rdy f =
   let loaded = entry-data u w f.3 e.5 e.11 e.8 e.9 e.10 in
   (addr,read,e.7,e.10,loaded,λ selected. loaded ∙ cartridge rom u f.4 (omega only (selected,addr)) ∙
     ap (λ i. get_or rom i 0 % 256) (omega only addr))
+""")
+
+# Two complete CPU periods with RES asserted. The first loads the
+# reset latch from the pin. The next discharges the direction latch.
+print(f"""
+abbrev pub Asserted : Wire → Wire → Wire → Type 0
+Asserted a b c =
+  Core a × Core b × Core c × (a 558 ≡ false) × (b 558 ≡ false) × (c 558 ≡ false) ×
+  (a 159 ≡ false) × ({gate('a',312)[0]}) × ({gate('a',854,[742])[0]}) ×
+  (b 943 ≡ false → b 854 ≡ a 854) × ({passgate('b',1395,710)}) ×
+  (c 710 ≡ false → c 1395 ≡ b 1395) × ({gate('c',67)[0]}) × ({passgate('c',1036,943)})
+
+pub force-reset : (a b c : Wire) → Asserted a b c →
+  a 1171 ≡ true → b 1171 ≡ false → c 1171 ≡ true → c 1036 ≡ true
+force-reset a b c h ha lb hc =
+  let hi = (clocks a h.0 h.3).1 ∙ ha in
+  let low = (clocks b h.1 h.4).0 ∙ ap not lb in
+  let off = (clocks b h.1 h.4).1 ∙ lb in
+  let dis = (clocks c h.2 h.5).0 ∙ ap not hc in
+  let on = (clocks c h.2 h.5).1 ∙ hc in
+  let pin : {gate('a',312)[1]} = h.7 in
+  let gate : {gate('a',854,[742])[1]} = h.8 in
+  let clear : a 854 ≡ false = grind_qf only (gate,pin,hi,h.6) in
+  let stored = h.11 dis ∙ h.10 low ∙ h.9 off ∙ clear in
+  let inv : {gate('c',67)[1]} = h.12 in
+  h.13 on ∙ grind_qf only (stored,inv)
+
+abbrev pub Inhibit : Wire → Wire → Wire → Type 0
+Inhibit a b c =
+  Core b × (b 558 ≡ false) × (b 943 ≡ false → b 1036 ≡ a 1036) ×
+  ({gate('b',717)[0]}) × ({gate('b',926)[0]}) ×
+  (b 710 ≡ true → b 402 ≡ level b 402) × (c 402 ≡ b 402)
+
+pub force-read : (a b c : Wire) → Inhibit a b c →
+  a 1036 ≡ true → b 1171 ≡ false → c 402 ≡ false
+force-read a b c h asserted low =
+  let active = (clocks b h.0 h.1).0 ∙ ap not low in
+  let kept = h.2 ((clocks b h.0 h.1).1 ∙ low) ∙ asserted in
+  let inv : {gate('b',717)[1]} = h.3 in
+  let mask : {gate('b',926)[1]} = h.4 in
+  let gate : b 402 ≡ not (b 710 && ((b 1131 || b 248) || b 926)) = h.5 active in
+  h.6 ∙ grind_qf only (active,kept,inv,mask,gate)
 """)

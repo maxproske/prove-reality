@@ -54,6 +54,61 @@ assert count > 30648 and sync == [(87, 3), (859, 67)]
 assert bad > 9000
 print("vector", hex(pc), "RSYNC writes", sync, "zero-delay errors", bad)
 
+# In this capture the earlier divider pulse is at 196. The board
+# proof allows an arbitrary number of extra cycles after the clear.
+def warm(samples, extra):
+    c, t = zip(*samples)
+    r = c[3:]
+    assert len(r) == 6*(extra+2)+1
+    assert t[10][1849] and not t[10][2371]
+    assert t[10][693] and t[10][1131] and not t[10][1899]
+    assert t[11][693] and not t[11][1899] and t[11][406]
+    for i in (11, 13):
+        assert all(t[i][n] == t[i+2][n] for n in (953, 701, 906, 1293, 1631, 1213, 406))
+    assert not t[15][2461] and t[15][2337] and t[15][232] and not t[15][1482]
+    for i in range(3, len(t)-1, 2):
+        a, b, d = t[i:i+3]
+        assert not a[2461] and b[2461] and not d[2461]
+        assert all(a[n] == b[n] for n in (174, 109, 1151, 1367))
+        assert all(b[n] == d[n] for n in (846, 1968))
+        assert not b[1849] or d[1849]
+    for i in range(0, len(r)-1, 6):
+        a, b, d = r[i], r[i+3], r[i+6]
+        assert a[943] and not a[159] and a[312] and not a[854]
+        assert b[710] and not b[943] and b[1395] == b[854] == a[854]
+        assert d[943] and not d[710] and d[1395] == b[1395]
+        assert d[1036] == d[67] == (not d[1395])
+        if i >= 6:
+            assert b[1036] == a[1036] and b[717] == (not (b[1036] or b[1132]))
+            assert b[926] != b[717]
+            assert d[402] == b[402] == (not (b[1131] or b[248] or b[926]))
+    for i in range(15, len(t)-1):
+        p, v = t[i:i+2]
+        assert c[i][421] == c[i][1171] == p[1123] == v[124] == v[1817]
+        if (i-15) % 6 == 0:
+            assert not c[i][402] and c[i][1156] == v[646] == v[1813] == 1
+        if not v[1817]:
+            assert v[1813] == p[1813]
+        assert not v[332] and not v[1482] and v[769] and c[i+1][89]
+
+
+extra = 64
+history = [(bytearray(row(i)[6]), bytearray(row(i)[7])) for i in range(186, 586)]
+warm(history, extra)
+for i, chip, node in ((10, 1, 1849), (15, 1, 1482), (3, 0, 159), (9, 0, 1036),
+                      (15, 0, 402), (200, 1, 332), (399, 0, 1036), (399, 0, 402)):
+    history[i][chip][node] ^= 1
+    try:
+        warm(history, extra)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError((i, chip, node))
+    finally:
+        history[i][chip][node] ^= 1
+print("warm reset cycles", extra+2, "from TIA sample 186")
+
+
 # Check Broadcast.ResetWires independently, including the half-clock
 # between the CPU direction driver and the TIA R/W input.
 def reset_wires(samples):
@@ -136,7 +191,7 @@ def check_reset(samples):
 
 check_reset([(bytearray(row(i)[6]), bytearray(row(i)[7])) for i in range(582, 658)])
 
-# Broadcast's source origin is 582. The CPU starts three half-clocks
+# The final reset window starts at 582. The CPU starts three half-clocks
 # later. Check the pre-roll through the first IR load, including RES.
 start = 585
 assert row(start + 67)[7][1849]

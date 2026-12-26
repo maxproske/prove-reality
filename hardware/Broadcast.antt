@@ -1,8 +1,8 @@
 -- Index CPU samples from the high phase preceding the two vector reads.
 -- A reset-vector pair consumes two CPU cycles. The entry PC sample is
 -- at 14, corresponding to +5 on the running beam.
-from Rattle.dragster.crate.proofs.ResetStart use read1, read2, read3, read4, read5, read6, read7, read8, read9, read10, read11, Start, Rest, First, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
-from Prim.Native.Nat use suc
+from Rattle.dragster.crate.proofs.ResetStart use Networks, Asserted, Inhibit, force-reset, force-read, read1, read2, read3, read4, read5, read6, read7, read8, read9, read10, read11, Start, Rest, First, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
+from Prim.Native.Nat use suc, zero
 from Rattle.dragster.crate.proofs.ClockPad use Phi2Pad, phi2
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.dragster.specs.Position use DelayCode, Initialized
@@ -12,7 +12,7 @@ from Rattle.dragster.crate.proofs.Fetch use ir
 from Rattle.dragster.crate.proofs.StartupLock use anchor as epoch, origin as restart, Reset as Local
 from Rattle.dragster.crate.proofs.Horizontal use Decode, pulses
 from Rattle.dragster.crate.proofs.BoardSync use line, middle
-from Rattle.dragster.crate.proofs.Tia use Trace, CpuTrace, At, zero-six, advance, ready as pad-ready, high
+from Rattle.dragster.crate.proofs.Tia use Four as TiaFour, CpuFour, HoldB, Stable, last-sync, pad-high, Trace, CpuTrace, At, zero-six, advance, ready as pad-ready, high
 from Rattle.dragster.crate.proofs.FieldWrite use stores
 from Rattle.dragster.crate.proofs.PfStore use Stores, retained
 from Rattle.dragster.crate.proofs.Playfield use Retained as Saved, Digits, Dot, Columns, Strip as Background
@@ -39,7 +39,7 @@ from native.List use get_or
 from Rattle.dragster.crate.proofs.Readout use Lane, finish, Storage, Source, Plain, origin, distance, filtered-evidence
 from Rattle.dragster.crate.proofs.ClockRun use Cable
 from Rattle.dragster.crate.proofs.StartupBus use Writes, Drives, contact
-from Rattle.dragster.crate.proofs.FreeClock use Clock, Edges, oscillator, later, running as run-clock, wave
+from Rattle.dragster.crate.proofs.FreeClock use Clock, Edges, early, skip, shifted, later, running as run-clock, wave
 from Rattle.dragster.crate.proofs.StripSelect use Samples
 from Rattle.dragster.crate.proofs.StripBoard use Gaps
 from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty
@@ -265,8 +265,11 @@ no-write p v h old read =
 
 -- Source half-clock 3 is raw CPU sample zero. Carry PH0 through
 -- RES release and the vector reads to the same divider used for play.
+abbrev pub Span : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
+Span source raw n = (i : ℕ) → i ≤ 6 * n → raw i 1171 ≡ source (3 + i) 1123
+
 abbrev pub Link : (ℕ → Wire) → (ℕ → Wire) → Type 0
-Link source raw = (i : ℕ) → i ≤ 72 → raw i 1171 ≡ source (3 + i) 1123
+Link source raw = Span source raw 12
 
 abbrev pub LatchStep : Wire → Wire → Type 0
 LatchStep p v =
@@ -310,15 +313,15 @@ Six s r k =
   Driver (r k) × (s (k + 4) 646 ≡ r k 1156) ×
   (r (k + 5) 89 ≡ s (k + 8) 769) × (r (k + 6) 89 ≡ s (k + 9) 769)
 
-six : (s r : ℕ → Wire) (n : ℕ) → n < 12 → Clock s → Link s r →
+six : (s r : ℕ → Wire) (limit n : ℕ) → n < limit → Clock s → Span s r limit →
   let k = 6 * n in Six s r k → s (k + 3) 1482 ≡ false → r k 402 ≡ false →
   (s (k + 9) 1482 ≡ false) × (r (k + 5) 89 ≡ true) × (r (k + 6) 89 ≡ true)
-six s r n lt clk wire h old low =
+six s r limit n lt clk wire h old low =
   let k = 6 * n in
   let a = s (k + 3) in let b = s (k + 4) in let c = s (k + 5) in
   let d = s (k + 6) in let e = s (k + 7) in let f = s (k + 8) in let g = s (k + 9) in
   let w = wave s n clk in
-  let link : (i j : ℕ) → i ≤ 72 → 3 + i ≡ j → r i 1171 ≡ s j 1123 =
+  let link : (i j : ℕ) → i ≤ 6 * limit → 3 + i ≡ j → r i 1171 ≡ s j 1123 =
     λ i j le eq. wire i le ∙ ap (λ x. s x 1123) eq in
   let t0 = enable a b (r k) h.0 ∙ link k (k + 3) (omega only lt) omega ∙ w.0 in
   let t1 = enable b c (r (k + 1)) h.1 ∙ link (k + 1) (k + 4) (omega only lt) omega ∙ w.1 in
@@ -340,13 +343,80 @@ six s r n lt clk wire h old low =
   (l.0,h.8 ∙ j.1,h.9 ∙ l.1)
 
 
+-- The last divider pulse in a group forces a horizontal clear. It
+-- survives two colour clocks, independently of the initial WSYNC bit.
+abbrev pub SyncStart : (ℕ → Wire) → Type 0
+SyncStart s =
+  TiaFour (s 3) (s 4) (s 5) (s 6) (s 7) (s 8) (s 9) (s 10) (s 11) ×
+  CpuFour (s 3) (s 4) (s 5) (s 6) (s 7) (s 8) (s 9) (s 10) (s 11) ×
+  HoldB (s 11) (s 13) × HoldB (s 13) (s 15) × Stable (s 15)
+
+initial-clear : (s : ℕ → Wire) → Edges s → s 10 1849 ≡ true → SyncStart s → s 15 1482 ≡ false
+initial-clear s edges pulse h =
+  let start = last-sync (s 3) (s 4) (s 5) (s 6) (s 7) (s 8) (s 9) (s 10) (s 11)
+    h.0 h.1 pulse in
+  let held = h.3.6 ∙ h.2.6 ∙ start in
+  (pad-high (s 15) h.4 (grind_qf only (held,(edges.1 6).0))).0
+
+-- m extra full cycles may elapse after the two needed to force a
+-- read. The CPU and TIA histories continue unchanged across the join.
+abbrev pub Warm : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
+Warm s r m =
+  SyncStart s ×
+  ((n : ℕ) → n ≤ suc m → Asserted (r (6 * n)) (r (6 * n + 3)) (r (6 * suc n))) ×
+  ((n : ℕ) → n ≤ m → Inhibit (r (6 * suc n)) (r (6 * suc n + 3)) (r (6 * suc (suc n)))) ×
+  ((n : ℕ) → n < m → Six s r (6 * suc (suc n)))
+
+primed : (s r : ℕ → Wire) (m : ℕ) → Clock s → Span s r (m + 14) → Warm s r m →
+  (n : ℕ) → n ≤ suc m → r (6 * suc n) 1036 ≡ true
+primed s r m clk wire h n le =
+  let a = wave s n clk in
+  let b = wave s (suc n) clk in
+  let join : (i j : ℕ) → i ≤ 6 * (m + 14) → 3 + i ≡ j → r i 1171 ≡ s j 1123 =
+    λ i j bound eq. wire i bound ∙ ap (λ t. s t 1123) eq in
+  force-reset (r (6 * n)) (r (6 * n + 3)) (r (6 * suc n)) (h.1 n le)
+    (join (6 * n) (6 * n + 3) (omega only le) omega ∙ a.0)
+    (join (6 * n + 3) (6 * n + 6) (omega only le) omega ∙ a.3)
+    (join (6 * suc n) (6 * suc n + 3) (omega only le) omega ∙ b.0)
+
+reading : (s r : ℕ → Wire) (m : ℕ) → Clock s → Span s r (m + 14) → Warm s r m →
+  (n : ℕ) → n ≤ m → r (6 * suc (suc n)) 402 ≡ false
+reading s r m clk wire h n le =
+  let k = 6 * suc n in
+  let low : r (k + 3) 1171 ≡ false =
+    wire (k + 3) (omega only le) ∙ ap (λ t. s t 1123) omega ∙ (wave s (suc n) clk).3 in
+  force-read (r k) (r (k + 3)) (r (6 * suc (suc n))) (h.2 n le)
+    (primed s r m clk wire h n (omega only le)) low
+
+unblocked : (s r : ℕ → Wire) (m : ℕ) → Clock s → Span s r (m + 14) → Warm s r m →
+  s 15 1482 ≡ false → (n : ℕ) → n ≤ m → s (6 * suc (suc n) + 3) 1482 ≡ false
+unblocked s r m clk wire h init zero le = init
+unblocked s r m clk wire h init (suc n) le =
+  let k = suc (suc n) in
+  let off = unblocked s r m clk wire h init n (omega only le) in
+  let next = six s r (m + 14) k (omega only le) clk wire (h.3 n (omega only le)) off
+    (reading s r m clk wire h n (omega only le)) in
+  ap (λ t. s t 1482) omega ∙ next.0
+
+pub settle : (s r : ℕ → Wire) (m : ℕ) → Edges s → s 10 1849 ≡ true →
+  Span s r (m + 14) → Warm s r m →
+  let n = suc (suc m) in let source = skip s n in let raw = skip r n in
+  Clock source × Link source raw × (source 3 1482 ≡ false) × (raw 0 402 ≡ false) × (raw 0 1036 ≡ true)
+settle s r m edges pulse wire h =
+  let clk = early s edges pulse in
+  let n = suc (suc m) in
+  let link : Link (skip s n) (skip r n) = λ i le.
+    wire (6 * n + i) (omega only le) ∙ ap (λ t. s t 1123) omega in
+  (shifted s n clk,link,
+   unblocked s r m clk wire h (initial-clear s edges pulse h.0) m omega,
+   ap (λ t. r t 402) omega ∙ reading s r m clk wire h m omega,
+   ap (λ t. r t 1036) omega ∙ primed s r m clk wire h (suc m) omega)
+
 abbrev pub Direction : Wire → Wire → Type 0
 Direction p v = (p 710 ≡ true → p 402 ≡ cpu-level p 402) × (v 402 ≡ p 402)
 
 abbrev pub ResetWires : (ℕ → Wire) → (ℕ → Wire) → Type 0
 ResetWires s r =
-  (s 0 1482 ≡ false) × (s 0 1813 ≡ true) × (r 0 402 ≡ false) ×
-  ((i : ℕ) → i < 3 → LatchStep (s i) (s (suc i)) × (s (suc i) 646 ≡ true)) ×
   ((n : ℕ) → n < 12 → Six s r (6 * n)) ×
   Direction (r 3) (r 6) ×
   Direction (r 9) (r 12) ×
@@ -359,42 +429,35 @@ ResetWires s r =
   Direction (r 51) (r 54)
 
 pub released : (rom : List ℕ) (s r : ℕ → Wire) → Clock s → Link s r → ResetWires s r →
-  VectorLaws rom (startup (vector-phase r)) →
+  s 3 1482 ≡ false → r 0 402 ≡ false → VectorLaws rom (startup (vector-phase r)) →
   Switches (prior r) (prefix r) × Phases (prior r) (prefix r) →
   Released (prefix r) × (r 72 89 ≡ true)
-released rom s r clk wire h vectors laws =
-  let a = h.3 0 omega in let b = h.3 1 omega in let c = h.3 2 omega in
-  let x = no-write (s 0) (s 1) a.0.0 (λ _. h.1) (λ _. a.1) in
-  let y = no-write (s 1) (s 2) b.0.0 (λ _. x.0) (λ _. b.1) in
-  let z = no-write (s 2) (s 3) c.0.0 (λ _. y.0) (λ _. c.1) in
-  let u = clear-step (s 0) (s 1) a.0 h.0 x.1 in
-  let v = clear-step (s 1) (s 2) b.0 u.0 y.1 in
-  let w = clear-step (s 2) (s 3) c.0 v.0 z.1 in
+released rom s r clk wire h idle first vectors laws =
   let p = prior r in let q = prefix r in
-  let cycle = six s r in
-  let t0 = cycle 0 omega clk wire (h.4 0 omega) w.0 h.2 in
-  let d1 = h.5.1 ∙ read1 p q laws h.5.0 in
-  let t1 = cycle 1 omega clk wire (h.4 1 omega) t0.0 d1 in
-  let d2 = h.6.1 ∙ read2 p q laws h.6.0 in
-  let t2 = cycle 2 omega clk wire (h.4 2 omega) t1.0 d2 in
-  let d3 = h.7.1 ∙ read3 p q laws h.7.0 in
-  let t3 = cycle 3 omega clk wire (h.4 3 omega) t2.0 d3 in
-  let d4 = h.8.1 ∙ read4 p q laws h.8.0 in
-  let t4 = cycle 4 omega clk wire (h.4 4 omega) t3.0 d4 in
-  let d5 = h.9.1 ∙ read5 p q laws t1.2 t2.2 h.9.0 in
-  let t5 = cycle 5 omega clk wire (h.4 5 omega) t4.0 d5 in
-  let d6 = h.10.1 ∙ read6 p q laws t1.2 t2.2 t3.2 h.10.0 in
-  let t6 = cycle 6 omega clk wire (h.4 6 omega) t5.0 d6 in
-  let d7 = h.11.1 ∙ read7 p q laws t1.2 t2.2 t3.2 t4.2 h.11.0 in
-  let t7 = cycle 7 omega clk wire (h.4 7 omega) t6.0 d7 in
-  let d8 = h.12.1 ∙ read8 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 h.12.0 in
-  let t8 = cycle 8 omega clk wire (h.4 8 omega) t7.0 d8 in
-  let d9 = h.13.1 ∙ read9 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 t6.2 h.13.0 in
-  let t9 = cycle 9 omega clk wire (h.4 9 omega) t8.0 d9 in
+  let cycle = six s r 12 in
+  let t0 = cycle 0 omega clk wire (h.0 0 omega) idle first in
+  let d1 = h.1.1 ∙ read1 p q laws h.1.0 in
+  let t1 = cycle 1 omega clk wire (h.0 1 omega) t0.0 d1 in
+  let d2 = h.2.1 ∙ read2 p q laws h.2.0 in
+  let t2 = cycle 2 omega clk wire (h.0 2 omega) t1.0 d2 in
+  let d3 = h.3.1 ∙ read3 p q laws h.3.0 in
+  let t3 = cycle 3 omega clk wire (h.0 3 omega) t2.0 d3 in
+  let d4 = h.4.1 ∙ read4 p q laws h.4.0 in
+  let t4 = cycle 4 omega clk wire (h.0 4 omega) t3.0 d4 in
+  let d5 = h.5.1 ∙ read5 p q laws t1.2 t2.2 h.5.0 in
+  let t5 = cycle 5 omega clk wire (h.0 5 omega) t4.0 d5 in
+  let d6 = h.6.1 ∙ read6 p q laws t1.2 t2.2 t3.2 h.6.0 in
+  let t6 = cycle 6 omega clk wire (h.0 6 omega) t5.0 d6 in
+  let d7 = h.7.1 ∙ read7 p q laws t1.2 t2.2 t3.2 t4.2 h.7.0 in
+  let t7 = cycle 7 omega clk wire (h.0 7 omega) t6.0 d7 in
+  let d8 = h.8.1 ∙ read8 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 h.8.0 in
+  let t8 = cycle 8 omega clk wire (h.0 8 omega) t7.0 d8 in
+  let d9 = h.9.1 ∙ read9 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 t6.2 h.9.0 in
+  let t9 = cycle 9 omega clk wire (h.0 9 omega) t8.0 d9 in
   let d10 = vectors.0.6 ∙ read10 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 t6.2 t7.2 (λ _. vectors.0.2.0) in
-  let t10 = cycle 10 omega clk wire (h.4 10 omega) t9.0 d10 in
+  let t10 = cycle 10 omega clk wire (h.0 10 omega) t9.0 d10 in
   let d11 = vectors.1.6 ∙ read11 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 t6.2 t7.2 t8.2 (λ _. vectors.1.2.0) in
-  let t11 = cycle 11 omega clk wire (h.4 11 omega) t10.0 d11 in
+  let t11 = cycle 11 omega clk wire (h.0 11 omega) t10.0 d11 in
   ((t1.2,t2.1,t2.2,t3.2,t4.2,t5.2,t6.2,t7.2,t8.2,t9.2,t10.2),t11.2)
 
 pub drive : (source raw : ℕ → Wire) → Clock source → Link source raw →
@@ -469,11 +532,12 @@ first-read rom raw bound h r fall rdy f =
 -- number is normalised, so the first low CPU sample is running cpu 5.
 pub television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
-  (keys : Inputs) (initial : Machine) (raw source : ℕ → Wire) (gain noise : Stream) →
+  (keys : Inputs) (initial : Machine) (r s : ℕ → Wire) (extra : ℕ) (gain noise : Stream) →
+  let raw = skip r (suc (suc extra)) in let source = skip s (suc (suc extra)) in
   let cpu = vector-phase raw in
   let beam = later source in
-  Edges source → source 70 1849 ≡ true → Link source raw →
-  ResetWires source raw → Switches (prior raw) (prefix raw) → VectorLaws rom (startup cpu) →
+  Edges s → s 10 1849 ≡ true → Span s r (extra + 14) → Warm s r extra →
+  ResetWires source raw → Networks (prior raw) (prefix raw) → VectorLaws rom (startup cpu) →
   let c = registers (running cpu 5) in
   let d = record initial { beam = record initial.beam { now = 0 } } in
   Drives rom keys c d beam (running cpu) →
@@ -498,13 +562,16 @@ pub television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
    (left : Lane rom keys c d j (m - j) 0) × (right : Lane rom keys c d j (m - j) 1) ×
    Screen rom keys c d j (m - j) 0 left beam (running cpu) gain noise ×
    Screen rom keys c d j (m - j) 1 right beam (running cpu) gain noise)
-television rom bound lift fastest checks font program hw keys initial raw source gain noise edges pulse wire bus-reset switches laws
+television rom bound lift fastest checks font program hw keys initial r s extra gain noise edges pulse span warm bus-reset networks laws
     drives decoder physical trace clocks local cable limits k n le top end =
+  let raw = skip r (suc (suc extra)) in let source = skip s (suc (suc extra)) in
   let cpu = vector-phase raw in
   let beam = later source in
-  let clk = oscillator source edges pulse in
+  let start-up = settle s r extra edges pulse span warm in
+  let clk = start-up.0 in let wire = start-up.1 in
+  let switches : Switches (prior raw) (prefix raw) = (networks,start-up.4) in
   let phases = drive source raw clk wire in
-  let release = released rom source raw clk wire bus-reset laws (switches,phases) in
+  let release = released rom source raw clk wire bus-reset start-up.2 start-up.3 laws (switches,phases) in
   let held : Start (prior raw) (prefix raw) = (switches,phases,release.0) in
   let tail = vectors rom source raw clk wire laws in
   let reset = from-pins rom raw held tail in

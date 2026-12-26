@@ -51,14 +51,23 @@ nodes. The tick count starts at zero. The initial RIOT model state,
 RAM and beam phase are arbitrary.
 
 * [FreeClock](FreeClock.antt) starts from the TIA divider equations,
-  alternating clock, retained pulses and a reference pulse at sample 70.
-  It works back eleven cycles to the first CPU phase. `Broadcast.drive`
-  and `vectors` use the PH0 connection to derive the 24 reset samples
-  and the six clock levels in the vector cycles. The first opcode fetch
-  reuses the final cycle and takes the following falling clock, ground
-  and inverter equations from the running cable. The same source at
-  offset 66 clocks the running beam. No horizontal latch hold is
-  imposed across the two startup RSYNC writes.
+  alternating clock, retained pulses and a reference pulse at sample 10.
+  `Broadcast.settle` uses that pulse, the horizontal divider and latch
+  equations to clear WSYNC at sample 15. The CPU starts three
+  half-clocks after the TIA origin. With RES held low the first
+  complete cycle loads reset node 1036 and the second discharges
+  direction node 402. This requires the sampled reset pin, transistor
+  equations, charge retention and clock wiring. The existence of the
+  reference pulse during reset is still a premise.
+* Any number of additional reset cycles may follow. `unblocked`
+  propagates the clear through each of them. The final reset window
+  uses the same two histories shifted by `6 * (extra + 2)` half-clocks.
+  `Broadcast.drive` and `vectors` use PH0 to derive the 24 reset samples
+  and the six vector clock levels. The first opcode fetch reuses the
+  final cycle and takes the next falling clock, ground and inverter
+  equations from the running cable. The running beam begins at offset
+  66 in this window. No horizontal latch hold is imposed across the
+  two startup RSYNC writes.
 * `Broadcast.released` derives eleven reset RDY samples and the first
   opcode RDY sample. `ResetStart.read1` through `read11` derive the
   direction latch at node 402 from the reset sequencer using only
@@ -67,13 +76,11 @@ RAM and beam phase are arbitrary.
   driver and retention equations in `VectorLaws`.
 * Each call to `Broadcast.six` follows PHI2 to CLK2 one half-clock
   later. The final high captures R/W. Three low samples retain it
-  and two more highs block WSYNC regardless of R/W. Together with
-  the first three TIA samples this covers samples 1 through 75.
-  The proof still needs initial conditions (TIA 1482 low and 1813
-  high, CPU 402 low and 1036 high), R/W high at TIA samples 1 through
-  3, switch and retention equations and pin connections. The initial
-  state of 1036 is a premise in `Switches`. [The cold check](replay/startup.py)
-  checks these levels and the direction and clock timing on one trace.
+  and two more highs block WSYNC regardless of R/W. This needs no
+  initial value for the TIA write latch (1813) or R/W levels before
+  the first capture. [The cold check](replay/startup.py) tests a
+  trace with TIA origin 186, CPU origin 189 and 64 extra cycles.
+  The final reset window starts at TIA sample 582, CPU sample 585.
 * [ResetStart](../tools/reset-start.py) uses the RES waveform, RDY high
   at sampling edges, ground, switching and charge retention to derive
   the forced BRK sequence. [ResetVector](../tools/reset-vector.py)
