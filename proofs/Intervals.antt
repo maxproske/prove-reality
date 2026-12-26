@@ -2,7 +2,7 @@
 -- counted by its instruction index, without assuming a fixed frame cost.
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-  List, inl, inr, refl, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+  List, [], ◌∷◌, ◌%◌, false, inl, inr, refl, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.cpu.types use Cpu
 from Rattle.cpu.specs.Step use Bus, pins13, run
@@ -15,25 +15,80 @@ from Rattle.dragster.crate.proofs.Kept use Kept, Slow, kept-frame, kept-tidy
 from Rattle.dragster.crate.proofs.Elapsed use Young, Finished, next, enough
 from Rattle.dragster.crate.proofs.Console use Wiring, replay, replay-all
 
-abbrev pub Visits : ℕ → ℕ → (ℕ → ℕ) → Type 0
-Visits zero n pc = n ≡ n
-Visits (suc m) n pc =
-  (k : ℕ) × (0 < k) × (k ≤ n) × (pc k ≡ TOP) × Visits m (n - k) (λ i. pc (k + i))
+from native.List use get_or-replicate, get_or-set_same, length-replicate, replicate
+from Rattle.dragster.types use Kept as Saved, Lost, Byte
+from Rattle.dragster.specs.Abstract use Holds, Agrees
+from Rattle.dragster.specs.Blocks use lay, plain, reload, Gate
+from Rattle.dragster.specs.Bound use Draws
+from Rattle.dragster.crate.proofs.Sound use Meets
+from Rattle.dragster.crate.proofs.Hops use Leads, hop-leads, lays-length, lays-in
+from Rattle.dragster.crate.proofs.Walk use near-meets
 
-move : (m n : ℕ) (p q : ℕ → ℕ) → ((i : ℕ) → i ≤ n → p i ≡ q i) → Visits m n p → Visits m n q
+-- The next TOP cannot be reached without executing the timer code.
+-- Only the lane byte is needed from RAM.
+abbrev pub Mark : Cpu × ℕ → Type 0
+Mark z = Holds (reload 0) z.0 × (z.1 % 256 ≤ 1)
+
+abbrev spot : Cpu → (ℕ → ℕ) → Cpu × ℕ
+spot c ram = (c, ram 15)
+
+gate : (rom : List ℕ) → Draws rom → Gate rom → (world : ℕ → ℕ) (c : Cpu) (b : Atari) →
+  At c b → (n : ℕ) → 0 < n → (ran rom world n c b).0.pc ≡ TOP →
+  (j : ℕ) × (0 < j) × (j ≤ n) × Mark (spot (ran rom world j c b).0 (ran rom world j c b).1.ram)
+unfolding Leads
+gate rom draws check world c b at n pos top =
+  elim (draws world c b at n) [
+    inl none ↦ absurd (omega only (pos, none))
+  | inr (inl between) ↦ absurd (between.2 top)
+  | inr (inr hit) ↦
+      let k = hit.0 in
+      let r = ran rom world k c b in
+      let h = hit.5.0 in
+      let i = r.1.ram 1 % 256 in
+      let base = plain 0xF226 false in
+      let ps = [ (1, i) ] in
+      let m : Meets r.1.ram (lay base 1 i) r.0 r.1 =
+        ((h.0, tt, tt, tt, h.1, tt, tt, h.2, tt, tt, h.3, h.4, h.5, omega only h.1),
+         (lays-length ps base ∙ length-replicate 128 Saved,
+          lays-in ps base r.1.ram (length-replicate 128 Saved) (refl, tt) (λ j lt.
+            subst (λ z. Agrees z (r.1.ram j) (r.1.ram j)) (sym (get_or-replicate Saved Lost 128 lt)) refl))) in
+      let end = join Atari (machine rom world) k (n - k) n c b (omega only hit.2) (hit.3, hit.4) in
+      elim (hop-leads rom world (lay base 1 i) (reload i) (check i omega) r.0 r.1 m (n - k)) [
+        inl between ↦ absurd (between.2 (sym (ap (λ z. z.pc) end.0) ∙ top))
+      | inr exit ↦
+          let t = ran rom world exit.0 r.0 r.1 in
+          let link = join Atari (machine rom world) k exit.0 (k + exit.0) c b refl (hit.3, hit.4) in
+          let ok = near-meets r.1.ram exit.5.0 (reload i) t.0 t.1 exit.5.1 exit.5.2 in
+          let cell = get_or-set_same (replicate 128 Lost) 15 (Byte (i % 2)) Lost (omega only (length-replicate 128 Lost)) in
+          let lane : t.1.ram 15 % 256 ≡ i % 2 =
+            subst (λ z. Agrees z (r.1.ram 15) (t.1.ram 15)) cell (ok.1 15 omega refl) in
+          let fine : Holds (reload 0) t.0 = ok.0 in
+          (k + exit.0, omega only hit.1, omega only (hit.2, exit.2), (subst (Holds (reload 0)) (sym link.0) fine,
+            omega only (lane, ap (λ z. z.ram 15) link.1)))
+      ]
+  ]
+
+abbrev pub Visits : ℕ → ℕ → (ℕ → Cpu × ℕ) → Type 0
+Visits zero n cpu = n ≡ n
+Visits (suc m) n cpu =
+  (k : ℕ) × (0 < k) × (k ≤ n) × ((cpu k).0.pc ≡ TOP) ×
+  ((j : ℕ) × (0 < j) × (j ≤ k) × Mark (cpu j)) × Visits m (n - k) (λ i. cpu (k + i))
+
+pub move : (m n : ℕ) (p q : ℕ → Cpu × ℕ) → ((i : ℕ) → i ≤ n → p i ≡ q i) → Visits m n p → Visits m n q
 move zero n p q same v = refl
 move (suc m) n p q same v =
-  (v.0, v.1, v.2, sym (same v.0 v.2) ∙ v.3,
+  (v.0, v.1, v.2, sym (ap (λ z. z.0.pc) (same v.0 v.2)) ∙ v.3,
+    (v.4.0, v.4.1, v.4.2, subst Mark (same v.4.0 (omega only (v.4.2, v.2))) v.4.3),
     move m (n - v.0) (λ i. p (v.0 + i)) (λ i. q (v.0 + i))
-      (λ i small. same (v.0 + i) (omega only (v.2, small))) v.4)
+      (λ i small. same (v.0 + i) (omega only (v.2, small))) v.5)
 
-visits : Slow → (rom : List ℕ) → Lift rom → (world : ℕ → ℕ) →
+visits : Slow → (rom : List ℕ) → Lift rom → Draws rom → Gate rom → (world : ℕ → ℕ) →
   (m age n : ℕ) (c : Cpu) (b : Atari) → age + m ≡ 333 →
   At c b → Kept (view b.ram) → (age ≤ 332 → Young age (view b.ram)) →
   (ran rom world n c b).0.pc ≡ TOP → Finished (view (ran rom world n c b).1.ram) →
-  Visits m n (λ i. (ran rom world i c b).0.pc)
-visits speed rom lift world zero age n c b quota at kept young top done = refl
-visits speed rom lift world (suc m) age n c b quota at kept young top done =
+  Visits m n (λ i. spot (ran rom world i c b).0 (ran rom world i c b).1.ram)
+visits speed rom lift draws check world zero age n c b quota at kept young top done = refl
+visits speed rom lift draws check world (suc m) age n c b quota at kept young top done =
   let short : age ≤ 332 = omega only quota in
   elim (lift.1 world c b at (kept-tidy (view b.ram) kept) n) [
     inl none ↦
@@ -46,24 +101,24 @@ visits speed rom lift world (suc m) age n c b quota at kept young top done =
       let link = λ (i : ℕ). join Atari (machine rom world) k i (k + i) c b refl (hit.3, hit.4) in
       let end = join Atari (machine rom world) k (n - k) n c b (omega only hit.2) (hit.3, hit.4) in
       let action = hit.5.1 in
-      let rest = visits speed rom lift world m (age + 1) (n - k) r.0 r.1 (omega only quota) hit.5.0
+      let rest = visits speed rom lift draws check world m (age + 1) (n - k) r.0 r.1 (omega only quota) hit.5.0
         (subst Kept (sym action.1) (kept-frame speed (view b.ram) action.0 kept))
         (λ limit. subst (Young (age + 1)) (sym action.1)
           (next age (view b.ram) action.0 (omega only limit) kept (young short)))
         (sym (ap (λ cpu. cpu.pc) end.0) ∙ top) (subst (λ a. Finished (view a.ram)) end.1 done) in
-      (k, hit.1, hit.2, hit.5.0.0,
-        move m (n - k) (λ i. (ran rom world i r.0 r.1).0.pc) (λ i. (ran rom world (k + i) c b).0.pc)
-          (λ i small. sym (ap (λ cpu. cpu.pc) (link i).0)) rest)
+      (k, hit.1, hit.2, hit.5.0.0, gate rom draws check world c b at k hit.1 hit.5.0.0,
+        move m (n - k) (λ i. spot (ran rom world i r.0 r.1).0 (ran rom world i r.0 r.1).1.ram) (λ i. spot (ran rom world (k + i) c b).0 (ran rom world (k + i) c b).1.ram)
+          (λ i small. grind_qf only ((link i).0, (link i).1)) rest)
   ]
 
 pub intervals : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) →
-  Wiring D rom dev ram → Lift rom → Fastest 167 →
+  Wiring D rom dev ram → Lift rom → Draws rom → Gate rom → Fastest 167 →
   (c : Cpu) (d : D) → c.pc ≡ vector rom → Wired c → (k n : ℕ) →
   let s = run D (pins13 D dev) k c d in
   let t = λ (i : ℕ). run D (pins13 D dev) i s.0 s.1 in
   s.0.pc ≡ TOP → 0 < (view (ram s.1)).wait →
-  (t n).0.pc ≡ TOP → Finished (view (ram (t n).1)) → Visits 333 n (λ i. (t i).0.pc)
-intervals D rom dev ram wire lift fastest c d reset wired k n start waiting end won =
+  (t n).0.pc ≡ TOP → Finished (view (ram (t n).1)) → Visits 333 n (λ i. spot (t i).0 (ram (t i).1))
+intervals D rom dev ram wire lift draws check fastest c d reset wired k n start waiting end won =
   let s = run D (pins13 D dev) k c d in
   let b : Atari = record { ram = ram s.1; heard = 0 } in
   let first = replay D rom dev ram wire k c d in
@@ -73,8 +128,8 @@ intervals D rom dev ram wire lift fastest c d reset wired k n start waiting end 
       (record { ram = mem; heard = 0 })) first.1.1 h.0) in
   let run' = replay-all D rom dev ram wire n s.0 s.1 in
   let same = run'.1 n omega in
-  let v = visits (slow fastest) rom lift run'.0 333 0 n s.0 b refl at
+  let v = visits (slow fastest) rom lift draws check run'.0 333 0 n s.0 b refl at
     (subst (λ m. Kept (view m)) first.1.1 h.2) (λ short go. absurd (omega only (waiting, go)))
     (ap (λ cpu. cpu.pc) same.0 ∙ end) (subst (λ m. Finished (view m)) (sym same.1) won) in
-  move 333 n (λ i. (ran rom run'.0 i s.0 b).0.pc)
-    (λ i. (run D (pins13 D dev) i s.0 s.1).0.pc) (λ i small. ap (λ cpu. cpu.pc) (run'.1 i small).0) v
+  move 333 n (λ i. spot (ran rom run'.0 i s.0 b).0 (ran rom run'.0 i s.0 b).1.ram)
+    (λ i. spot (run D (pins13 D dev) i s.0 s.1).0 (ram (run D (pins13 D dev) i s.0 s.1).1)) (λ i small. grind_qf only ((run'.1 i small).0, (run'.1 i small).1)) v
