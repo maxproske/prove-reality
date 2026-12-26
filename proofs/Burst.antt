@@ -1,0 +1,183 @@
+-- The straight-line score kernel between the WSYNC and the separator.
+from Rattle.dragster.specs.Video use Kernel
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+  inl, inr, List, Option, Some, None, cond, eqb, false, refl, true, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.specs.Step use Bus, jump, run, step
+from Rattle.cpu.types use Cpu, OneByte, Nop, ReadMem, Lda, IndY, Store, RegA, Zp
+from Rattle.cpu.specs.Ops use load_a
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.crate.proofs.Period use fetched
+
+-- A read touches only ROM or RAM during this interval. All such reads
+-- have the same device effect. A GRP write also preserves both memories.
+abbrev pub Memory : Type 0
+Memory = ℕ → ℕ
+abbrev pub Local : ℕ → Type 0
+Local a = ((128 ≤ a) × (a < 256)) ⊎ ((0xF000 ≤ a) × (a < 0xF800))
+
+pub record Stable (D : Type 0) (bus : Bus D) (mem : D → Memory) (r : D → D) : Type 0 where
+  pub reads : (d : D) (a : ℕ) → Local a → bus.value d a ≡ mem d a
+  pub next : (d : D) (a : ℕ) → Local a → bus.after_read d a ≡ r d
+  pub same : (d : D) → mem (r d) ≡ mem d
+  pub grp : (d : D) (a v : ℕ) → 27 ≤ a → a ≤ 28 → mem (bus.after_write d a v) ≡ mem d
+
+abbrev five : {D : Type 0} → (D → D) → D → D
+five r b = r (r (r (r (r b))))
+
+abbrev Code : ℕ → Type 0
+Code p = (0xF1DE ≤ p) × (p ≤ 0xF1F5)
+
+abbrev Ptr : Memory → ℕ → ℕ → Type 0
+Ptr m z g = (128 ≤ z) × (z ≤ 254) × (m z ≡ g * 8) × (m (z + 1) ≡ 0xF7) × (g < 32)
+
+abbrev lda : Cpu → ℕ → Cpu
+lda c v = jump (load_a c v) (c.pc + 2)
+
+load : {D : Type 0} {bus : Bus D} {mem : D → Memory} {r : D → D} → Stable D bus mem r →
+  (c : Cpu) (b : D) (z g : ℕ) → Code c.pc → c.y < 8 → mem b c.pc ≡ 0xB1 →
+  mem b (c.pc + 1) ≡ z → Ptr (mem b) z g →
+  step D bus c b ≡ (lda c (mem b (0xF700 + g * 8 + c.y)), five r b, Some 5)
+load {D} {bus} {mem} {r} stable c b z g pc small op arg ptr =
+  let op' = stable.reads b c.pc (inr (omega, omega)) ∙ op in
+  let opcode : decode (bus.value b c.pc) ≡ Some (ReadMem Lda IndY) = ap decode op' in
+  let a = stable.next b c.pc (inr (omega, omega)) in
+  let w = stable.next (r b) (c.pc + 1) (inr (omega, omega)) in
+  let base = stable.reads (r b) (c.pc + 1) (inr (omega, omega)) ∙ ap (λ m. m (c.pc + 1)) (stable.same b) ∙ arg in
+  let u = r (r b) in
+  let lo = stable.reads u z (inl (ptr.0, omega)) ∙ ap (λ m. m z) (stable.same (r b) ∙ stable.same b) ∙ ptr.2 in
+  let v = stable.next u z (inl (ptr.0, omega)) in
+  let hi = stable.reads (r u) (z + 1) (inl (omega, omega)) ∙
+        ap (λ m. m (z + 1)) (stable.same u ∙ stable.same (r b) ∙ stable.same b) ∙ ptr.3 in
+  let k = stable.next (r u) (z + 1) (inl (omega, omega)) in
+  let addr = 0xF700 + g * 8 + c.y in
+  let end = stable.next (r (r u)) addr (inr (omega, omega)) in
+  let byte = stable.reads (r (r u)) addr (inr (omega, omega)) ∙
+        ap (λ m. m addr) (stable.same (r u) ∙ stable.same u ∙ stable.same (r b) ∙ stable.same b) in
+  fetched D bus c b (ReadMem Lda IndY) opcode ∙
+    grind only (pc, small, ptr.0, ptr.1, ptr.4, a, w, base, lo, v, hi, k, end, byte)
+
+abbrev send : {D : Type 0} → Bus D → (D → D) → D → ℕ → ℕ → D
+send bus r b addr v = bus.after_write (r (r b)) addr v
+
+store : {D : Type 0} {bus : Bus D} {mem : D → Memory} {r : D → D} → Stable D bus mem r →
+  (c : Cpu) (b : D) (addr : ℕ) → Code c.pc → mem b c.pc ≡ 0x85 → mem b (c.pc + 1) ≡ addr →
+  step D bus c b ≡ (jump c (c.pc + 2), send bus r b addr c.a, Some 3)
+store {D} {bus} {mem} {r} stable c b addr pc op arg =
+  let op' = stable.reads b c.pc (inr (omega, omega)) ∙ op in
+  let opcode : decode (bus.value b c.pc) ≡ Some (Store RegA Zp) = ap decode op' in
+  let a = stable.next b c.pc (inr (omega, omega)) in
+  let w = stable.next (r b) (c.pc + 1) (inr (omega, omega)) in
+  let dest = stable.reads (r b) (c.pc + 1) (inr (omega, omega)) ∙ ap (λ m. m (c.pc + 1)) (stable.same b) ∙ arg in
+  fetched D bus c b (Store RegA Zp) opcode ∙ grind only (pc, a, w, dest)
+
+nop : {D : Type 0} {bus : Bus D} {mem : D → Memory} {r : D → D} → Stable D bus mem r →
+  (c : Cpu) (b : D) → c.pc ≡ 0xF1DE → mem b 0xF1DE ≡ 0xEA →
+  step D bus c b ≡ (jump c 0xF1DF, r (r b), Some 2)
+nop {D} {bus} {mem} {r} stable c b pc op =
+  let op' = stable.reads b c.pc (inr (omega, omega)) ∙ ap (mem b) pc ∙ op in
+  let opcode : decode (bus.value b c.pc) ≡ Some (OneByte Nop) = ap decode op' in
+  let a = stable.next b c.pc (inr (omega, omega)) in
+  let w = stable.next (r b) 0xF1DF (inr (omega, omega)) in
+  fetched D bus c b (OneByte Nop) opcode ∙ grind only (pc, a, w)
+
+chain : {D : Type 0} {bus : Bus D} {c c' c'' : Cpu} {b b' b'' : D} {i j n : ℕ} →
+  step D bus c b ≡ (c', b', Some i) → run D bus n c' b' ≡ (c'', b'', Some j) →
+  run D bus (suc n) c b ≡ (c'', b'', Some (i + j))
+chain first rest = grind only (first, rest)
+
+abbrev pub Pointers : Memory → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+Pointers m a b c d g = Ptr m 0x90 a × Ptr m 0x92 b × Ptr m 0x96 c × Ptr m 0x94 d × Ptr m 0x98 g
+
+abbrev pub effect : {D : Type 0} → Bus D → (D → D) → D → ℕ → ℕ → ℕ → ℕ → ℕ → D
+effect bus r b a v t h g =
+  let p = send bus r (five r (r (r b))) 28 v in
+  let q = send bus r (five r p) 27 a in
+  let u = send bus r (five r q) 28 t in
+  let s = send bus r (five r u) 27 h in
+  let w = send bus r s 28 h in
+  let z = send bus r (five r w) 27 g in
+  send bus r z 28 g
+
+abbrev pub byte : Memory → ℕ → ℕ → ℕ
+byte m y digit = m (0xF700 + digit * 8 + y)
+
+pub burst : {D : Type 0} {bus : Bus D} {mem : D → Memory} {r : D → D} → Stable D bus mem r →
+  (c : Cpu) (b : D) → c.pc ≡ 0xF1DE → c.y < 8 → Kernel (mem b) →
+  (tens ones tenths hundredths gear : ℕ) → Pointers (mem b) tens ones tenths hundredths gear →
+  let f = byte (mem b) c.y in
+  run D bus 13 c b ≡ (jump (load_a c (f gear)) 0xF1F7,
+    effect bus r b (f tens) (f ones) (f tenths) (f hundredths) (f gear), Some 48)
+burst {D} {bus} {mem} {r} stable c b pc low code tens ones tenths hundredths gear pointers =
+  let f = byte (mem b) c.y in
+  let s0 = nop stable c b pc code.0 in
+  let b1 = r (r b) in
+  let c1 = jump c 0xF1DF in
+  let e1 = stable.same (r b) ∙ stable.same b in
+  let s1 = load stable c1 b1 0x92 ones (omega, omega) low
+    (ap (λ m. m 0xF1DF) e1 ∙ code.1.0) (ap (λ m. m 0xF1E0) e1 ∙ code.1.1)
+    (subst (λ m. Ptr m 0x92 ones) (sym e1) pointers.1) ∙ ap (λ m. (lda c1 (byte m c.y ones), five r b1, Some 5)) e1 in
+  let c2 = lda c1 (f ones) in
+  let b2 = five r b1 in
+  let e2 = stable.same (r (r (r (r b1)))) ∙ stable.same (r (r (r b1))) ∙ stable.same (r (r b1)) ∙ stable.same (r b1) ∙ stable.same b1 ∙ e1 in
+  let s2 = store stable c2 b2 28 (omega, omega)
+    (ap (λ m. m 0xF1E1) e2 ∙ code.2.0) (ap (λ m. m 0xF1E2) e2 ∙ code.2.1) in
+  let c3 = jump c2 0xF1E3 in
+  let b3 = send bus r b2 28 c2.a in
+  let e3 = stable.grp (r (r b2)) 28 c2.a omega omega ∙ stable.same (r b2) ∙ stable.same b2 ∙ e2 in
+  let s3 = load stable c3 b3 0x90 tens (omega, omega) low
+    (ap (λ m. m 0xF1E3) e3 ∙ code.3.0) (ap (λ m. m 0xF1E4) e3 ∙ code.3.1)
+    (subst (λ m. Ptr m 0x90 tens) (sym e3) pointers.0) ∙ ap (λ m. (lda c3 (byte m c.y tens), five r b3, Some 5)) e3 in
+  let c4 = lda c3 (f tens) in
+  let b4 = five r b3 in
+  let e4 = stable.same (r (r (r (r b3)))) ∙ stable.same (r (r (r b3))) ∙ stable.same (r (r b3)) ∙ stable.same (r b3) ∙ stable.same b3 ∙ e3 in
+  let s4 = store stable c4 b4 27 (omega, omega)
+    (ap (λ m. m 0xF1E5) e4 ∙ code.4.0) (ap (λ m. m 0xF1E6) e4 ∙ code.4.1) in
+  let c5 = jump c4 0xF1E7 in
+  let b5 = send bus r b4 27 c4.a in
+  let e5 = stable.grp (r (r b4)) 27 c4.a omega omega ∙ stable.same (r b4) ∙ stable.same b4 ∙ e4 in
+  let s5 = load stable c5 b5 0x96 tenths (omega, omega) low
+    (ap (λ m. m 0xF1E7) e5 ∙ code.5.0) (ap (λ m. m 0xF1E8) e5 ∙ code.5.1)
+    (subst (λ m. Ptr m 0x96 tenths) (sym e5) pointers.2) ∙ ap (λ m. (lda c5 (byte m c.y tenths), five r b5, Some 5)) e5 in
+  let c6 = lda c5 (f tenths) in
+  let b6 = five r b5 in
+  let e6 = stable.same (r (r (r (r b5)))) ∙ stable.same (r (r (r b5))) ∙ stable.same (r (r b5)) ∙ stable.same (r b5) ∙ stable.same b5 ∙ e5 in
+  let s6 = store stable c6 b6 28 (omega, omega)
+    (ap (λ m. m 0xF1E9) e6 ∙ code.6.0) (ap (λ m. m 0xF1EA) e6 ∙ code.6.1) in
+  let c7 = jump c6 0xF1EB in
+  let b7 = send bus r b6 28 c6.a in
+  let e7 = stable.grp (r (r b6)) 28 c6.a omega omega ∙ stable.same (r b6) ∙ stable.same b6 ∙ e6 in
+  let s7 = load stable c7 b7 0x94 hundredths (omega, omega) low
+    (ap (λ m. m 0xF1EB) e7 ∙ code.7.0) (ap (λ m. m 0xF1EC) e7 ∙ code.7.1)
+    (subst (λ m. Ptr m 0x94 hundredths) (sym e7) pointers.3) ∙ ap (λ m. (lda c7 (byte m c.y hundredths), five r b7, Some 5)) e7 in
+  let c8 = lda c7 (f hundredths) in
+  let b8 = five r b7 in
+  let e8 = stable.same (r (r (r (r b7)))) ∙ stable.same (r (r (r b7))) ∙ stable.same (r (r b7)) ∙ stable.same (r b7) ∙ stable.same b7 ∙ e7 in
+  let s8 = store stable c8 b8 27 (omega, omega)
+    (ap (λ m. m 0xF1ED) e8 ∙ code.8.0) (ap (λ m. m 0xF1EE) e8 ∙ code.8.1) in
+  let c9 = jump c8 0xF1EF in
+  let b9 = send bus r b8 27 c8.a in
+  let e9 = stable.grp (r (r b8)) 27 c8.a omega omega ∙ stable.same (r b8) ∙ stable.same b8 ∙ e8 in
+  let s9 = store stable c9 b9 28 (omega, omega)
+    (ap (λ m. m 0xF1EF) e9 ∙ code.9.0) (ap (λ m. m 0xF1F0) e9 ∙ code.9.1) in
+  let c10 = jump c9 0xF1F1 in
+  let b10 = send bus r b9 28 c9.a in
+  let e10 = stable.grp (r (r b9)) 28 c9.a omega omega ∙ stable.same (r b9) ∙ stable.same b9 ∙ e9 in
+  let s10 = load stable c10 b10 0x98 gear (omega, omega) low
+    (ap (λ m. m 0xF1F1) e10 ∙ code.10.0) (ap (λ m. m 0xF1F2) e10 ∙ code.10.1)
+    (subst (λ m. Ptr m 0x98 gear) (sym e10) pointers.4) ∙ ap (λ m. (lda c10 (byte m c.y gear), five r b10, Some 5)) e10 in
+  let c11 = lda c10 (f gear) in
+  let b11 = five r b10 in
+  let e11 = stable.same (r (r (r (r b10)))) ∙ stable.same (r (r (r b10))) ∙ stable.same (r (r b10)) ∙ stable.same (r b10) ∙ stable.same b10 ∙ e10 in
+  let s11 = store stable c11 b11 27 (omega, omega)
+    (ap (λ m. m 0xF1F3) e11 ∙ code.11.0) (ap (λ m. m 0xF1F4) e11 ∙ code.11.1) in
+  let c12 = jump c11 0xF1F5 in
+  let b12 = send bus r b11 27 c11.a in
+  let e12 = stable.grp (r (r b11)) 27 c11.a omega omega ∙ stable.same (r b11) ∙ stable.same b11 ∙ e11 in
+  let s12 = store stable c12 b12 28 (omega, omega)
+    (ap (λ m. m 0xF1F5) e12 ∙ code.12.0) (ap (λ m. m 0xF1F6) e12 ∙ code.12.1) in
+  let c13 = jump c12 0xF1F7 in
+  let b13 = send bus r b12 28 c12.a in
+  let stop : run D bus 0 c13 b13 ≡ (c13, b13, Some 0) = refl in
+  chain {D = D} {bus = bus} {n = 12} s0 (chain {D = D} {bus = bus} {n = 11} s1 (chain {D = D} {bus = bus} {n = 10} s2 (chain {D = D} {bus = bus} {n = 9} s3 (chain {D = D} {bus = bus} {n = 8} s4 (chain {D = D} {bus = bus} {n = 7} s5 (chain {D = D} {bus = bus} {n = 6} s6 (chain {D = D} {bus = bus} {n = 5} s7 (chain {D = D} {bus = bus} {n = 4} s8 (chain {D = D} {bus = bus} {n = 3} s9 (chain {D = D} {bus = bus} {n = 2} s10 (chain {D = D} {bus = bus} {n = 1} s11 (chain {D = D} {bus = bus} {n = 0} s12 (stop)))))))))))))

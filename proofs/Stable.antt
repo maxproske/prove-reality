@@ -1,0 +1,55 @@
+-- Read and write effects over the score kernel for two instances of the bus.
+from RattleGenerated.Prelude use
+  List, cond, eqb, false, inl, inr, refl, true, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.dragster.specs.Video use image
+from Rattle.cpu.specs.Step use pins13
+from Rattle.dragster.specs.Atari use Atari, atari, in_ram, in_rom
+from Rattle.dragster.specs.Ntsc use Board, board, board_read
+from Rattle.dragster.crate.proofs.Burst use Local, Memory, Stable
+
+from RattleGenerated.Prelude use Some
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use Bus, run, jump
+from Rattle.cpu.specs.Ops use load_a
+from Rattle.dragster.specs.Video use Face, Program, Kernel, row
+from Rattle.dragster.crate.proofs.Burst use burst, Pointers, effect, byte
+
+pub plain : (rom : List ℕ) (world : ℕ → ℕ) →
+  Stable Atari (pins13 Atari (atari rom world)) (λ d. image rom d.ram) (λ d. d)
+plain rom world = record {
+  reads = λ d a local. elim local [ inl lo ↦ grind | inr hi ↦ grind ];
+  next = λ d a local. elim local [ inl lo ↦ grind | inr hi ↦ grind ];
+  same = λ d. refl;
+  grp = λ d a v lo hi. grind;
+}
+
+pub timed : Stable Board (pins13 Board board) (λ d. image d.rom d.ram) (λ d. board_read d 4096)
+timed = record {
+  reads = λ d a local. elim local [ inl lo ↦ grind | inr hi ↦ grind ];
+  next = λ d a local. elim local [ inl lo ↦ grind | inr hi ↦ grind ];
+  same = λ d. refl;
+  grp = λ d a v lo hi. grind;
+}
+
+glyph : (rom : List ℕ) (ram : ℕ → ℕ) (y g : ℕ) → y < 8 → g < 32 →
+  byte (image rom ram) y g ≡ row rom g (7 - y)
+glyph rom ram y g low small = grind
+
+abbrev pub Row : {D : Type 0} → Bus D → (D → D) → Cpu → D → Face → List ℕ → Type 0
+Row {D} bus r c b f rom =
+  let at = λ (g : ℕ). row rom g (7 - c.y) in
+  run D bus 13 c b ≡ (jump (load_a c (at f.gear)) 0xF1F7,
+    effect bus r b (at f.tens) (at f.ones) (at f.tenths) (at f.hundredths) (at f.gear), Some 48)
+
+pub draw : {D : Type 0} {bus : Bus D} {mem : D → Memory} {r : D → D} → Stable D bus mem r →
+  (c : Cpu) (b : D) (rom : List ℕ) (ram : ℕ → ℕ) (f : Face) →
+  mem b ≡ image rom ram → c.pc ≡ 0xF1DE → c.y < 8 → Program rom →
+  Pointers (mem b) f.tens f.ones f.tenths f.hundredths f.gear → Row bus r c b f rom
+draw {D} {bus} {mem} {r} stable c b rom ram f memory pc low program ptr =
+  let code = subst (λ m. Kernel m) (sym memory) (program ram) in
+  let actual = burst stable c b pc low code f.tens f.ones f.tenths f.hundredths f.gear ptr in
+  let match : (g : ℕ) → g < 32 → byte (mem b) c.y g ≡ row rom g (7 - c.y) =
+    λ g small. ap (λ m. byte m c.y g) memory ∙ glyph rom ram c.y g low small in
+  actual ∙ grind only (match f.tens ptr.0.4, match f.ones ptr.1.4,
+    match f.tenths ptr.2.4, match f.hundredths ptr.3.4, match f.gear ptr.4.4)
