@@ -74,6 +74,7 @@ between the idle history and the next launch remain premises.
 This depends on retention of the slave into each low phase, retention
 of the master when reset is inactive and transfer back to the high
 phase. The transfer lag, storage between writes and
-the association of CPU pad events with the beam are assumed.
+external bus coupling are assumed. `Glass.derive` obtains the due
+graphics inputs from pad samples on the same beam.
 The local witnesses for `serial-digits` do not establish that stronger
 premise.

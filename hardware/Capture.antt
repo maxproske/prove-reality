@@ -1,0 +1,48 @@
+from RattleGenerated.Prelude use
+  List, None, Some, [], inl, inr, length, true, ℕ,
+  ◌+◌, ◌-◌, ◌≡◌, ◌∷◌, ◌++◌, ◌<◌, ◌⊎◌
+from native.List use length-append, get_or, get_or-append, get_or-append_right
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.types use video-Store as Store
+from Rattle.dragster.crate.proofs.Observe use History, port, schedule
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Pads use Write, Coupled, elapsed-at
+
+abbrev pub DrivenStore : (ℕ → Wire) → (ℕ → Wire) → ℕ → Store → Type 0
+DrivenStore p v o w =
+  let i = w.tick - o - 1 in
+  (port w.port ≡ true) × Write (p i) (v i) w.port w.value
+
+abbrev pub Captured : (ℕ → Wire) → (ℕ → Wire) → ℕ → List Store → Type 0
+Captured p v o log = (k : ℕ) → k < length log → (d : Store) → DrivenStore p v o (get_or log k d)
+
+push : (p v : ℕ → Wire) (o : ℕ) (log : List Store) (w : Store) →
+  Captured p v o log → DrivenStore p v o w → Captured p v o (log ++ [ w ])
+push p v o log w prev event k small d =
+  let len : length (log ++ [ w ]) ≡ length log + 1 = length-append log [ w ] in
+  let cases : (k < length log) ⊎ (k ≡ length log) = omega only (small, len) in
+  elim cases [
+    inl old ↦ subst (DrivenStore p v o) (sym (get_or-append log [ w ] d k old)) (prev k old d)
+  | inr last ↦
+      let hit : get_or (log ++ [ w ]) k d ≡ w =
+        grind only (last, get_or-append_right log [ w ] d k (omega only last)) in
+      subst (DrivenStore p v o) (sym hit) event
+  ]
+
+pub captured : (p v : ℕ → Wire) (o : ℕ) (xs : History) →
+  Coupled p v xs → Captured p v o (schedule o xs).log
+captured p v o [] h = λ k small d. absurd (omega only small)
+captured p v o (None ∷ xs) h = captured p v o xs h.0
+captured p v o (Some (a, value) ∷ xs) h =
+  let s = schedule o xs in
+  let w : Store = record { tick = o + (s.tick + 1); port = a; value = value } in
+  let prev = captured p v o xs h.0 in
+  elim (either (port a)) [
+    inl hit ↦
+      let when : (schedule 0 xs).tick ≡ w.tick - o - 1 = omega only (elapsed-at o xs) in
+      let drive = subst (λ i. Write (p i) (v i) a value) when h.1 in
+      subst (Captured p v o) (sym (taken (port a) (s.log ++ [ w ]) s.log hit))
+        (push p v o s.log w prev (hit, drive))
+  | inr skip ↦ subst (Captured p v o) (sym (skipped (port a) (s.log ++ [ w ]) s.log skip)) prev
+  ]

@@ -385,12 +385,12 @@ print(
     """
 -- A future store cannot drive its address on the current bus. Keep
 -- the four column bits unchanged until the write becomes due.
-abbrev Held : Wire → Wire → ℕ → Type 0
+abbrev pub Held : Wire → Wire → ℕ → Type 0
 Held u v i =
   (v (cell0 i).7 ≡ u (cell0 i).7) × (v (cell0 i).10 ≡ u (cell0 i).10) ×
   (v (cell1 i).7 ≡ u (cell1 i).7) × (v (cell1 i).10 ≡ u (cell1 i).10)
 
-abbrev Event : Wire → Wire → ℕ → Store → ℕ → ℕ → Type 0
+abbrev pub Event : Wire → Wire → ℕ → Store → ℕ → ℕ → Type 0
 Event u v i w t lag =
   let due = leb (3 * w.tick + lag) t in
   (due ≡ true → Step u v i w t lag) × (due ≡ false → Held u v i)

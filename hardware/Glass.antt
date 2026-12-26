@@ -1,6 +1,13 @@
 -- The numbered output nodes, given the sampled switch constraints.
 -- The 151-instruction trace, its entry point and the GRP log are outputs.
 from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use leb
+from Rattle.dragster.types use video-Store as Store
+from Rattle.dragster.specs.Video use Face
+from Rattle.dragster.crate.proofs.Capture use Captured, captured
+from Rattle.dragster.crate.proofs.Scan use pulse, stores, correct
+from Rattle.dragster.crate.proofs.Pads use Keep, Write, step, scheduled
+from Rattle.dragster.crate.proofs.Graphics use Held, Bank, Event, Shows, Run, cell0, cell1, bank0, bank1, Sweep0, Sweep1
 from RattleGenerated.Prelude use ◌*◌, List, Bool, cond, eqb, ltb, ◌-◌, ◌/◌, ◌%◌, true, refl, false, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌
 from std.Path use subst, sym, ap, ◌∙◌
 from Rattle.cpu.types use Cpu
@@ -85,6 +92,61 @@ store-time w y j small =
   let b : 6 * ((76 * y + d - 1) % 76 + 1) + 2 ≡ 2 * (3 * d + 1) = omega in
   ap (λ k. w k (6 * ((76 * y + d - 1) % 76 + 1) + 2)) a ∙ ap (w y) b
 
+-- The bank switches and storage still require physical assumptions.
+-- Derive the selected register and column data from the sampled bus.
+abbrev Banks : Wire → Wire → ℕ → Type 0
+Banks u v i =
+  Bank v (cell0 i) (bank0 i) × Bank v (cell1 i) (bank1 i) ×
+  Keep u v (cell0 i) × Keep u v (cell1 i)
+
+abbrev Samples : Trace → ℕ → ℕ → ℕ → Latches → Type 0
+Samples h x y i old =
+  let r = h y i in
+  Shows (r 0) i old × ((j : ℕ) → j < 7 →
+    let due = leb (3 * delta j + 1) (x + i) in
+    (due ≡ true → Banks (r j) (r (j + 1)) i) ×
+    (due ≡ false → Held (r j) (r (j + 1)) i))
+
+derive : (face : Face) (rom : List ℕ) (log : List Store) (w : ℕ → ℕ → Wire) →
+  Sequence face log rom → Captured (pad w 1) (pad w 2) face.origin log →
+  (x y i : ℕ) → y < 8 → i < 8 → (old : Latches) →
+  let h = historyAt w (2 * x) in
+  Samples h x y i old → Run (h y i) i old (stores log y) (pulse face y (x + i)) 1
+derive face rom log w events captured x y i row col old samples =
+  let h = historyAt w (2 * x) y i in
+  let t = pulse face y (x + i) in
+  let one : (j : ℕ) → j < 7 → Event (h j) (h (j + 1)) i (stores log y j) t 1 =
+    λ j small.
+    let z = stores log y j in
+    let a = z.tick - face.origin - 1 in
+    let s = samples.1 j small in
+    let bus = captured (7 * y + j) (omega only (row, small, events.0))
+      (record { tick = 0; port = 0; value = 0 }) in
+    let time = ap (λ (r : Store). r.tick) (correct face log rom events y j row small) in
+    let stamp : z.tick ≡ face.origin + 76 * y + delta j =
+      grind only (time, small) in
+    let due : leb (3 * z.tick + 1) t ≡ leb (3 * delta j + 1) (x + i) =
+      grind only stamp in
+    (λ on.
+      let now = sym due ∙ on in
+      let banks = s.0 now in
+      let index : a ≡ 76 * y + delta j - 1 = omega only stamp in
+      let at : pad w 2 a ≡ h (j + 1) =
+        ap (pad w 2) index ∙ store-time w y j small ∙
+        ap (w y) (grind only now) in
+      let pins = subst (λ v. Write (pad w 1 a) v z.port z.value) at bus.1 in
+      step (h j) (pad w 1 a) (h (j + 1)) i z t 1 col
+        (pins.0, pins.1, pins.2, pins.3, pins.4 ∙ sym on, pins.5 ∙ (grind only bus.0),
+          pins.6, bus.0, banks.0, banks.1, banks.2, banks.3),
+     λ off. s.1 (sym due ∙ off)) in
+  (samples.0, one 0 omega, one 1 omega, one 2 omega, one 3 omega, one 4 omega, one 5 omega, one 6 omega)
+
+abbrev Strip : (Wire → Type 0) → ℕ → ((ℕ → Wire) → (ℕ → Wire) → Type 0) →
+  (ℕ → Latches) → ℕ → Trace → (ℕ → ℕ → Wire) → Type 0
+Strip select node sweep before x h hi = (y : ℕ) → y < 8 →
+  sweep (λ i. h y i 7) (hi y) ×
+  ((i : ℕ) → i < 8 → Samples h x y i (before y) × select (h y i 7) × (h y i 7 node ≡ true))
+
 abbrev pub Signal : (D : Type 0) → Bus D → (D → Beam) → List ℕ → Cpu → D → ℕ → Car → Type 0
 Signal D dev timing rom cpu state n racer = racer.out ≡ 0 → 0x61 ≤ racer.far →
   let bus = pins13 D dev in
@@ -102,8 +164,8 @@ Signal D dev timing rom cpu state n racer = racer.out ≡ 0 → 0x61 ≤ racer.f
     let a = historyAt w 166 in let b = historyAt w 182 in
     let c = historyAt w 214 in let d = historyAt w 230 in
     ((y : ℕ) → y < 8 → Row setup y (w y)) →
-    Band0 face log before lag 0 a (highAt w 165) → Band1 face log before lag 8 b (highAt w 181) →
-    Band1 face log before lag 24 c (highAt w 213) → Band0 face log before lag 32 d (highAt w 229) →
+    Strip Selector0 444 Sweep0 before 83 a (highAt w 165) → Strip Selector1 389 Sweep1 before 91 b (highAt w 181) →
+    Strip Selector1 389 Sweep1 before 107 c (highAt w 213) → Strip Selector0 444 Sweep0 before 115 d (highAt w 229) →
     Result racer (readout (Pixels a 1790)) (readout (Pixels b 2115))
       (readout (Pixels c 2115)) (readout (Pixels d 1790)) ×
     (let p = light w 166 in let q = light w 182 in
@@ -139,16 +201,36 @@ lane D dev ram timing sync rom cpu state n wait racer font panel shown clean ove
     let c = historyAt w 214 in let d = historyAt w 230 in
     let log = collect beam addr (pad w 2) hist in
     let events = subst (λ xs. Sequence face xs rom) (sym (replay beam addr (pad w 1) (pad w 2) hist coupled))
-      (hit.2.3.3 beam addr (pending beam hold) live).1 in
+      (hit.2.3.5 beam addr (pending beam hold) live).1 in
+    let same = scheduled origin beam addr (pad w 1) (pad w 2) hist coupled
+      (pending beam hold) hit.2.3.3 (omega only (live, hit.2.3.4)) in
+    let seen = subst (Captured (pad w 1) (pad w 2) origin) (sym same)
+      (captured (pad w 1) (pad w 2) origin hist coupled) in
     let first = λ (y : ℕ) (ok : y < 8). starts setup y (w y) (rows y ok) in
     let digits = serial-digits face rom log font events claim.0.0 claim.0.1 claim.0.2 claim.0.3
       before 83 lag omega omega omega a b c d
       (λ y i. highAt w 165 y (suc i)) (λ y i. highAt w 181 y (suc i))
       (λ y i. highAt w 213 y (suc i)) (λ y i. highAt w 229 y (suc i))
-      (band0 face log before lag 0 a (highAt w 165) s (λ y ok. (first y ok).0.1))
-      (band1 face log before lag 8 b (highAt w 181) t (λ y ok. (first y ok).1.1))
-      (band1 face log before lag 24 c (highAt w 213) u (λ y ok. (first y ok).2.1))
-      (band0 face log before lag 32 d (highAt w 229) v (λ y ok. (first y ok).3.1)) in
+      (band0 face log before lag 0 a (highAt w 165)
+        (λ y row. ((s y row).0, λ i col.
+          let z = (s y row).1 i col in
+          (derive face rom log w events seen 83 y i row col (before y) z.0, z.1, z.2)))
+        (λ y ok. (first y ok).0.1))
+      (band1 face log before lag 8 b (highAt w 181)
+        (λ y row. ((t y row).0, λ i col.
+          let z = (t y row).1 i col in
+          (derive face rom log w events seen 91 y i row col (before y) z.0, z.1, z.2)))
+        (λ y ok. (first y ok).1.1))
+      (band1 face log before lag 24 c (highAt w 213)
+        (λ y row. ((u y row).0, λ i col.
+          let z = (u y row).1 i col in
+          (derive face rom log w events seen 107 y i row col (before y) z.0, z.1, z.2)))
+        (λ y ok. (first y ok).2.1))
+      (band0 face log before lag 32 d (highAt w 229)
+        (λ y row. ((v y row).0, λ i col.
+          let z = (v y row).1 i col in
+          (derive face rom log w events seen 115 y i row col (before y) z.0, z.1, z.2)))
+        (λ y ok. (first y ok).3.1)) in
     let internal : Result racer (readout (Pixels a 1790)) (readout (Pixels b 2115))
           (readout (Pixels c 2115)) (readout (Pixels d 1790)) =
           grind only (digits.0.0, digits.1.0, digits.2.0, digits.3.0, claim.1) in

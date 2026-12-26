@@ -38,6 +38,17 @@ within that row. The phases are one half-clock apart.
   matching pin vectors. These witnesses cover the pad and bus network.
   They make no claim of continuous chip execution or physical bank traces.
 
+## From a logged write to a column
+
+[Capture.captured](Capture.antt) locates every GRP entry of the
+scheduled log at the pad pair indexed by its tick minus the origin
+minus one. `Monitor.Shown` exposes the existing validity and duration
+proofs for that same history. Thus `scheduled` transports the result
+to the log observed on the beam. `Glass.derive` uses the pad edge,
+address decode and eight input lanes to supply the due writes for
+each column. Future writes need only retention. The caller still
+provides the physical bank equations, stored state and retention.
+
 ## Audit of the remaining assumptions
 
 The source hash, extraction, node identities, pull markings, and ideal
@@ -54,6 +65,6 @@ sequencing and pad generation open. Tia and Ready require aligned clocks,
 retention and a sampling convention. They do not establish the full CPU
 trace behind Monitor. Observe taps that trace. RasterTime supplies its
 time and WSYNC schedule. The graphics proof still needs player alignment,
-VDEL, reflection and counter phases. The per-store latch and log theorems
-are separate. No theorem here constructs a continuous raster from boot or
-checks the priority or composite output stages. The executable is unchanged.
+VDEL, reflection and counter phases. The per-store latch and log results
+meet in `Glass.derive`. The proofs leave continuous execution from
+boot and composite output open. The executable is unchanged.
