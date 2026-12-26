@@ -50,25 +50,30 @@ The four 8-bit registers and the six status bits are read from storage
 nodes. The tick count starts at zero. The initial RIOT model state,
 RAM and beam phase are arbitrary.
 
-* [ResetStart](../tools/reset-start.py) takes samples of RES, CLK0,
-  RDY and ground plus switch and charge-retention equations. It derives
-  the forced BRK sequence through the final stack cycle. The samples
-  on either side of reset release and both vector reads share one CPU
-  history. [ResetVector](../tools/reset-vector.py) derives the read
-  direction, addresses and initial PC using the cartridge response.
-  The reset input waveform and circuit equations remain premises.
-* [FreeClock](FreeClock.antt) carries PH0 without requiring a normal
-  horizontal count through the startup RSYNC writes. It uses a CPU
-  divider trace, alternating colour clock and retained divider pulses.
-  [StartupBus](StartupBus.antt) uses this clock. `Writes` still
-  requires CPU address, data and direction matching instruction-final
-  TIA writes. It also requires switch equations and board connections.
-* [Horizontal](Horizontal.antt) decodes the two startup RSYNC writes
-  at instruction indices 16 and 272. [StartupLock](StartupLock.antt)
-  ties the second to the horizontal counter reset. The later trace
-  requires normal scanning without another RSYNC. The first row still
-  supplies a counter state in `CircuitRow`. [PhaseLock](PhaseLock.antt)
-  uses it to derive alignment with the startup clock.
+* [FreeClock](FreeClock.antt) starts from the TIA divider equations,
+  alternating clock, retained pulses and a reference pulse at sample 70.
+  It works back eleven cycles to the first CPU phase. `Broadcast.drive`
+  and `vectors` use the PH0 connection to derive the 24 reset samples
+  and the six clock levels in the vector cycles. The same source at
+  offset 66 clocks the running beam. No horizontal latch hold is
+  imposed across the two startup RSYNC writes.
+* [ResetStart](../tools/reset-start.py) uses the RES waveform, RDY high
+  at sampling edges, ground, switching and charge retention to derive
+  the forced BRK sequence. [ResetVector](../tools/reset-vector.py)
+  derives the read addresses, direction and initial PC using the
+  cartridge response. With the additional `First` switch and data
+  equations, `Broadcast.first-read` proves that the latched opcode is
+  the byte at that PC. Cartridge selection follows from `Bound` at
+  instruction zero. Execution of the opcode is still modeled by Step.
+* [StartupBus](StartupBus.antt) requires actual address, data and
+  direction on instruction-final TIA writes. [Horizontal](Horizontal.antt)
+  derives both startup RSYNC pulses at instruction indices 16 and 272.
+  [StartupLock](StartupLock.antt) establishes the counter reset.
+* [RasterLock](RasterLock.antt) derives the initial counter state
+  for each strip. It needs normal scanning after the second reset and
+  pin agreement for any subsequent RSYNC access, including intermediate
+  stack and read-modify-write accesses. Its history records all writes.
+  A conflicting reset would interrupt that scan.
 * [IoSelect](IoSelect.antt) decodes 13 address pads and supplies
   the cartridge interface. Its `read` and `write` lemmas check against
   the behavioral RAM and timer. Other peripheral responses remain
@@ -85,7 +90,7 @@ RAM and beam phase are arbitrary.
   PF1 and PF2. [PfStore](PfStore.antt) and [Playfield](Playfield.antt)
   use storage and column transfer equations to exclude playfield ink.
 * CPU drive during the strip, row and latch
-  equations, register retention, colour contrast, priority, output
+  equations, register retention, palette mode, priority, output
   gates and vertical anchor are still conditional. In particular the
   proof does not inductively derive every instruction from CPU
   switches, every chip drive from reset, or the scalar filter from
@@ -173,8 +178,8 @@ the response of a physical television remains open.
 The cartridge checker `screen` supplies `Bound`, `Lift`, `Fastest 167`,
 `Stages`, `Kernel`, `Font` and `Program` for accepted bytes. Its
 [contract](../src/scope.rt) also returns `Screen` and `Hardware`.
-The theorem uses the position, delay and initialization parts of
-`Hardware`. [Continuous.display](Continuous.antt) still provides
+The theorem uses the position, delay, initialization and palette
+certificates in `Hardware`. [Continuous.display](Continuous.antt) still provides
 the strip result without that certificate. The cartridge identity is checked
 outside Rattle. The local 2,048-byte dump with the SHA-1 in the
 [main README](../README.md) was accepted. A 2,047-byte prefix was refused.
@@ -442,13 +447,27 @@ switch equations, data stability and subsequent isolation remain
 assumptions. The direct paths through `Cell`
 and `Network` remain available.
 
-`Contrast` still requires the three sampled RAM bytes to encode ink
-luminance 0 for both players and the playfield, and background 6.
-The code at $F018 combines table bytes with $84 and $85. The first
-captured TOP used a zero mask at $85 and wrote zero to all three bytes. At the following 507 TOPs the mask
-was $FF and $84 was zero. The capture alone cannot justify those
-levels across runs or establish decoded
-colour or contrast on a television.
+[Broadcast.Screen](Broadcast.antt) derives the three colour bytes
+for the selected lane before asking for any pixel observations. At
+the latest $F016 before the endpoint, let `flip` be RAM at $84 and
+`mask` be RAM at $85. The player and playfield bytes are both
+`flip AND mask`. The background is `($CC XOR flip) AND mask`.
+
+[Palette](Palette.antt) follows the indexed loop at $F018 from X = 6.
+[Held](Held.antt) checks the exit at $F024 and proves the three
+stores survive until their reads. The [palette checker](../src/palette.rt)
+closes an abstract search from $F024 to $F226 and checks that every
+visited state preserves $86, $89 and $8C. It runs as part of `screen`.
+The checker can also be run separately with the `palette` argument.
+
+`Palette.equivalent` proves both directions of the contrast test.
+For ink luminance 0 and background 6, bits 2 and 3 of `flip` must
+be clear, bits 2 and 3 of `mask` must be set and bit 1 cannot be set
+in both operands. This holds for $00/$FF and $00/$0F. The initial
+$00/$00 and any mask with bit 3 cleared fail the test. The receiver
+still requires this palette condition. It is separate from the
+receiver's nonblank check and the car's finish and disqualification
+tests. No proof yet establishes it for every readable finish.
 
 On both captured lanes the loads were $00, $CC and $00 in execution
 order. The switch check matched 154,188 cell transitions. Flipping
@@ -456,7 +475,7 @@ one select, feedback gate, storage node, inverter or output at a time
 failed in all twelve trials. Rattle also rejected pairing node 361
 with column 5 instead of 6. Toggling bit zero in each of
 the 24 added ROM checks separately caused `position` to refuse in
-all cases. At 97c6bc6 the standalone `position` check refused only
+all cases. An earlier standalone `position` check refused only
 the changes at $F15C and $F526. This comparison concerns one
 subcommand and says nothing about acceptance by `screen` on the
 mutated cartridges.
@@ -572,7 +591,7 @@ Lane one read 5.54 with BCD $055444, distance 0, stop 0 and out 0.
 The latter fails the finish test. Both had the same ENABL pattern.
 The local switch capture used a spliced tape. Its final segment agrees
 with the full CPU log from TOP through $F226. This is a consistency
-check only. The scripts live on the separate `proof-search` branch.
+check only. The [cold replay](replay/README.md) runs the two chips together from startup.
 
 `Positioning.starts` follows both six-bit counters for a finite interval
 after RESP. A write on the pads to $10 or $11 clears the corresponding
@@ -625,8 +644,8 @@ In generated Graphics, changing
 gate 1444 to 1445 on device 654 breaks the Feedback0 reduction. Changing
 gate 1657 to 614 on device 850 breaks Compare0.
 
-The proof does not generate a
-complete CPU trace from transistor switches, derive the phase schedule
+The [continuous replay](replay/README.md) is a separate experiment.
+The proof does not generate a complete CPU trace from transistor switches, derive the phase schedule
 from the CPU trace, or establish hue, composite sync or analog
 output. The CPU source is a 6502 reconstruction with a 6507 wiring model.
 
@@ -651,9 +670,17 @@ lanes gave 9,164 differences. On the last picture the first lane
 finished at 5.57 with distance 24,929 and no disqualification. The
 second showed 5.54 with distance zero. The two simulations used
 separate CPU reset and TIA warmup, and supply no universal reset proof.
-Earlier capture checks below refer to the old convention.
+The [cold replay](replay/README.md) instead starts both simulations
+together and reproduces the same score samples. Earlier capture
+checks below refer to the old convention.
 
 ## Adversarial checks
+
+Replacing the two NOPs at $F024 with STA zero page and varying
+only the operand gives seven tests. The standalone `palette` check
+refuses $86, $89 and $8C and accepts $87, $88, $8A and $8B.
+Flipping bit zero separately at each of the 17 palette instruction
+and table offsets makes `position` refuse all 17 modified cartridges.
 
 In separate generated copies the checker rejected these changes.
 

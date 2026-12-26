@@ -1,0 +1,52 @@
+# Both players have 5.51. Neither has finished.
+
+I ran the CPU and TIA switch simulations together from reset, then
+looked for the shape of the decimal point in the video output.
+[compare.py](compare.py) finds both clocks and reads the glyphs
+against the cartridge font before it looks at either car's RAM.
+
+| Picture | Player 1 | Distance out of 24,832 | Player 2 | Distance |
+|---:|---:|---:|---:|---:|
+| 505 | 5.51 | 24,424 | 5.51 | 0 |
+| 506 | 5.54 | 24,677 | 5.51 | 0 |
+| 508 | 5.57 | 24,929 | 5.54 | 0 |
+
+The first car finishes on picture 508 with no disqualification.
+[The proof](../../PROOF.md) explains why the distinction matters.
+
+## Reproduce it
+
+Use a new, empty output directory with at least 2 GB free. You'll need
+Bash, Git, shasum, uv, a C compiler, Go and the [NTSC dump](../../PROOF.md#running-it).
+Use clean source checkouts at these revisions.
+
+- [perfect6502](https://github.com/mist64/perfect6502/tree/09fc542877a84318291aa42dab143a3e2c3db974)
+- [Sim2600](https://github.com/gregjames/Sim2600/tree/af3bc453e253172503967ffb826377517b95a62a)
+- [Gopher2600](https://github.com/JetSetIlly/Gopher2600/tree/b0ed48a385d1148fb77b982c275ddb648f63a86e)
+
+Pass absolute paths. The second argument is this repository's root.
+
+    bash /project/hardware/replay/run.sh /rom /project /perfect6502 /Sim2600 /Gopher2600
+
+The script builds the solver locally. The [controller tape](../../tools/timing.sh)
+and cartridge are the gameplay inputs. The Gopher2600 frames are for
+comparison only. Keep the cartridge, netlists and generated files local.
+
+## What I checked
+
+[link.c](link.c) drives the CPU clock from TIA PH0 and connects RDY.
+CPU PHI2 reaches TIA CLK2 one half-clock later. The startup state uses
+seed 2 for the TIA, RAM cleared to zero and a behavioural RIOT timer.
+[startup.py](startup.py) checks the sampled reset levels, both vector
+reads, the first latched opcode and both RSYNC writes.
+
+In this run there were 10,290,865 CPU clocks, including 2,065,298
+held clocks. The score in the switch simulation starts 83 colour
+clocks after the start of horizontal blanking, two clocks to the
+right of the reference. After that alignment, all 213,120 samples in
+the two 40 by 8 score strips matched over 333 pictures. The 160 by
+192 crop still had 12,848 differences elsewhere.
+
+These are digital video controls before analog output. This checks
+one controller history. The [switch proofs](../README.md) spell out
+what still has to hold for the general result.
