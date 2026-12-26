@@ -1,0 +1,85 @@
+-- After HMOVE the CPU reads $89, then stores that same byte to
+-- WSYNC and COLUBK. Keep both writes on the original reset run.
+from RattleGenerated.Prelude use List, Some, false, refl, ℕ, ◌+◌, ◌%◌, ◌≡◌
+from native.List use get_or
+from std.Path use ap, ◌∙◌
+from Rattle.cpu.types use Cpu, Instr, ReadMem, Lda, Store, RegA, Zp
+from Rattle.cpu.specs.Step use Bus, run, exec, ahead
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.specs.Bound use Bound, vector, Wired
+from Rattle.dragster.crate.proofs.Period use fetched
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, wiring, device
+from Rattle.dragster.crate.proofs.Console use console-bound
+from Rattle.dragster.crate.proofs.Bound use Fine, join
+from Rattle.dragster.crate.proofs.Install use Installed
+from Rattle.dragster.crate.proofs.Contact use Contact, tick, receipt
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Pads use Write
+
+abbrev pub Code : List ℕ → Type 0
+Code rom =
+  (get_or rom 0x526 0 % 256 ≡ 0xA5) × (get_or rom 0x527 0 % 256 ≡ 0x89)
+  × (get_or rom 0x528 0 % 256 ≡ 0x85) × (get_or rom 0x529 0 % 256 ≡ 2)
+  × (get_or rom 0x52A 0 % 256 ≡ 0x85) × (get_or rom 0x52B 0 % 256 ≡ 9)
+
+next : (b : Bus Machine) (c : Cpu) (d : Machine) (i j : ℕ) (op : Instr) →
+  let r = run Machine b i c d in
+  Fine r.2 → j ≡ i + 1 → decode (b.value r.1 r.0.pc) ≡ Some op →
+  (run Machine b j c d).0 ≡ (exec b op r.0 (b.after_read r.1 r.0.pc)).cpu
+next b c d i j op fine sum hit =
+  let r = run Machine b i c d in
+  let eq = fetched Machine b r.0 r.1 op hit in
+  (join Machine b i 1 j c d sum fine).0 ∙ grind_qf only eq
+
+abbrev pub Sent : List ℕ → Inputs → Cpu → Machine → ℕ → ℕ → ℕ → Type 0
+Sent rom keys c d i a v =
+  let t = tick rom keys c d i in
+  (beam : ℕ → Wire) → Contact rom keys c d beam →
+  Write (beam (t + 1)) (beam (t + 2)) a v
+
+pub pair : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Code rom →
+  (j n x : ℕ) (h : Installed rom keys c d j n x) →
+  let at = λ (i : ℕ). j + (h.0.0.0 + i) in
+  let v = (run Machine (bus rom keys) (at 288) c d).1.ram 9 % 256 in
+  Sent rom keys c d (at 289) 2 v × Sent rom keys c d (at 290) 9 v
+pair rom keys c d bound reset wired code j n x h =
+  let b = bus rom keys in
+  let rd = (wiring rom keys).reads in
+  let fine = λ (m : ℕ). (console-bound Machine rom (device rom keys) (λ z. z.ram)
+    (wiring rom keys) bound d c reset wired m).0 in
+  let at = λ (i : ℕ). j + (h.0.0.0 + i) in
+  let p = h.0.2 287 omega (record { pc = 0xF524; indexed = false; base = 42; value = 23; x = 2; y = 255 }) refl in
+  let r = run Machine b (at 287) c d in
+  let s = run Machine b (at 288) c d in
+  let u = run Machine b (at 289) c d in
+  let w = run Machine b (at 290) c d in
+  let hmove = ap (λ z. z.pc) (join Machine b j (h.0.0.0 + 287) (at 287) c d refl (fine j)).0 ∙ p.1 in
+  let step1 = next b c d (at 287) (at 288) (Store RegA Zp) (fine (at 287)) omega
+    (ap decode (ap (b.value r.1) hmove ∙ rd r.1 (0xF524 % 8192) omega ∙ p.0.2)) in
+  let load : s.0.pc ≡ 0xF526 = ap (λ z. z.pc) step1 ∙ ap (λ k. ahead k 2) hmove in
+  let step2 = next b c d (at 288) (at 289) (ReadMem Lda Zp) (fine (at 288)) omega
+    (ap decode (ap (b.value s.1) load ∙ rd s.1 (0xF526 % 8192) omega ∙ code.0)) in
+  let sync : u.0.pc ≡ 0xF528 = ap (λ z. z.pc) step2 ∙ ap (λ k. ahead k 2) load in
+  let arg = b.after_read s.1 s.0.pc in
+  let addr = ap (b.value arg) (ap (λ k. ahead k 1) load) ∙ rd arg (0xF527 % 8192) omega ∙ code.1 in
+  let v = s.1.ram 9 % 256 in
+  let loaded : u.0.a ≡ v = ap (λ z. z.a) step2 ∙ ap (b.value (b.after_read arg (ahead s.0.pc 1))) addr in
+  let step3 = next b c d (at 289) (at 290) (Store RegA Zp) (fine (at 289)) omega
+    (ap decode (ap (b.value u.1) sync ∙ rd u.1 (0xF528 % 8192) omega ∙ code.2)) in
+  let back : w.0.pc ≡ 0xF52A = ap (λ z. z.pc) step3 ∙ ap (λ k. ahead k 2) sync in
+  let a = receipt rom keys c d (at 289)
+    (record { pc = 0xF528; indexed = false; base = 2; value = v; x = u.0.x; y = u.0.y })
+    ((omega, omega, code.2, code.3), sync, loaded, refl, λ _. refl) in
+  let z = receipt rom keys c d (at 290)
+    (record { pc = 0xF52A; indexed = false; base = 9; value = v; x = w.0.x; y = w.0.y })
+    ((omega, omega, code.4, code.5), back, ap (λ t. t.a) step3 ∙ loaded, refl, λ _. refl) in
+  (λ beam link. a.1 beam link refl, λ beam link. z.1 beam link refl)
+
+pub background : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Code rom →
+  (j n x : ℕ) (h : Installed rom keys c d j n x) →
+  let at = λ (i : ℕ). j + (h.0.0.0 + i) in
+  Sent rom keys c d (at 290) 9 ((run Machine (bus rom keys) (at 288) c d).1.ram 9 % 256)
+background rom keys c d bound reset wired code j n x h =
+  (pair rom keys c d bound reset wired code j n x h).1

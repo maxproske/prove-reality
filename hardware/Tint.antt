@@ -1,0 +1,88 @@
+-- The two score players receive the same byte loaded from RIOT RAM
+-- at $86. Its value can vary across runs and between lanes.
+from RattleGenerated.Prelude use List, Some, false, refl, ℕ, ◌+◌, ◌%◌, ◌≡◌
+from native.List use get_or
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu, Instr, ReadMem, Lda, Store, RegA, Zp
+from Rattle.cpu.specs.Step use run, exec, ahead
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.types use position-Pulse as Pulse
+from Rattle.dragster.specs.Position use Control, Ready
+from Rattle.dragster.specs.Bound use Bound, Wired, vector
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, device, bus, wiring
+from Rattle.dragster.crate.proofs.Period use fetched
+from Rattle.dragster.crate.proofs.Console use console-bound
+from Rattle.dragster.crate.proofs.Bound use Fine, join
+from Rattle.dragster.crate.proofs.Install use Installed
+from Rattle.dragster.crate.proofs.Contact use Contact, receipt, tick
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Pads use Write
+
+abbrev pub Code : List ℕ → Type 0
+Code rom =
+  (get_or rom 0x15C 0 % 256 ≡ 0xA5) × (get_or rom 0x15D 0 % 256 ≡ 0x86) ×
+  (get_or rom 0x15E 0 % 256 ≡ 0x85) × (get_or rom 0x15F 0 % 256 ≡ 6) ×
+  (get_or rom 0x160 0 % 256 ≡ 0x85) × (get_or rom 0x161 0 % 256 ≡ 7)
+
+move : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (i k : ℕ) (op : Instr) →
+  let b = bus rom keys in
+  let r = run Machine b i c d in
+  k ≡ i + 1 → Fine r.2 → decode (b.value r.1 r.0.pc) ≡ Some op →
+  (run Machine b k c d).0 ≡ (exec b op r.0 (b.after_read r.1 r.0.pc)).cpu
+move rom keys c d i k op next ok code =
+  let b = bus rom keys in
+  let r = run Machine b i c d in
+  let f = fetched Machine b r.0 r.1 op code in
+  let one : (run Machine b 1 r.0 r.1).0 ≡ (exec b op r.0 (b.after_read r.1 r.0.pc)).cpu =
+    grind only f in
+  (join Machine b i 1 k c d next ok).0 ∙ one
+
+load : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Code rom → c.pc ≡ 0xF15C →
+  let b = bus rom keys in
+  let r = exec b (ReadMem Lda Zp) c (b.after_read d c.pc) in
+  (r.cpu.pc ≡ 0xF15E) × (r.cpu.a ≡ d.ram 6 % 256)
+load rom keys c d code pc =
+  let b = bus rom keys in
+  let s = b.after_read d c.pc in
+  let addr = ahead c.pc 1 in
+  let operand : b.value s addr ≡ 0x86 =
+    ap (b.value s) (ap (λ p. ahead p 1) pc) ∙
+      (wiring rom keys).reads s (0xF15D % 8192) omega ∙ code.1 in
+  (grind only pc, ap (b.value (b.after_read s addr)) operand)
+
+pub players : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Code rom → (j n x : ℕ) →
+  (h : Installed rom keys c d j n x) → (beam : ℕ → Wire) → Contact rom keys c d beam →
+  let index = λ (i : ℕ). j + (h.0.0.0 + i) in
+  let colour = (run Machine (bus rom keys) (index 192) c d).1.ram 6 % 256 in
+  let t = λ (i : ℕ). tick rom keys c d (index i) in
+  Write (beam (t 193 + 1)) (beam (t 193 + 2)) 6 colour ×
+  Write (beam (t 194 + 1)) (beam (t 194 + 2)) 7 colour
+players rom keys c d bound reset wired code j n x h beam contact =
+  let b = bus rom keys in
+  let index = λ (i : ℕ). j + (h.0.0.0 + i) in
+  let r = λ (i : ℕ). run Machine b (index i) c d in
+  let fine = λ (m : ℕ). (console-bound Machine rom (device rom keys) (λ z. z.ram)
+    (wiring rom keys) bound d c reset wired m).0 in
+  let rd = (wiring rom keys).reads in
+  let eq = (join Machine b j (h.0.0.0 + 191) (index 191) c d refl (fine j)).0 in
+  let origin = subst (Control rom) (sym eq) h.0.6 in
+  let first = move rom keys c d (index 191) (index 192) (Store RegA Zp) omega (fine (index 191))
+    (ap decode (ap (b.value (r 191).1) origin.1 ∙ rd (r 191).1 (0xF15A % 8192) omega ∙ origin.0.2)) in
+  let pc : (r 192).0.pc ≡ 0xF15C = ap (λ z. z.pc) first ∙ grind only origin.1 in
+  let second = move rom keys c d (index 192) (index 193) (ReadMem Lda Zp) omega (fine (index 192))
+    (ap decode (ap (b.value (r 192).1) pc ∙ rd (r 192).1 (0xF15C % 8192) omega ∙ code.0)) in
+  let loaded = load rom keys (r 192).0 (r 192).1 code pc in
+  let colour = (r 192).1.ram 6 % 256 in
+  let left : Pulse = record { pc = 0xF15E; indexed = false; base = 6; value = colour; x = (r 193).0.x; y = (r 193).0.y } in
+  let ready : Ready rom left (r 193).0 =
+    ((omega, omega, code.2, code.3), ap (λ z. z.pc) second ∙ loaded.0,
+      ap (λ z. z.a) second ∙ loaded.1, refl, λ _. refl) in
+  let third = move rom keys c d (index 193) (index 194) (Store RegA Zp) omega (fine (index 193))
+    (ap decode (ap (b.value (r 193).1) ready.1 ∙ rd (r 193).1 (0xF15E % 8192) omega ∙ code.2)) in
+  let right : Pulse = record { pc = 0xF160; indexed = false; base = 7; value = colour; x = (r 194).0.x; y = (r 194).0.y } in
+  let again : Ready rom right (r 194).0 =
+    ((omega, omega, code.4, code.5), ap (λ z. z.pc) third ∙ grind only ready.1,
+      ap (λ z. z.a) third ∙ ready.2, refl, λ _. refl) in
+  ((receipt rom keys c d (index 193) left ready).1 beam contact refl,
+   (receipt rom keys c d (index 194) right again).1 beam contact refl)
