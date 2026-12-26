@@ -1,0 +1,182 @@
+-- The first score WSYNC follows the checked startup prefix. Even
+-- counting only opcode fetches puts it beyond the reset strobes.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  List, Bool, Option, None, Some, true, false, refl, ℕ, ◌≡◌, ◌+◌, ◌*◌, ◌-◌, ◌≤◌, ◌<◌
+from native.List use get_or, get_or-replicate, length-replicate
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use
+  Cpu, Instr, ReadImm, ReadMem, Store, ModifyMem, ModifyA, OneByte, Branch, Pha, Php, Pla, Plp,
+  Jmp, JmpInd, Jsr, Rts, Rti, Brk, Mode, Zp, ZpX, ZpY, Abs, AbsX, AbsY, IndX, IndY
+from Rattle.cpu.specs.Step use Bus, find, exec, step, run
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.types use Lost, Kept
+from Rattle.dragster.specs.Abstract use Agrees
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Bound use Bound, Wired, vector
+from Rattle.dragster.specs.Position use Initialized
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.crate.proofs.Bound use Fine, join
+from Rattle.dragster.crate.proofs.Console use replay-all, console-bound
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring
+from Rattle.dragster.crate.proofs.Install use Installed, after-step
+from Rattle.dragster.types use position-Pulse as Pulse
+from Rattle.dragster.crate.proofs.Contact use Contact, tick, receipt
+from Rattle.dragster.crate.proofs.Pads use Write
+from Rattle.dragster.crate.proofs.Position use boot-ready
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.PhaseLock use before
+from Rattle.dragster.crate.proofs.Positioning use Setup, Raster
+from Rattle.dragster.crate.proofs.Tia use Wire
+
+abbrev Moves : {D : Type 0} → Bus D → (D → ℕ) → Type 0
+Moves {D} b time =
+  ((d : D) (a : ℕ) → time d < time (b.after_read d a)) ×
+  ((d : D) (a v : ℕ) → time d < time (b.after_write d a v))
+
+address : {D : Type 0} (b : Bus D) (time : D → ℕ) → Moves b time →
+  (w : Bool) (m : Mode) (c : Cpu) (d : D) → time d ≤ time (find b w m c d).bus
+address b time h w Zp c d = grind only h.0
+address b time h w ZpX c d = grind only h.0
+address b time h w ZpY c d = grind only h.0
+address b time h w Abs c d = grind only h.0
+address b time h w AbsX c d = grind only h.0
+address b time h w AbsY c d = grind only h.0
+address b time h w IndX c d = grind only h.0
+address b time h w IndY c d = grind only h.0
+
+execute : {D : Type 0} (b : Bus D) (time : D → ℕ) → Moves b time →
+  (i : Instr) (c : Cpu) (d : D) → time d ≤ time (exec b i c d).bus
+execute b time h (ReadMem op m) c d = grind only (h.0, address b time h false m c d)
+execute b time h (Store reg m) c d = grind only (h.1, address b time h true m c d)
+execute b time h (ModifyMem op m) c d = grind only (h.0, h.1, address b time h true m c d)
+execute b time h (ReadImm op) c d = grind only (h.0, h.1)
+execute b time h (ModifyA op) c d = grind only (h.0, h.1)
+execute b time h (OneByte op) c d = grind only (h.0, h.1)
+execute b time h (Branch test) c d = grind only (h.0, h.1)
+execute b time h Pha c d = grind only (h.0, h.1)
+execute b time h Php c d = grind only (h.0, h.1)
+execute b time h Pla c d = grind only (h.0, h.1)
+execute b time h Plp c d = grind only (h.0, h.1)
+execute b time h Jmp c d = grind only (h.0, h.1)
+execute b time h JmpInd c d = grind only (h.0, h.1)
+execute b time h Jsr c d = grind only (h.0, h.1)
+execute b time h Rts c d = grind only (h.0, h.1)
+execute b time h Rti c d = grind only (h.0, h.1)
+execute b time h Brk c d = grind only (h.0, h.1)
+
+fetch : {D : Type 0} (b : Bus D) (time : D → ℕ) → Moves b time →
+  (c : Cpu) (d : D) → time d < time (step D b c d).1
+fetch {D} b time h c d = cases (decode (b.value d c.pc))
+  where
+    cases : (op : Option Instr) →
+      let r : Cpu × D × Option ℕ = elim op [
+        None ↦ (c, b.after_read d c.pc, None)
+      | Some i ↦ let f = exec b i c (b.after_read d c.pc) in (f.cpu, f.bus, Some f.cycles)
+      ] in time d < time r.1
+    cases None = h.0 d c.pc
+    cases (Some i) = omega only (h.0 d c.pc, execute b time h i c (b.after_read d c.pc))
+
+pub elapsed : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  ((i : ℕ) → Fine (run Machine (bus rom keys) i c d).2) → (n : ℕ) →
+  d.beam.now + n ≤ (run Machine (bus rom keys) n c d).1.beam.now
+elapsed rom keys c d fine zero = omega
+elapsed rom keys c d fine (suc i) =
+  let b = bus rom keys in
+  let s = run Machine b i c d in
+  let eq = join Machine b i 1 (suc i) c d omega (fine i) in
+  let same : (run Machine b 1 s.0 s.1).1 ≡ (step Machine b s.0 s.1).1 = grind only in
+  let tick = fetch b (λ z. z.beam.now) (λ z a. omega, λ z a v. omega) s.0 s.1 in
+  omega only (tick, elapsed rom keys c d fine i, ap (λ z. z.beam.now) (eq.1 ∙ same))
+
+pub prefix : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  c.pc ≡ vector rom → Wired c → Initialized rom → (i : ℕ) →
+  (run Machine (bus rom keys) i c d).0.pc ≡ 0xF1DC → 1056 ≤ i
+prefix rom keys c d reset wired init i pc =
+  let along = replay-all Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) i c d in
+  let b : Atari = record { ram = d.ram; heard = 0 } in
+  let ok = init.1 along.0 c b
+    (reset, tt, tt, tt, tt, tt, tt, tt, tt, tt, wired.0, wired.1, wired.2, wired.3)
+    (length-replicate 128 Kept, λ j small. subst (λ cell. Agrees cell (b.ram j) (b.ram j))
+      (sym (get_or-replicate Kept Lost 128 small)) refl) in
+  ok.5 i (ap (λ z. z.pc) (along.1 i omega).0 ∙ pc)
+
+pub timing : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom →
+  (j n x : ℕ) (h : Installed rom keys c d j n x) →
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let i = (h.0.3 clean over).0 in
+  let o = release (run Machine b i s.0 s.1).1.beam in
+  (1056 < j + i) × (d.beam.now + (j + i) ≤ o)
+timing rom keys c d bound reset wired init j n x h clean over =
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let fine = λ (m : ℕ). (console-bound Machine rom (device rom keys) (λ z. z.ram)
+    (wiring rom keys) bound d c reset wired m).0 in
+  let i = (h.0.3 clean over).0 in
+  let row = h.0.5 clean over in
+  let k = row.2 in
+  let call = join Machine b j k (j + k) c d refl (fine j) in
+  let entry = join Machine b j i (j + i) c d refl (fine j) in
+  let start = prefix rom keys c d reset wired init (j + k) (ap (λ z. z.pc) call.0 ∙ row.4) in
+  (omega only (start,row.3),
+    omega only (elapsed rom keys c d fine (j + i), ap (λ z. z.beam.now) entry.1))
+
+pub first-after : (beam : ℕ → Wire) (t first lines o : ℕ) →
+  let s : Setup = record { beam = λ i. beam (6 * first + i); n = lines } in
+  Raster s (suc lines) → beam (6 * t - 1) 826 ≡ true →
+  o ≡ first + 76 * suc lines → t ≤ o → t ≤ first
+first-after beam t first lines o raster pulse gap early =
+  before beam t first lines (suc lines) raster pulse (omega only (gap,early))
+
+-- The zero-page indexed clear writes RSYNC twice, through $03 and $43.
+-- The first complete line after the mirror write starts one tick later.
+abbrev pub anchor : List ℕ → Inputs → Cpu → Machine → ℕ
+anchor rom keys c d =
+  let b = bus rom keys in
+  let r = run Machine b 272 c d in
+  (step Machine b r.0 r.1).1.beam.now + 1
+
+pub writes : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  c.pc ≡ vector rom → Wired c → Initialized rom →
+  (beam : ℕ → Wire) → Contact rom keys c d beam →
+  let i = tick rom keys c d 16 in let j = tick rom keys c d 272 in
+  Write (beam (i + 4)) (beam (i + 5)) 3 0 × Write (beam (j + 4)) (beam (j + 5)) 67 0
+writes rom keys c d reset wired init beam contact =
+  let boot = boot-ready Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) init d c reset wired in
+  let p : Pulse = record { pc = 0xF006; indexed = true; base = 0; value = 0; x = 3; y = 0 } in
+  let q : Pulse = record p { x = 67 } in
+  ((receipt rom keys c d 16 p (boot 16 omega p refl)).1 beam contact refl,
+   (receipt rom keys c d 272 q (boot 272 omega q refl)).1 beam contact refl)
+
+-- Cut the same run immediately after the second write. Every subsequent
+-- instruction, including a stalled one, first advances the clock.
+pub entry : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom →
+  (j n x : ℕ) (h : Installed rom keys c d j n x) →
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let i = (h.0.3 clean over).0 in
+  anchor rom keys c d ≤ release (run Machine b i s.0 s.1).1.beam
+entry rom keys c d bound reset wired init j n x h clean over =
+  let b = bus rom keys in
+  let fine = λ (m : ℕ). (console-bound Machine rom (device rom keys) (λ z. z.ram)
+    (wiring rom keys) bound d c reset wired m).0 in
+  let i = (h.0.3 clean over).0 in
+  let long = (timing rom keys c d bound reset wired init j n x h clean over).0 in
+  let r = run Machine b 272 c d in
+  let s = run Machine b 273 c d in
+  let one = join Machine b 272 1 273 c d omega (fine 272) in
+  let same : (run Machine b 1 r.0 r.1).1 ≡ (step Machine b r.0 r.1).1 = grind only in
+  let start = ap (λ z. z.beam.now) (one.1 ∙ same) in
+  let rest = j + i - 274 in
+  let tail = join Machine b 273 (suc rest) (j + i) c d (omega only long) (fine 273) in
+  let lane = join Machine b j i (j + i) c d refl (fine j) in
+  let end = ap (λ z. z.beam.now) (sym tail.1 ∙ lane.1) in
+  let ticked = fetch b (λ z. z.beam.now) (λ z a. omega, λ z a v. omega) s.0 s.1 in
+  omega only (start, end, ticked, after-step rom keys s.0 s.1 rest)

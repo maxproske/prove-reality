@@ -1,0 +1,37 @@
+-- RSYNC uses the opposite A0 rail to WSYNC, with PH0 qualifying
+-- the pulled-up decoder. Decode both reset stores on the actual bus.
+from RattleGenerated.Prelude use List, true, false, ℕ, ◌≡◌, ◌+◌, ◌-◌, ◌*◌
+from std.Path use ap, subst, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run, step
+from Rattle.dragster.specs.Bound use Wired, vector
+from Rattle.dragster.specs.Position use Initialized
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.Contact use tick, Contact
+from Rattle.dragster.crate.proofs.FreeClock use Clock, levels
+from Rattle.dragster.crate.proofs.StartupLock use writes, anchor
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Pads use Write, ResetSync, strobes
+
+abbrev pub Decode : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → Type 0
+Decode rom keys c d beam =
+  ResetSync (beam (tick rom keys c d 16 + 5)) ×
+  ResetSync (beam (tick rom keys c d 272 + 5))
+
+pub pulses : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  c.pc ≡ vector rom → Wired c → Initialized rom →
+  (beam : ℕ → Wire) → Contact rom keys c d beam → Clock beam → Decode rom keys c d beam →
+  let t = anchor rom keys c d in
+  (beam (tick rom keys c d 16 + 5) 826 ≡ true) × (beam (6 * t - 1) 826 ≡ true)
+pulses rom keys c d reset wired init beam contact clock decoder =
+  let b = bus rom keys in
+  let low = λ (i : ℕ).
+    let r = run Machine b i c d in
+    (levels beam (step Machine b r.0 r.1).1.beam.now clock).2 in
+  let w = writes rom keys c d reset wired init beam contact in
+  let i = tick rom keys c d 16 in
+  let j = tick rom keys c d 272 in
+  let p = (strobes (beam (i + 4)) (beam (i + 5)) w.0.0).7 decoder.0 (low 16) in
+  let q = (strobes (beam (j + 4)) (beam (j + 5)) w.1.0).7 decoder.1 (low 272) in
+  let second : beam (j + 5) 826 ≡ true = q ∙ grind only (w.1.4,w.1.5) in
+  (p ∙ grind only (w.0.4,w.0.5), subst (λ k. beam k 826 ≡ true) omega second)

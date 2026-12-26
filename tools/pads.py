@@ -99,6 +99,15 @@ for n in rails + [90, 1219]:
     assert pu[n] == 0 and sorted(m for i, g, m in inc(n)) == [vcc, gnd]
     net(f"out{n}", [i for i, g, m in inc(n)])
 
+assert pu[826] == 1 and len(inc(826)) == 9 and all(m == gnd for _, _, m in inc(826))
+net("resetSync", [i for i, g, m in inc(826)])
+print("""abbrev pub ResetSync : Wire → Type 0
+ResetSync v = v 826 ≡ high v resetSync 9999 826
+
+reduceSync : (v : Wire) → ResetSync v →
+  v 826 ≡ not (v 947 || v 2304 || v 1817 || v 2659 || v 2099 || v 1917 || v 1123 || v 465 || v 2454)
+reduceSync v h = h
+""")
 net("normalNet", [i for i, g, m in inc(2286)])
 print("""abbrev pub Normal : Wire → Type 0
 Normal v = Driven v normalNet 2286
@@ -149,7 +158,8 @@ pub strobes : (p v : Wire) → Edge p v → Match p v ×
   (ColourPorts v → (v 31 ≡ (writing p && eqb (Address p) 6)) ×
                    (v 217 ≡ (writing p && eqb (Address p) 7)) ×
                    (v 1371 ≡ (writing p && eqb (Address p) 8)) ×
-                   (v 2216 ≡ (writing p && eqb (Address p) 9)))
+                   (v 2216 ≡ (writing p && eqb (Address p) 9))) ×
+  (ResetSync v → v 1123 ≡ false → v 826 ≡ (writing p && eqb (Address p) 3))
 strobes p v h =
   let c = capture p h.0 h.2 in
   let s = h.1 in
@@ -202,7 +212,8 @@ print("""  ( ( grind only (clk, wr, d.0, w2659, w2099, w2304, w2130, w1765, w191
     (grind only (clk, wr, r.0, w465, w658, w2099, w30, w2454, w2659),
      grind only (clk, wr, r.1, w465, w658, w2099, w1917, w2454, w2659),
      grind only (clk, wr, r.2, w465, w2304, w1765, w30, w2554, w2659),
-     grind only (clk, wr, r.3, w465, w2304, w1765, w1917, w2554, w2659)) )
+     grind only (clk, wr, r.3, w465, w2304, w1765, w1917, w2554, w2659))
+  , λ pins low. grind only (clk,wr,low,reduceSync v pins,w2304,w2659,w2099,w1917,w465,w2454) )
 """)
 
 
