@@ -1,0 +1,304 @@
+-- One pass through the indexed palette builder at $F018, from the
+-- actual processor and bus. $84 and $85 are read before the store.
+from RattleGenerated.Prelude use
+  List, Some, Bool, bit_and, bit_xor, eqb, not, true, false, refl, ℕ,
+  ◌+◌, ◌%◌, ◌*◌, ◌-◌, ◌≡◌, ◌<◌, ◌≤◌, ◌&&◌, ◌≢◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu, Instr, ReadMem, Lda, And, Eor, Store, RegA, Zp, ZpX, AbsX, Dex, Ldx, OneByte, Branch, Bpl, ReadImm
+from Rattle.cpu.specs.Step use Bus, run, exec, ahead, find, word
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.crate.proofs.Period use fetched
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, wiring
+from Rattle.dragster.crate.proofs.Bound use join, Fine
+from Rattle.dragster.crate.proofs.Colour use Contrast
+from Rattle.dragster.crate.proofs.Graphics use bit
+from native.List use get_or
+from native.Bits use bit_and-le_left, bit_xor-lt-two-pow, digit_laws, zero-test_bit, test_bit, test_bit_def
+
+abbrev pub Code : List ℕ → Type 0
+Code rom =
+  (get_or rom 0x018 0 % 256 ≡ 0xBD) × (get_or rom 0x019 0 % 256 ≡ 0xCA) ×
+  (get_or rom 0x01A 0 % 256 ≡ 0xF6) × (get_or rom 0x01B 0 % 256 ≡ 0x45) ×
+  (get_or rom 0x01C 0 % 256 ≡ 0x84) × (get_or rom 0x01D 0 % 256 ≡ 0x25) ×
+  (get_or rom 0x01E 0 % 256 ≡ 0x85) × (get_or rom 0x01F 0 % 256 ≡ 0x95) ×
+  (get_or rom 0x020 0 % 256 ≡ 0x86) × (get_or rom 0x6CA 0 % 256 ≡ 0) ×
+  (get_or rom 0x6CD 0 % 256 ≡ 0xCC) × (get_or rom 0x6D0 0 % 256 ≡ 0) ×
+  (get_or rom 0x016 0 % 256 ≡ 0xA2) × (get_or rom 0x017 0 % 256 ≡ 6) ×
+  (get_or rom 0x021 0 % 256 ≡ 0xCA) × (get_or rom 0x022 0 % 256 ≡ 0x10) ×
+  (get_or rom 0x023 0 % 256 ≡ 0xF4)
+
+pub advance : (b : Bus Machine) (c : Cpu) (d : Machine) (i j : ℕ) →
+  j ≡ i + 1 → Fine (run Machine b i c d).2 →
+  (p : ℕ) (op : Instr) (Q : Cpu → Machine → Type 0) →
+  ((m : Machine) → decode (b.value m p) ≡ Some op) →
+  let r = run Machine b i c d in
+  r.0.pc ≡ p →
+  let z = exec b op r.0 (b.after_read r.1 r.0.pc) in
+  Q z.cpu z.bus → Q (run Machine b j c d).0 (run Machine b j c d).1
+advance b c d i j sum fine p op Q code pc done =
+  let r = run Machine b i c d in
+  let z = exec b op r.0 (b.after_read r.1 r.0.pc) in
+  let eq = fetched Machine b r.0 r.1 op (ap decode (ap (b.value r.1) pc) ∙ code r.1) in
+  let joined = join Machine b i 1 j c d sum fine in
+  let a : (run Machine b 1 r.0 r.1).0 ≡ z.cpu = grind only eq in
+  let f : (run Machine b 1 r.0 r.1).1 ≡ z.bus = grind only eq in
+  subst (λ m. Q (run Machine b j c d).0 m) (sym (joined.1 ∙ f))
+    (subst (λ u. Q u z.bus) (sym (joined.0 ∙ a)) done)
+
+abbrev pub tint : ℕ → ℕ → ℕ → ℕ
+tint colour flip mask = bit_and (bit_xor colour flip) mask
+
+abbrev pub Fixed : Cpu → Cpu → Type 0
+Fixed a b = (a.s ≡ b.s) × (a.y ≡ b.y) × (a.decimal ≡ b.decimal)
+
+pub store : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Code rom →
+  let b = bus rom keys in
+  ((i : ℕ) → Fine (run Machine b i c d).2) →
+  (j x colour : ℕ) → x ≤ 6 →
+  let r = λ (i : ℕ). run Machine b (j + i) c d in
+  (r 0).0.pc ≡ 0xF018 → (r 0).0.x ≡ x →
+  get_or rom ((0xF6CA + x) % 2048) 0 % 256 ≡ colour →
+  ((r 4).1.ram (6 + x) ≡ tint colour ((r 0).1.ram 4 % 256) ((r 0).1.ram 5 % 256)) ×
+  ((r 4).0.pc ≡ 0xF021) × ((r 4).0.x ≡ x) ×
+  ((r 4).1.ram 4 ≡ (r 0).1.ram 4) × ((r 4).1.ram 5 ≡ (r 0).1.ram 5) ×
+  Fixed (r 4).0 (r 0).0 × ((r 4).0.a ≡ (r 4).1.ram (6 + x)) ×
+  ((i : ℕ) → 6 + x < i → (r 4).1.ram i ≡ (r 0).1.ram i)
+store rom keys c d code fine j x colour small pc index table =
+  let b = bus rom keys in
+  let rd = (wiring rom keys).reads in
+  let r = λ (i : ℕ). run Machine b (j + i) c d in
+  let load = λ (i : ℕ). b.after_read (r i).1 (r i).0.pc in
+  let arg = λ (i : ℕ). ahead (r i).0.pc 1 in
+  let mem = λ (i : ℕ). b.after_read (load i) (arg i) in
+  let flip = (r 0).1.ram 4 % 256 in
+  let mask = (r 0).1.ram 5 % 256 in
+  let lo = ap (λ z. b.value (load 0) (ahead z 1)) pc ∙ code.1 in
+  let hi = ap (λ z. b.value (mem 0) (ahead z 2)) pc ∙ code.2 in
+  let f = find b false AbsX (r 0).0 (load 0) in
+  let base : word (b.value (load 0) (arg 0)) (b.value (mem 0) (ahead (r 0).0.pc 2)) ≡ 0xF6CA =
+    grind only (lo,hi) in
+  let addr : f.addr ≡ 0xF6CA + x = grind only (base,index,small) in
+  let hit : b.value f.bus (0xF6CA + x) ≡ colour = grind only (table,small) in
+  let same : f.bus.ram ≡ (r 0).1.ram = grind only (base,index,small) in
+  let l = advance b c d (j + 0) (j + 1) omega (fine (j + 0)) 0xF018 (ReadMem Lda AbsX)
+    (λ t m. (t.pc ≡ 0xF01B) × (t.x ≡ x) × (t.a ≡ colour) × (m.ram ≡ (r 0).1.ram) × Fixed t (r 0).0)
+    (λ m. ap decode (rd m (0xF018 % 8192) omega ∙ code.0)) pc
+    (grind only pc, index, ap (b.value f.bus) addr ∙ hit, same, (refl,refl,refl)) in
+  let u = ap (λ z. b.value (load 1) (ahead z 1)) l.0 ∙ code.4 in
+  let v : b.value (mem 1) (b.value (load 1) (arg 1)) ≡ flip =
+    ap (b.value (mem 1)) u ∙ ap (λ m. m 4 % 256) l.3 in
+  let e = advance b c d (j + 1) (j + 2) omega (fine (j + 1)) 0xF01B (ReadMem Eor Zp)
+    (λ t m. (t.pc ≡ 0xF01D) × (t.x ≡ x) × (t.a ≡ bit_xor colour flip) × (m.ram ≡ (r 0).1.ram) × Fixed t (r 0).0)
+    (λ m. ap decode (rd m (0xF01B % 8192) omega ∙ code.3)) l.0
+    (grind only l.0, l.1, grind only (v,l.2), l.3, l.4) in
+  let a = ap (λ z. b.value (load 2) (ahead z 1)) e.0 ∙ code.6 in
+  let m : b.value (mem 2) (b.value (load 2) (arg 2)) ≡ mask =
+    ap (b.value (mem 2)) a ∙ ap (λ z. z 5 % 256) e.3 in
+  let h = advance b c d (j + 2) (j + 3) omega (fine (j + 2)) 0xF01D (ReadMem And Zp)
+    (λ t s. (t.pc ≡ 0xF01F) × (t.x ≡ x) × (t.a ≡ tint colour flip mask) × (s.ram ≡ (r 0).1.ram) × Fixed t (r 0).0)
+    (λ z. ap decode (rd z (0xF01D % 8192) omega ∙ code.5)) e.0
+    (grind only e.0, e.1, grind only (m,e.2), e.3, e.4) in
+  let k = ap (λ z. b.value (load 3) (ahead z 1)) h.0 ∙ code.8 in
+  let dst : (b.value (load 3) (arg 3) + (r 3).0.x) % 256 ≡ 134 + x = grind only (k,h.1,small) in
+  advance b c d (j + 3) (j + 4) omega (fine (j + 3)) 0xF01F (Store RegA ZpX)
+    (λ t z. (z.ram (6 + x) ≡ tint colour flip mask) × (t.pc ≡ 0xF021) × (t.x ≡ x) ×
+      (z.ram 4 ≡ (r 0).1.ram 4) × (z.ram 5 ≡ (r 0).1.ram 5) × Fixed t (r 0).0 ×
+      (t.a ≡ z.ram (6 + x)) × ((i : ℕ) → 6 + x < i → z.ram i ≡ (r 0).1.ram i))
+    (λ z. ap decode (rd z (0xF01F % 8192) omega ∙ code.7)) h.0
+    (grind only (dst,small,h.2), grind only h.0, h.1,
+     grind only (dst,small,h.3), grind only (dst,small,h.3), h.4,
+     grind only (dst,small), λ i high. grind only (dst,small,h.3,high))
+
+-- Bit numbers below count from the low bit, unlike display columns.
+-- Bit 1 must stay dark. Bits 2 and 3 must survive on the background.
+abbrev pub Visible : ℕ → ℕ → Type 0
+Visible flip mask =
+  ((test_bit flip 1 && test_bit mask 1) ≡ false) ×
+  (test_bit flip 2 ≡ false) × (test_bit mask 2 ≡ true) ×
+  (test_bit flip 3 ≡ false) × (test_bit mask 3 ≡ true)
+
+abbrev pub Result : ℕ → ℕ → Type 0
+Result flip mask = Contrast (tint 0 flip mask) (tint 0 flip mask) (tint 204 flip mask)
+
+dark : (flip mask i : ℕ) → test_bit (tint 0 flip mask) i ≡ (test_bit flip i && test_bit mask i)
+dark flip mask i = simp digit_laws (grind_qf (zero-test_bit i))
+
+lit : (flip mask i : ℕ) → test_bit 204 i ≡ true →
+  test_bit (tint 204 flip mask) i ≡ (not (test_bit flip i) && test_bit mask i)
+lit flip mask i h = simp digit_laws (grind_qf h)
+
+low : (flip mask : ℕ) → test_bit (tint 204 flip mask) 1 ≡ (test_bit flip 1 && test_bit mask 1)
+low flip mask = simp digit_laws (grind_qf (test_bit_def 204 1))
+
+pub sufficient : (flip mask : ℕ) → Visible flip mask → Result flip mask
+sufficient flip mask h =
+  let a = tint 0 flip mask in
+  let b = tint 204 flip mask in
+  let x = sym (test_bit_def a 1) ∙ dark flip mask 1 ∙ h.0 in
+  let y = sym (test_bit_def a 2) ∙ dark flip mask 2 in
+  let z = sym (test_bit_def a 3) ∙ dark flip mask 3 in
+  let u = sym (test_bit_def b 2) ∙ lit flip mask 2 (test_bit_def 204 2) in
+  let v = sym (test_bit_def b 3) ∙ lit flip mask 3 (test_bit_def 204 3) in
+  (x, grind only (y,h.1), grind only (z,h.3),
+   x, grind only (y,h.1), grind only (z,h.3),
+   sym (test_bit_def b 1) ∙ low flip mask ∙ h.0,
+   grind only (u,h.1,h.2), grind only (v,h.3,h.4))
+
+pub necessary : (flip mask : ℕ) → Result flip mask → Visible flip mask
+necessary flip mask h =
+  let b = tint 204 flip mask in
+  let u = sym (lit flip mask 2 (test_bit_def 204 2)) ∙ test_bit_def b 2 ∙ h.7 in
+  let v = sym (lit flip mask 3 (test_bit_def 204 3)) ∙ test_bit_def b 3 ∙ h.8 in
+  (sym (low flip mask) ∙ test_bit_def b 1 ∙ h.6, grind only u, grind only u,
+   grind only v, grind only v)
+
+-- Same operands for the three relevant iterations. The saved bytes
+-- have to reach the score's three RAM reads unchanged.
+abbrev pub Source : List ℕ → Inputs → Cpu → Machine → ℕ → (ℕ → ℕ → ℕ) → Type 0
+Source rom keys c d j shade =
+  let r = λ (n i : ℕ). run Machine (bus rom keys) ((j + n) + i) c d in
+  let site = λ (n x : ℕ). ((r n 0).0.pc ≡ 0xF018) × ((r n 0).0.x ≡ x) in
+  let operand = λ (n k : ℕ). (r n 0).1.ram k % 256 in
+  let same = λ (n : ℕ). (operand n 4 ≡ operand 0 4) × (operand n 5 ≡ operand 0 5) in
+  site 0 6 × site 18 3 × site 36 0 × same 18 × same 36 ×
+  (shade 192 6 ≡ (r 36 4).1.ram 6 % 256) ×
+  (shade 300 12 ≡ (r 0 4).1.ram 12 % 256) ×
+  (shade 288 9 ≡ (r 18 4).1.ram 9 % 256)
+
+
+pub byte : (x u v : ℕ) → x < 256 → u < 256 → tint x u v % 256 ≡ tint x u v
+byte x u v a b = omega only (bit_and-le_left (bit_xor x u) v, bit_xor-lt-two-pow 8 x u a b)
+
+-- State the three fetched bytes independently of any visibility test.
+abbrev pub Values : (ℕ → ℕ → ℕ) → ℕ → ℕ → Type 0
+Values shade u v =
+  (shade 192 6 ≡ tint 0 u v) × (shade 300 12 ≡ tint 0 u v) ×
+  (shade 288 9 ≡ tint 204 u v)
+
+abbrev pub Lit : (ℕ → ℕ → ℕ) → Type 0
+Lit shade = Contrast (shade 192 6) (shade 300 12) (shade 288 9)
+
+pub equivalent : (shade : ℕ → ℕ → ℕ) (u v : ℕ) → Values shade u v →
+  (Visible u v → Lit shade) × (Lit shade → Visible u v)
+equivalent shade u v h =
+  (λ active. subst (λ z. Contrast z (shade 300 12) (shade 288 9)) (sym h.0)
+    (subst (λ z. Contrast (tint 0 u v) z (shade 288 9)) (sym h.1)
+      (subst (Contrast (tint 0 u v) (tint 0 u v)) (sym h.2) (sufficient u v active))),
+   λ lit. necessary u v
+    (subst (Contrast (tint 0 u v) (tint 0 u v)) h.2
+      (subst (λ z. Contrast (tint 0 u v) z (shade 288 9)) h.1
+        (subst (λ z. Contrast z (shade 300 12) (shade 288 9)) h.0 lit))))
+
+pub values : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Code rom →
+  ((i : ℕ) → Fine (run Machine (bus rom keys) i c d).2) →
+  (j : ℕ) (shade : ℕ → ℕ → ℕ) → Source rom keys c d j shade →
+  let m = (run Machine (bus rom keys) ((j + 0) + 0) c d).1.ram in
+  Values shade (m 4 % 256) (m 5 % 256)
+values rom keys c d code fine j shade h =
+  let r = λ (n : ℕ). run Machine (bus rom keys) ((j + n) + 0) c d in
+  let u = (r 0).1.ram 4 % 256 in let v = (r 0).1.ram 5 % 256 in
+  let put = store rom keys c d code fine in
+  let p = put (j + 36) 0 0 omega h.2.0 h.2.1 code.9 in
+  let f = put (j + 0) 6 0 omega h.0.0 h.0.1 code.11 in
+  let b = put (j + 18) 3 204 omega h.1.0 h.1.1 code.10 in
+  let a : shade 192 6 ≡ tint 0 u v =
+    h.5 ∙ ap (λ z. z % 256) p.0 ∙ grind only (h.4.0,h.4.1,byte 0 u v omega omega) in
+  let m : shade 300 12 ≡ tint 0 u v =
+    h.6 ∙ ap (λ z. z % 256) f.0 ∙ byte 0 u v omega omega in
+  let n : shade 288 9 ≡ tint 204 u v =
+    h.7 ∙ ap (λ z. z % 256) b.0 ∙ grind only (h.3.0,h.3.1,byte 204 u v omega omega) in
+  (a,m,n)
+
+-- The non-final iterations all return to $F018. DEX is non-negative
+-- for the six transitions needed here.
+abbrev Site : Bus Machine → Cpu → Machine → ℕ → ℕ → ℕ → ℕ → Type 0
+Site b c d j n x root =
+  let r = run Machine b ((j + n) + 0) c d in
+  let m = (run Machine b root c d).1.ram in
+  (r.0.pc ≡ 0xF018) × (r.0.x ≡ x) × (r.1.ram 4 ≡ m 4) × (r.1.ram 5 ≡ m 5)
+
+next : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Code rom →
+  let b = bus rom keys in
+  ((i : ℕ) → Fine (run Machine b i c d).2) →
+  (j n k x y root : ℕ) → k ≡ n + 6 → x ≡ y + 1 → x ≤ 6 →
+  Site b c d j n x root → Site b c d j k y root
+next rom keys c d code fine j n k x y root room down small h =
+  let b = bus rom keys in
+  let rd = (wiring rom keys).reads in
+  let m = (run Machine b root c d).1.ram in
+  let r = λ (i : ℕ). run Machine b ((j + n) + i) c d in
+  let q = store rom keys c d code fine (j + n) x
+    (get_or rom ((0xF6CA + x) % 2048) 0 % 256) small h.0 h.1 refl in
+  let l = advance b c d ((j + n) + 4) ((j + n) + 5) omega (fine ((j + n) + 4))
+    0xF021 (OneByte Dex)
+    (λ t s. (t.pc ≡ 0xF022) × (t.x ≡ y) × (t.negative ≡ false) ×
+      (s.ram 4 ≡ m 4) × (s.ram 5 ≡ m 5))
+    (λ s. ap decode (rd s (0xF021 % 8192) omega ∙ code.14)) q.1
+    (grind only q.1, omega only (q.2,down,small), grind only (q.2,down,small),
+     q.3 ∙ h.2, q.4 ∙ h.3) in
+  let load = b.after_read (r 5).1 (r 5).0.pc in
+  let distance = ap (λ z. b.value load (ahead z 1)) l.0 ∙ code.16 in
+  advance b c d ((j + n) + 5) ((j + k) + 0) (omega only room) (fine ((j + n) + 5))
+    0xF022 (Branch Bpl)
+    (λ t s. (t.pc ≡ 0xF018) × (t.x ≡ y) × (s.ram 4 ≡ m 4) × (s.ram 5 ≡ m 5))
+    (λ s. ap decode (rd s (0xF022 % 8192) omega ∙ code.15)) l.0
+    (grind only (l.0,l.2,distance), grind only (l.0,l.1,l.2,distance),
+     grind only (l.0,l.2,l.3,distance), grind only (l.0,l.2,l.4,distance))
+
+abbrev pub Held : List ℕ → Inputs → Cpu → Machine → ℕ → (ℕ → ℕ → ℕ) → Type 0
+Held rom keys c d root shade =
+  let r = λ (n : ℕ). (run Machine (bus rom keys) (((root + 1) + n) + 4) c d).1.ram in
+  (shade 192 6 ≡ r 36 6 % 256) × (shade 300 12 ≡ r 0 12 % 256) ×
+  (shade 288 9 ≡ r 18 9 % 256)
+
+pub frame : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Code rom →
+  let b = bus rom keys in
+  ((i : ℕ) → Fine (run Machine b i c d).2) →
+  (root : ℕ) (shade : ℕ → ℕ → ℕ) →
+  let s = run Machine b root c d in
+  s.0.pc ≡ 0xF016 →
+  Held rom keys c d root shade → Values shade (s.1.ram 4 % 256) (s.1.ram 5 % 256)
+frame rom keys c d code fine root shade pc held =
+  let b = bus rom keys in
+  let j = root + 1 in
+  let s = run Machine b root c d in
+  let m = s.1.ram in
+  let load = b.after_read s.1 s.0.pc in
+  let arg = ap (λ z. b.value load (ahead z 1)) pc ∙ code.13 in
+  let a = advance b c d root ((j + 0) + 0) omega (fine root) 0xF016 (ReadImm Ldx)
+    (λ t z. (t.pc ≡ 0xF018) × (t.x ≡ 6) × (z.ram 4 ≡ m 4) × (z.ram 5 ≡ m 5))
+    (λ z. ap decode ((wiring rom keys).reads z (0xF016 % 8192) omega ∙ code.12)) pc
+    (grind only pc, arg, refl, refl) in
+  let loop = next rom keys c d code fine j in
+  let one = loop 0 6 6 5 root refl refl omega a in
+  let two = loop 6 12 5 4 root refl refl omega one in
+  let e = loop 12 18 4 3 root refl refl omega two in
+  let four = loop 18 24 3 2 root refl refl omega e in
+  let five = loop 24 30 2 1 root refl refl omega four in
+  let f = loop 30 36 1 0 root refl refl omega five in
+  let r = (run Machine b ((j + 0) + 0) c d).1.ram in
+  let got = values rom keys c d code fine j shade
+    ((a.0,a.1),(e.0,e.1),(f.0,f.1),
+     (grind only (e.2,a.2),grind only (e.3,a.3)),
+     (grind only (f.2,a.2),grind only (f.3,a.3)),held.0,held.1,held.2) in
+  subst (λ v. Values shade (m 4 % 256) (v % 256)) a.3
+    (subst (λ u. Values shade (u % 256) (r 5 % 256)) a.2 got)
+
+-- Normal colour and monochrome selections both work. Conversely,
+-- clearing bit 3 for the attract effect loses the required contrast
+-- regardless of the phase supplied to EOR.
+pub colour : Visible 0 255
+colour = (grind only (test_bit_def 0 1), test_bit_def 0 2, test_bit_def 255 2,
+          test_bit_def 0 3, test_bit_def 255 3)
+
+pub mono : Visible 0 15
+mono = (grind only (test_bit_def 0 1), test_bit_def 0 2, test_bit_def 15 2,
+        test_bit_def 0 3, test_bit_def 15 3)
+
+pub attract : (flip mask : ℕ) → Result flip (bit_and mask 247) → false ≡ true
+attract flip mask h =
+  let off : test_bit (bit_and mask 247) 3 ≡ false = simp digit_laws (grind_qf (test_bit_def 247 3)) in
+  sym off ∙ (necessary flip (bit_and mask 247) h).4
+
+pub startup : Result 0 0 → false ≡ true
+startup h = sym (test_bit_def 0 3) ∙ (necessary 0 0 h).4
