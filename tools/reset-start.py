@@ -1031,9 +1031,12 @@ owner = {}
 facts = {k: v for k, v in facts.items() if k[0] < 20}
 for i in (20, 21, 22):
     high = i == 21
-    core = declare(i, f"Core w{i}")
-    gnd = declare(i, f"w{i} 558 ≡ false")
-    clk = declare(i, f"w{i} 1171 ≡ {literal(high)}")
+    # The last vector cycle covers t and u. The board cable covers w.
+    core, gnd, clk = {
+        20: ("cycle.0", "cycle.4", "cycle.6"),
+        21: ("cycle.1", "cycle.5", "cycle.7"),
+        22: ("next.0", "next.1", "next.2"),
+    }[i]
     know(i, 943, high, f"(clocks w{i} {core} {gnd}).1 ∙ {clk}")
     know(i, 710, not high, f"(clocks w{i} {core} {gnd}).0 ∙ ap not {clk}")
     if high:
@@ -1501,6 +1504,9 @@ targets = [
     (22, 710),
 ]
 print("""
+abbrev pub FallingClock : Wire → Type 0
+FallingClock w = Core w × (w 558 ≡ false) × (w 1171 ≡ false)
+
 abbrev Entry : (ℕ → Wire) → Type 0
 Entry cpu =""")
 for i in range(17, 23):
@@ -1508,11 +1514,12 @@ for i in range(17, 23):
 for i in range(17, 23):
     print("  ((" + ") ×\n   (".join(extra[i]) + "))" + (" ×" if i < 22 else ""))
 print("""
-entry : (cpu : ℕ → Wire) → T5 cpu → Entry (suffix cpu) →""")
+entry : (cpu : ℕ → Wire) → T5 cpu → Cycle (cpu 20) (cpu 21) →
+  FallingClock (cpu 22) → Entry (suffix cpu) →""")
 print(
     "  " + " ×\n  ".join(f"(cpu {i} {n} ≡ {literal(post[i, n])})" for i, n in targets)
 )
-print("entry cpu a h =")
+print("entry cpu a cycle next h =")
 for i in range(17, 23):
     print(f"  let w{i} = cpu {i} in")
 for j, (i, n) in enumerate(first_inputs, 54):
@@ -1527,16 +1534,16 @@ First rom cpu =
   (u 1237 ≡ true → DataPins u (get_or rom (offset u) 0))
 
 pub fetch : (rom : List ℕ) (prior cpu : ℕ → Wire) → Start prior cpu →
-  Rest rom (suffix cpu) → First rom (suffix cpu) →
+  Rest rom (suffix cpu) → FallingClock (cpu 22) → First rom (suffix cpu) →
   (pads (cpu 21) ≡ vector rom % 8192) × (cpu 21 1156 ≡ true) ×
   (cpu 21 539 ≡ true) × (cpu 22 879 ≡ true) × (ir (cpu 22) ≡ pad-byte (cpu 21)) ×
   (4096 ≤ vector rom % 8192 → ir (cpu 22) ≡ get_or rom (vector rom % 2048) 0 % 256)
-fetch rom prior cpu start rest f =
+fetch rom prior cpu start rest next f =
   let r = cpu 15 in let p = cpu 16 in let v = cpu 17 in let q = cpu 18 in
   let s = cpu 19 in let t = cpu 20 in let u = cpu 21 in let w = cpu 22 in
   let h = ready rom prior cpu start rest in
   let a = cold prior cpu start in
-  let e = entry cpu a f.0 in
+  let e = entry cpu a rest.2 next f.0 in
   let low : p 710 ≡ true = grind_qf only ((clocks p h.0.0 h.0.4).0,h.0.6) in
   let hi = (clocks v h.0.1 h.0.5).1 ∙ h.0.7 in
   let d = decode r p v q h.4 h.3 low hi in

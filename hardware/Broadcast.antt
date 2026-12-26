@@ -1,7 +1,7 @@
 -- Index CPU samples from the high phase preceding the two vector reads.
 -- A reset-vector pair consumes two CPU cycles. The entry PC sample is
 -- at 14, corresponding to +5 on the running beam.
-from Rattle.dragster.crate.proofs.ResetStart use Start, Rest, First, fetch, Switches, Phases, VectorLaws, vector-cycles, pins as release-reset
+from Rattle.dragster.crate.proofs.ResetStart use Start, Rest, First, FallingClock, fetch, Switches, Phases, VectorLaws, vector-cycles, pins as release-reset
 from Prim.Native.Nat use suc
 from std.Path use subst, sym, ◌∙◌
 from Rattle.dragster.specs.Position use DelayCode, Initialized
@@ -281,12 +281,12 @@ from-pins rom raw h r = release-reset rom (prior raw) (prefix raw) h r
 pub first-read : (rom : List ℕ) (raw : ℕ → Wire) → Bound rom →
   Start (prior raw) (prefix raw) →
   let cpu = vector-phase raw in
-  Rest rom (startup cpu) → First rom (startup cpu) →
+  Rest rom (startup cpu) → FallingClock (running cpu 11) → First rom (startup cpu) →
   let c = registers (running cpu 5) in
   let v = running cpu 9 in let w = running cpu 11 in
   (pads v ≡ c.pc % 8192) × (v 1156 ≡ true) × (v 539 ≡ true) ×
   (w 879 ≡ true) × (ir w ≡ get_or rom (c.pc % 2048) 0 % 256)
-first-read rom raw bound h r f =
+first-read rom raw bound h r fall f =
   let cpu = vector-phase raw in
   let c = registers (running cpu 5) in
   let reset = boot rom (startup cpu) (connect rom (startup cpu) (from-pins rom raw h r)) in
@@ -294,7 +294,7 @@ first-read rom raw bound h r f =
   let lo : 0xF000 ≤ c.pc = p.0 in
   let hi : c.pc ≤ 0xF7FD = p.1 in
   let selected : 4096 ≤ vector rom % 8192 = omega only (lo,hi,reset) in
-  let a = fetch rom (prior raw) (prefix raw) h r f in
+  let a = fetch rom (prior raw) (prefix raw) h r fall f in
   (subst (λ pc. pads (running cpu 9) ≡ pc % 8192) (sym reset) a.0,a.1,a.2,a.3,
    subst (λ pc. ir (running cpu 11) ≡ get_or rom (pc % 2048) 0 % 256) (sym reset) (a.5 selected))
 
@@ -340,6 +340,9 @@ television rom bound lift fastest checks font program hw keys initial raw source
   let held : Start (prior raw) (prefix raw) = (switches,drive source raw clk wire) in
   let tail = vectors rom source raw clk wire laws in
   let reset = from-pins rom raw held tail in
+  let pad = cable 11 in
+  let fall : FallingClock (running cpu 11) =
+    (pad.0.0,pad.0.1,pad.1 ∙ (wave source 12 clk).2) in
   let c = registers (running cpu 5) in
   let d = record initial { beam = record initial.beam { now = 0 } } in
   let board : Writes rom keys c d beam (running cpu) = (run-clock source clk,drives) in
@@ -352,7 +355,7 @@ television rom bound lift fastest checks font program hw keys initial raw source
   let earliest = λ (i : ℕ) (lo : h.0 ≤ i) (hit : (run Machine (bus rom keys) i c d).0.pc ≡ 0xF226).
     let found : h.0 + (h.1 - h.0) ≤ i = omega only (h.2,h.7 i lo hit) in found in
   let show = screen rom keys c d h.0 (h.1 - h.0) in
-  (start, pins, first-read rom raw bound held tail, h.0, h.1, h.2, h.3, h.4, h.5, h.6, h.7,
+  (start, pins, first-read rom raw bound held tail fall, h.0, h.1, h.2, h.3, h.4, h.5, h.6, h.7,
    (h.8.0,h.8.1,h.8.2,
     show 0 h.8.1 beam (running cpu) gain noise bound start pins hw.1.1
       lift fastest hw.1.3 h.4 earliest hw.1.2 lock physical board cable limits,

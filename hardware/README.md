@@ -54,7 +54,9 @@ RAM and beam phase are arbitrary.
   alternating clock, retained pulses and a reference pulse at sample 70.
   It works back eleven cycles to the first CPU phase. `Broadcast.drive`
   and `vectors` use the PH0 connection to derive the 24 reset samples
-  and the six clock levels in the vector cycles. The same source at
+  and the six clock levels in the vector cycles. The first opcode fetch
+  reuses the final cycle and takes the following falling clock, ground
+  and inverter equations from the running cable. The same source at
   offset 66 clocks the running beam. No horizontal latch hold is
   imposed across the two startup RSYNC writes.
 * [ResetStart](../tools/reset-start.py) uses the RES waveform, RDY high
