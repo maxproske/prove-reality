@@ -55,7 +55,7 @@ from Rattle.dragster.crate.proofs.Graphics use cell0, cell1, Bank, bank0, bank1,
 from Rattle.dragster.types use ntsc-Beam as Beam, video-Store as Store
 from Rattle.dragster.specs.Ntsc use on_write
 from Rattle.dragster.crate.proofs.Tia use Stable, writing, state, possible, Retain, capture
-from Rattle.dragster.crate.proofs.Graphics use Wire, Net, high, Controls, reduceControls, Rails, asNat, Resp, reduceResp
+from Rattle.dragster.crate.proofs.Graphics use Wire, Net, high, Controls, reduceControls, Rails, asNat, Resp, reduceResp, MotionPorts, reduceMotionPorts
 from Rattle.dragster.crate.proofs.Observe use History, emit, port, schedule
 from Rattle.dragster.crate.proofs.RasterTime use play, Start, synchronized
 
@@ -93,14 +93,20 @@ def pack(ns):
     return " + ".join(f"{2**i} * asNat (v {n})" for i, n in enumerate(ns))
 
 
-rails = [1917, 2554, 658, 1765, 2130]
-for n in rails:
+rails = [1917, 2554, 658, 1765, 2130, 850]
+for n in rails + [90, 1219]:
     assert pu[n] == 0 and sorted(m for i, g, m in inc(n)) == [vcc, gnd]
     net(f"out{n}", [i for i, g, m in inc(n)])
 
 pins = [1824, 1088, 52, 1144, 2259, 1156]
 print(f"""abbrev pub Address : Wire → ℕ
 Address v = {pack(pins)}
+
+abbrev pub PlayerClocks : Wire → Type 0
+PlayerClocks v = Driven v out90 90 × Driven v out1219 1219
+
+pub clocks : (v : Wire) → PlayerClocks v → (v 90 ≡ not (v 2233)) × (v 1219 ≡ not (v 1326))
+clocks v h = (h.0.0, h.1.0)
 
 abbrev pub Drivers : Wire → Type 0
 Drivers v =
@@ -126,7 +132,10 @@ pub strobes : (p v : Wire) → Edge p v → Match p v ×
   (Resp v → (v 1307 ≡ (writing p && eqb (Address p) 16)) ×
             (v 1335 ≡ (writing p && eqb (Address p) 17)) ×
             (v 990 ≡ (writing p && eqb (Address p) 4)) ×
-            (v 51 ≡ (writing p && eqb (Address p) 5)))
+            (v 51 ≡ (writing p && eqb (Address p) 5))) ×
+  (MotionPorts v → (v 2148 ≡ (writing p && eqb (Address p) 32)) ×
+                   (v 2328 ≡ (writing p && eqb (Address p) 33)) ×
+                   (v 984 ≡ (writing p && eqb (Address p) 42)))
 strobes p v h =
   let c = capture p h.0 h.2 in
   let s = h.1 in
@@ -148,10 +157,9 @@ for j, (store, inv, pos, main) in enumerate(
     print(f"  let i{j} : v {inv} ≡ not (v {store}) = s.{22 + 5 * j} in")
     print(f"  let p{j} : v {pos} ≡ not (v {inv}) = s.{23 + 5 * j} in")
     print(f"  let a{j} : v {main} ≡ not (v {pos if j == 1 else inv}) = s.{24 + 5 * j} in")
-    if j < 5:
-        print(f"  let b{j} : v {rails[j]} ≡ not (v {inv if j == 1 else pos}) = h.5.{j}.0 in")
-    for n in [main, rails[j]] if j < 5 else [main]:
-        neg = "not " if n in (2099, 1917, 658, 1765, 2130) else ""
+    print(f"  let b{j} : v {rails[j]} ≡ not (v {inv if j == 1 else pos}) = h.5.{j}.0 in")
+    for n in [main, rails[j]]:
+        neg = "not " if n in (2099, 1917, 658, 1765, 2130, 850) else ""
         name = "a" if n == main else "b"
         print(
             f"  let w{n} : v {n} ≡ {neg}(p {pins[j]}) = grind_qf only (h.4.{j}, c.{j}, i{j}, p{j}, {name}{j}) in"
@@ -167,7 +175,12 @@ print("""  ( ( grind only (clk, wr, d.0, w2659, w2099, w2304, w2130, w1765, w191
     (grind only (clk, wr, r.0, w2659, w2130, w2454, w2304, w2554, w30),
      grind only (clk, wr, r.1, w2659, w2130, w2454, w2304, w2554, w1917),
      grind only (clk, wr, r.6, w2659, w465, w2454, w658, w2554, w30),
-     grind only (clk, wr, r.7, w2659, w465, w2454, w658, w2554, w1917)) )
+     grind only (clk, wr, r.7, w2659, w465, w2454, w658, w2554, w1917))
+  , λ ports.
+    let r = reduceMotionPorts v ports in
+    (grind only (clk, wr, r.0, w850, w465, w2454, w2304, w2554, w30),
+     grind only (clk, wr, r.1, w850, w465, w2454, w2304, w2554, w1917),
+     grind only (clk, wr, r.2, w850, w465, w1765, w2304, w2099, w30)) )
 """)
 
 
@@ -286,6 +299,7 @@ values = {
     658: "not (p 52)",
     1765: "not (p 1144)",
     2130: "not (p 2259)",
+    850: "not (p 1156)",
     2060: "a",
     902: "b",
     32: "not a",
@@ -329,7 +343,8 @@ witness p old =
   let down = state (extra p) false (up 1482) in
   let d : Drivers down =
         ((refl, feed (not (p 1824))), (twice (p 1088), feed (p 1088)),
-         (refl, feed (not (p 52))), (refl, feed (not (p 1144))), (refl, feed (not (p 2259)))) in
+         (refl, feed (not (p 52))), (refl, feed (not (p 1144))), (refl, feed (not (p 2259))),
+         (refl, feed (not (p 1156)))) in
   ( (h.0,h.2,h.4,h.5,h.6,d,(refl,refl,refl,refl,refl,refl))""")
 for clk in ["true", "false"]:
     print("  , " + tup([f"lane-ok (p {c[0]}) {clk}" for c in data]))

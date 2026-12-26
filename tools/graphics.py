@@ -953,8 +953,8 @@ cone("Compare0", [807, 266, 1547, 803, 2242, 63, 1358, 1136, 1588])
 cone("Compare1", [1948, 1990, 98, 2007, 481, 2398, 1887, 1038, 287])
 cone("MotionLatch0", [77, 2393, 819, 1774])
 cone("MotionLatch1", [1334, 2449, 1148, 66])
-cone("MotionGate0", [1502, 2407, 2233])
-cone("MotionGate1", [505, 1944, 1326])
+cone("MotionGate0", [1502, 2407, 2233, 2271])
+cone("MotionGate1", [505, 1944, 1326, 756])
 print(f"-- {len(used)-start} additional transistor records for horizontal motion")
 
 start = len(used)
@@ -1032,3 +1032,16 @@ band{j} face log before lag offset h hi samples start y row =
     λ i ok. let e = s.2 i ok in (e.0 (active i omega), e.5, e.6, e.7)),
    λ i ok. let t = (samples y row).1 i ok in (t.0, t.1, active i ok, t.2))
 """)
+
+start = len(used)
+cone("MotionPorts", [2148, 2328, 984])
+cone("Request", [498, 1044])
+cone("SampleMove", [1557])
+cone("StartMove", [420])
+print(f"-- {len(used)-start} additional transistor records for motion writes")
+
+start = len(used)
+cone("Carry", [1075, 935, 2375, 1857, 2026, 1727, 319, 527, 1388, 1748, 699, 737, 1138, 2582])
+cone("Increment", [1984, 202, 348, 1237, 111])
+cone("NextCount", [1783, 54, 2185, 1466])
+print(f"-- {len(used)-start} additional transistor records for the motion counter")

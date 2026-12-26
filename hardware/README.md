@@ -24,8 +24,8 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 | [Luma](Luma.antt) | 118 additional | Player priority, palette selection and three luminance controls |
 | [Positioning](Positioning.antt) | 272 additional | Player resets, counters, copy modes and enables |
 | [Graphics](GRAPHICS.md) | 12 additional | Eight-pixel enable retention |
-| [Motion](Motion.antt) | 82 additional | HMOVE comparators and extra player pulses |
-| [Pads](PADS.md) | 74 | Graphics write strobes and internal data |
+| [Motion](Motion.antt) | 173 additional | Motion writes, counter, comparators and extra player pulses |
+| [Pads](PADS.md) | 80 | Address and data drivers, player clock outputs |
 
 [Glass.outputs](Glass.antt) starts with the same program and game premises
 as Monitor. For an eligible lane it locates the strip and uses the actual
@@ -58,13 +58,19 @@ counter on the next transfer, regardless of its previous state. Writes
 to $04 and $05 supply the three retained NUSIZ bits for each decode.
 The two-phase switch equations imply the shift and feedback on each
 transfer. Forty transfers bring the cleared state back to zero.
+
+`Motion.totals` starts with a zero counter and sampled writes of $60 to
+HMP0, $E0 to HMP1 and a strobe on HMOVE. It derives the start request
+and four-bit count through all 15 slots. The upper bit compares with
+opposite polarity. The matching slot still produces a pulse. The
+player clock drivers at 90 and 1219 are high on 14 and 6 samples
+respectively. These are counts at the selected phases. Establishing
+the entire waveform requires a separate timing proof.
+
 With RESP at access 28, a four-clock start delay, 160 ordinary clocks
-and one 152-clock HMOVE line, the two comparators and their
-latches give 14 and 6 extra pulses. The upper bit compares with
-opposite polarity. The matching slot still produces a pulse. The copy
-decodes and master/slave latches then give active-low enables just
-before clocks 83, 91, 107, 115 and 147 in the kernel coordinates.
-The last copy is the gear.
+and one 152-clock HMOVE line, the copy decodes and latches give
+active-low enables just before clocks 83, 91, 107, 115 and 147 in the
+kernel coordinates. The last copy is the gear.
 
 All eight rows use the same two counter streams and motion line. For
 each digit the launch latch starts the serializer. On the first seven
@@ -72,10 +78,11 @@ low phases its three-bit down-counter prevents a reset. On the last
 low phase the output holds the pixel even if the launch latch releases.
 The initial serializer count of seven remains a premise.
 
-This assumes the phase schedule, transfer and retention, the sequence
-of common motion counter values, stored HMP bits, stretch setting,
-and correspondence between sampled writes and the execution. It
-counts extra pulses on 2407 and 1944 before the player clock drivers.
+The proof assumes the phase schedule, transfer and retention, no
+second motion request, the ordinary player clock low in each extra
+slot, the stretch setting and correspondence of pad samples to CPU
+writes. The motion counter starts at zero. The origin of this state
+and the absence of extra pulses between samples are open.
 The proof does not exclude other starts. In generated Graphics, changing
 gate 1444 to 1445 on device 654 breaks the Feedback0 reduction. Changing
 gate 1657 to 614 on device 850 breaks Compare0.
