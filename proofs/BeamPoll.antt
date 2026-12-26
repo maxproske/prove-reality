@@ -1,0 +1,223 @@
+-- The first INTIM poll on the physical bus. A sample of zero falls
+-- through to STA WSYNC, which arms the hold consumed by the draw proof.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+  Bool, List, None, Option, Some, cond, eqb, false, not, inl, inr, ◌⊎◌, ◌≢◌, refl, true, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use get_or
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.specs.Step use Bus, step, run, jump, pins13
+from Rattle.cpu.specs.Ops use load_a
+from Rattle.cpu.specs.Decode use decode
+from Rattle.cpu.types use Cpu, Store, RegA, Zp
+from Rattle.dragster.types use ntsc-Beam as Beam
+from Rattle.dragster.specs.Ntsc use Board, board, board_read, board_write, counter
+from Rattle.dragster.specs.BeamTime use DrawTime, Stop
+from Rattle.dragster.crate.proofs.Period use lda, turn, fetch3, sites, fetched
+from Rattle.dragster.crate.proofs.Tape use more
+from Rattle.dragster.crate.proofs.BeamPins use DrawPath, path-of, monotone, fetch, Phase, Opening, Closing, timer-fetch
+
+abbrev bus : Bus Board
+bus = pins13 Board board
+
+abbrev pub PollCode : List ℕ → Type 0
+PollCode rom =
+  (get_or rom 0x46 0 ≡ 0xAD) × (get_or rom 0x47 0 ≡ 0x84) × (get_or rom 0x48 0 ≡ 2) ×
+  (get_or rom 0x49 0 ≡ 0xD0) × (get_or rom 0x4A 0 ≡ 0xFB) ×
+  (get_or rom 0x4B 0 ≡ 0x85) × (get_or rom 0x4C 0 ≡ 2)
+
+abbrev pub sample : Board → Board
+sample d = fetch3 bus d 0xF046
+
+abbrev pub value : Board → ℕ
+value d = bus.value (sample d) 0x284
+
+abbrev polled : Board → Board
+polled d = bus.after_read (bus.after_read (bus.after_read (sample d) 0x284) 0xF049) 0xF04A
+
+abbrev pub armed : Board → Board
+armed d = bus.after_write (bus.after_read (bus.after_read (polled d) 0xF04B) 0xF04C) 2 0
+
+abbrev pub ready : Cpu → Cpu
+ready c = jump (load_a c 0) 0xF04D
+
+pub poll-turn : (c : Cpu) (d : Board) → c.pc ≡ 0xF046 → PollCode d.rom →
+  run Board bus 2 c d ≡
+    (jump (load_a c (value d)) (cond (eqb (value d) 0) 0xF04B 0xF046),
+     cond (eqb (value d) 0) (polled d) (bus.after_read (polled d) 0xF04B),
+     Some (cond (eqb (value d) 0) 6 7))
+poll-turn c d pc code =
+  let site = subst (λ p. (p + 5 < 65536) × (p / 256 ≡ (p + 5) / 256)) (sym pc) sites.0 in
+  turn Board bus c d site (grind_qf only (pc, code.0)) (grind_qf only (pc, code.1))
+    (grind_qf only (pc, code.2)) (grind_qf only (pc, code.3)) (grind_qf only (pc, code.4))
+    ∙ grind_qf only pc
+
+pub success : (c : Cpu) (d : Board) → c.pc ≡ 0xF046 → PollCode d.rom → value d ≡ 0 →
+  (k : ℕ) × (run Board bus 3 c d ≡ (ready c, armed d, Some k))
+success c d pc code hit =
+  let c1 = jump (load_a c 0) 0xF04B in
+  let b = polled d in
+  let two : run Board bus 2 c d ≡ (c1, b, Some 6) = poll-turn c d pc code ∙ grind_qf only hit in
+  let op : bus.value b 0xF04B ≡ 0x85 = grind_qf only code.5 in
+  let instr : decode (bus.value b 0xF04B) ≡ Some (Store RegA Zp) = ap decode op in
+  let addr : bus.value (bus.after_read b 0xF04B) 0xF04C ≡ 2 = grind_qf only code.6 in
+  let store : step Board bus c1 b ≡ (ready c, armed d, Some 3) =
+        fetched Board bus c1 b (Store RegA Zp) instr ∙ grind_qf only addr in
+  more Board bus 2 c d c1 b 6 two (ready c) (armed d) 3 store
+
+abbrev pub Loaded : ℕ → Board → Type 0
+Loaded anchor d =
+  Phase anchor d × (d.beam.loaded ≡ true) × (anchor + 4 + 25 * 64 ≤ d.beam.due) × (d.beam.due ≤ d.beam.now + 255 * 64)
+
+late-zero : (anchor t : ℕ) → (b : Beam) → b.loaded ≡ true → anchor + 4 + 25 * 64 ≤ b.due → b.due ≤ t + 255 * 64 → counter b t ≡ 0 → anchor + 3 + 1537 ≤ t
+late-zero anchor t b yesload bound small hit = grind_qf only (yesload, bound, small, hit)
+
+pub release : (anchor : ℕ) (d : Board) → Loaded anchor d → value d ≡ 0 → (armed d).beam.now < 100000000 →
+  Opening anchor (fetch (armed d))
+release anchor d loaded hit live =
+  -- The load write is at anchor + 3. The successful sample is followed
+  -- by its own clock, the two branch clocks and three STA clocks.
+  let t = fetch (sample d) in
+  let late : anchor + 3 + 1537 ≤ t = late-zero anchor t (sample d).beam loaded.1 loaded.2 (grind_qf only (loaded.3, live)) hit in
+  let held : (armed d).beam.now ≡ t + 6 = grind_qf only live in
+  let paid : anchor + 4 + 1537 + 5 ≤ fetch (armed d) = grind_qf only (late, held, live) in
+  let phase : Phase anchor (armed d) = grind_qf only (loaded.0, live) in
+  -- Use the first possible zero as a lower witness, even after underflow.
+  (1537, refl, paid, grind_qf only (phase, paid, live))
+
+abbrev pub again : Board → Board
+again d = bus.after_read (polled d) 0xF04B
+
+-- Reads can restore the post-underflow divider. They never move its
+-- deadline earlier and a restored byte leaves at most 255 periods.
+pub repeat : (anchor : ℕ) (d : Board) → Loaded anchor d → (again d).beam.now < 100000000 →
+  Loaded anchor (again d)
+repeat anchor d loaded live =
+  (grind_qf only (loaded.0, live), loaded.1, grind_qf only (loaded.2, live),
+   grind_qf only (loaded.1, loaded.3, live))
+
+abbrev go : Cpu → Board → Cpu × Board × Option ℕ
+go c d = step Board bus c d
+
+-- The CPU and bus after a successful prefix ignore the cycle counter.
+abbrev project : Cpu × Board × Option ℕ → Cpu × Board
+project t = (t.0, t.1)
+
+shift : (c : Cpu) (d : Board) (k n : ℕ) → (go c d).2 ≡ Some k →
+  project (run Board bus (suc n) c d) ≡ project (run Board bus n (go c d).0 (go c d).1)
+shift c d k n fine =
+  let r = go c d in
+  let t = run Board bus n r.0 r.1 in
+  ap (λ o. project (elim o [
+    None ↦ r
+  | Some j ↦ (t.0, t.1, elim t.2 [ None ↦ None | Some l ↦ Some (j + l) ])
+  ])) fine
+
+abbrev pub StoreAt : ℕ → Cpu → Board → Type 0
+StoreAt anchor c d = (c.pc ≡ 0xF223) × (c.a ≡ 33) × Phase anchor d ×
+  (anchor + 230 * 76 + 8 ≤ fetch d) × (d.beam.now < 100000000)
+
+abbrev pub Window : ℕ → ℕ → Cpu → Board → Type 0
+Window anchor n c d = (j : ℕ) × (j ≤ n) ×
+  StoreAt anchor (run Board bus j c d).0 (run Board bus j c d).1
+
+back : (anchor n : ℕ) (c : Cpu) (d : Board) (k : ℕ) → (go c d).2 ≡ Some k →
+  Window anchor n (go c d).0 (go c d).1 → Window anchor (suc n) c d
+back anchor n c d k fine hit =
+  (suc hit.0, omega only hit.1,
+   subst (λ t. StoreAt anchor t.0 t.1) (sym (shift c d k hit.0 fine)) hit.2)
+
+-- Turn the suffix back into a successful run for timer-fetch.
+ran : (n : ℕ) (c : Cpu) (d end : Board) → DrawPath n c d end →
+  (last : Cpu) × (k : ℕ) × Stop last × (run Board bus n c d ≡ (last, end, Some k))
+ran zero c d end path = (c, 0, path.0, grind_qf only path.1)
+ran (suc n) c d end path =
+  let r = go c d in
+  let rest = ran n r.0 r.1 end path.2 in
+  (rest.0, path.0 + rest.1, rest.2, grind_qf only (path.1, rest.3))
+
+draw : (anchor n : ℕ) (c : Cpu) (d end : Board) → DrawTime d.rom →
+  c.pc ≡ 0xF04D → c.a ≡ 0 → c.s ≡ 255 → c.x < 256 → c.y < 256 → d.beam.hold ≡ true →
+  Opening anchor (fetch d) → DrawPath n c d end → end.beam.now < 100000000 → Window anchor n c d
+draw anchor n c d end checked pc a sp x y hold first path live =
+  let result = ran n c d end path in
+  let done = result.3 in
+  let reached = timer-fetch n c d result.1 checked pc a sp x y hold (ap (λ r. r.2) done)
+        (subst Stop (sym (ap (λ r. r.0) done)) result.2)
+        (subst (λ u. u.beam.now < 100000000) (sym (ap (λ r. r.1) done)) live) in
+  let early : 1536 < first.0 = grind only first.1 in
+  let lead : anchor + 21 * 76 ≤ fetch d = omega only (early, first.2, first.3) in
+  (reached.0, reached.1, (reached.2.0, reached.2.1,
+    omega only (reached.2.2, first.3, lead), omega only (reached.2.3, lead), reached.2.5))
+
+-- The finite run need only reach either $F223 or the next $F2C5.
+-- Its length determines how many complete seven-cycle polls precede
+-- the final six-cycle poll. There is no bound on that count.
+walk : (anchor n : ℕ) (c : Cpu) (d end : Board) → DrawTime d.rom → PollCode d.rom →
+  c.pc ≡ 0xF046 → c.s ≡ 255 → c.x < 256 → c.y < 256 → Loaded anchor d →
+  DrawPath n c d end → end.beam.now < 100000000 → Window anchor n c d
+walk anchor zero c d end checked code pc sp x y loaded path live =
+  absurd (grind_qf only (path.0, pc))
+walk anchor (suc zero) c d end checked code pc sp x y loaded path live =
+  let site = subst (λ p. (p + 5 < 65536) × (p / 256 ≡ (p + 5) / 256)) (sym pc) sites.0 in
+  let one = lda Board bus c d site (grind_qf only (pc, code.0)) (grind_qf only (pc, code.1))
+        (grind_qf only (pc, code.2)) in
+  absurd (grind_qf only (path.2.0, pc, ap (λ r. r.0.pc) one))
+walk anchor (suc (suc zero)) c d end checked code pc sp x y loaded path live =
+  let done = ran 2 c d end path in
+  let same = ap (λ r. r.0.pc) (sym done.3 ∙ poll-turn c d pc code) in
+  absurd (grind_qf only (same, done.2))
+walk anchor (suc (suc (suc n))) c d end checked code pc sp x y loaded path live =
+  let r = go c d in
+  let t = go r.0 r.1 in
+  let u = go t.0 t.1 in
+  let choices : (value d ≡ 0) ⊎ (0 < value d) = omega in
+  back anchor (suc (suc n)) c d path.0 path.1
+    (back anchor (suc n) r.0 r.1 path.2.0 path.2.1
+      (elim choices [
+        inl hit ↦
+          let ok = success c d pc code hit in
+          let three = shift c d path.0 2 path.1 ∙ shift r.0 r.1 path.2.0 1 path.2.1
+                ∙ shift t.0 t.1 path.2.2.0 0 path.2.2.1 in
+          let eq : (u.0, u.1) ≡ (ready c, armed d) = sym three ∙ ap project ok.1 in
+          let rest = subst (λ z. DrawPath n z.0 z.1 end) eq path.2.2.2 in
+          let fresh = monotone n (ready c) (armed d) end rest live in
+          let window = draw anchor n (ready c) (armed d) end checked refl refl sp x y refl
+                (release anchor d loaded hit fresh.0) rest live in
+          back anchor n t.0 t.1 path.2.2.0 path.2.2.1
+            (subst (λ z. Window anchor n z.0 z.1) (sym eq) window)
+      | inr miss ↦
+          let both = shift c d path.0 1 path.1 ∙ shift r.0 r.1 path.2.0 0 path.2.1 in
+          let next = jump (load_a c (value d)) 0xF046 in
+          let eq : (t.0, t.1) ≡ (next, again d) =
+                sym both ∙ ap project (poll-turn c d pc code) ∙ grind_qf only miss in
+          let rest = subst (λ z. DrawPath (suc n) z.0 z.1 end) eq path.2.2 in
+          let fresh = monotone (suc n) next (again d) end rest live in
+          let window = walk anchor (suc n) next (again d) end checked code refl sp x y
+                (repeat anchor d loaded fresh.0) rest live in
+          subst (λ z. Window anchor (suc n) z.0 z.1) (sym eq) window
+      ]))
+
+pub poll-draw : (anchor n : ℕ) (c : Cpu) (d : Board) (cycles : ℕ) → DrawTime d.rom → PollCode d.rom →
+  c.pc ≡ 0xF046 → c.s ≡ 255 → c.x < 256 → c.y < 256 → Loaded anchor d →
+  let r = run Board (pins13 Board board) n c d in
+  r.2 ≡ Some cycles → Stop r.0 → r.1.beam.now < 100000000 → Window anchor n c d
+poll-draw anchor n c d cycles checked code pc sp x y loaded fine target live =
+  let end = (run Board bus n c d).1 in
+  walk anchor n c d end checked code pc sp x y loaded (path-of n c d end cycles fine target refl) live
+
+-- The remaining premise describes only the portion from the second
+-- timer store to the next anchor. The first poll and draw are proved.
+pub poll-gap : (anchor n : ℕ) (c : Cpu) (d : Board) (cycles : ℕ) → DrawTime d.rom → PollCode d.rom →
+  c.pc ≡ 0xF046 → c.s ≡ 255 → c.x < 256 → c.y < 256 → Loaded anchor d →
+  let r = run Board (pins13 Board board) n c d in
+  r.2 ≡ Some cycles → r.0.pc ≡ 0xF2C5 → r.1.beam.now < 100000000 →
+  ((j : ℕ) → j ≤ n →
+    let t = run Board (pins13 Board board) j c d in
+    StoreAt anchor t.0 t.1 → Closing anchor (fetch t.1) (fetch r.1)) →
+  anchor + 262 * 76 ≤ fetch r.1
+poll-gap anchor n c d cycles checked code pc sp x y loaded fine target live tail =
+  let window = poll-draw anchor n c d cycles checked code pc sp x y loaded fine (inr target) live in
+  let last = tail window.0 window.1 window.2 in
+  let late : 2048 < last.0 = grind only last.1 in
+  let mid : anchor + 258 * 76 ≤ last.2 = omega only (window.2.3, late, last.3, last.4) in
+  omega only (mid, last.8, last.9, last.10, last.11)
