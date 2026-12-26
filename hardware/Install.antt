@@ -1,7 +1,7 @@
 -- The selector, setup stores, and first digit are ordered on the same
 -- run. Use the row visit returned by the setup proof throughout.
 from Prim.Native.Nat use suc
-from RattleGenerated.Prelude use ◌*◌, Some, true, false, List, ℕ, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌, ◌<◌, refl
+from RattleGenerated.Prelude use ◌%◌, ◌*◌, Some, true, false, List, ℕ, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌, ◌<◌, refl
 from std.Path use subst, sym, ap, ◌∙◌
 from Rattle.cpu.types use Cpu
 from Rattle.cpu.specs.Step use run, step
@@ -16,6 +16,7 @@ from Rattle.dragster.crate.proofs.Contact use Receipt, receipt, Contact, tick
 from Rattle.dragster.crate.proofs.Graphics use Wire
 from Rattle.dragster.crate.proofs.Positioning use Setup, Configured, Retained0, Retained1, Row, configured
 from Rattle.dragster.crate.proofs.Continuous use slice, forward
+from Rattle.dragster.crate.proofs.Phase use row-phase
 from Rattle.dragster.crate.proofs.Alignment use Aligned, timed as align
 from Rattle.dragster.crate.proofs.Fetch use Checks, Coupled, continuous
 from Rattle.dragster.crate.proofs.Bound use Fine, join
@@ -38,7 +39,9 @@ Ordered rom keys c d n x =
   (view : Lane rom keys c d n a) ×
   ((clean : a.out ≡ 0) (over : 0x61 ≤ a.far) → s.0 + 296 < (view clean over).0) ×
   ((clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
-    (run Machine (bus rom keys) (view clean over).0 c d).1.beam.hold ≡ true)
+    let r = λ (i : ℕ). (run Machine (bus rom keys) i c d).1.beam in
+    let entry = r (view clean over).0 in
+    (entry.hold ≡ true) × (release entry % 76 ≡ release (r (s.0 + 287)) % 76))
 
 ordered : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (n x : ℕ) →
   Font rom → Program rom → Kernel rom → DelayCode rom →
@@ -57,15 +60,24 @@ ordered rom keys c d n x font program kernel code panel setup end =
   let shown = monitor Machine rom dev ram c d n wait a (wiring rom keys) font program panel rows end in
   let signal = glass Machine dev ram (λ z. z.beam) (λ z v. refl) rom c d n wait a font panel shown.0 in
   let view = timed rom keys c d n a signal.0 in
-  (setup.0, align rom keys code c d n x setup.0, setup.2, view.0, λ clean over.
+  let stamps = align rom keys code c d n x setup.0 in
+  (setup.0, stamps, setup.2, view.0, λ clean over.
     let r = setup.1 kernel clean over 0 7 omega in
     let t = λ (z : Machine). release z.beam in
     omega only (r.1, shown.1 clean over t, signal.1 clean over, view.1 clean over),
    λ clean over.
     let proof = shown.0 clean over (λ z. release z.beam) in
     let eq = view.1 clean over ∙ signal.1 clean over in
-    ap (λ i. (run Machine (bus rom keys) i c d).1.beam.hold) eq ∙
-      ap (λ z. z.beam.hold) proof.2.0.2)
+    let t = λ (z : Machine). release z.beam in
+    let row = setup.1 kernel clean over 0 7 omega in
+    let pre = shown.1 clean over t in
+    let beam = λ (i : ℕ). (run Machine (bus rom keys) i c d).1.beam in
+    let held = ap (λ z. z.beam.hold) proof.2.0.2 in
+    let phase = row-phase rom keys program c d (setup.0.0 + 287) row.0 n
+      (omega only row.1) row.2 row.3.1.0 end stamps.2.0
+      (sym (ap (λ i. (beam i).hold) pre) ∙ held)
+      (λ j lo lt. row.4 j (omega only lo) lt) in
+    (ap (λ i. (beam i).hold) eq ∙ held, ap (λ i. release (beam i) % 76) (eq ∙ pre) ∙ phase))
 
 abbrev pub Installed : List ℕ → Inputs → Cpu → Machine → ℕ → ℕ → ℕ → Type 0
 Installed rom keys c d j n x =

@@ -143,7 +143,7 @@ Phase start d = now d % 76 ≡ (start + d.beam.phase) % 76
 
 -- Every ordinary bus cycle preserves the phase relative to the
 -- initial fetch. This proof also accounts for holds on dummy reads.
-abbrev Preserves : {D : Type 0} → Bus D → (D → Type 0) → Type 0
+abbrev pub Preserves : {D : Type 0} → Bus D → (D → Type 0) → Type 0
 Preserves {D} b P =
   ((d : D) (a : ℕ) → P d → P (b.after_read d a)) ×
   ((d : D) (a v : ℕ) → P d → away a ≡ true → P (b.after_write d a v))
@@ -210,6 +210,31 @@ exec-phase b P ok Rts c d s h prev safe = grind only (ok.0, prev)
 exec-phase b P ok Rti c d s h prev safe = grind only (ok.0, prev)
 exec-phase b P ok Brk c d s h prev safe = absurd (grind_qf only safe)
 
+pub safe-step : {D : Type 0} (bus : Bus D) (P : D → Type 0) → Preserves bus P →
+  (rom : List ℕ) (c : Cpu) (d : D) (s : State) → Holds s c →
+  bus.value d c.pc ≡ get_or rom (s.pc % 2048) 0 % 256 →
+  bus.value (bus.after_read d c.pc) (ahead c.pc 1) ≡ get_or rom (s.pc % 2048 + 1) 0 % 256 →
+  quiet_at rom s ≡ true → P d → P (step D bus c d).1
+safe-step {D} bus P laws rom c d s h op addr ok prev =
+  let f = bus.after_read d c.pc in
+  let safe : checked_op (bus.value d c.pc) (bus.value f (ahead c.pc 1)) s ≡ true =
+        ap (λ v. checked_op v (bus.value f (ahead c.pc 1)) s) op
+          ∙ ap (λ v. checked_op (get_or rom (s.pc % 2048) 0 % 256) v s) addr ∙ ok in
+  cases (decode (bus.value d c.pc)) safe prev
+  where
+    cases : (o : Option Instr) →
+      let b = bus.after_read d c.pc in
+      let r : Cpu × D × Option ℕ = elim o [
+        None ↦ (c, b, None)
+      | Some i ↦ let f = exec bus i c b in (f.cpu, f.bus, Some f.cycles)
+      ] in
+      elim o [ None ↦ false | Some i ↦ quiet i (bus.value b (ahead c.pc 1)) s.x s.y s.s ] ≡ true →
+      P d → P r.1
+    cases None safe prev = absurd (grind_qf only safe)
+    cases (Some i) safe prev =
+      exec-phase bus P laws i c (bus.after_read d c.pc) s h
+        (laws.0 d c.pc prev) safe
+
 step-phase : (start : ℕ) (c : Cpu) (d : Board) (s : State) → Holds s c →
   0xF000 ≤ c.pc → c.pc ≤ 0xF7FD → quiet_at d.rom s ≡ true →
   Relative start d → Relative start (go c d).1
@@ -217,23 +242,7 @@ step-phase start c d s h lo hi ok prev =
   let f = bus.after_read d c.pc in
   let op : bus.value d c.pc ≡ get_or d.rom (s.pc % 2048) 0 % 256 = grind_qf only (h.0, lo, hi) in
   let addr : bus.value f (ahead c.pc 1) ≡ get_or d.rom (s.pc % 2048 + 1) 0 % 256 = grind_qf only (h.0, lo, hi) in
-  let safe : checked_op (bus.value d c.pc) (bus.value f (ahead c.pc 1)) s ≡ true =
-        ap (λ v. checked_op v (bus.value f (ahead c.pc 1)) s) op
-          ∙ ap (λ v. checked_op (get_or d.rom (s.pc % 2048) 0 % 256) v s) addr ∙ ok in
-  cases (decode (bus.value d c.pc)) safe prev
-  where
-    cases : (o : Option Instr) →
-      let b = bus.after_read d c.pc in
-      let r : Cpu × Board × Option ℕ = elim o [
-        None ↦ (c, b, None)
-      | Some i ↦ let f = exec bus i c b in (f.cpu, f.bus, Some f.cycles)
-      ] in
-      elim o [ None ↦ false | Some i ↦ quiet i (bus.value b (ahead c.pc 1)) s.x s.y s.s ] ≡ true →
-      Relative start d → Relative start r.1
-    cases None safe prev = absurd (grind_qf only safe)
-    cases (Some i) safe prev =
-      exec-phase bus (Relative start) (ordinary start) i c (bus.after_read d c.pc) s h
-        ((ordinary start).0 d c.pc prev) safe
+  safe-step bus (Relative start) (ordinary start) d.rom c d s h op addr ok prev
 
 released : (start : ℕ) (d : Board) → Phase start d → now d < 100000000 →
   start ≤ fetch d → d.beam.hold ≡ true → (fetch d - start) % 76 ≡ 0

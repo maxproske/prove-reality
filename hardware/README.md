@@ -46,13 +46,22 @@ decimal point is implicit in the arithmetic.
 The caller still identifies a TOP and an endpoint. For each lane, the
 theorem constructs the earlier positioning beam by offsetting the
 absolute beam to the WSYNC release immediately before RESP0. [Readout.room](Readout.antt)
-proves the strip release is at least 231 ticks later. Given no TIA
-RSYNC write between the WSYNC release for HMOVE and strip entry,
-[Phase.aligned](Phase.antt) and `Readout.release-phase` give equal
-residues modulo 76. This tests the tapped history of the same run,
-including mirrored addresses and intermediate writes. The caller
-still owes that history predicate. The line count, its lower bound
-and per-row beam equality follow without a separate gap choice.
+proves the strip release is at least 231 ticks later. The cartridge checker
+checks each instruction on both parts of the pointer path with
+`BeamTime.quiet_at`. [Display](../proofs/Display.antt) retains a
+matching abstract state for each instruction from $F10C to $F1DC.
+[Position](../proofs/Position.antt) transfers these facts to the
+continuous CPU at the same instruction indices. [Phase.row-phase](Phase.antt)
+uses the existing store, stack and read rules in `BeamPins.safe-step`
+to preserve the horizontal origin from HMOVE, including through stalls.
+`Monitor.sync` handles the final STA WSYNC separately. Thus
+`Readout.release-phase` derives equal residues modulo 76. The caller
+supplies neither a quiet history nor a line count. The previous
+`Phase.aligned` proof remains an independent history-based check.
+
+Changing only the operand at $F529 from $02 to $03 or $43 makes
+`pointers` refuse the altered dump. The earlier checker accepted the
+$43 variant. This comparison concerns the pointer contract alone.
 In particular the following physical conditions remain inputs.
 
 | Condition | Where used |

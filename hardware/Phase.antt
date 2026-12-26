@@ -13,6 +13,17 @@ from Rattle.dragster.crate.proofs.Observe use Observed, History, tap, empty, unc
 from Rattle.dragster.crate.proofs.Tape use run-same
 from Rattle.dragster.crate.proofs.StripTime use release
 
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use Option, inl, inr, ◌⊎◌, ◌≤◌, ◌<◌, ◌-◌, ◌≢◌
+from Rattle.cpu.specs.Step use step
+from Rattle.dragster.specs.Scope use Safe
+from Rattle.dragster.specs.Video use Program
+from Rattle.dragster.crate.proofs.Continuous use device, wiring
+from Rattle.dragster.crate.proofs.BeamPins use safe-step, Preserves
+from Rattle.dragster.crate.proofs.Monitor use sync
+from Rattle.dragster.crate.proofs.Alignment use advanced
+from Rattle.dragster.crate.proofs.Bound use which, join, Fine
+
 abbrev pub Quiet : History → Type 0
 Quiet [] = true ≡ true
 Quiet (None ∷ xs) = Quiet xs
@@ -47,3 +58,73 @@ aligned rom keys c d n start stop quiet =
   let eq = (unchanged Machine b n c d).1 ∙ ap (λ z. z.console) e.1 in
   let ok = subst (λ z. Phase o z.beam) (sym eq) good in
   grind only (ok, stop)
+
+abbrev Origin : ℕ → Machine → Type 0
+Origin o d = Phase o d.beam
+
+laws : (rom : List ℕ) (keys : Inputs) (o : ℕ) → Preserves (bus rom keys) (Origin o)
+laws rom keys o = (λ d a prev. omega only prev, λ d a v prev away. grind only (prev, away))
+
+-- The last instruction is the kernel's STA WSYNC, immediately after
+-- the checked pointer path.
+one : (rom : List ℕ) (keys : Inputs) → Program rom → (c : Cpu) (d : Machine) (o : ℕ) →
+  Safe rom c ⊎ (c.pc ≡ 0xF1DC) → Origin o d → Origin o (step Machine (bus rom keys) c d).1
+one rom keys program c d o checked prev =
+  let b = bus rom keys in
+  elim checked [
+    inl h ↦ safe-step b (Origin o) (laws rom keys o) rom c d h.0 h.1
+      (grind_qf only (h.1.0, h.2.0, h.2.1)) (grind_qf only (h.1.0, h.2.0, h.2.1)) h.2.2 prev
+  | inr pc ↦
+    let eq = sync Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) program c d pc in
+    subst (Origin o) (sym (ap (λ r. r.1) eq.0)) (omega only prev)
+  ]
+
+pub span : (rom : List ℕ) (keys : Inputs) → Program rom → (c : Cpu) (d : Machine) (i count : ℕ) →
+  let r = λ (j : ℕ). run Machine (bus rom keys) j c d in
+  (o : ℕ) → Origin o (r i).1 →
+  ((j : ℕ) → i ≤ j → j < i + count → Fine (r j).2 × (Safe rom (r j).0 ⊎ ((r j).0.pc ≡ 0xF1DC))) →
+  Origin o (r (i + count)).1
+span rom keys program c d i zero o start checked =
+  subst (λ j. Origin o (run Machine (bus rom keys) j c d).1) omega start
+span rom keys program c d i (suc count) o start checked =
+  let b = bus rom keys in
+  let j = i + count in
+  let s = run Machine b j c d in
+  let h = checked j omega omega in
+  let prev = span rom keys program c d i count o start (λ l le lt. checked l le (omega only lt)) in
+  let next = one rom keys program s.0 s.1 o h.1 prev in
+  let f = step Machine b s.0 s.1 in
+  let choose : Option ℕ → Cpu × Machine × Option ℕ =
+    λ opt. elim opt [ None ↦ f | Some k ↦ (f.0, f.1, Some (k + 0)) ] in
+  let out = λ (opt : Option ℕ). (choose opt).1 in
+  let same : (run Machine b 1 s.0 s.1).1 ≡ f.1 =
+    elim (which f.2) [ inl bad ↦ ap out bad | inr good ↦ ap out good.1 ] in
+  let eq = (join Machine b j 1 (i + suc count) c d omega h.0).1 ∙ same in
+  subst (Origin o) (sym eq) next
+
+pub row-phase : (rom : List ℕ) (keys : Inputs) → Program rom → (c : Cpu) (d : Machine) (i k n : ℕ) →
+  let r = λ (j : ℕ). run Machine (bus rom keys) j c d in
+  i ≤ k → k ≤ n → (r k).0.pc ≡ 0xF1DC → (r n).0.pc ≡ 0xF226 →
+  (r i).1.beam.hold ≡ true → (r (suc k)).1.beam.hold ≡ true →
+  ((j : ℕ) → i ≤ j → j < k → Safe rom (r j).0) →
+  release (r (suc k)).1.beam % 76 ≡ release (r i).1.beam % 76
+row-phase rom keys program c d i k n le bound row end start stop safe =
+  let b = bus rom keys in
+  let r = λ (j : ℕ). run Machine b j c d in
+  let o = release (r i).1.beam in
+  let first : Origin o (r i).1 = grind only start in
+  let ok : (j : ℕ) → j ≤ k → Fine (r j).2 =
+    λ j lt.
+      let split : ((r j).0.pc ≢ (r k).0.pc) ⊎ ((r j).0.pc ≢ (r n).0.pc) = omega only (row, end) in
+      elim split [
+        inl ne ↦ advanced Machine b j k c d lt ne
+      | inr ne ↦ advanced Machine b j n c d (omega only (lt, bound)) ne ] in
+  let all = span rom keys program c d i (suc k - i) o first (λ j lo hi.
+    let split : (j < k) ⊎ (j ≡ k) = omega only (le, hi) in
+    (ok j (omega only (le, hi)), elim split [
+      inl lt ↦ inl (safe j lo lt)
+    | inr eq ↦ inr (ap (λ m. (r m).0.pc) eq ∙ row) ])) in
+  let sum : i + (suc k - i) ≡ suc k = omega only le in
+  let done : Origin o (r (suc k)).1 =
+    subst (λ j. Origin o (r j).1) sum all in
+  grind only (done, stop)
