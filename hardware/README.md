@@ -19,7 +19,7 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 |---|---:|---|
 | [Pla](PLA.md) | 60 | Branch selection and flag logic on 6502 rev D |
 | [Ready](READY.md) | 65 | CPU read stalls and write progress |
-| [Fetch](Fetch.antt) | 294 additional | Address drivers, SYNC, predecode and instruction register |
+| [Fetch](Fetch.antt) | 346 additional | Address drivers and hold, SYNC, predecode and instruction register |
 | [Tia](TIA.md) | 272 | Horizontal divider, blanking decodes, PH0 and WSYNC |
 | [Graphics](GRAPHICS.md) | 430 | Player latches, delay, reflection and serial output |
 | [Luma](Luma.antt) | 118 additional | Player priority, palette selection and three luminance controls |
@@ -31,8 +31,10 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 | [Pads](PADS.md) | 83 | Address and data drivers, player clock outputs |
 
 [Fetch.instruction](Fetch.antt) uses the cartridge proof at an arbitrary
-instruction boundary. Given the program counter on the internal address
-latches, the address drivers select the cartridge. On a released SYNC
+instruction boundary. Given the low PC bits on the address
+latches at the initial read, the drivers select the cartridge after
+any modeled stall. Held cycles require the two instruction bits
+specified in [Ready](READY.md). On a released SYNC
 read, the instruction register and branch decoder agree with the opcode
 used by the timed board. The cartridge response, clock connections,
 retention and CPU control state remain premises. The proof does not
@@ -53,12 +55,28 @@ tick 262,746. Initial due time 84 attains the bound. The replay's
 board's restoration rule. The physical RIOT implementation is open.
 
 [Glass.outputs](Glass.antt) starts with the same program and game premises
-as Monitor. For an eligible lane it locates the strip and uses the actual
-timed board's post-WSYNC phase. Under the pad coupling, retention, player
-configuration, timing and position hypotheses, four readouts on internal
+as Monitor. The device may return different peripheral bytes on
+every read. It must satisfy `Console.Wiring` and arm its beam hold on
+writes to address 2. `board-sync` discharges the latter for the timed
+board. The preceding WSYNC supplies the score strip's initial phase.
+For a generic device the 151 instructions are timed by replay from
+that phase. This requires room below the replay cap
+(`origin + 593 < 100000000`). The generic theorem does not track
+the device's clock after entry or identify each pad snapshot with
+a particular half-clock of the beam.
+
+Under the pad coupling, retention, player configuration, timing and
+position hypotheses, four readouts on internal
 nodes 1790 and 2115 give blanks or the recorded clock of at least 5.57.
 The caller supplies neither a score log nor glyph choices. The four
 digit enables follow from the shared setup and sampled latch circuits.
+
+[Glass.latest](Glass.antt) starts at an observed $F226 with at least
+one prior TOP. [Provenance.cut](Provenance.antt) finds the latest TOP
+and the first $F226 after it. Both lane entries are located
+within this interval when eligible. The proof does
+not establish a unique strip, bound its last pixel by that endpoint,
+or infer a finish from a photograph.
 
 The same theorem also reads the clock from unblanked luminance controls
 663, 1541 and 2464. [Luma](Luma.antt) follows four settled samples per
@@ -72,7 +90,8 @@ device 775 in the generated Graphics file. The PassLight reduction fails.
 
 `Glass.Cell` takes all four samples from the same beam as the player
 counters. `historyAt` samples GRP transfers one colour clock after
-their CPU ticks and holds the stored bits for future writes. Each digit starts at its own clock (83, 91, 107 or 115).
+their CPU ticks and holds the stored bits for future writes. Each
+digit starts at its own clock (83, 91, 107 or 115).
 For every one of its 64 pixels, the three luminance controls three
 half-clocks later encode the corresponding bit of the ROM glyph.
 The proof uses the inactive player's selector and disable signal.

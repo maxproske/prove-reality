@@ -1,6 +1,7 @@
 -- At any instruction boundary in the game proof, release the SYNC read
 -- and compare the actual instruction latches and PLA with the cartridge.
-from RattleGenerated.Prelude use List, ℕ, true, false, ◌%◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use List, ℕ, true, ◌<◌, false, ◌%◌, ◌≡◌, ◌≤◌
+from Prim.Native.Nat use suc
 from std.Path use ap, subst, ◌∙◌
 from native.List use get_or
 from Rattle.cpu.types use Cpu
@@ -12,7 +13,7 @@ from Rattle.dragster.crate.proofs.Console use replay
 from Rattle.dragster.crate.proofs.Bridge use fixed, wired
 from Rattle.dragster.crate.proofs.Tia use Wire
 from Rattle.dragster.crate.proofs.Pla use agrees, Settled, opcode
-from Rattle.dragster.crate.proofs.Ready use Core, Load, ReadTrace, fetched, pad-byte, Buffers, address, pads, latches
+from Rattle.dragster.crate.proofs.Ready use Core, Load, ReadTrace, fetched, pad-byte, Buffers, address, pads, latches, Wait, stable-address
 
 abbrev ir : Wire → ℕ
 ir v = opcode (v 310) (v 119) (v 1300) (v 1620) (v 927) (v 1609) (v 1675) (v 541)
@@ -29,19 +30,22 @@ pub instruction : (rom : List ℕ) → Bound rom → (c : Cpu) (d : Board) →
   ReadTrace b w n a p v u →
   let x = v (stall a) in
   let addr = pads x in
-  Buffers x → latches x ≡ s.0.pc % 8192 → Socket rom x addr →
+  ((j : ℕ) → j ≤ stall a → Buffers (v j)) →
+  ((j : ℕ) → j < stall a → Wait (v j) (p (suc j)) (v (suc j))) →
+  latches (v 0) ≡ s.0.pc % 8192 → Socket rom x addr →
   Core q → q 558 ≡ false → q 1171 ≡ false → q 197 ≡ x 197 →
   x 539 ≡ true → q 1350 ≡ false → q 926 ≡ false → Load x q → Settled q s.0 →
   let byte = bus.value s.1 s.0.pc in
   (4096 ≤ addr) × (q 879 ≡ true) × (ir q ≡ byte) ×
   agrees (decode byte) (q 971) (q 1567) s.0 (q 1239, q 660, q 1544)
-instruction rom bound c d reset start k b w n p v u q h buffers pc cart core ground low keep sync irq rst load settled =
+instruction rom bound c d reset start k b w n p v u q h buffers holds pc cart core ground low keep sync irq rst load settled =
   let bus = pins13 Board (fixed rom) in
   let s = run Board bus k c d in
   let a = s.1.beam in
   let x = v (stall a) in
   let addr = pads x in
-  let driven = address x buffers ∙ pc in
+  let held = stable-address b w n a p v u h buffers holds (stall a) omega in
+  let driven = held ∙ address (v 0) (buffers 0 omega) ∙ pc in
   let same = replay Board rom (fixed rom) (λ m. m.ram) (wired rom) k c d in
   let ok = bound same.0 d.ram c reset start k in
   let pos : Code s.0.pc = subst Code (ap (λ (r : Cpu). r.pc) same.1.0) ok.1.0 in

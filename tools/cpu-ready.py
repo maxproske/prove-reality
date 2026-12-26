@@ -633,3 +633,120 @@ address v h =""")
 for i in range(13):
     print(f"  let b{i} = (pin{i} v h.{i}).0 in")
 print("  grind only (" + ", ".join(f"b{i}" for i in range(13)) + ")")
+
+# Address updates while RDY stalls the SYNC read after a zero-page store.
+# Include the branch and indexed-mode exceptions in the high-byte control.
+control = [46,1101,1465,728,217,1343,354,1168,595,1721,1048,192,506,877,79,696]
+gates = [220,130,639,582,1067,821]
+ids = set()
+for n in control + gates:
+    assert pulls[n] == ("-" if n in (639,821) else "+")
+    for i,g,m in inc(n):
+        ids.add(i)
+        if m not in (558,657):
+            assert pulls[m] == "-"
+            for j,k,t in inc(m):
+                if j != i:
+                    assert t == 558
+                    ids.add(j)
+print("""
+abbrev controls : List (ℕ × ℕ × ℕ)
+controls = [""")
+for j in sorted(ids):
+    print("  " + str(edges[j][1:]) + ("," if j != max(ids) else "") + f"  -- t{j}")
+print("""  ]
+
+abbrev direct : Wire → ℕ → ℕ → Bool
+direct v n m = rail v n m false controls
+""")
+via = {n:m for n in control for _,_,m in inc(n) if m not in (558,657) and len(inc(m))>1}
+assert via == {1101:1508,192:239,696:911}
+def ctl(n,v):
+    pull = f"direct {v} {n} 558"
+    if n in via:
+        m = via[n]
+        pull += f" || direct {v} {n} {m} && direct {v} {m} 558"
+    return f"({v} {n} ≡ not ({pull}))"
+print("abbrev pub Freeze : Wire → Wire → Type 0\nFreeze v q =")
+print("  " + " ×\n  ".join(ctl(n,"v") for n in control) + " ×")
+print("""  (direct v 357 728 ≡ true → v 357 ≡ v 728) ×
+  (direct v 190 1101 ≡ true → v 190 ≡ v 1101) ×
+  (direct v 610 696 ≡ true → v 610 ≡ v 696) ×
+  (q 190 ≡ v 190) × (q 610 ≡ v 610) ×""")
+print("  " + " ×\n  ".join(ctl(n,"q") for n in gates))
+print("""
+pub freeze : (v q : Wire) → Freeze v q → v 943 ≡ true → v 248 ≡ true →
+  v 1384 ≡ true → v 1125 ≡ true → (q 639 ≡ false) × (q 821 ≡ false)
+freeze v q h high held bit2 bit3 =""")
+for i,n in enumerate(control+gates):
+    v = "v" if n in control else "q"
+    terms = [f"({v} {g})" for _,g,m in inc(n) if m == 558]
+    if n in via:
+        m = via[n]
+        terms.append(f"({v} {next(g for _,g,k in inc(n) if k==m)} && " +
+                     fold([f"({v} {g})" for _,g,k in inc(m) if k==558]) + ")")
+    print(f"  let e{n} : {v} {n} ≡ not {fold(terms)} = h.{i if n in control else i+5} in")
+print("""  let lo : v 1101 ≡ true = grind_qf only (held, e46, e1101) in
+  let addr : q 190 ≡ true = h.19 ∙ h.17 high ∙ lo in
+  let vec : v 728 ≡ true = grind_qf only (held, e1465, e728) in
+  let store : v 357 ≡ true = h.16 high ∙ vec in
+  let idx : v 595 ≡ true = grind_qf only (e354, e1168, e595, bit2, bit3) in
+  let br : v 192 ≡ false = grind_qf only (e1721, e1048, e192, bit2, idx) in
+  let hi : v 696 ≡ true = grind_qf only (held, store, e217, e1343, br, e506, e877, e79, e696) in
+  let page : q 610 ≡ true = h.20 ∙ h.18 high ∙ hi in
+  (grind_qf only (e220, e130, e639, addr), grind_qf only (e582, e1067, e821, page))
+""")
+# On the next low phase both paths into each latch are open circuits.
+# At the following rise, copy the low-phase feedback driver.
+print("""
+abbrev Keep : Wire → Wire → Wire → List (ℕ × ℕ × ℕ) → ℕ → ℕ → ℕ → ℕ → Type 0
+Keep v q y es load pos down cell =
+  (q load ≡ false → rail q down cell false es ≡ false → q cell ≡ v cell) ×
+  (rail y down cell false es ≡ true → y 710 ≡ false → y cell ≡ q down) ×
+  (q pos ≡ not (rail q pos 558 false es)) × (q down ≡ not (rail q down 558 false es))
+
+abbrev pub Wait : Wire → Wire → Wire → Type 0
+Wait v q y =
+  Freeze v q × (v 1384 ≡ true) × (v 1125 ≡ true) ×""")
+rows = []
+for i, cell in enumerate(latches):
+    load = 639 if i < 8 else 821
+    assert sorted(g for _,g,_ in inc(cell)) == [load,943]
+    down = pass_to(cell,943)
+    pos = inverter(down)
+    rows.append(f"Keep v q y ab{i} {load} {pos} {down} {cell}")
+print("  " + " ×\n  ".join(rows))
+print("""
+preserved : (v q y : Wire) → Wait v q y → v 943 ≡ true → v 248 ≡ true →
+  q 943 ≡ false → y 943 ≡ true → y 710 ≡ false → latches y ≡ latches v
+preserved v q y h high held low next off =
+  let stop = freeze v q h.0 high held h.1 h.2 in""")
+for i, cell in enumerate(latches):
+    down = pass_to(cell,943)
+    pos = inverter(down)
+    print(f"""  let k = h.{3+i} in
+  let pos : q {pos} ≡ not (q {cell}) = k.2 in
+  let inv : q {down} ≡ not (q {pos}) = k.3 in
+  let eq : q {down} ≡ q {cell} = grind_qf only (pos, inv) in
+  let b{i} : y {cell} ≡ v {cell} =
+    k.1 next off ∙ eq ∙ k.0 stop.{int(i>=8)} low in""")
+print("  grind only (" + ", ".join(f"b{i}" for i in range(13)) + ")")
+print("""
+pub stable-address : (b : ℕ → Wire) (w : ℕ → ℕ → Wire) (n : ℕ) (a : Beam)
+  (p v u : ℕ → Wire) → ReadTrace b w n a p v u →
+  ((j : ℕ) → j ≤ stall a → Buffers (v j)) →
+  ((j : ℕ) → j < stall a → Wait (v j) (p (suc j)) (v (suc j))) →
+  (i : ℕ) → i ≤ stall a → pads (v i) ≡ pads (v 0)
+stable-address b w n a p v u h drive keep zero le = refl
+stable-address b w n a p v u h drive keep (suc i) le =
+  let before = linked b w n a i (p i) (v i) (u i) h.0 (h.2 i omega) omega in
+  let after = linked b w n a (suc i) (p (suc i)) (v (suc i)) (u (suc i)) h.0 (h.2 (suc i) le) le in
+  let hi = (clocks (v i) before.1 before.5).1 ∙ before.7 in
+  let lo = (clocks (p (suc i)) after.0 after.4).1 ∙ after.6 in
+  let c = clocks (v (suc i)) after.1 after.5 in
+  let off : v (suc i) 710 ≡ false = grind_qf only (c.0, after.7) in
+  let hold : v i 248 ≡ true = grind only (le, (stall-law b w n a p v u i h omega).2) in
+  address (v (suc i)) (drive (suc i) le) ∙
+    preserved (v i) (p (suc i)) (v (suc i)) (keep i omega) hi hold lo (c.1 ∙ after.7) off ∙
+    sym (address (v i) (drive i omega)) ∙ stable-address b w n a p v u h drive keep i omega
+""")

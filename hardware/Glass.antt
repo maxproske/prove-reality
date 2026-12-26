@@ -1,7 +1,7 @@
 -- The numbered output nodes, given the sampled switch constraints.
 -- The 151-instruction trace, its entry point and the GRP log are outputs.
 from Prim.Native.Nat use suc
-from RattleGenerated.Prelude use ◌*◌, List, Bool, cond, eqb, ltb, ◌-◌, false, true, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use ◌*◌, List, Bool, cond, eqb, ltb, ◌-◌, true, refl, false, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌
 from std.Path use subst, sym, ap, ◌∙◌
 from Rattle.cpu.types use Cpu
 from Rattle.cpu.specs.Step use Bus, pins13, run
@@ -12,7 +12,9 @@ from Rattle.dragster.specs.Rules use Fastest
 from Rattle.dragster.specs.Video use Font, Program, layout, Sequence, delta
 from Rattle.dragster.specs.Scope use Kernel, Stages, icon
 from Rattle.dragster.crate.proofs.Console use Wiring, console-bound
-from Rattle.dragster.crate.proofs.Monitor use Shown, monitor, timed
+from Rattle.dragster.crate.proofs.Monitor use Shown, monitor
+from Rattle.dragster.crate.proofs.RasterTime use pending
+from Rattle.dragster.crate.proofs.Provenance use cut
 from Rattle.dragster.crate.proofs.Picture use Result, clock
 from Rattle.dragster.crate.proofs.Scan use Latches, readout
 from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty
@@ -69,16 +71,16 @@ last w x left y i small =
     grind only (left, small) in
   ap (w y) e
 
-abbrev pub Signal : List ℕ → Cpu → Board → ℕ → Car → Type 0
-Signal rom cpu state n racer = racer.out ≡ 0 → 0x61 ≤ racer.far →
-  let bus = pins13 Board (fixed rom) in
-  (i : ℕ) × (i ≤ n) × (let entry = run Board bus i cpu state in
-    let beam = entry.1.beam in
+abbrev pub Signal : (D : Type 0) → Bus D → (D → Beam) → List ℕ → Cpu → D → ℕ → Car → Type 0
+Signal D dev timing rom cpu state n racer = racer.out ≡ 0 → 0x61 ≤ racer.far →
+  let bus = pins13 D dev in
+  (i : ℕ) × (i ≤ n) × (let entry = run D bus i cpu state in
+    let beam = timing entry.1 in
     let origin = sample_time beam in
     let face = layout origin (icon racer.gear) 0 racer in
     (entry.0.pc ≡ 0xF1DE) ×
     ((addr : ℕ → ℕ) → origin + 593 < 100000000 →
-    let hist = (run (Observed Board) (tap Board bus) 151 entry.0 (empty entry.1)).1.history in
+    let hist = (run (Observed D) (tap D bus) 151 entry.0 (empty entry.1)).1.history in
     (high low : ℕ → Wire) → Coupled high low hist →
     let log = collect beam addr low hist in
     (before : ℕ → Latches) (setup : Setup) (w : ℕ → ℕ → Wire) →
@@ -97,26 +99,33 @@ Signal rom cpu state n racer = racer.out ≡ 0 → 0x61 ≤ racer.far →
      Glyph rom face.tenths (dark r) × Glyph rom face.hundredths (dark s) ×
      Result racer (readout (dark p)) (readout (dark q)) (readout (dark r)) (readout (dark s)))))
 
-lane : (rom : List ℕ) (cpu : Cpu) (state : Board) (n wait : ℕ) (racer : Car) →
-  Font rom → Panel wait racer → Shown Board rom (fixed rom) (λ b. b.ram) cpu state n racer →
-  Signal rom cpu state n racer
-lane rom cpu state n wait racer font panel shown clean over =
-  let hit = timed rom cpu state n racer shown clean over in
-  let bus = pins13 Board (fixed rom) in
-  let entry = run Board bus hit.0 cpu state in
-  let beam = entry.1.beam in
+abbrev Sync : (D : Type 0) → Bus D → (D → Beam) → Type 0
+Sync D dev timing = (d : D) (v : ℕ) → (timing (dev.after_write d 2 v)).hold ≡ true
+
+lane : (D : Type 0) (dev : Bus D) (ram : D → ℕ → ℕ) (timing : D → Beam) → Sync D dev timing →
+  (rom : List ℕ) (cpu : Cpu) (state : D) (n wait : ℕ) (racer : Car) →
+  Font rom → Panel wait racer → Shown D rom dev ram cpu state n racer →
+  Signal D dev timing rom cpu state n racer
+lane D dev ram timing sync rom cpu state n wait racer font panel shown clean over =
+  let hit = shown clean over (λ b. sample_time (timing b)) in
+  let bus = pins13 D dev in
+  let entry = run D bus hit.0 cpu state in
+  let beam = timing entry.1 in
   let origin = sample_time beam in
   let face = layout origin (icon racer.gear) 0 racer in
   let safe = subst (λ w. Panel w racer) (panel clean over).0 panel in
   let claim = clock origin (icon racer.gear) 0 racer safe clean over in
-  let hist = (run (Observed Board) (tap Board bus) 151 entry.0 (empty entry.1)).1.history in
-  (hit.0, hit.1, (hit.2.0, λ addr live high low coupled before setup w rows s t u v.
+  let hist = (run (Observed D) (tap D bus) 151 entry.0 (empty entry.1)).1.history in
+  let prev = hit.2.0 in
+  let hold : beam.hold ≡ true =
+    ap (λ z. (timing z).hold) prev.2 ∙ sync prev.0 prev.1 in
+  (hit.0, hit.1, (hit.2.1, λ addr live high low coupled before setup w rows s t u v.
     let lag : ℕ = 1 in
     let a = historyAt w 166 in let b = historyAt w 182 in
     let c = historyAt w 214 in let d = historyAt w 230 in
     let log = collect beam addr low hist in
     let events = subst (λ xs. Sequence face xs rom) (sym (replay beam addr high low hist coupled))
-      (hit.2.1 addr live).1 in
+      (hit.2.3.3 beam addr (pending beam hold) live).1 in
     let first = λ (y : ℕ) (ok : y < 8). starts setup y (w y) (rows y ok) in
     let digits = serial-digits face rom log font events claim.0.0 claim.0.1 claim.0.2 claim.0.3
       before 83 lag omega omega omega a b c d
@@ -142,16 +151,45 @@ lane rom cpu state n wait racer font panel shown clean over =
        (λ y i low col. bit false d z pd y i low col ∙ digits.3.1 y i low col),
        grind only (internal, digit false a p pa, digit true b q pb, digit true c r pc, digit false d z pd)))))
 
-pub outputs : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 → Stages rom × Kernel rom → Font rom → Program rom →
-  (d : Board) (c : Cpu) → c.pc ≡ vector rom → Wired c → (k n : ℕ) →
-  let bus = pins13 Board (fixed rom) in
-  let s = run Board bus k c d in
-  s.0.pc ≡ TOP → (run Board bus n s.0 s.1).0.pc ≡ 0xF226 →
-  Signal rom s.0 s.1 n (car s.1.ram 0) × Signal rom s.0 s.1 n (car s.1.ram 1)
-outputs rom bound lift fastest checks font program d c reset wired k n top end =
-  let s = run Board (pins13 Board (fixed rom)) k c d in
-  let wait = byte s.1.ram 0x8D in
-  let panels = (console-bound Board rom (fixed rom) (λ b. b.ram) (wiring rom) bound d c reset wired k).1 top in
-  let rows = monitor Board rom (fixed rom) (λ b. b.ram) (wiring rom) bound lift fastest checks font program d c reset wired k n top end in
-  (lane rom s.0 s.1 n wait (car s.1.ram 0) font panels.0 rows.0,
-   lane rom s.0 s.1 n wait (car s.1.ram 1) font panels.1 rows.1)
+-- Peripheral bytes may change on every read. The entry clock comes
+-- from the immediately preceding WSYNC on the same device.
+pub outputs : (D : Type 0) (dev : Bus D) (ram : D → ℕ → ℕ) (timing : D → Beam) →
+  Sync D dev timing → (rom : List ℕ) → Wiring D rom dev ram →
+  Bound rom → Lift rom → Fastest 167 → Stages rom × Kernel rom → Font rom → Program rom →
+  (d : D) (c : Cpu) → c.pc ≡ vector rom → Wired c → (k n : ℕ) →
+  let bus = pins13 D dev in
+  let s = run D bus k c d in
+  s.0.pc ≡ TOP → (run D bus n s.0 s.1).0.pc ≡ 0xF226 →
+  Signal D dev timing rom s.0 s.1 n (car (ram s.1) 0) ×
+  Signal D dev timing rom s.0 s.1 n (car (ram s.1) 1)
+outputs D dev ram timing sync rom wire bound lift fastest checks font program d c reset start k n top end =
+  let s = run D (pins13 D dev) k c d in
+  let wait = byte (ram s.1) 0x8D in
+  let panels = (console-bound D rom dev ram wire bound d c reset start k).1 top in
+  let rows = monitor D rom dev ram wire bound lift fastest checks font program d c reset start k n top end in
+  let showLane = lane D dev ram timing sync rom s.0 s.1 n wait in
+  (showLane (car (ram s.1) 0) font panels.0 rows.0,
+   showLane (car (ram s.1) 1) font panels.1 rows.1)
+
+pub board-sync : (rom : List ℕ) → Sync Board (fixed rom) (λ b. b.beam)
+board-sync rom d v = refl
+
+-- Anchor the result to the last TOP before the observed draw endpoint.
+pub latest : (D : Type 0) (dev : Bus D) (ram : D → ℕ → ℕ) (timing : D → Beam) →
+  Sync D dev timing → (rom : List ℕ) → Wiring D rom dev ram →
+  Bound rom → Lift rom → Fastest 167 → Stages rom × Kernel rom → Font rom → Program rom →
+  (d : D) (c : Cpu) → c.pc ≡ vector rom → Wired c → (k n : ℕ) →
+  let bus = pins13 D dev in
+  let pc = λ (i : ℕ). (run D bus i c d).0.pc in
+  k ≤ n → pc k ≡ TOP → pc n ≡ 0xF226 →
+  (j : ℕ) × (m : ℕ) × (j ≤ m) × (m ≤ n) × (pc j ≡ TOP) × (pc m ≡ 0xF226) ×
+  ((i : ℕ) → i ≤ n → pc i ≡ TOP → i ≤ j) ×
+  ((i : ℕ) → j ≤ i → pc i ≡ 0xF226 → m ≤ i) ×
+  (let s = run D bus j c d in
+   Signal D dev timing rom s.0 s.1 (m - j) (car (ram s.1) 0) ×
+   Signal D dev timing rom s.0 s.1 (m - j) (car (ram s.1) 1))
+latest D dev ram timing sync rom wire bound lift fastest checks font program d c reset start k n le top end =
+  let r = cut D rom dev ram wire bound d c reset start k n le top end in
+  (r.0, r.1, r.2, r.3, r.4, r.5, r.6, r.7,
+   outputs D dev ram timing sync rom wire bound lift fastest checks font program
+     d c reset start r.0 (r.1 - r.0) r.4 r.8)

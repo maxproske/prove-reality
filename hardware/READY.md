@@ -3,7 +3,7 @@
 `Ready.stall-law` connects the TIA horizontal timing proof to a Visual6502
 revision D CPU circuit and the committed Rattle `Ntsc.stall` definition.
 The result covers CPU pipeline control and the external R/W signal.
-It does not prove stability of the address bus or a complete CPU transition.
+Address stability is conditional on the instruction bits described below.
 
 ## CPU result
 
@@ -79,3 +79,22 @@ match the low bits of the model PC. `Socket` supplies the cartridge
 byte selected by A0 through A10 when A12 is high. The theorem assumes
 retention across isolated phases and the PLA flag mapping. It leaves
 the remaining instruction cycles open.
+
+`Ready.stable-address` covers each high sample from the first read
+through release, including a zero-length stall. The checked driver
+model uses 210 device records for the thirteen pads. The 52-record
+control cone derives that both update enables are off in the next low
+phase when hold is high, IR2 is set and IR3 is clear. Those bits cover
+all four zero-page store opcodes observed writing WSYNC ($84, $85, $86,
+$95). Physical retention of isolated latches, recirculation from the
+low-phase drivers, the IR bits at held samples and local settled gate
+equations are premises. The theorem does not derive the initial address
+from the PC or assert a glitch-free bus between samples.
+
+The read witness covers `ReadTrace` alone. In the local Perfect6502
+replay the first SYNC record at $F000 has S=$BD, X=$C0 and Z set.
+`Ntsc.reset_cpu` has S=$FD, X=0 and Z clear. `Wired` permits either
+initial state. The flags in `Settled` must match the chosen run.
+SYNC is an internal probe. The replay tags the preceding low phase
+and uses a scheduled RDY input. It cannot witness every high-phase
+SYNC condition or prove physical coupling to the TIA.
