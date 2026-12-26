@@ -39,6 +39,7 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 | [Sync](Sync.antt) | 33 additional | Horizontal sync decode, storage and pad pull-down |
 | [Luma](Luma.antt) | 15 additional | Horizontal and vertical blanking input gates |
 | [Ports](Ports.antt) | 16 additional | L0, L1, L2 and BL drivers and pad pull-downs |
+| [Colour](Colour.antt) | 84 additional | Colour address decode and twelve brightness cells |
 
 ## What the top-level proof requires
 
@@ -322,8 +323,48 @@ playfield at 2508. In the digit cells it derives 595 from the
 playfield and the inactive ball at 2043, then 735 from 595.
 These four node values are no longer inputs. Both captures matched
 the expanded priority circuit at all 640 sampled positions.
-The field still assumes the specified colour bits, quiet competing
+The direct field path assumes the specified colour bits, quiet competing
 objects and inactive vertical blank. Latch retention is assumed.
+
+### Colour writes and storage
+
+The setup checker now checks the PC $F16F at step 296 and that RAM
+$AA, $D4 and $D5 still hold the values seen at the lane entry.
+[Install](Install.antt) transports the lane and its disqualification
+flag from that entry. For a completed, clean lane,
+[Readout.colours](Readout.antt) proves these writes with both pad
+samples earlier than the first launch sample at offset 159.
+
+| Module | RAM read | Instruction | TIA register |
+|---|---|---:|---|
+| [Tint](Tint.antt) | $86 at 192 | 193, 194 | COLUP0, COLUP1 |
+| [Back](Back.antt) | $89 at 288 | 290 | COLUBK after WSYNC |
+| [Paint](Paint.antt) | $8C at 300 | 301 | COLUPF after the clean branch |
+
+For the alternative path through `Readout.Source`, the caller supplies
+`PlainCell` and `PlainNetwork` without per-pixel colour bits.
+[Colour.retained](Colour.antt) takes three bits from each write and
+follows twelve storage cells through offset 246 of the eighth row.
+Each unpulled node samples either the current data bus or the preceding
+half-clock's output. Both inverter stages use the generated channels.
+The decoder is checked at the write and the select must stay low
+afterwards for that register. The switch equations and this absence
+of re-selection are assumptions. The direct paths through `Cell`
+and `Network` remain available.
+
+`Contrast` still requires the three sampled RAM bytes to encode ink
+luminance 0 for both players and the playfield, and background 6.
+The code at $F018 combines table bytes with $84 and $85. The capture
+alone cannot justify those levels across runs or establish decoded
+colour or contrast on a television.
+
+On both captured lanes the loads were $00, $CC and $00 in execution
+order. The switch check matched 154,188 cell transitions. Flipping
+one select, feedback gate, storage node, inverter or output at a time
+failed in all twelve trials. Rattle also rejected pairing node 361
+with column 5 instead of 6. Changing one byte at any of $F15D, $F52B,
+$F184 and $F176 by toggling bit zero caused `position` to refuse.
+
 [Capture.separator](Capture.antt) reads the internal byte when node 682
 selects ENABL. Under the ball decoder equations and pad coupling this
 gives the eight CPU writes in newest-first order. The last write is

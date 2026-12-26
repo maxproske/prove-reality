@@ -1,0 +1,84 @@
+-- Charge storage is sampled every half-clock from each accepted write.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use Bool, cond, false, true, ℕ, ◌+◌, ◌-◌, ◌≤◌, ◌<◌, ◌≡◌
+from std.Path use ap, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use
+  Wire, bit, Register, Transfer, ColourPorts, reg0, reg1, reg2, reg3,
+  colour0, colour1, colour2, colour3, move0, move1, move2, move3
+from Rattle.dragster.crate.proofs.Luma use Levels
+from Rattle.dragster.crate.proofs.Pads use Write, byte, column, strobes
+
+abbrev pub Bits : Register → Wire → ℕ → Type 0
+Bits r v b = (v r.1 ≡ bit b 6) × (v r.2 ≡ bit b 5) × (v r.3 ≡ bit b 4)
+
+abbrev Store : Register → (Wire → Wire → Type 0) → (ℕ → Wire) → ℕ → ℕ → Type 0
+Store r cells w t end =
+  ColourPorts (w (t + 2)) × cells (w (t + 1)) (w (t + 2)) ×
+  ((i : ℕ) → t + 2 + i < end →
+    let v = w (t + 2 + suc i) in
+    ColourPorts v × cells (w (t + 2 + i)) v × (v r.0 ≡ false))
+
+retain : (r : Register) (cells : Wire → Wire → Type 0) →
+  ((a v : Wire) → ColourPorts v → cells a v → Transfer r a v) →
+  (w : ℕ → Wire) (t end addr b : ℕ) → Write (w (t + 1)) (w (t + 2)) addr b →
+  Store r cells w t end → w (t + 2) r.0 ≡ true →
+  (k : ℕ) → t + 2 ≤ k → k ≤ end → Bits r (w k) b
+retain r cells move w t end addr b write store on k lo hi =
+  let p = w (t + 1) in let v = w (t + 2) in
+  let payload = byte p v write.0 write.1 write.2 write.3 ∙ write.6 in
+  let x : v 361 ≡ bit b 6 = (column 6 v omega).0 ∙ ap (λ z. bit z 6) payload in
+  let y : v 1360 ≡ bit b 5 = (column 5 v omega).0 ∙ ap (λ z. bit z 5) payload in
+  let z : v 987 ≡ bit b 4 = (column 4 v omega).0 ∙ ap (λ z. bit z 4) payload in
+  let step = move p v store.0 store.1 in
+  let init : Bits r v b = (grind only (step.0,on,x), grind only (step.1,on,y), grind only (step.2,on,z)) in
+  subst (λ n. Bits r (w n) b) (omega only lo)
+    (keep r cells move w t end b store init (k - (t + 2)) (omega only (lo,hi)))
+  where
+    keep : (r : Register) (cells : Wire → Wire → Type 0) →
+      ((a v : Wire) → ColourPorts v → cells a v → Transfer r a v) →
+      (w : ℕ → Wire) (t end b : ℕ) → Store r cells w t end → Bits r (w (t + 2)) b →
+      (i : ℕ) → t + 2 + i ≤ end → Bits r (w (t + 2 + i)) b
+    keep r cells move w t end b store init zero le = subst (λ n. Bits r (w n) b) omega init
+    keep r cells move w t end b store init (suc i) le =
+      let old = keep r cells move w t end b store init i (omega only le) in
+      let h = store.2 i (omega only le) in
+      let step = move (w (t + 2 + i)) (w (t + 2 + suc i)) h.0 h.1 in
+      (grind only (step.0,h.2,old.0), grind only (step.1,h.2,old.1), grind only (step.2,h.2,old.2))
+
+abbrev pub Stores : (ℕ → Wire) → (ℕ → ℕ) → ℕ → Type 0
+Stores w t end =
+  Store reg0 colour0 w (t 193) end × Store reg1 colour1 w (t 194) end ×
+  Store reg2 colour2 w (t 301) end × Store reg3 colour3 w (t 290) end
+
+pub retained : (w : ℕ → Wire) (t : ℕ → ℕ) (end p f b : ℕ) →
+  let sent = λ (i addr value : ℕ). Write (w (t i + 1)) (w (t i + 2)) addr value in
+  sent 193 6 p → sent 194 7 p → sent 301 8 f → sent 290 9 b →
+  Stores w t end → (k : ℕ) → k ≤ end →
+  t 193 + 2 ≤ k → t 194 + 2 ≤ k → t 301 + 2 ≤ k → t 290 + 2 ≤ k →
+  Bits reg0 (w k) p × Bits reg1 (w k) p × Bits reg2 (w k) f × Bits reg3 (w k) b
+retained w t end p f b a c d e stores k hi i j l m =
+  let u = λ (n : ℕ). w (t n + 1) in
+  let v = λ (n : ℕ). w (t n + 2) in
+  (retain reg0 colour0 move0 w (t 193) end 6 p a stores.0
+    (grind only (((strobes (u 193) (v 193) a.0).6 stores.0.0).0,a.4,a.5)) k i hi,
+   retain reg1 colour1 move1 w (t 194) end 7 p c stores.1
+    (grind only (((strobes (u 194) (v 194) c.0).6 stores.1.0).1,c.4,c.5)) k j hi,
+   retain reg2 colour2 move2 w (t 301) end 8 f d stores.2
+    (grind only (((strobes (u 301) (v 301) d.0).6 stores.2.0).2,d.4,d.5)) k l hi,
+   retain reg3 colour3 move3 w (t 290) end 9 b e stores.3
+    (grind only (((strobes (u 290) (v 290) e.0).6 stores.3.0).3,e.4,e.5)) k m hi)
+
+-- Only the three luminance bits are constrained. Hue may differ.
+abbrev pub Contrast : ℕ → ℕ → ℕ → Type 0
+Contrast p f b =
+  (bit p 6 ≡ false) × (bit p 5 ≡ false) × (bit p 4 ≡ false) ×
+  (bit f 6 ≡ false) × (bit f 5 ≡ false) × (bit f 4 ≡ false) ×
+  (bit b 6 ≡ false) × (bit b 5 ≡ true) × (bit b 4 ≡ true)
+
+pub levels : (v : Wire) (p f b : ℕ) → Contrast p f b →
+  Bits reg0 v p × Bits reg1 v p × Bits reg2 v f × Bits reg3 v b → Levels v
+levels v p f b c h =
+  (h.0.0 ∙ c.0, h.0.1 ∙ c.1, h.0.2 ∙ c.2,
+   h.1.0 ∙ c.0, h.1.1 ∙ c.1, h.1.2 ∙ c.2,
+   h.2.0 ∙ c.3, h.2.1 ∙ c.4, h.2.2 ∙ c.5,
+   h.3.0 ∙ c.6, h.3.1 ∙ c.7, h.3.2 ∙ c.8)

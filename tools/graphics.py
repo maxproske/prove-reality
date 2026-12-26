@@ -1342,3 +1342,55 @@ for label, driver, pad in [("L0", 949, 2390), ("L1", 1425, 2367),
     net(f"out{label}", [i for i, _, _ in inc(driver)])
     net(f"pin{label}", [i for i, _, _ in inc(pad)])
 print(f"-- {len(used)-start} additional transistor records for luminance and blank pins")
+
+# A floating storage node is driven either by a bus line or by the
+# preceding output through the complementary feedback pass gate.
+start = len(used)
+colour_regs = [
+    ("COLUP0", 31, 933, (1807, 298, 1353)),
+    ("COLUP1", 217, 74, (2610, 547, 2029)),
+    ("COLUPF", 1371, 1905, (483, 1651, 2595)),
+    ("COLUBK", 2216, 2332, (1796, 1298, 448)),
+]
+cone("ColourPorts", [r[1] for r in colour_regs] + [r[2] for r in colour_regs])
+print("""
+abbrev charge : Wire → Wire → ℕ → ℕ → Net → Bool
+charge a v n out [] = false
+charge a v n out (e ∷ es) =
+  let source = λ (i : ℕ). cond (eqb i out) (a i) (v i) in
+  let on = (eqb e.1 n && source e.2) || (eqb e.2 n && source e.1) in
+  (v e.0 && on) || charge a v n out es
+
+abbrev pub Register : Type 0
+Register = ℕ × ℕ × ℕ × ℕ
+abbrev pub Transfer : Register → Wire → Wire → Type 0
+Transfer r a v =
+  (v r.1 ≡ cond (v r.0) (v 361) (a r.1)) ×
+  (v r.2 ≡ cond (v r.0) (v 1360) (a r.2)) ×
+  (v r.3 ≡ cond (v r.0) (v 987) (a r.3))
+""")
+for index, (label, select, hold, outs) in enumerate(colour_regs):
+    assert names[select] == label and gate(hold, G) == select
+    laws = []
+    for bus, out in zip([361, 1360, 987], outs, strict=True):
+        [mid] = [m for _, g, m in inc(out) if g == hold]
+        inv = gate(out, G)
+        assert pu[mid] == 0 and pu[out] == pu[inv] == 1
+        assert len(inc(mid)) == len(inc(out)) == 2 and len(inc(inv)) == 1
+        net(f"cell{out}", [device(mid, bus, select), device(mid, out, hold),
+                           device(inv, G, mid), device(out, G, inv)])
+        laws.extend([f"v {mid} ≡ charge a v {mid} {out} cell{out}",
+                     f"v {inv} ≡ high v cell{out} 9999 {inv}",
+                     f"v {out} ≡ high v cell{out} {mid} {out}"])
+    print(f"""abbrev pub reg{index} : Register
+reg{index} = {select, *outs}
+abbrev pub colour{index} : Wire → Wire → Type 0
+colour{index} a v =
+  {product(laws)}
+pub move{index} : (a v : Wire) → ColourPorts v → colour{index} a v → Transfer reg{index} a v
+move{index} a v ports h =
+  let feedback = (reduceColourPorts v ports).{4+index} in
+  (grind only (feedback, h.0, h.1, h.2),
+   grind only (feedback, h.3, h.4, h.5),
+   grind only (feedback, h.6, h.7, h.8))""")
+print(f"-- {len(used)-start} additional transistor records for colour storage")

@@ -55,7 +55,7 @@ from Rattle.dragster.crate.proofs.Graphics use cell0, cell1, Bank, bank0, bank1,
 from Rattle.dragster.types use ntsc-Beam as Beam, video-Store as Store
 from Rattle.dragster.specs.Ntsc use on_write
 from Rattle.dragster.crate.proofs.Tia use Stable, writing, state, possible, Retain, capture
-from Rattle.dragster.crate.proofs.Graphics use Wire, Net, high, Controls, reduceControls, Rails, asNat, Resp, reduceResp, MotionPorts, reduceMotionPorts, BallPort, reduceBallPort, FieldPort, reduceFieldPort
+from Rattle.dragster.crate.proofs.Graphics use Wire, Net, high, Controls, reduceControls, Rails, asNat, Resp, reduceResp, MotionPorts, reduceMotionPorts, BallPort, reduceBallPort, FieldPort, reduceFieldPort, ColourPorts, reduceColourPorts
 from Rattle.dragster.crate.proofs.Period use aligned
 from Rattle.dragster.crate.proofs.Observe use History, emit, port, schedule
 from Rattle.dragster.crate.proofs.RasterTime use play, Start, synchronized
@@ -145,7 +145,11 @@ pub strobes : (p v : Wire) → Edge p v → Match p v ×
                    (v 2328 ≡ (writing p && eqb (Address p) 33)) ×
                    (v 984 ≡ (writing p && eqb (Address p) 42))) ×
   (BallPort v → v 682 ≡ (writing p && eqb (Address p) 31)) ×
-  (FieldPort v → v 1833 ≡ (writing p && eqb (Address p) 10))
+  (FieldPort v → v 1833 ≡ (writing p && eqb (Address p) 10)) ×
+  (ColourPorts v → (v 31 ≡ (writing p && eqb (Address p) 6)) ×
+                   (v 217 ≡ (writing p && eqb (Address p) 7)) ×
+                   (v 1371 ≡ (writing p && eqb (Address p) 8)) ×
+                   (v 2216 ≡ (writing p && eqb (Address p) 9)))
 strobes p v h =
   let c = capture p h.0 h.2 in
   let s = h.1 in
@@ -192,7 +196,13 @@ print("""  ( ( grind only (clk, wr, d.0, w2659, w2099, w2304, w2130, w1765, w191
      grind only (clk, wr, r.1, w850, w465, w2454, w2304, w2554, w1917),
      grind only (clk, wr, r.2, w850, w465, w1765, w2304, w2099, w30))
   , λ ball. grind only (clk, wr, reduceBallPort v ball, w1765, w2659, w1917, w2130, w2099, w658)
-  , λ pf. grind only (clk, wr, (reduceFieldPort v pf).0, w2304, w465, w2659, w2099, w30, w1765) )
+  , λ pf. grind only (clk, wr, (reduceFieldPort v pf).0, w2304, w465, w2659, w2099, w30, w1765)
+  , λ ports.
+    let r = reduceColourPorts v ports in
+    (grind only (clk, wr, r.0, w465, w658, w2099, w30, w2454, w2659),
+     grind only (clk, wr, r.1, w465, w658, w2099, w1917, w2454, w2659),
+     grind only (clk, wr, r.2, w465, w2304, w1765, w30, w2554, w2659),
+     grind only (clk, wr, r.3, w465, w2304, w1765, w1917, w2554, w2659)) )
 """)
 
 
