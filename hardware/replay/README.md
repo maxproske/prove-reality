@@ -51,3 +51,9 @@ bits and cartridge are behavioural. The only post-underflow INTIM read
 was during startup. The samples encode blanking, colour and luminance
 controls before analog output. This is one experiment, separate from the
 machine-checked switch lemmas.
+
+Retaining the startup divider phase added 122 instructions and 380 CPU
+clocks before the race. All 339 logged events and picture records from
+expiry onward agreed after subtracting five lines. The aligned video
+files were byte-identical (20,222,598 bytes each). Neither model had a
+reload collision across 1,016 TIM64T loads. Both are simulations.
