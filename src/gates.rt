@@ -1,0 +1,53 @@
+//! Track runs that miss at least one speed or clutch gate. Once a gate is
+//! missed, the whole unrestricted suffix is available.
+use crate::search::{extend, finishes, state, State, STATES};
+ghost { from Rattle.dragster.specs.Gates use Gates, gate, pick };
+
+#[total]
+fn gate(k: u8, s: State) -> bool
+    requires { specs.Valid s }
+    ensures { result ≡ gate k s }
+{
+    let v = s.speed as u16;
+    if k == 0 { s.clutch }
+    else if k == 1 { !s.clutch }
+    else if k == 2 { v == 2 }
+    else if 18 <= k && k <= 24 { v + 4 == 2 * k as u16 && (!s.clutch || k == 24) }
+    else if 35 <= k && k <= 42 { v + 6 == 2 * k as u16 && (!s.clutch || k == 42) }
+    else { true }
+}
+
+#[total]
+fn merge(k: u8, all: &[u16], bad: &[u16]) -> Vec<u16>
+    requires full { length all.now ≡ types.search-STATES }
+    requires size { length bad.now ≡ types.search-STATES }
+    ensures size { length result ≡ types.search-STATES }
+    ensures pick { (s : types.search-State) → specs.Valid s → specs.look result s ≡ pick k all.now bad.now s }
+{
+    let mut new: Vec<u16> = Vec::with_capacity(STATES);
+    let mut i = 0;
+    while i < STATES {
+        let s = state(i);
+        new.push(if gate(k, s) { bad[i] } else { all[i] });
+        i += 1;
+    }
+    new
+}
+
+#[total]
+pub fn check() -> bool
+    ensures { result ≡ true → Gates }
+{
+    let mut all: Vec<u16> = vec![0; STATES];
+    let mut bad: Vec<u16> = vec![0; STATES];
+    let mut n: u8 = 0;
+    while n < 167 {
+        all = extend(&all);
+        if n >= 124 {
+            let later = extend(&bad);
+            bad = merge(166 - n, &all, &later);
+        }
+        n += 1;
+    }
+    !finishes(&bad)
+}

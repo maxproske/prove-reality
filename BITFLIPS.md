@@ -18,4 +18,24 @@ After the [normal build](README.md#running-it), set `ROM` to your cartridge dump
 - **Clock rate.** Hold bit 2 of $B7 low from power-on. The same driving takes 167 turns, but the hidden clock byte loses precision and the clock ends at 5.5110.
 - **Clock digits.** The one-line edit omits the last shift, making a 168-turn run worth 5.61. Clearing bit 4 of $B5 at picture 1408 takes a tenth off the clock.
 
-The [driver](src/witness.rt) supplies the bit, timing and inputs. The [proved checkers](src/fault.rt) replay the processor and verify the result. The theorem statements quantify over the witnesses. The explanations above describe these particular runs.
+The [driver](src/witness.rt) supplies the bit, timing and inputs. The [proved checkers](src/fault.rt) replay the processor and verify the result. The checkers certify the specified bit, instruction counts and lane. The explanations above describe these particular runs.
+
+## After the finish, exactly which clocks are one bit from 5.51?
+
+[Recorded](specs/Bound.antt) is part of the normal cartridge proof. Every eligible nonblank finish is an exact multiple of 0.0334 seconds. Flipping one bit anywhere in its three stored clock bytes can give the visible bytes 05 51 **if and only if** the original clock is one of these three.
+
+| Turns | Original clock | Player 2 bit to clear |
+| ---: | ---: | --- |
+| 171 | 5.7114 | $B6 bit 5 |
+| 225 | 7.5150 | $B4 bit 1 |
+| 764 | 25.5176 | $B4 bit 5 |
+
+So a finished **5.57 needs two bits** ($57 XOR $51 = $06). The 5.61 example above changes a running clock, before a later carry.
+
+To check all three cases, delay the ten-press run in neutral. Each replay checks the result immediately, with zero instructions after the flip.
+
+    tools/fault.sh "$ROM" "$bin" flip B6 5 534  <(awk -v delay=4   -f tools/buttons.awk)
+    tools/fault.sh "$ROM" "$bin" flip B4 1 646  <(awk -v delay=58  -f tools/buttons.awk)
+    tools/fault.sh "$ROM" "$bin" flip B4 5 1718 <(awk -v delay=597 -f tools/buttons.awk)
+
+This classification covers stored clock bits after a normal finish. A fault during play, a stuck bit, or a change to how digits are drawn is a different question.

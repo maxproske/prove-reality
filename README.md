@@ -58,15 +58,26 @@ Is the 5.57 run itself fair? I'd say yes. It's player 1 in game 1, no disqualifi
 
 **One gas press and nine pulls left.** Start with both controls up. Count presses during the countdown and exclude Reset. In game 1, player 2 holds left before the light, presses gas three turns early and lets go of the stick on turn 0. Tap left on turns 10, 30, 55, 86, 95, 108 and 117. Pull left on 144, hold it through the line and release gas on 145.
 
-After [building](#running-it), replay the [ten-press run](tools/buttons.awk) with the proved checker and run the separate [input search](tools/buttons.cpp).
+The minimum is **10 presses and 19 contact changes**. Eight pulls with unlimited gas reach at most 24,803, 29 short. Every winner has gas on at least once in turns 0–66 and off at least once in turns 67–166. That requires at least two gas changes, nine clutch pulls and eight releases.
 
+### What else must a perfect race do?
+
+- **One switch.** Wire left and gas to the same switch. When the two reads disagree, the switch had to change between them. With 28 disagreements a car reaches at most 24,828, four short. One winning tape uses exactly 29. Two winning cars therefore need at least **58** between-read changes. This counts sampled differences, excluding changes between turns. The proof doesn't model the physical switch or its timing.
+- **Mandatory inputs.** Every winner starts with the clutch in, releases it on turn 0 and keeps it out on turns 17–22 and 34–40. [Speed](specs/Gates.antt) must be 2 entering turn 2, then 32, 34, …, 44 entering turns 18–24 and 64, 66, …, 78 entering turns 35–42.
+- **Earliest last input.** Let go of both controls for the last **15 turns**, or hold left without gas for the last **33**. One turn longer fails, even allowing any fixed combination in the second case.
+
+Across **28 checked winning tapes**, every gas sample takes both values, and every clutch sample except the 14 above takes both values. This settles which individual inputs are forced. It doesn’t say the other inputs can be chosen independently.
+
+These results concern 167-turn game 1 runs from all 512 starts in [Rules](specs/Rules.antt). [Routes](proofs/Routes.antt) checks the winning tapes directly. [Cost](specs/Cost.antt) charges distance per pull or disagreement so the search needs no extra table per budget. [Restrict](specs/Restrict.antt) fixes one or both inputs over a turn interval.
+
+After [building](#running-it), run the independent lower bounds and replay the [ten-press run](tools/buttons.awk) from power-on.
+
+    bin="$(bazel info bazel-bin)/dragster"
+    for check in splits pulls late held gates hands-off coast gas left both; do
+        "$bin" "$check"
+    done
     awk -f tools/buttons.awk > buttons.inputs
-    tools/lowest.sh ROM "$(bazel info bazel-bin)/dragster" buttons.inputs
-    c++ -O3 -std=c++17 tools/buttons.cpp -o /tmp/buttons && /tmp/buttons
-
-The checker proves the finish. The game 1 minimum comes from an exhaustive C++ search over all 512 starts in [the rules](specs/Rules.antt). Eight pulls with unlimited gas reach at most 24,803, **29 short**. Never releasing gas, even with a delayed press or no press, reaches at most 24,010. Nine pulls need eight releases, so the run also minimizes contact changes at 19.
-
-How soon can you stop changing inputs on other 5.57 runs? In the model, you can leave both controls up for the last 15 turns or hold a fixed combination for 33. One turn longer fails in either case. These input bounds are computational results without Rattle proofs.
+    tools/lowest.sh ROM "$bin" buttons.inputs
 
 ## What you still have to trust
 
@@ -81,7 +92,7 @@ Also, the 5.57 run is a run on the model, where the timer and the video chip alw
 
 ## What if RAM fails?
 
-One flipped or stuck RAM bit can leave a car over the line with 5.51 on the clock and no disqualification. [Three checked examples](BITFLIPS.md) show how. This is a separate result about a faulty console and says nothing about the disputed record.
+One flipped or stuck RAM bit can leave a car over the line with 5.51 on the clock and no disqualification. After a normal finish, exactly three clock readings are one bit away from 5.51. [The proof and replays](BITFLIPS.md) cover 5.71, 7.51 and 25.51. This is a separate result about a faulty console and says nothing about the disputed record.
 
 ## Running it
 

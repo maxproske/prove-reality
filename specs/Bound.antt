@@ -8,7 +8,7 @@
 -- proved for a cartridge by the checkers of src/lift.rt and src/play.rt, and `Lowest` is the
 -- contract of `lowest` in src/lowest.rt.
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, eqb, false, leb, true, ◌||◌, ℕ, ◌∷◌, ◌^◌, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+    Bool, bit_xor, List, None, Option, Some, [], cond, eqb, false, leb, true, ◌||◌, ℕ, ◌∷◌, ◌^◌, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from native.List use get_or
 from Rattle.cpu.specs.Step use Bus, pins13, run, step
 from Rattle.cpu.types use Cpu
@@ -55,10 +55,29 @@ time c = decimal c.high * 10000 + decimal c.mid * 100 + decimal c.low
 abbrev pub Blank : Car → Type 0
 Blank c = (c.high ≡ 0xAA) × (c.mid ≡ 0xAA)
 
+-- The eight neighbours of a byte, flipping one bit of the target back.
+abbrev pub Neighbor : ℕ → ℕ → Type 0
+Neighbor x y =
+  ((x ≡ bit_xor y 1) ⊎ (x ≡ bit_xor y 2) ⊎ (x ≡ bit_xor y 4) ⊎ (x ≡ bit_xor y 8))
+  ⊎ ((x ≡ bit_xor y 16) ⊎ (x ≡ bit_xor y 32) ⊎ (x ≡ bit_xor y 64) ⊎ (x ≡ bit_xor y 128))
+
+-- A single flip after the race. A low-byte flip leaves both visible bytes alone.
+abbrev pub From551 : Car → Type 0
+From551 c = ((c.high ≡ 5) × Neighbor c.mid 0x51) ⊎ (Neighbor c.high 5 × (c.mid ≡ 0x51))
+  ⊎ ((c.high ≡ 5) × (c.mid ≡ 0x51))
+
+abbrev pub Candidates : Car → Type 0
+Candidates c = (time c ≡ 57114) ⊎ (time c ≡ 75150) ⊎ (time c ≡ 255176)
+
+abbrev pub Recorded : Car → Type 0
+Recorded c = Digits c.high × Digits c.mid × Digits c.low × (55778 ≤ time c)
+  × (time c % 334 ≡ 0)
+  × (From551 c → Candidates c) × (Candidates c → From551 c)
+
 -- A car that is over the line and not disqualified shows no time at all, or decimal digits
 -- that read 5.57 or more.
 abbrev pub Safe : Car → Type 0
-Safe c = c.out ≡ 0 → 0x61 ≤ c.far → Blank c ⊎ (Digits c.high × Digits c.mid × Digits c.low × (55778 ≤ time c))
+Safe c = c.out ≡ 0 → 0x61 ≤ c.far → Blank c ⊎ Recorded c
 
 -- One bit per byte, low bit first. Start at the NTSC reset vector, follow both arms of
 -- branches, follow calls and their continuations, stop at returns. See README.
