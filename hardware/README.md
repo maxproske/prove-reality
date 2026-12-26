@@ -302,3 +302,11 @@ sample and a decode, launch or enable sample. Across both lanes, the
 switch checks for the overlapping cones, bus edges and write selection
 agreed at all 96 coincidences, including 16 writes. Flipping node 90 at
 the first coincidence broke the launch equation for node 1163.
+
+[Overlap.possible](Overlap.antt) constructs a single function of
+half-clock and node for all six overlaps on one row. It checks five
+read edges and a GRP1 write with arbitrary data bits, together with the
+corresponding launch, enable or decode and size circuits. Rattle rejected
+a high player clock at offset 164 on node 1163's equation. This witness
+does not impose the intervening transitions, a CPU history or all of
+`Row`, `Strip` and `Cell`.
