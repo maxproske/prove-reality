@@ -48,15 +48,16 @@ theorem constructs the earlier positioning beam by offsetting the
 absolute beam to the WSYNC release immediately before RESP0. It needs
 the interval to the strip release to be `76 * (lines + 1)` CPU ticks.
 It derives the per-row beam equality from that interval. This removes
-the independent choice of a setup beam. It does not derive the interval,
-RESP1 and HMOVE line numbers, or a functioning TIA from the CPU alone.
+the independent choice of a setup beam. It derives the RESP1 and HMOVE
+line numbers. The interval to the strip and the physical TIA remain open.
 In particular the following physical conditions remain inputs.
 
 | Condition | Where used |
 |---|---|
 | Instruction-final writes on TIA pins | `Contact` |
 | Pad agreement for every access of the actual strip, including reads | `Coupled` |
-| Counter transfers, motion, raster, decode gates and retained size bits | `Configured` |
+| Low-phase feedback, motion counter initialization and gates, HMP storage | `Storage` |
+| Counter transfers, raster, decode gates and retained size bits | `CircuitRow` |
 | Latch state, held graphics, selectors and serializer drive | `Strip` |
 | Competing objects, palette, gaps, blanking and output switch conditions | `Cell` |
 
@@ -110,8 +111,8 @@ requires pad agreement with the history, positioning and storage
 conditions for internal pixels, then inactive gaps, object and
 colour inputs and settled latch networks for luminance. Neither a
 physical witness of all these conditions nor uniqueness of a strip
-has been proved. The two lanes can use one absolute beam, but their
-physical setup histories before entry still require a link to the CPU.
+has been proved. Both lanes can use one absolute beam. The same
+instruction-final pad agreement applies to both lanes' setup writes.
 
 `Install.Ordered` retains the selector and eleven setup stores for
 each lane. Its row comes from the same `Position.Followed` witness.
@@ -122,12 +123,29 @@ For either installed lane, `Readout.strobes` joins the instruction's
 final access from reset to the device reached by running from TOP.
 Given `Contact`, it supplies the two RESP writes on the absolute beam
 at half-clocks 169 and 170 relative to their own releases. It supplies
-the HMOVE write at 19 and 20. The first RESP address therefore lands
-on the high sample of the positioning model. That model also needs
-an edge through half-clock 172. The write at 170 alone does not give
-that later transfer.
-The line counts between releases and the offset to the strip remain
-open. Four startup stores and the conditional [Fetch](Fetch.antt)
+the HMOVE write at 19 and 20.
+
+[Overlay.same](Overlay.antt) exposes the checked bytes from $F4EB
+through $F525 without changing the bus. [Spacing.releases](Spacing.antt)
+follows the taken branch across the page boundary after the first
+RESP. The code reaches a WSYNC at phase 49. The PC at the second
+HMP store rules out the longer path at $F504. The release before
+RESP1 is exactly 152 ticks after the release before RESP0.
+[SpacingMove.following](SpacingMove.antt) uses X = 1 at RESP1.
+INX and CPX force the loop exit, so the next WSYNC occurs at phase
+44. Its release for HMOVE is exactly 76 ticks later.
+
+`Readout.locate` places those three writes on lines 0, 2 and 3.
+[Retention.extend](Retention.antt) carries the address and write
+selection from each RESP through half-clock 172, given the inverter
+feedback at 171 and 172, stable low clock and settled driver and
+control equations. `Motion.actual` uses the HMP0 and HMP1 writes at
+instructions 225 and 267 in all fifteen comparisons. The HMOVE
+request uses samples 20, 24 and 28 on line 3. No independent RESP
+address, motion write or request sample is supplied to `Digital`.
+Storage and physical clock and gate behavior still require evidence.
+
+Four startup stores and the conditional [Fetch](Fetch.antt)
 checks use this same machine from reset. The fetch checks still need
 the processor state, switch conditions and response on the data bus.
 
@@ -144,8 +162,8 @@ Given that correspondence, `Install.row` supplies the two NUSIZ
 writes for all five copy starts from instructions 293 and 295 of
 this selector. It uses the selected strip's absolute beam and removes
 the choice of unrelated write samples in `Mode0` and `Mode1`.
-The remaining `Configured` conditions include storage from those exact
-samples, settled decoders, the RESP and motion streams and the raster.
+The remaining `CircuitRow` conditions include storage from those exact
+samples, settled decoders, the counter transfer streams and the raster.
 The result supplies the `Row` argument of `Image`. The other arguments
 of `Image` still have to hold simultaneously.
 
@@ -271,8 +289,8 @@ $E0 to HMP1 and a strobe on HMOVE, the driven player clocks at 90
 and 1219 are high on 14 and 6 of the 15 selected samples. The
 ordinary clock is low at those samples by `Blank.waveform`.
 
-The positioning model starts on the RESP0 line and assumes RESP1
-two lines later and HMOVE on the next line. With RESP at access 28
+The positioning model starts on the RESP0 line. The CPU proofs place
+RESP1 two lines later and HMOVE on the next line. With RESP at access 28
 and a four-clock start delay, the enables precede clocks 83, 91,
 107, 115 and 147. The last copy is the gear. The serializer derives
 its starting count of seven from a prior release and retention
