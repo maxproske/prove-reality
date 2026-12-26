@@ -448,3 +448,20 @@ Phase{n} v = Driven v out{n} {n} × (v {pull} ≡ high v pull{n} 9999 {pull})
 
 pub phase{n} : (v : Wire) → Phase{n} v → v {n} ≡ not (v 1132)
 phase{n} v h = h.0.0""")
+
+# Ordinary colour clocks and the separate extra-motion input converge
+# at the ball clock driver.
+assert pu[1977] == 0 and sorted(m for i, g, m in inc(1977)) == [vcc, gnd]
+assert pu[2626] == pu[2411] == 1
+for n in [1977, 2626, 2411]:
+    net(f"ball{n}", [i for i, g, m in inc(n)])
+print("""abbrev pub BallDrive : Wire → Type 0
+BallDrive v = Driven v ball1977 1977 × (v 2626 ≡ high v ball2626 9999 2626) ×
+  (v 2411 ≡ high v ball2411 9999 2411)
+
+pub ball-clock : (v : Wire) → BallDrive v → v 1977 ≡ (v 1047 || v 2286)
+ball-clock v h =
+  let a : v 1977 ≡ not (v 2626) = h.0.0 in
+  let b : v 2626 ≡ not (v 1047 || v 2286) = h.1 in
+  grind_qf only (a, b)
+""")

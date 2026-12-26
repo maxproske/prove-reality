@@ -34,6 +34,7 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 | [Ball](Ball.antt) | 36 additional | ENABL storage, delayed selection and output latches |
 | [DotWidth](DotWidth.antt) | 69 additional | Ball divider, decode, transfer and size |
 | [BallCount](BallCount.antt) | 42 additional | Counter feedback and shift |
+| [BallClock](BallClock.antt) | 5 additional | Ball divider clocks |
 
 ## What the top-level proof requires
 
