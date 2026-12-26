@@ -1,8 +1,9 @@
 -- Index CPU samples from the high phase preceding the two vector reads.
 -- A reset-vector pair consumes two CPU cycles. The entry PC sample is
 -- at 14, corresponding to +5 on the running beam.
-from Rattle.dragster.crate.proofs.ResetStart use Start, Rest, First, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
-from Prim.Native.Nat use suc, zero
+from Rattle.dragster.crate.proofs.ResetStart use read1, read2, read3, read4, read5, read6, read7, read8, read9, read10, read11, Start, Rest, First, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
+from Prim.Native.Nat use suc
+from Rattle.dragster.crate.proofs.ClockPad use Phi2Pad, phi2
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.dragster.specs.Position use DelayCode, Initialized
 from Rattle.dragster.crate.proofs.PhaseLock use Origin
@@ -226,34 +227,9 @@ prefix raw i = cond (ltb i 15)
   (raw (cond (eqb i 0) 12 (cond (eqb i 1) 15 (cond (eqb i 2) 17 (9 + 3 * i)))))
   (startup (vector-phase raw) (i - 15))
 
--- Intermediate result from reset-bus. The decoder suppresses WSYNC
--- from the initial latch through the first opcode read.
-abbrev pub ResetBus : (ℕ → Wire) → (ℕ → Wire) → Type 0
-ResetBus source raw =
-  (source 0 1482 ≡ false) ×
-  ((i : ℕ) → i < 75 →
-    let v = source (suc i) in let old = source i 1482 in
-    (v 332 ≡ false) × (v 1482 ≡ advance v old) × (v 769 ≡ pad-ready v old)) ×
-  ((i : ℕ) → i ≤ 72 → raw i 89 ≡ source (3 + i) 769)
-
--- CPU direction driver. With PH1 enabled, either forced reset or the
--- read control discharges 402. With PH1 disabled, 402 keeps its charge.
-abbrev pub Direction : Wire → Wire → Type 0
-Direction p v =
-  (v 710 ≡ true → (v 402 ≡ cpu-level v 402) × ((v 926 || v 1131) ≡ true)) ×
-  (v 710 ≡ false → v 402 ≡ p 402)
-
 by-level : (b x y : Bool) → (b ≡ true → x ≡ y) → (b ≡ false → x ≡ y) → x ≡ y
 by-level true x y on off = on refl
 by-level false x y on off = off refl
-
-read-hold : (p v : Wire) → Direction p v → p 402 ≡ false → v 402 ≡ false
-read-hold p v h old =
-  let active : v 710 ≡ true → v 402 ≡ false = λ on.
-    let gate : v 402 ≡ not (v 710 && ((v 1131 || v 248) || v 926)) = (h.0 on).0 in
-    grind_qf only (gate,on,(h.0 on).1) in
-  let held : v 710 ≡ false → v 402 ≡ false = λ off. h.1 off ∙ old in
-  by-level (v 710) (v 402) false active held
 
 abbrev pub Driver : Wire → Type 0
 Driver v = (v 834 ≡ cpu-level v 834) × (v 1696 ≡ cpu-level v 1696) × (v 1156 ≡ cpu-level v 1156)
@@ -273,7 +249,7 @@ WriteGate p v =
   (v 801 ≡ high v 801) × (v 400 ≡ high v 400) × (v 1813 ≡ high v 1813) ×
   (v 1563 ≡ high v 1563) × (v 947 ≡ high v 947) × (v 332 ≡ high v 332)
 
-no-write : (p v : Wire) → WriteGate p v → p 1813 ≡ true → v 646 ≡ true →
+no-write : (p v : Wire) → WriteGate p v → (v 1817 ≡ false → p 1813 ≡ true) → (v 1817 ≡ true → v 646 ≡ true) →
   (v 1813 ≡ true) × (v 332 ≡ false)
 no-write p v h old read =
   let a : v 801 ≡ not (v 1817) = h.1 in
@@ -284,83 +260,142 @@ no-write p v h old read =
   let f : v 332 ≡ not ((((((((v 232 || v 465) || v 2099) || v 2454) || v 30) ||
     v 947) || v 2304) || v 1817) || v 2659) = h.6 in
   let keep : v 1813 ≡ true = by-level (v 1817) (v 1813) true
-    (λ on. grind_qf only (a,b,c,read,on)) (λ off. h.0 off ∙ old) in
+    (λ on. grind_qf only (a,b,c,read on,on)) (λ off. h.0 off ∙ old off) in
   (keep,grind_qf only (keep,d,e,f))
-
--- Before raw sample zero only the TIA end of the R/W wire is in view.
--- Thereafter the TIA sees the preceding CPU sample.
-abbrev pub ResetWires : (ℕ → Wire) → (ℕ → Wire) → Type 0
-ResetWires source raw =
-  (source 0 1482 ≡ false) × (source 0 1813 ≡ true) × (raw 0 402 ≡ false) ×
-  ((i : ℕ) → i < 71 → Direction (raw i) (raw (suc i))) ×
-  ((i : ℕ) → i ≤ 71 → Driver (raw i) × (source (4 + i) 646 ≡ raw i 1156)) ×
-  ((i : ℕ) → i < 3 → source (suc i) 646 ≡ true) ×
-  ((i : ℕ) → i < 75 →
-    let v = source (suc i) in let old = source i 1482 in
-    WriteGate (source i) v × (v 1482 ≡ advance v old) × (v 769 ≡ pad-ready v old)) ×
-  ((i : ℕ) → i ≤ 72 → raw i 89 ≡ source (3 + i) 769)
-
-direction : (source raw : ℕ → Wire) → ResetWires source raw →
-  (i : ℕ) → i ≤ 71 → raw i 402 ≡ false
-direction source raw h zero le = h.2
-direction source raw h (suc i) le =
-  read-hold (raw i) (raw (suc i)) (h.3 i (omega only le)) (direction source raw h i (omega only le))
-
-read-wire : (source raw : ℕ → Wire) → ResetWires source raw →
-  (i : ℕ) → i < 75 → source (suc i) 646 ≡ true
-read-wire source raw h zero le = h.5 0 omega
-read-wire source raw h (suc zero) le = h.5 1 omega
-read-wire source raw h (suc (suc zero)) le = h.5 2 omega
-read-wire source raw h (suc (suc (suc i))) le =
-  let pins = h.4 i (omega only le) in
-  let same : suc (suc (suc (suc i))) ≡ 4 + i = omega in
-  ap (λ n. source n 646) same ∙ pins.1 ∙ read-pin (raw i) pins.0 (direction source raw h i (omega only le))
-
-nonwrite : (source raw : ℕ → Wire) → ResetWires source raw →
-  (i : ℕ) → i ≤ 75 → source i 1813 ≡ true
-nonwrite source raw h zero le = h.1
-nonwrite source raw h (suc i) le =
-  let lt : i < 75 = omega only le in
-  (no-write (source i) (source (suc i)) (h.6 i lt).0
-    (nonwrite source raw h i (omega only le)) (read-wire source raw h i lt)).0
-
-pub reset-bus : (source raw : ℕ → Wire) → ResetWires source raw → ResetBus source raw
-reset-bus source raw h =
-  (h.0,λ i lt.
-    let step = h.6 i lt in
-    let quiet = no-write (source i) (source (suc i)) step.0
-      (nonwrite source raw h i (omega only lt)) (read-wire source raw h i lt) in
-    (quiet.1,step.1,step.2),h.7)
-
-idle : (source raw : ℕ → Wire) → ResetBus source raw →
-  (i : ℕ) → i ≤ 75 → source i 1482 ≡ false
-idle source raw h zero le = h.0
-idle source raw h (suc i) le =
-  let v = source (suc i) in
-  let step = h.1 i (omega only le) in
-  let old = idle source raw h i (omega only le) in
-  let off : advance v false ≡ false = grind_qf only step.0 in
-  step.1 ∙ ap (advance v) old ∙ off
-
-pub released : (source raw : ℕ → Wire) → ResetBus source raw →
-  Released (prefix raw) × (raw 72 89 ≡ true)
-released source raw h =
-  let pin : (i : ℕ) → i ≤ 72 → raw i 89 ≡ true = λ i le.
-    let j = 2 + i in let v = source (suc j) in
-    let step = h.1 j (omega only le) in
-    let old = idle source raw h j (omega only le) in
-    let up : pad-ready v false ≡ true = grind_qf only step.0 in
-    let at : 3 + i ≡ suc j = omega in
-    h.2 i le ∙ ap (λ n. source n 769) at ∙
-      step.2 ∙ ap (pad-ready v) old ∙ up in
-  ((pin 12 omega,pin 17 omega,pin 18 omega,pin 24 omega,pin 30 omega,
-    pin 36 omega,pin 42 omega,pin 48 omega,pin 54 omega,pin 60 omega,pin 66 omega),
-   pin 72 omega)
 
 -- Source half-clock 3 is raw CPU sample zero. Carry PH0 through
 -- RES release and the vector reads to the same divider used for play.
 abbrev pub Link : (ℕ → Wire) → (ℕ → Wire) → Type 0
 Link source raw = (i : ℕ) → i ≤ 72 → raw i 1171 ≡ source (3 + i) 1123
+
+abbrev pub LatchStep : Wire → Wire → Type 0
+LatchStep p v =
+  WriteGate p v × (v 1482 ≡ advance v (p 1482)) × (v 769 ≡ pad-ready v (p 1482))
+
+clear-step : (p v : Wire) → LatchStep p v → p 1482 ≡ false → v 332 ≡ false →
+  (v 1482 ≡ false) × (v 769 ≡ true)
+clear-step p v h old quiet =
+  let idle : advance v false ≡ false = grind_qf only quiet in
+  let up : pad-ready v false ≡ true = grind_qf only quiet in
+  (h.1 ∙ ap (advance v) old ∙ idle,h.2 ∙ ap (pad-ready v) old ∙ up)
+
+-- Each half-clock connects the PHI2 output to the next TIA sample.
+abbrev pub Edge : Wire → Wire → Wire → Type 0
+Edge p v c = LatchStep p v × Phi2Pad c × (v 124 ≡ c 421) ×
+  (v 2648 ≡ high v 2648) × (v 1817 ≡ high v 1817)
+
+enable : (p v c : Wire) → Edge p v c → v 1817 ≡ c 1171
+enable p v c h =
+  let a : v 2648 ≡ not (v 124) = h.3 in
+  let b : v 1817 ≡ not (v 2648) = h.4 in
+  (grind_qf only (a,b)) ∙ h.2 ∙ (phi2 c h.1).0
+
+blocked : (p v : Wire) → WriteGate p v → v 1817 ≡ true → v 332 ≡ false
+blocked p v h on =
+  let f : v 332 ≡ not ((((((((v 232 || v 465) || v 2099) || v 2454) || v 30) ||
+    v 947) || v 2304) || v 1817) || v 2659) = h.6 in
+  grind_qf only (on,f)
+
+-- Only the last high PHI2 sample has to supply a read. During the
+-- next three lows the TIA holds that sample. The next two highs
+-- disable the WSYNC gate regardless of the data on the R/W wire.
+abbrev pub Six : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
+Six s r k =
+  Edge (s (k + 3)) (s (k + 4)) (r k) ×
+  Edge (s (k + 4)) (s (k + 5)) (r (k + 1)) ×
+  Edge (s (k + 5)) (s (k + 6)) (r (k + 2)) ×
+  Edge (s (k + 6)) (s (k + 7)) (r (k + 3)) ×
+  Edge (s (k + 7)) (s (k + 8)) (r (k + 4)) ×
+  Edge (s (k + 8)) (s (k + 9)) (r (k + 5)) ×
+  Driver (r k) × (s (k + 4) 646 ≡ r k 1156) ×
+  (r (k + 5) 89 ≡ s (k + 8) 769) × (r (k + 6) 89 ≡ s (k + 9) 769)
+
+six : (s r : ℕ → Wire) (n : ℕ) → n < 12 → Clock s → Link s r →
+  let k = 6 * n in Six s r k → s (k + 3) 1482 ≡ false → r k 402 ≡ false →
+  (s (k + 9) 1482 ≡ false) × (r (k + 5) 89 ≡ true) × (r (k + 6) 89 ≡ true)
+six s r n lt clk wire h old low =
+  let k = 6 * n in
+  let a = s (k + 3) in let b = s (k + 4) in let c = s (k + 5) in
+  let d = s (k + 6) in let e = s (k + 7) in let f = s (k + 8) in let g = s (k + 9) in
+  let w = wave s n clk in
+  let link : (i j : ℕ) → i ≤ 72 → 3 + i ≡ j → r i 1171 ≡ s j 1123 =
+    λ i j le eq. wire i le ∙ ap (λ x. s x 1123) eq in
+  let t0 = enable a b (r k) h.0 ∙ link k (k + 3) (omega only lt) omega ∙ w.0 in
+  let t1 = enable b c (r (k + 1)) h.1 ∙ link (k + 1) (k + 4) (omega only lt) omega ∙ w.1 in
+  let t2 = enable c d (r (k + 2)) h.2 ∙ link (k + 2) (k + 5) (omega only lt) omega ∙ w.2 in
+  let t3 = enable d e (r (k + 3)) h.3 ∙ link (k + 3) (k + 6) (omega only lt) omega ∙ w.3 in
+  let t4 = enable e f (r (k + 4)) h.4 ∙ link (k + 4) (k + 7) (omega only lt) omega ∙ w.4 in
+  let t5 = enable f g (r (k + 5)) h.5 ∙ link (k + 5) (k + 8) (omega only lt) omega ∙ w.5 in
+  let read = h.7 ∙ read-pin (r k) h.6 low in
+  let cap = no-write a b h.0.0.0 (λ off. grind_qf only (t0,off)) (λ _. read) in
+  let x = no-write b c h.1.0.0 (λ _. cap.0) (λ on. grind_qf only (t1,on)) in
+  let y = no-write c d h.2.0.0 (λ _. x.0) (λ on. grind_qf only (t2,on)) in
+  let z = no-write d e h.3.0.0 (λ _. y.0) (λ on. grind_qf only (t3,on)) in
+  let p = clear-step a b h.0.0 old cap.1 in
+  let q = clear-step b c h.1.0 p.0 x.1 in
+  let u = clear-step c d h.2.0 q.0 y.1 in
+  let v = clear-step d e h.3.0 u.0 z.1 in
+  let j = clear-step e f h.4.0 v.0 (blocked e f h.4.0.0 t4) in
+  let l = clear-step f g h.5.0 j.0 (blocked f g h.5.0.0 t5) in
+  (l.0,h.8 ∙ j.1,h.9 ∙ l.1)
+
+
+abbrev pub Direction : Wire → Wire → Type 0
+Direction p v = (p 710 ≡ true → p 402 ≡ cpu-level p 402) × (v 402 ≡ p 402)
+
+abbrev pub ResetWires : (ℕ → Wire) → (ℕ → Wire) → Type 0
+ResetWires s r =
+  (s 0 1482 ≡ false) × (s 0 1813 ≡ true) × (r 0 402 ≡ false) ×
+  ((i : ℕ) → i < 3 → LatchStep (s i) (s (suc i)) × (s (suc i) 646 ≡ true)) ×
+  ((n : ℕ) → n < 12 → Six s r (6 * n)) ×
+  Direction (r 3) (r 6) ×
+  Direction (r 9) (r 12) ×
+  Direction (r 15) (r 18) ×
+  Direction (r 21) (r 24) ×
+  Direction (r 27) (r 30) ×
+  Direction (r 33) (r 36) ×
+  Direction (r 39) (r 42) ×
+  Direction (r 45) (r 48) ×
+  Direction (r 51) (r 54)
+
+pub released : (rom : List ℕ) (s r : ℕ → Wire) → Clock s → Link s r → ResetWires s r →
+  VectorLaws rom (startup (vector-phase r)) →
+  Switches (prior r) (prefix r) × Phases (prior r) (prefix r) →
+  Released (prefix r) × (r 72 89 ≡ true)
+released rom s r clk wire h vectors laws =
+  let a = h.3 0 omega in let b = h.3 1 omega in let c = h.3 2 omega in
+  let x = no-write (s 0) (s 1) a.0.0 (λ _. h.1) (λ _. a.1) in
+  let y = no-write (s 1) (s 2) b.0.0 (λ _. x.0) (λ _. b.1) in
+  let z = no-write (s 2) (s 3) c.0.0 (λ _. y.0) (λ _. c.1) in
+  let u = clear-step (s 0) (s 1) a.0 h.0 x.1 in
+  let v = clear-step (s 1) (s 2) b.0 u.0 y.1 in
+  let w = clear-step (s 2) (s 3) c.0 v.0 z.1 in
+  let p = prior r in let q = prefix r in
+  let cycle = six s r in
+  let t0 = cycle 0 omega clk wire (h.4 0 omega) w.0 h.2 in
+  let d1 = h.5.1 ∙ read1 p q laws h.5.0 in
+  let t1 = cycle 1 omega clk wire (h.4 1 omega) t0.0 d1 in
+  let d2 = h.6.1 ∙ read2 p q laws h.6.0 in
+  let t2 = cycle 2 omega clk wire (h.4 2 omega) t1.0 d2 in
+  let d3 = h.7.1 ∙ read3 p q laws h.7.0 in
+  let t3 = cycle 3 omega clk wire (h.4 3 omega) t2.0 d3 in
+  let d4 = h.8.1 ∙ read4 p q laws h.8.0 in
+  let t4 = cycle 4 omega clk wire (h.4 4 omega) t3.0 d4 in
+  let d5 = h.9.1 ∙ read5 p q laws t1.2 t2.2 h.9.0 in
+  let t5 = cycle 5 omega clk wire (h.4 5 omega) t4.0 d5 in
+  let d6 = h.10.1 ∙ read6 p q laws t1.2 t2.2 t3.2 h.10.0 in
+  let t6 = cycle 6 omega clk wire (h.4 6 omega) t5.0 d6 in
+  let d7 = h.11.1 ∙ read7 p q laws t1.2 t2.2 t3.2 t4.2 h.11.0 in
+  let t7 = cycle 7 omega clk wire (h.4 7 omega) t6.0 d7 in
+  let d8 = h.12.1 ∙ read8 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 h.12.0 in
+  let t8 = cycle 8 omega clk wire (h.4 8 omega) t7.0 d8 in
+  let d9 = h.13.1 ∙ read9 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 t6.2 h.13.0 in
+  let t9 = cycle 9 omega clk wire (h.4 9 omega) t8.0 d9 in
+  let d10 = vectors.0.6 ∙ read10 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 t6.2 t7.2 (λ _. vectors.0.2.0) in
+  let t10 = cycle 10 omega clk wire (h.4 10 omega) t9.0 d10 in
+  let d11 = vectors.1.6 ∙ read11 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 t6.2 t7.2 t8.2 (λ _. vectors.1.2.0) in
+  let t11 = cycle 11 omega clk wire (h.4 11 omega) t10.0 d11 in
+  ((t1.2,t2.1,t2.2,t3.2,t4.2,t5.2,t6.2,t7.2,t8.2,t9.2,t10.2),t11.2)
 
 pub drive : (source raw : ℕ → Wire) → Clock source → Link source raw →
   Phases (prior raw) (prefix raw)
@@ -468,8 +503,9 @@ television rom bound lift fastest checks font program hw keys initial raw source
   let cpu = vector-phase raw in
   let beam = later source in
   let clk = oscillator source edges pulse in
-  let release = released source raw (reset-bus source raw bus-reset) in
-  let held : Start (prior raw) (prefix raw) = (switches,drive source raw clk wire,release.0) in
+  let phases = drive source raw clk wire in
+  let release = released rom source raw clk wire bus-reset laws (switches,phases) in
+  let held : Start (prior raw) (prefix raw) = (switches,phases,release.0) in
   let tail = vectors rom source raw clk wire laws in
   let reset = from-pins rom raw held tail in
   let pad = cable 11 in

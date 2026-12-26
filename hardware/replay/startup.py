@@ -59,8 +59,26 @@ print("vector", hex(pc), "RSYNC writes", sync, "zero-delay errors", bad)
 def reset_wires(samples):
     c, t = zip(*samples)
     assert not t[0][1482] and t[0][1813] and not c[3][402]
+    # CPU sample zero follows three TIA samples. The first low phase
+    # retains the initial reset latch. Each final high holds node 402
+    # from the low sample used in the generated reset proof.
+    raw = c[3:]
+    assert raw[0][1036] and raw[3][1036] == raw[0][1036]
+    lows = (3, 9, 15, 21, 27, 33, 39, 45, 51, 56, 62)
+    for cycle, low in enumerate(lows, 1):
+        v = raw[low]
+        assert v[710] and v[402] == raw[6*cycle][402]
+        if cycle < 11:
+            assert v[926] != v[717] and not v[717]
+        else:
+            p = raw[60]
+            assert p[943] and v[1131] == p[1131] == p[1352]
+            assert p[1352] == (not any(p[n] for n in (440, 352, 1258, 932, 335, 1642)))
     for i in range(3, 75):
         v = c[i]
+        assert t[i+1][124] == v[421] == v[1171] == t[i][1123]
+        assert t[i+1][2648] != t[i+1][124]
+        assert t[i+1][1817] != t[i+1][2648]
         if i > 3:
             if v[710]:
                 assert v[926] or v[1131]
@@ -95,6 +113,12 @@ def check_reset(samples):
         (0, (402, 834, 1696, 1156), 3, 75),
         (1, (1813, 1563, 947, 332, 646, 769, 1482), 1, 76),
         (0, (89,), 3, 76),
+        (0, (1036,), 3, 4),
+        (0, (1036,), 6, 7),
+        (0, (1131, 1352), 63, 64),
+        (0, (1131,), 65, 66),
+        (0, (421, 1171), 3, 75),
+        (1, (124, 2648, 1817), 4, 76),
     ):
         for node in nodes:
             for i in range(start, end):

@@ -55,7 +55,7 @@ from RattleGenerated.Prelude use Bool, List, [], eqb, true, false, cond, not, �
     ◌∷◌, ◌&&◌, ◌||◌, ◌≡◌, ◌+◌, ◌≤◌, ◌%◌
 from std.Path use ap, sym, ◌∙◌
 from Rattle.dragster.crate.proofs.Tia use Wire
-from Rattle.dragster.crate.proofs.Ready use Core, clocks, Cycle, Phi1, Phi2, Buffers, Select, pads, pc-storage, sampled, address, select-pc, Load, pad-byte
+from Rattle.dragster.crate.proofs.Ready use level, Core, clocks, Cycle, Phi1, Phi2, Buffers, Select, pads, pc-storage, sampled, address, select-pc, Load, pad-byte
 from Rattle.dragster.crate.proofs.IoSelect use DataPins, offset, cartridge
 from native.List use get_or
 from Rattle.dragster.crate.proofs.Fetch use ir
@@ -409,6 +409,136 @@ def timing(j, support):
     transfer(j, 596, 943)
 
 
+# Derive each direction sample using only earlier ready samples. A full
+# Start hypothesis here would assume the result of the very next read.
+def read_controls():
+    # The first sampled low phase retains the initial reset latch.
+    know(20, 1036, True, declare(20, "w20 1036 ≡ true"))
+    for j in (22, 0):
+        transfer(j, 1036, 943)
+    for i in (21, 23, 1):
+        retain(i, 1036, 943)
+        nor(i, 717, False, [1036])
+    for i in (21, 23, 1, 4, 6):
+        nor(i, 926, True, [717])
+    nor(17, 1352, True, [440, 352, 1258, 932, 335, 1642])
+    transfer(17, 1131, 943)
+    retain(18, 1131, 943)
+
+
+def emit_reads():
+    # Each know() ends a group of local let bindings. Keep its gate
+    # equations together and walk dependencies backwards from the two
+    # nodes needed by the direction driver. Rattle checks every slice.
+    groups = {}
+    for batch in batches:
+        local = []
+        for line in batch:
+            local.append(line)
+            match = re.match(r"  let (e\d+x\d+) :", line)
+            if match:
+                groups[match[1]] = local
+                local = []
+        assert not local, local
+    def sample(i):
+        return f"cpu {i}" if i < 20 else f"prior {i - 20}"
+
+    def deps(key):
+        return set(re.findall(r"e\d+x\d+", groups[key])) - {key}
+
+    def pins(body):
+        return sorted(set(map(int, re.findall(r"h\.2\.(\d+)", body))))
+
+    def params(inputs):
+        for j in inputs:
+            print(f"  cpu {ready_samples[j]} 89 ≡ true →")
+
+    def args(inputs):
+        return "".join(f" pin{j}" for j in inputs)
+
+    groups = {key: "\n".join(lines) for key, lines in groups.items()}
+    # Assign each fact to its earliest consumer. Keep long proof terms
+    # out of the elaborator by splitting at 96 facts, sharing the
+    # resulting lemmas across all subsequent reads.
+    parts = []
+    reads = []
+    owner = {}
+    exports = {}
+    for cycle, i in enumerate((21, 23, 1, 4, 6, 8, 10, 12, 14, 16, 18), 1):
+        control = 1131 if i == 18 else 926
+        roots = (name(i, 710), name(i, control))
+        need = set(roots)
+        for key in reversed(groups):
+            if key in need:
+                need.update(deps(key))
+        assert need <= groups.keys()
+        inputs = pins("\n".join(groups[k] for k in sorted(need)))
+        assert all(i < 20 and ready_samples[j] < i for j in inputs)
+        fresh = [k for k in groups if k in need and k not in owner]
+        for start in range(0, len(fresh), 96):
+            chunk = fresh[start:start+96]
+            for key in chunk:
+                owner[key] = len(parts)
+            parts.append(chunk)
+        reads.append((i, roots, inputs, len(parts)))
+        for key in roots:
+            exports[key] = None
+
+    imports = []
+    for j, chunk in enumerate(parts):
+        before = {d for key in chunk for d in deps(key) if owner[d] < j}
+        imports.append(sorted(before))
+        for key in before:
+            exports[key] = None
+
+    def result(key):
+        i, n = map(int, key[1:].split("x"))
+        return f"({sample(i)} {n} ≡ {literal(facts[i,n])})"
+
+    def header(fn):
+        print(f"\n{fn} : (prior cpu : ℕ → Wire) → Switches prior cpu × Phases prior cpu →")
+
+    calls = []
+    for j, chunk in enumerate(parts):
+        body = "\n".join(groups[k] for k in chunk)
+        inputs = pins(body)
+        for pin in inputs:
+            body = re.sub(rf"h\.2\.{pin}\b", f"pin{pin}", body)
+        saved = [k for k in chunk if k in exports]
+        assert saved
+        for pos, key in enumerate(saved):
+            exports[key] = f"s{j}" + (f".{pos}" if len(saved) > 1 else "")
+        print(f"\nabbrev Carry{j} : (ℕ → Wire) → (ℕ → Wire) → Type 0")
+        print(f"Carry{j} prior cpu = " + " ×\n  ".join(map(result, saved)))
+        header(f"carry{j}")
+        params(inputs)
+        refs = sorted({owner[k] for k in imports[j]})
+        for r in refs:
+            print(f"  Carry{r} prior cpu →")
+        print(f"  Carry{j} prior cpu")
+        call = f"carry{j} prior cpu h" + args(inputs) + "".join(f" s{r}" for r in refs)
+        calls.append(f"  let s{j} = {call} in")
+        print(call + " =")
+        for k in sorted(set(map(int, re.findall(r"\bw(\d+)\b", body)))):
+            print(f"  let w{k} = {sample(k)} in")
+        for key in imports[j]:
+            print(f"  let {key} = {exports[key]} in")
+        print(body)
+        print("  (" + ", ".join(saved) + ")")
+
+    for cycle, (i, roots, inputs, count) in enumerate(reads, 1):
+        header(f"pub read{cycle}")
+        params(inputs)
+        print(f"  let v = {sample(i)} in (v 710 ≡ true → v 402 ≡ level v 402) → v 402 ≡ false")
+        print(f"read{cycle} prior cpu h{args(inputs)} gate =")
+        for call in calls[:count]:
+            print(call)
+        on, control = map(exports.get, roots)
+        print(f"""  let v = {sample(i)} in
+  let drive : v 402 ≡ not (v 710 && ((v 1131 || v 248) || v 926)) = gate {on} in
+  grind_qf only (drive,{on},{control})""")
+
+
 def finish(target):
     print("\nabbrev pub Switches : (ℕ → Wire) → (ℕ → Wire) → Type 0\nSwitches prior cpu =")
     for i in range(24):
@@ -439,6 +569,7 @@ Start prior cpu = Switches prior cpu × Phases prior cpu × Released cpu""")
         )
     )
     checkpoint()
+    emit_reads()
     for row in [(15, 943), *target]:
         use(*row)
     proof.append(
@@ -1270,6 +1401,7 @@ first_phase = False
 first_inputs = sorted(k for k in first_context[2] if k in facts and k[0] < 20)
 
 
+read_controls()
 finish(
     [(15, 909), (17, 909), (15, 248), (15, 1132), (16, 1132), (17, 1132)]
     + [(17, n) for n in (440, 352, 1258, 932, 335, 1642)]
