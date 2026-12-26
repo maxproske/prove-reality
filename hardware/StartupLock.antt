@@ -2,7 +2,7 @@
 -- counting only opcode fetches puts it beyond the reset strobes.
 from Prim.Native.Nat use zero, suc
 from RattleGenerated.Prelude use
-  List, Bool, Option, None, Some, true, false, refl, ℕ, ◌≡◌, ◌+◌, ◌*◌, ◌-◌, ◌≤◌, ◌<◌
+  List, Bool, not, ◌&&◌, ◌||◌, Option, None, Some, true, false, refl, ℕ, ◌≡◌, ◌+◌, ◌*◌, ◌-◌, ◌≤◌, ◌<◌
 from native.List use get_or, get_or-replicate, length-replicate
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.cpu.types use
@@ -27,7 +27,11 @@ from Rattle.dragster.crate.proofs.Position use boot-ready
 from Rattle.dragster.crate.proofs.StripTime use release
 from Rattle.dragster.crate.proofs.PhaseLock use before
 from Rattle.dragster.crate.proofs.Positioning use Setup, Raster
-from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Tia use
+  Wire, At, zero-six, count, Divider, Master, Logic, Slave, Color, color, Trace, CpuTrace
+from Rattle.dragster.crate.proofs.FreeClock use Clock
+from Rattle.dragster.crate.proofs.BoardSync use line, middle
+from Rattle.dragster.crate.proofs.PhaseLock use Origin
 
 abbrev Moves : {D : Type 0} → Bus D → (D → ℕ) → Type 0
 Moves {D} b time =
@@ -180,3 +184,66 @@ entry rom keys c d bound reset wired init j n x h clean over =
   let end = ap (λ z. z.beam.now) (sym tail.1 ∙ lane.1) in
   let ticked = fetch b (λ z. z.beam.now) (λ z a. omega, λ z a v. omega) s.0 s.1 in
   omega only (start, end, ticked, after-step rom keys s.0 s.1 rest)
+
+-- k is the low half-clock carrying the RSYNC strobe. The divider
+-- retains the forced state over the pulse and resumes ordinary colour
+-- transfers only after the strobe has fallen. The counter master holds
+-- the reset request until the slave opens.
+abbrev pub Reset : (ℕ → Wire) → ℕ → Type 0
+Reset beam k =
+  let u = beam k in let p = beam (k + 2) in let v = beam (k + 6) in
+  Divider u × Master u × (p 56 ≡ u 56) × (p 398 ≡ u 398) ×
+  Color p (beam (k + 3)) (beam (k + 4)) × Color (beam (k + 4)) (beam (k + 5)) v ×
+  (v 1899 ≡ u 1899) × Logic v × Slave v
+
+force : (u : Wire) → Divider u → Master u → u 826 ≡ true →
+  (u 56 ≡ true) × (u 398 ≡ true) × (u 1899 ≡ false)
+force u d m pulse =
+  let a : u 56 ≡ not (u 615 && u 1132 || u 1043) = d.3 in
+  let b : u 1043 ≡ not (u 56 || u 826 || u 597 && u 1132) = d.4 in
+  let c : u 398 ≡ not (u 567 || u 487 && u 1132) = d.5 in
+  let e : u 567 ≡ not (u 398 || u 826 || u 575 && u 1132) = d.6 in
+  let f : u 615 ≡ not (u 826 || u 597 || u 1642) = d.7 in
+  let g : u 487 ≡ not (u 826 || u 2012 || u 575) = d.9 in
+  let x : u 56 ≡ true = grind_qf only (a,b,f,pulse) in
+  let y : u 398 ≡ true = grind_qf only (c,e,g,pulse) in
+  let h : u 2057 ≡ not (u 1043 || u 567) = d.18 in
+  let i : u 674 ≡ not (u 56) = d.19 in
+  let j : u 58 ≡ not (u 674 || u 2629) = d.20 in
+  let k : u 2629 ≡ not (u 58 || u 826) = d.21 in
+  let l : u 1899 ≡ not (u 2057 && (u 58 || u 423 || u 2142)) = m.6 in
+  (x, y, grind_qf only (pulse,x,b,e,h,i,j,k,l))
+
+clear : (v : Wire) → Logic v → Slave v → v 1899 ≡ false →
+  (count v ≡ zero-six) × (v 406 ≡ true)
+clear v s z off =
+  let latch : v 406 ≡ not (v 693 && v 1899) = z.6 in
+  let high : v 406 ≡ true = grind_qf only (off,latch) in
+  let a : v 1267 ≡ not (v 406) = s.0 in
+  let b : v 232 ≡ not (v 1267 || v 2057 && false) = s.2 in
+  let reset : v 232 ≡ true = grind_qf only (a,b,high) in
+  let c : v 2408 ≡ not (v 232 || v 953 || v 2057 && false) = s.12 in
+  let d : v 1011 ≡ not (v 2057 && false || v 232 || v 701) = s.13 in
+  let e : v 1103 ≡ not (v 2057 && false || v 906 || v 232) = s.14 in
+  let f : v 1275 ≡ not (v 232 || v 1293 || v 2057 && false) = s.15 in
+  let g : v 226 ≡ not (v 2057 && false || v 1631 || v 232) = s.16 in
+  let h : v 2339 ≡ not (v 232 || v 1213) = s.17 in
+  (grind_qf only (reset,c,d,e,f,g,h), high)
+
+pub at-reset : (beam : ℕ → Wire) (k : ℕ) → Reset beam k → beam k 826 ≡ true →
+  At (beam (k + 6)) zero-six true
+at-reset beam k r pulse =
+  let p = beam (k + 2) in let q = beam (k + 4) in let v = beam (k + 6) in
+  let start = force (beam k) r.0 r.1 pulse in
+  let a = color p (beam (k + 3)) q r.4 in
+  let b = color q (beam (k + 5)) v r.5 in
+  let done = clear v r.7 r.8 (r.6 ∙ start.2) in
+  ((grind_qf only (b.0,a.1,r.2,start.0), grind_qf only (b.1,a.0,r.3,start.1)), done.0, done.1)
+
+pub origin : (beam : ℕ → Wire) (t : ℕ) → 0 < t →
+  let b = line beam (6 * t + 5) in let w = middle beam (6 * t + 5) in
+  Clock beam → Trace b w → CpuTrace b w →
+  Reset beam (6 * t - 1) → beam (6 * t - 1) 826 ≡ true → Origin beam t
+origin beam t positive clk trace cpu local pulse =
+  (clk, trace, cpu, subst (λ j. At (beam j) zero-six true)
+    (omega only positive) (at-reset beam (6 * t - 1) local pulse))
