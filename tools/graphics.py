@@ -193,6 +193,10 @@ def cone(label, roots):
             if m == G:
                 terms.append(f"v {g}")
             else:
+                if pu[m] == 0 and len(inc(m)) == 1:
+                    # A pass gate to a floating storage node has no DC path to ground.
+                    terms.append(f"v {g} && false")
+                    continue
                 assert pu[m] == 0 and len(inc(m)) == 2
                 h = gate(m, G)
                 ids.append(device(m, G, h))
@@ -902,3 +906,35 @@ cone("Palette", [1270, 1854, 1484])
 cone("SampleLight", [422, 744, 591, 1511, 2269, 1006, 2199, 513, 992, 743, 2616, 791, 2441, 1095, 286])
 cone("PassLight", [663, 1721, 1541, 1662, 2464, 309])
 print(f"-- {len(used)-start} additional transistor records for luminance")
+
+start = len(used)
+cone("Decode0", [2348, 2647, 2102, 903, 88, 2522, 29, 1217, 1619, 1514, 618, 2352, 2217])
+cone("Decode1", [1291, 1769, 1153, 1601, 2596, 306, 962, 1419, 2120, 1483, 2285, 1614, 1781])
+cone("Launch0", [581, 632, 1163, 275, 1884, 2517, 1126])
+cone("Launch1", [39, 2400, 910, 976, 650, 42, 1250])
+cone("Enable0", [394])
+cone("Enable1", [1895])
+print(f"-- {len(used)-start} additional transistor records for copy starts")
+
+# First phase sources, second phase inverters and player state in shift order.
+start = len(used)
+for j, phi, psi, feedback, mask, inv, q in [
+    (0, 868, 1480, [1444, 144, 1172, 593], [117, 1329],
+     [2119, 1922, 2315, 1472, 2327, 221, 838], [1696, 2290, 2017, 227, 2604, 1890]),
+    (1, 739, 1243, [559, 2037, 2560, 1316], [2573, 2524],
+     [713, 1709, 882, 1035, 795, 927, 1433], [823, 2513, 1061, 1674, 583, 1973]),
+]:
+    cone(f"Feedback{j}", feedback)
+    cone(f"Shift{j}", inv + mask + q)
+    links = []
+    for n in inv:
+        store = gate(n, G)
+        [(i, phase, src)] = inc(store)
+        assert phase == phi and not pu[store]
+        dest = other(n, psi)
+        assert len(inc(dest)) == 1 and not pu[dest]
+        links.extend([f"b {store} ≡ a {src}", f"b {dest} ≡ b {n}"])
+    print(f"""abbrev pub Transfer{j} : Wire → Wire → Type 0
+Transfer{j} a b =
+  {product(links)}""")
+print(f"-- {len(used)-start} additional transistor records for counter feedback and shift")

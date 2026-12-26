@@ -40,6 +40,18 @@ The run ended at the fetch of $F016 after 2,581,055 instructions and
 strips in pictures 176–508. Both clocks read 5.51 on picture 505. P1
 had travelled 24,424 of 24,832 units. P2 was at zero. P1 finished
 with 24,929 and 5.57 on picture 508. All 213,120 score samples agreed.
+
+| Pictures | P1 video | P1 distance | Finish threshold of 24,832 |
+|---|---|---:|---|
+| 504–505 | 5.51 | 24,424 | 408 short |
+| 506–507 | 5.54 | 24,677 | 155 short |
+| 508 | 5.57 | 24,929 | 97 past |
+
+The clock advances by 0.0334 per player update. On update 165 the
+clock holds 5.5110 and the kernel draws 5.51. The car crosses on
+update 167. A photograph of the digits alone cannot distinguish
+a running clock from a finish.
+
 In the 160 by 192 crop there were 349,680 colour differences outside
 the strips, including the left edge and playfield transitions. This
 comparison does not establish full-frame agreement.

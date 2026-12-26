@@ -22,6 +22,7 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 | [Tia](TIA.md) | 259 | Horizontal divider, PH0 and WSYNC |
 | [Graphics](GRAPHICS.md) | 430 | Player latches, delay, reflection and serial output |
 | [Luma](Luma.antt) | 118 additional | Player priority, palette selection and three luminance controls |
+| [Positioning](Positioning.antt) | 222 additional | Two player counters, copy decodes and enable latches |
 | [Pads](PADS.md) | 74 | Graphics write strobes and internal data |
 
 [Glass.outputs](Glass.antt) starts with the same program and game premises
@@ -47,6 +48,21 @@ and playfield inputs, unblanked video and latch retention. It allows
 separate samples per pixel. The proof does not derive those conditions
 for a continuous physical chip. It covers the four digit cells. The ball
 that supplies the decimal point is outside those cells.
+
+`Positioning.starts` follows both six-bit counters for a finite interval
+after clear. The two-phase switch equations imply the shift and feedback
+on each transfer. Forty transfers bring the cleared state back to zero.
+With RESP at access 28, a four-clock start delay, 160 ordinary clocks
+and one 152-clock HMOVE line, the comparator model gives 14 and 6
+extra clocks. The copy decodes and master/slave latches then give
+active-low enables just before clocks 83, 91, 107, 115 and 147 in
+the kernel coordinates. The last copy is the gear.
+
+This assumes the initial clear, phase schedule, transfer and retention,
+the HMOVE comparator model, and the mode inputs at the sampled decodes.
+It does not rule out other starts or derive the full eight-pixel windows
+assumed by Glass. Changing gate 1444 to 1445 on device 654 in generated
+Graphics breaks the Feedback0 reduction.
 
 The local switch properties are separate from the
 [continuous replay](replay/README.md). The proof does not generate a
