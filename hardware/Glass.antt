@@ -1,6 +1,6 @@
 -- The numbered output nodes, given the sampled switch constraints.
 -- The 151-instruction trace, its entry point and the GRP log are outputs.
-from Prim.Native.Nat use suc
+from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use leb
 from Rattle.dragster.types use video-Store as Store
 from Rattle.dragster.specs.Video use Face
@@ -30,7 +30,7 @@ from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty, schedule
 from Rattle.dragster.specs.Ntsc use Board
 from Rattle.dragster.crate.proofs.Bridge use fixed, wired as wiring
 from Rattle.dragster.crate.proofs.Pads use Coupled
-from Rattle.dragster.crate.proofs.Graphics use Quiet0, Quiet1, disabled0, disabled1, Glyph, Selector0, Selector1, reduceSelector0, reduceSelector1, Trace, Wire, Band0, Band1, band0, band1, Pixels, serial-digits
+from Rattle.dragster.crate.proofs.Graphics use End0, End1, Position1, end0, end1, Sweep0, Sweep1, Gap0, Gap1, releaseGap0, releaseGap1, disabled0, disabled1, Glyph, Selector0, Selector1, reduceSelector0, reduceSelector1, Trace, Wire, Band0, Band1, band0, band1, Pixels, serial-digits
 from Rattle.dragster.crate.proofs.Positioning use Setup, Row, starts, clocks, carrier
 
 from Rattle.dragster.crate.proofs.Luma use Circuit, Polarity, output, Visible, dark, digit, bit
@@ -87,14 +87,34 @@ phases s w start x left right fit rows y i row col =
     (subst (Levels (w y (2 * x + 2 * i))) same (levels s y (w y) h x i left right col))
 
 abbrev inactive : Bool → (ℕ → Wire) → ℕ → Wire → Type 0
-inactive false w n v = Selector1 v × Quiet1 w n v
-inactive true w n v = Selector0 v × Quiet0 w n v
+inactive false w n v = Selector1 v × Gap1 w n v
+inactive true w n v = Selector0 v × Gap0 w n v
+
+-- P0's gap starts on the last low of the first digit. P1's gaps
+-- start on the last low of the third digit, here or one line earlier.
+abbrev terminal : Bool → Wire → Type 0
+terminal false v = End1 v
+terminal true v = End0 v
+
+abbrev Initial : Setup → ℕ → ℕ → Type 0
+Initial s start y = start ≡ 228 → y ≡ 0 → Position1 (gap s start y 0) 7
+
+previous : (s : Setup) (w : ℕ → Wire) → Row s 0 w → ((y : ℕ) → y < 8 → End1 (gap s 684 y 0)) →
+  (y : ℕ) → y < 8 → Initial s 228 y → End1 (gap s 228 y 0)
+previous s w line ends zero row init =
+  let n = s.n + 0 in
+  let level = (clocks s 0 w line n 224 omega omega).1 in
+  let same : gap s 228 0 0 ≡ s.beam (456 * n + (224 + 4)) = ap s.beam omega in
+  (init refl refl, grind only (same, level))
+previous s w line ends (suc y) row init =
+  let same : gap s 684 y 0 ≡ gap s 228 (suc y) 0 = ap s.beam omega in
+  subst End1 same (ends y omega)
 
 abbrev pub Cell : Bool → Setup → ℕ → ℕ → Trace → Type 0
 Cell second s start x r = (y i : ℕ) → y < 8 → i < 8 →
   let t = r y i in
   inactive second (gap s start y) (455 + x + 2 * i - start) (t 0) ×
-  Circuit (t 0) (t 1) (t 2) (t 3)
+  Circuit (t 0) (t 1) (t 2) (t 3) × Initial s start y
 
 abbrev Timed : Trace → Type 0
 Timed r = (y i : ℕ) → y < 8 → i < 8 →
@@ -110,20 +130,23 @@ timed s w rows x left right y i row col =
    sample 2 omega ∙ grind, sample 3 omega ∙ grind)
 
 visible : (second : Bool) (s : Setup) (start x : ℕ) (h r : Trace) → Cell second s start x r → Timed r →
+  ((y : ℕ) → y < 8 → Initial s start y → terminal second (gap s start y 0)) →
   ((y i : ℕ) → y < 8 → i < 8 → Levels (r y i 0) (gap s start y (455 + x + 2 * i - start))) →
   ((y i : ℕ) → i < 8 → r y i 0 ≡ h y i 7) → Visible second h r
-visible false s start x h r cell time phase same y i row col =
+visible false s start x h r cell time ends phase same y i row col =
   let c = cell y i row col in
   let t = r y i in
   let light = output (t 0) (t 1) (t 2) (t 3) c.1 (time y i row col) in
-  let off = disabled1 (gap s start y) (455 + x + 2 * i - start) (r y i 0) c.0.1 (phase y i row col).1.1 (phase y i row col).1.0 in
+  let quiet = releaseGap1 (gap s start y) (455 + x + 2 * i - start) (r y i 0) c.0.1 (ends y row c.2) in
+  let off = disabled1 (gap s start y) (455 + x + 2 * i - start) (r y i 0) quiet (phase y i row col).1.1 (phase y i row col).1.0 in
   let e = reduceSelector1 (r y i 0) c.0.0 in
   (ap (λ (v : Wire). v 1790) (same y i col), grind_qf only (off, e.15, e.16, e.17, e.18), light.0, light.1)
-visible true s start x h r cell time phase same y i row col =
+visible true s start x h r cell time ends phase same y i row col =
   let c = cell y i row col in
   let t = r y i in
   let light = output (t 0) (t 1) (t 2) (t 3) c.1 (time y i row col) in
-  let off = disabled0 (gap s start y) (455 + x + 2 * i - start) (r y i 0) c.0.1 (phase y i row col).0.1 (phase y i row col).0.0 in
+  let quiet = releaseGap0 (gap s start y) (455 + x + 2 * i - start) (r y i 0) c.0.1 (ends y row c.2) in
+  let off = disabled0 (gap s start y) (455 + x + 2 * i - start) (r y i 0) quiet (phase y i row col).0.1 (phase y i row col).0.0 in
   let e = reduceSelector0 (r y i 0) c.0.0 in
   (ap (λ (v : Wire). v 2115) (same y i col), grind_qf only (off, e.15, e.16, e.17, e.18), light.0, light.1)
 
@@ -280,15 +303,36 @@ lane D dev ram timing sync rom cpu state n wait racer font panel shown clean ove
     let events = hit.2.3.6 in
     let seen = captured (pad w 1) (pad w 2) origin hist coupled in
     let first = λ (y : ℕ) (ok : y < 8). starts setup y (w y) (rows y ok) in
+    let sweep0 : (y : ℕ) → y < 8 → Sweep0 (λ i. a y i 7) (highAt w 165 y) =
+      λ y row. ((s y row).0, λ i col.
+          let pair = (levels setup y (w y) (rows y row) 83 i omega omega col).0 in
+          let eq = last w 166 omega y i col in
+          (ap (λ (v : Wire). v 90) (sym eq) ∙ ap (λ t. w y t 90) (omega) ∙ pair.0, pair.1)) in
+    let ends0 : (y : ℕ) → y < 8 → End0 (gap setup 636 y 0) =
+      λ y row.
+        let done = end0 (λ i. a y i 7) (highAt w 165 y) (sweep0 y row) (first y row).0.1 in
+        let at : a y 7 7 ≡ gap setup 636 y 0 =
+          sym (last w 166 omega y 7 omega) ∙
+          ap (λ f. f (166 + 2 * 7 + 0)) (rows y row).10 ∙ ap setup.beam omega in
+        subst End0 at done in
+    let sweep1 : (y : ℕ) → y < 8 → Sweep1 (λ i. c y i 7) (highAt w 213 y) =
+      λ y row. ((u y row).0, λ i col.
+          let pair = (levels setup y (w y) (rows y row) 107 i omega omega col).1 in
+          let eq = last w 214 omega y i col in
+          (ap (λ (v : Wire). v 1219) (sym eq) ∙ ap (λ t. w y t 1219) (omega) ∙ pair.0, pair.1)) in
+    let ends1 : (y : ℕ) → y < 8 → End1 (gap setup 684 y 0) =
+      λ y row.
+        let done = end1 (λ i. c y i 7) (highAt w 213 y) (sweep1 y row) (first y row).2.1 in
+        let at : c y 7 7 ≡ gap setup 684 y 0 =
+          sym (last w 214 omega y 7 omega) ∙
+          ap (λ f. f (214 + 2 * 7 + 0)) (rows y row).10 ∙ ap setup.beam omega in
+        subst End1 at done in
     let digits = serial-digits face rom log font events claim.0.0 claim.0.1 claim.0.2 claim.0.3
       before 83 lag omega omega omega a b c d
       (λ y i. highAt w 165 y (suc i)) (λ y i. highAt w 181 y (suc i))
       (λ y i. highAt w 213 y (suc i)) (λ y i. highAt w 229 y (suc i))
       (band0 face log before lag 0 a (highAt w 165)
-        (λ y row. (((s y row).0, λ i col.
-          let pair = (levels setup y (w y) (rows y row) 83 i omega omega col).0 in
-          let eq = last w 166 omega y i col in
-          (ap (λ (v : Wire). v 90) (sym eq) ∙ ap (λ t. w y t 90) (omega) ∙ pair.0, pair.1)), λ i col.
+        (λ y row. (sweep0 y row, λ i col.
           let z = (s y row).1 i col in
           (derive face rom log w events seen 83 y i row col (before y) z.0, z.1, z.2)))
         (λ y ok. (first y ok).0.1))
@@ -301,10 +345,7 @@ lane D dev ram timing sync rom cpu state n wait racer font panel shown clean ove
           (derive face rom log w events seen 91 y i row col (before y) z.0, z.1, z.2)))
         (λ y ok. (first y ok).1.1))
       (band1 face log before lag 24 c (highAt w 213)
-        (λ y row. (((u y row).0, λ i col.
-          let pair = (levels setup y (w y) (rows y row) 107 i omega omega col).1 in
-          let eq = last w 214 omega y i col in
-          (ap (λ (v : Wire). v 1219) (sym eq) ∙ ap (λ t. w y t 1219) (omega) ∙ pair.0, pair.1)), λ i col.
+        (λ y row. (sweep1 y row, λ i col.
           let z = (u y row).1 i col in
           (derive face rom log w events seen 107 y i row col (before y) z.0, z.1, z.2)))
         (λ y ok. (first y ok).2.1))
@@ -322,10 +363,14 @@ lane D dev ram timing sync rom cpu state n wait racer font panel shown clean ove
     let p = light w 166 in let q = light w 182 in
     let r = light w 214 in let z = light w 230 in
     (internal, λ ca cb cc cd.
-      let pa = visible false setup 228 166 a p ca (timed setup w rows 83 omega omega) (phases setup w 228 83 omega omega omega rows) (last w 166 omega) in
-      let pb = visible true setup 636 182 b q cb (timed setup w rows 91 omega omega) (phases setup w 636 91 omega omega omega rows) (last w 182 omega) in
-      let pc = visible true setup 636 214 c r cc (timed setup w rows 107 omega omega) (phases setup w 636 107 omega omega omega rows) (last w 214 omega) in
-      let pd = visible false setup 684 230 d z cd (timed setup w rows 115 omega omega) (phases setup w 684 115 omega omega omega rows) (last w 230 omega) in
+      let pa = visible false setup 228 166 a p ca (timed setup w rows 83 omega omega)
+        (previous setup (w 0) (rows 0 omega) ends1) (phases setup w 228 83 omega omega omega rows) (last w 166 omega) in
+      let pb = visible true setup 636 182 b q cb (timed setup w rows 91 omega omega)
+        (λ y row init. ends0 y row) (phases setup w 636 91 omega omega omega rows) (last w 182 omega) in
+      let pc = visible true setup 636 214 c r cc (timed setup w rows 107 omega omega)
+        (λ y row init. ends0 y row) (phases setup w 636 107 omega omega omega rows) (last w 214 omega) in
+      let pd = visible false setup 684 230 d z cd (timed setup w rows 115 omega omega)
+        (λ y row init. ends1 y row) (phases setup w 684 115 omega omega omega rows) (last w 230 omega) in
       ((λ y i low col. bit false a p pa y i low col ∙ digits.0.1 y i low col),
        (λ y i low col. bit true b q pb y i low col ∙ digits.1.1 y i low col),
        (λ y i low col. bit true c r pc y i low col ∙ digits.2.1 y i low col),

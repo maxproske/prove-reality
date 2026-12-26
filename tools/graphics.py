@@ -1143,6 +1143,12 @@ sustain{j} lo hi s start (suc i) small =
   ((sym h.5 ∙ r.0, sym h.6 ∙ r.1, sym h.7 ∙ r.2),
    grind_qf only (prior.5, prev.1, h.3 hold, hold, l.6, h.4))
 
+abbrev pub End{j} : Wire → Type 0
+End{j} v = Position{j} v 7 × (v {clk} ≡ false)
+
+pub end{j} : (lo hi : ℕ → Wire) → Sweep{j} lo hi → hi 0 {master} ≡ true → End{j} (lo 7)
+end{j} lo hi s start = ((sustain{j} lo hi s start 7 omega).0, (s.1 7 omega).0)
+
 abbrev pub Band{j} : Face → List Store → (ℕ → Latches) → ℕ → ℕ → Trace →
   (ℕ → ℕ → Wire) → Type 0
 Band{j} face log before lag offset h hi = (y : ℕ) → y < 8 →
@@ -1193,14 +1199,32 @@ for j, clk, trigger, arm, reset, master, other, keep, blank in [
     (0, 90, 2498, 1163, 1884, 1126, 2517, 1400, 394),
     (1, 1219, 2249, 910, 650, 1250, 42, 434, 1895),
 ]:
+    tail = f"""  ((k : ℕ) → k ≤ n →
+    Launch{j} (w k) × (w k {clk} ≡ false → w k {trigger} ≡ false) ×
+    (0 < k → w k {arm} ≡ false → w k {other} ≡ w (k - 1) {other})) ×
+  Keep{j} (w n) × Enable{j} v × (v {keep} ≡ w n {keep})"""
+    stop = players[j][2]
     print(f"""
+abbrev pub Gap{j} : (ℕ → Wire) → ℕ → Wire → Type 0
+Gap{j} w n v =
+  (Keep{j} (w 0) × (w 0 {stop} ≡ false)) ×
+{tail}
+
 abbrev pub Quiet{j} : (ℕ → Wire) → ℕ → Wire → Type 0
 Quiet{j} w n v =
   (w 0 {reset} ≡ true) ×
-  ((k : ℕ) → k ≤ n →
-    Launch{j} (w k) × (w k {clk} ≡ false → w k {trigger} ≡ false) ×
-    (0 < k → w k {arm} ≡ false → w k {other} ≡ w (k - 1) {other})) ×
-  Keep{j} (w n) × Enable{j} v × (v {keep} ≡ w n {keep})
+{tail}
+
+pub releaseGap{j} : (w : ℕ → Wire) (n : ℕ) (v : Wire) → Gap{j} w n v →
+  End{j} (w 0) → Quiet{j} w n v
+releaseGap{j} w n v h last =
+  let a = h.1 0 omega in
+  let l = reduceLaunch{j} (w 0) a.0 in
+  let k = reduceKeep{j} (w 0) h.0.0 in
+  let off : w 0 {trigger} ≡ false = a.1 last.1 in
+  let reset : w 0 {reset} ≡ true =
+    grind_qf only (last.0.0, last.0.1, last.0.2, last.1, k.1, l.1, l.3, l.4, off, h.0.1) in
+  (reset, h.1, h.2, h.3, h.4)
 
 quiet{j} : (w : ℕ → Wire) (n : ℕ) (v : Wire) → Quiet{j} w n v →
   (k : ℕ) → k ≤ n → w k {other} ≡ true
