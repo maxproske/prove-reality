@@ -15,13 +15,13 @@ from Rattle.dragster.specs.Video use Program
 from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, device, bus, wiring
 from Rattle.dragster.crate.proofs.StripTime use release
 from Rattle.dragster.crate.proofs.Fetch use Socket, ir, check
-from Rattle.dragster.crate.proofs.Tia use Wire, Trace, Stable, Captured, advance, other-colors, at-color, cpu-sample, slot, ph0-line
-from Rattle.dragster.crate.proofs.Ready use ReadTrace, Trigger, Timing, Cycle, sampled, Phi1, Phi2, before, tick, phases, Core, Origin, Buffers, Wait, pads,
+from Rattle.dragster.crate.proofs.Tia use Wire, Trace, Stable, Captured, advance, behavior, other-colors, at-color, cpu-sample, slot, ph0-line
+from Rattle.dragster.crate.proofs.Ready use ReadTrace, Link, Trigger, Timing, Cycle, sampled, Phi1, Phi2, before, tick, phases, Core, Origin, Buffers, Wait, pads,
   Load, pc-storage, stall-law, pad-byte
 from Rattle.dragster.crate.proofs.Pla use Settled
 from Rattle.dragster.crate.proofs.Pads use Write
 from Rattle.dragster.crate.proofs.WsEdge use asserted
-from Rattle.dragster.crate.proofs.BoardSync use Store, Updates, pulse, first-read
+from Rattle.dragster.crate.proofs.BoardSync use Store, Update, Updates, pulse, first-read
 from Rattle.dragster.crate.proofs.ClockPad use Phi2Links
 from Rattle.dragster.crate.proofs.NextPc use Next, second, Request, request, Edge, entry, Predecode, Start, initial
 from Rattle.dragster.crate.proofs.BoardContact use Pins as BusPins, store as connected, incompatible
@@ -478,3 +478,86 @@ join-board rom c a value link fetch beam cpu phase timing links pins sta req sig
   let reads = fetch beam cpu contact.7 buffers waits origin stored socket core ground wire same sync irq rst load settled in
   (contact.0, contact.3, reads.0, reads.1, reads.2, reads.3,
     λ edges predecode. reads.4 edges initial-pc.0 contact.6 initial-pc.1 predecode)
+
+-- Release has cleared the latch. During the dummy access and the
+-- following fetch, the retained write-select is inactive.
+abbrev pub Idle : (ℕ → Wire) → ℕ → Type 0
+Idle beam t = (i : ℕ) → i < 12 →
+  Update (beam (t + i)) (beam (t + suc i)) × (beam (t + suc i) 1813 ≡ true)
+
+inactive : (p v : Wire) → Update p v → v 1813 ≡ true → p 1482 ≡ false → v 1482 ≡ false
+inactive p v h off low =
+  let f : v 1563 ≡ not (v 1813) = h.0.53 in
+  let g : v 947 ≡ not (v 1563) = h.0.52 in
+  let fall : v 332 ≡ not (((((((((v 232) || (v 465)) || (v 2099)) || (v 2454)) ||
+      (v 30)) || (v 947)) || (v 2304)) || (v 1817)) || (v 2659)) = h.0.54 in
+  let q : v 1482 ≡ not (not (p 1482 || v 332) || v 2337 && v 232) = h.1 in
+  grind_qf only (low,off,f,g,fall,q)
+
+quiet : (beam : ℕ → Wire) (t : ℕ) → Idle beam t → beam t 1482 ≡ false →
+  (i : ℕ) → i ≤ 12 → beam (t + i) 1482 ≡ false
+quiet beam t updates clear zero le = ap (λ k. beam k 1482) omega ∙ clear
+quiet beam t updates clear (suc i) le =
+  let h = updates i (omega only le) in
+  inactive (beam (t + i)) (beam (t + suc i)) h.0 h.1
+    (quiet beam t updates clear i (omega only le))
+
+-- Use the next line of the same trace. The two CPU accesses are
+-- at phases 1 and 2, and a read at phase 2 cannot itself stall.
+abbrev pub Following : Beam → (ℕ → Wire) → (ℕ → Wire) → Type 0
+Following a beam cpu =
+  let b = line beam a in let w = middle beam a in
+  let j = suc (stall a) in
+  let p = λ (i : ℕ). cpu (6 * (a.now + (suc j + i)) + 5) in
+  let v = λ (i : ℕ). cpu (6 * (a.now + (suc j + i)) + 9) in
+  let u = λ (i : ℕ). beam (6 * (a.now + (suc j + i)) + 7) in
+  Signals beam cpu a j → Signals beam cpu a (suc j + 0) →
+  Idle beam (6 * (a.now + stall a) + 9) → p 0 1131 ≡ true →
+  Cycle (cpu (6 * (a.now + j) + 5)) (cpu (6 * (a.now + j) + 9)) ×
+  ReadTrace b w 57 (after a) p v u
+
+pub following : (a : Beam) (beam cpu : ℕ → Wire) →
+  a.hold ≡ true → 231 ≤ release a → 2 ≤ a.phase % 76 →
+  Timing (line beam a) (middle beam a) 0 →
+  Signals beam cpu a (stall a) → beam (6 * (a.now + stall a) + 9) 769 ≡ true →
+  Following a beam cpu
+following a beam cpu held space phase timing release-pins ready dummy pins rests req =
+  let b = line beam a in let w = middle beam a in
+  let j = suc (stall a) in let m = suc j + 0 in
+  let carry = ph0-line b w 0 timing.0 timing.1 timing.2 timing.3 in
+  let t : Timing b w 57 = (timing.0,timing.1,carry.2,carry.1) in
+  let wraps : a.phase % 76 + stall a ≡ 76 = grind only (phase,held) in
+  let a1 : cpu-sample b w 57 0 1 ≡ beam (6 * (a.now + j) + 5) =
+    index beam a (57 + 3 / 4) (3 % 4) omega ∙ ap beam (omega only (space,wraps)) in
+  let a2 : cpu-sample b w 57 2 1 ≡ beam (6 * (a.now + j) + 9) =
+    index beam a (57 + 5 / 4) (5 % 4) omega ∙ ap beam (omega only (space,wraps)) in
+  let one = phases b w 57 1 t omega in
+  let dc = cycle beam cpu a j dummy (ap (λ z. z 1123) (sym a1) ∙ one.0)
+    (ap (λ z. z 1123) (sym a2) ∙ one.1) in
+  let k = 6 * (a.now + m) in
+  let lo : cpu-sample b w 57 0 2 ≡ beam (k + 5) =
+    index beam a (57 + 6 / 4) (6 % 4) omega ∙ ap beam (omega only (space,wraps)) in
+  let hi : cpu-sample b w 57 2 2 ≡ beam (k + 9) =
+    index beam a (57 + 8 / 4) (8 % 4) omega ∙ ap beam (omega only (space,wraps)) in
+  let two = phases b w 57 2 t omega in
+  let fc = cycle beam cpu a m pins (ap (λ z. z 1123) (sym lo) ∙ two.0)
+    (ap (λ z. z 1123) (sym hi) ∙ two.1) in
+  let read = requested (cpu (k + 5)) (cpu (k + 9)) fc req in
+  let e = 6 * (a.now + stall a) + 9 in
+  let back = (behavior (beam (6 * (a.now + stall a) + 7)) (beam e) release-pins.11 release-pins.12).3 in
+  let last : beam (e + 11) 1482 ≡ false =
+    quiet beam e rests (grind_qf only (back,ready)) 11 omega in
+  let update : beam (k + 9) 1482 ≡ advance (beam (k + 9)) false =
+    ap (λ i. beam i 1482) omega ∙ (rests 11 omega).0.1 ∙
+      ap (advance (beam (e + suc 11))) last ∙ ap (λ i. advance (beam i) false) omega in
+  let u = beam (k + 7) in
+  (dc,(t,read,λ i le.
+    let eq : i ≡ 0 = omega only le in
+    subst (λ z. Link b w 57 (after a) z (cpu (6 * (a.now + (suc j + z)) + 5))
+      (cpu (6 * (a.now + (suc j + z)) + 9)) (beam (6 * (a.now + (suc j + z)) + 7)))
+      (sym eq) (pins.0,pins.1,pins.2,pins.3,pins.4,pins.5,pins.6 ∙ ap (λ z. z 1123) (sym lo),
+      pins.7 ∙ ap (λ z. z 1123) (sym hi),pins.8,pins.9,pins.10 ∙ ap (λ z. z 769) (sym hi),
+      subst Stable (sym hi) pins.11, subst (Captured u) (sym hi) pins.12,
+      λ rw. grind_qf only (pins.13,rw),
+      ap (λ z. z 1482) hi ∙ update ∙ ap (λ z. advance z false) (sym hi)),
+    λ i lt. absurd (omega only lt)))

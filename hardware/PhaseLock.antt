@@ -1,0 +1,144 @@
+-- One horizontal origin after RSYNC serves every later score strip.
+-- The CPU divider runs across reset. The horizontal counter does not.
+from RattleGenerated.Prelude use
+  List, true, false, not, ℕ, ◌≡◌, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌≤◌, ◌<◌, ◌⊎◌, inl, inr
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use
+  Wire, Trace, CpuTrace, Scan, next-line, At, zero-six, color, slot, clear, other-colors
+from Rattle.dragster.crate.proofs.BoardSync use line, middle
+from Rattle.dragster.crate.proofs.ClockRun use Aligned, advance
+from Rattle.dragster.crate.proofs.FreeClock use Clock, levels, advance as transfer
+
+from Prim.Native.Nat use zero, suc
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, forward
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.Positioning use Setup, scan, Raster
+
+abbrev pub Origin : (ℕ → Wire) → ℕ → Type 0
+Origin beam t =
+  let b = line beam (6 * t + 5) in let w = middle beam (6 * t + 5) in
+  Clock beam × Trace b w × CpuTrace b w × At (beam (6 * t + 5)) zero-six true
+
+pub lock : (beam : ℕ → Wire) (t : ℕ) → Origin beam t → Aligned beam (6 * t + 5)
+lock beam t h =
+  let a = transfer beam (3 * t) h.0 in
+  let b = transfer beam (3 * t + 1) h.0 in
+  let p = levels beam t h.0 in
+  let u : beam (3 + 2 * (3 * t)) 1123 ≡ true = ap (λ j. beam j 1123) omega ∙ p.0 in
+  let v : beam (3 + 2 * (3 * t + 1)) 1123 ≡ false = ap (λ j. beam j 1123) omega ∙ p.2 in
+  let x : beam (3 + 2 * (3 * t + 1)) 846 ≡ true = grind_qf only (b.2,v) in
+  let y : beam (3 + 2 * (3 * t + 1)) 1968 ≡ false = grind_qf only (a.1,a.2,u) in
+  let start : At (line beam (6 * t + 5) 0) zero-six true =
+    subst (λ i. At (beam i) zero-six true) omega h.3 in
+  (h.1, h.2, start, (start.0, ap (λ j. beam j 846) omega ∙ x, ap (λ j. beam j 1968) omega ∙ y))
+
+-- Identify a TIA colour sample on the continuous half-clock axis.
+sample : (beam : ℕ → Wire) (o n r : ℕ) → r < 4 →
+  slot (line beam o) (middle beam o) n r ≡ beam (o + 8 * n + 2 * r)
+sample beam o n r h =
+  let eq : (r ≡ 0) ⊎ ((r ≡ 1) ⊎ ((r ≡ 2) ⊎ (r ≡ 3))) = omega only h in
+  let at = λ (j : ℕ). slot (line beam o) (middle beam o) n j ≡ beam (o + 8 * n + 2 * j) in
+  let a : at 0 = ap beam omega in
+  let b : at 1 = ap beam omega in
+  let c : at 2 = ap beam omega in
+  let d : at 3 = ap beam omega in
+  elim eq [
+    inl e ↦ subst at (sym e) a
+  | inr p ↦ elim p [
+      inl e ↦ subst at (sym e) b
+    | inr q ↦ elim q [
+        inl e ↦ subst at (sym e) c
+      | inr e ↦ subst at (sym e) d ] ] ]
+
+-- At offset one CPU tick, 406 is still asserted but the horizontal
+-- divider has advanced three colours. At all later offsets 406 is low.
+unique : (beam : ℕ → Wire) (o t i : ℕ) → Aligned beam o →
+  At (beam t) zero-six true → beam t 2461 ≡ false → o + 6 * i ≡ t → i < 76 → i ≡ 0
+unique beam o t i h start clk eq bound =
+  let b = line beam o in let w = middle beam o in
+  let f = h.0 0 in
+  let x = color (b 0) (w 0 0) (w 0 1) f.0 in
+  let y = color (w 0 1) (w 0 2) (w 0 3) f.1 in
+  let z = color (w 0 3) (w 0 4) (w 0 5) f.2 in
+  let high : w 0 5 56 ≡ true = grind_qf only (h.2.0.1,x.0,y.1,z.0) in
+  let j = 3 * i in
+  let pin : slot b w (0 + j / 4) (j % 4) ≡ beam t =
+    sample beam o (0 + j / 4) (j % 4) omega ∙ ap beam (omega only eq) in
+  let cases : (i ≡ 0) ⊎ ((i ≡ 1) ⊎ (2 ≤ i)) = omega in
+  elim cases [
+    inl e ↦ e
+  | inr rest ↦ elim rest [
+      inl one ↦
+        let low : w 0 5 56 ≡ false = ap (λ a. beam a 56) (omega only (one,eq)) ∙ start.0.0 in
+        grind_qf only (low,high)
+    | inr later ↦
+        let off : clear (beam t) ≡ false = ap clear (sym pin) ∙
+          other-colors b w 0 j h.0 h.2 (omega only later) (omega only bound) in
+        grind_qf only (off,clk,start.2) ] ]
+
+pub setup : (beam : ℕ → Wire) (t first : ℕ) → Origin beam t → t ≤ first →
+  At (beam (6 * first + 5)) zero-six true → Aligned beam (6 * first + 5)
+setup beam t first h bound start =
+  let n = (first - t) / 76 in
+  let i = (first - t) % 76 in
+  let o = 6 * t + 5 + 456 * n in
+  let p = advance beam (6 * t + 5) n (lock beam t h) in
+  let low : beam (6 * first + 5) 2461 ≡ false =
+    ap (λ j. beam j 2461) omega ∙ (h.0.1 (3 * first + 1)).0 in
+  let same = unique beam o (6 * first + 5) i p start low (omega only bound) omega in
+  subst (Aligned beam) (omega only (bound,same)) p
+
+-- A single bound at entry applies to every later WSYNC release.
+pub after-entry : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (n t : ℕ) →
+  t ≤ d.beam.now → t ≤ release (run Machine (bus rom keys) n c d).1.beam
+after-entry rom keys c d n t h = omega only (h,forward rom keys n c d)
+
+-- A finite scan excludes horizontal reset on every low colour sample.
+quiet : (w : ℕ → Wire) → Scan w → (j : ℕ) → j < 228 → w (2 * j) 826 ≡ false
+quiet w h j lt =
+  let n = j / 4 in
+  let r = j % 4 in
+  let f = h.1 n (omega only lt) in
+  let a : w (8 * n) 826 ≡ false = f.0.0.2 in
+  let b : w (8 * n + 2) 826 ≡ false = f.1.0.2 in
+  let c : w (8 * n + 4) 826 ≡ false = f.2.0.2 in
+  let d : w (8 * n + 6) 826 ≡ false = f.3.0.2 in
+  let eq : (r ≡ 0) ⊎ ((r ≡ 1) ⊎ ((r ≡ 2) ⊎ (r ≡ 3))) = omega in
+  elim eq [
+    inl e ↦ ap (λ i. w i 826) (omega only e) ∙ a
+  | inr p ↦ elim p [
+      inl e ↦ ap (λ i. w i 826) (omega only e) ∙ b
+    | inr q ↦ elim q [
+        inl e ↦ ap (λ i. w i 826) (omega only e) ∙ c
+      | inr e ↦ ap (λ i. w i 826) (omega only e) ∙ d ] ] ]
+
+abbrev row : Setup → ℕ → ℕ → Wire
+row s i j = scan s i (j + 1 + 4)
+
+scans : (s : Setup) (end i : ℕ) → Raster s end → i ≤ end → Scan (row s i)
+scans s end zero h bound = (h.1 0 bound h.0).0.0
+scans s end (suc i) h bound =
+  let prev = next-line (row s i) (scans s end i h omega) in
+  let same : 456 * i + 461 ≡ 456 * suc i + 5 = omega in
+  (h.1 (suc i) bound (subst (λ j. At (s.beam j) zero-six true) same prev)).0.0
+
+-- Alternatively, identify the final reset strobe at the previous CPU
+-- tick. If that reset predates the end of the raster it must also
+-- predate the first line. No fixed startup duration is required.
+pub before : (beam : ℕ → Wire) (t first lines end : ℕ) →
+  let s : Setup = record { beam = λ i. beam (6 * first + i); n = lines } in
+  Raster s end → beam (6 * t - 1) 826 ≡ true → t ≤ first + 76 * suc end → t ≤ first
+before beam t first lines end raster pulse bound =
+  let s : Setup = record { beam = λ i. beam (6 * first + i); n = lines } in
+  let split : (t ≤ first) ⊎ (first < t) = omega in
+  elim split [
+    inl done ↦ done
+  | inr early ↦
+      let n = t - first - 1 in
+      let i = n / 76 in let j = 3 * (n % 76) in
+      let off = quiet (row s i) (scans s end i raster (omega only bound)) j omega in
+      let low : beam (6 * t - 1) 826 ≡ false =
+        ap (λ k. beam k 826) (omega only early) ∙ off in
+      grind_qf only (low,pulse) ]
