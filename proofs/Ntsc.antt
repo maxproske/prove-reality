@@ -11,11 +11,11 @@ from native.List use
 from std.Path use ap, fun_ext, subst, sym, ◌∙◌
 from Rattle.cpu.specs.Step use pins13, run, step
 from Rattle.dragster.specs.Atari use written
-from Rattle.dragster.specs.Ntsc use Board, board, initial, reset_cpu, Finish, stall, on_read, on_write, counter, base, sample_time
+from Rattle.dragster.specs.Ntsc use tia, Board, board, initial, reset_cpu, Finish, stall, on_read, on_write, counter, base, sample_time
 from Rattle.dragster.types use ntsc-Beam as Beam, video-Store as Store
 from Rattle.cpu.types use Cpu
 from Rattle.dragster.specs.Riot use writes_tim64t, intim64
-from RattleGenerated.Prelude use ◌-◌
+from RattleGenerated.Prelude use ◌-◌, ◌≢◌, ◌&&◌
 from Rattle.dragster.crate.proofs.Tape use more
 from Rattle.dragster.crate.needs use ntsc-sprint-returns-goal, ntsc-go-loop-i-preserved-goal, ntsc-impl-Bus-for-Board-write-returns-goal
 
@@ -125,3 +125,24 @@ bands c d won i small early final before after =
   let first = sym before ∙ won.16.1 i small in
   let last = sym after ∙ won.14.1 i small in
   grind_qf only (first, last, small, won.4, won.5, won.6, won.7)
+
+-- Both normal reloads occur at phase 3 modulo 4 (release+3 or +11).
+-- A 64-divider underflow is one tick later modulo 4. This invariant
+-- survives RDY stalls, INTIM reads and 256-clock wraps.
+abbrev pub Grid : Beam → Type 0
+Grid b = (b.loaded ≡ true) × ((b.due + b.phase) % 4 ≡ b.now % 4)
+
+pub aligned-load : (b : Beam) (v : ℕ) → b.phase % 4 ≡ 3 → Grid (on_write b 0x296 v)
+aligned-load b v slot = (grind_qf, grind_qf only slot)
+
+pub aligned-read : (b : Beam) (a : ℕ) → Grid b → b.now < 100000000 → Grid (on_read b a)
+aligned-read b a old live = (old.0, grind_qf only (old.1, live, phase b a old.0))
+
+pub aligned-write : (b : Beam) (a v : ℕ) → Grid b → b.now < 100000000 →
+  (tia a && eqb (a % 64) 3) ≡ false → writes_tim64t a ≡ false → Grid (on_write b a v)
+aligned-write b a v old live noreset other =
+  (grind_qf only old.0, grind_qf only (old.1, live, noreset, other))
+
+pub no-collision : (b : Beam) → Grid b → b.phase % 4 ≡ 3 →
+  (k : ℕ) → b.now ≢ b.due + 256 * k
+no-collision b old slot k equal = absurd (omega only (old.1, slot, equal))
