@@ -245,6 +245,23 @@ used by the timed board. The cartridge response, clock connections,
 retention and CPU control state remain premises. The proof does not
 derive the next program counter.
 
+[Readout.fetch](Readout.antt) applies [EntryFetch.access](EntryFetch.antt)
+to the $F1DE entry of each clean, completed lane on the same run.
+For CPU tick t it samples PH0 at half-clocks 6t + 5 and 6t + 9,
+with the TIA address sample at 6t + 7. It derives $11DE on the
+address pins throughout the wait, RDY high only on the releasing
+read, $EA on the data pins then and $EA in the instruction register
+at 6 × release + 11. Changing the register conclusion to $EB fails.
+
+These conclusions require a wire history satisfying the divider
+and CPU clock traces from the chosen line onward, the initial
+counter and phase lock, read links, PC storage, CPU switch and
+control conditions, and a responding cartridge. The entry and
+pixel implications can be applied to the same TIA history. Neither
+constructs a joint witness. The capture matched the divider holds
+and PH0/RDY samples over both strips, with 60 and 59 held reads
+respectively. The preceding WSYNC write also had low RDY.
+
 [Timer](Timer.antt) starts with the normalized power-on byte 0 and
 1,023 ticks before the first borrow, then switches from a divider
 of 1,024 to 64 on TIM64T writes. The byte, divider and bypass flag
@@ -444,8 +461,8 @@ and no outstanding hold. [Clear.clear](Clear.antt) follows INY and
 four stores. The checked operands $1B, $1C and $1B exclude a WSYNC
 stall before the final $1F write. Both pad samples of the latter
 are at release + 607 CPU ticks with half-clock offsets 1 and 2.
-The instruction precedes the selected $F226. The earlier clear is selected independently
-of whether the preceding car finished.
+The instruction precedes the selected $F226. Selecting the earlier
+clear does not depend on whether the preceding car finished.
 
 The theorem still needs contact at instruction-final writes, the
 cell equations, data hold during the strobe and isolation afterwards.
