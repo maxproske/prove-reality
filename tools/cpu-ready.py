@@ -751,6 +751,58 @@ stable-address b w n a p v u h drive keep (suc i) le =
     sym (address (v i) (drive i omega)) ∙ stable-address b w n a p v u h drive keep i omega
 """)
 
+# The high phase preceding a fetch selects the PC loads. T0 is active
+# low. On a T3 branch the delayed hold must not inhibit the low load.
+before = [1536,646,636,967,1211,1655,1708,236,1262,182,272]
+after = [43,1247,818,1043,21,228,414,48]
+select_ids = {j for n in before+after+[1151] for j,_,_ in inc(n)}
+assert all(pulls[n]=="+" for n in before[1:]+after[2:-2])
+assert all(pulls[n]=="-" for n in [1536,43,1247,414,48])
+assert inc(265) == [(1740,943,182)] and inc(1162) == [(20,943,272)]
+assert inc(1151) == [(282,1262,558),(1730,236,182)]
+print("""
+abbrev selection : List (ℕ × ℕ × ℕ)
+selection = [""")
+for j in sorted(select_ids):
+    print("  " + str(edges[j][1:]) + ("," if j != max(select_ids) else "") + f"  -- t{j}")
+print("""  ]
+
+abbrev channel : Wire → ℕ → ℕ → Bool
+channel v n m = rail v n m false selection
+
+abbrev pub Trigger : Wire → Type 0
+Trigger s = (not (s 1536) || s 1239 || (s 660 && not (s 1679))) ≡ true
+
+abbrev pub Select : Wire → Wire → Type 0
+Select s p =
+  (s 943 ≡ true) × (channel s 265 182 ≡ true → s 265 ≡ s 182) ×
+  (channel s 1162 272 ≡ true → s 1162 ≡ s 272) ×
+  (p 265 ≡ s 265) × (p 1162 ≡ s 1162) ×
+  (s 1536 ≡ channel s 1536 657) ×""")
+def pulled_gate(n,v):
+    extra=" || channel s 182 1151 && channel s 1151 558" if n==182 else ""
+    return f"({v} {n} ≡ not (channel {v} {n} 558{extra}))"
+print("  "+" ×\n  ".join([pulled_gate(n,"s") for n in before[1:]]+[pulled_gate(n,"p") for n in after]))
+print("""
+pub select-pc : (s p : Wire) → Trigger s → Select s p →
+  p 710 ≡ true → p 943 ≡ false → (p 414 ≡ true) × (p 48 ≡ true)
+select-pc s p trigger h low quiet =
+  let a : s 1536 ≡ s 17 = h.5 in""")
+for k,n in enumerate(before[1:]+after):
+    v = "s" if n in before else "p"
+    expr = fold([f"({v} {g})" for _,g,m in inc(n) if m==558])
+    if n==182:expr = f"({expr} || s 236 && s 1262)"
+    print(f"  let e{n} : {v} {n} ≡ not {expr} = h.{6+k} in")
+print("""  let pulse : (s 646 || s 967 || (s 236 && s 1262)) ≡ true =
+    grind_qf only (trigger, a, e646, e636, e967, e1708, e236, e1262) in
+  let x : s 182 ≡ false = grind_qf only (pulse, e1211, e1655, e182) in
+  let y : s 272 ≡ false = grind_qf only (pulse, e272) in
+  let l : p 265 ≡ false = h.3 ∙ h.1 h.0 ∙ x in
+  let r : p 1162 ≡ false = h.4 ∙ h.2 h.0 ∙ y in
+  (grind_qf only (low, quiet, l, e43, e1247, e818, e1043, e414),
+   grind_qf only (low, quiet, r, e43, e1247, e21, e228, e48))
+""")
+
 # The SYNC low phase loads both PC storage and the address latch from
 # ADL/ADH. On a same-page branch ABH can keep the preceding page.
 channels = []
@@ -788,7 +840,7 @@ Feed p v route driver pc bus inv mid cell pos down =
 
 abbrev pub Origin : Wire → Wire → Wire → Wire → Type 0
 Origin r s p v =
-  (p 414 ≡ true) × (p 48 ≡ true) × (p 639 ≡ true) ×
+  Trigger s × Select s p × (p 639 ≡ true) ×
   (p 821 ≡ false → Cycle r s × (r 48 ≡ true) × (r 821 ≡ true) ×""")
 def feed(i, pair):
     return f"Feed {pair} route{i} ab{i} " + " ".join(map(str,channels[i]))
@@ -813,11 +865,12 @@ pub origin : (b : ℕ → Wire) (w : ℕ → ℕ → Wire) (n : ℕ) (a : Beam)
 origin b w n a ps vs u r s h g =
   let p = ps 0 in
   let v = vs 0 in
-  let c = phase-pair p v (linked b w n a 0 p v (u 0) h.0 (h.2 0 omega) omega) in""")
+  let c = phase-pair p v (linked b w n a 0 p v (u 0) h.0 (h.2 0 omega) omega) in
+  let enable = select-pc s p g.0 g.1 c.0 c.1 in""")
 for i,(pc,bus,inv,mid,cell,pos,down) in enumerate(channels):
     print(f"""  let e = g.{4+i} in
   let a : p {inv} ≡ not (p {bus}) = e.1 in
-  let x : p {mid} ≡ not (p {pc}) = e.2 c.0 ∙ a ∙ ap not (sym (e.0 g.{int(i>=8)})) in""")
+  let x : p {mid} ≡ not (p {pc}) = e.2 c.0 ∙ a ∙ ap not (sym (e.0 enable.{int(i>=8)})) in""")
     if i<8:
         print(f"  let z : p {cell} ≡ not (p {pc}) = e.3 g.2 ∙ x in")
     else:

@@ -91,11 +91,14 @@ low-phase drivers, the IR bits at held samples and local settled gate
 equations are premises. The theorem leaves the bus between samples open.
 
 `Ready.origin` uses 52 additional devices to connect the 13 PC storage
-bits through ADL and ADH to the initial address latches. It assumes
-the PC bus selects and low-byte load are enabled. When node 821 disables
+bits through ADL and ADH to the initial address latches. A further 52 devices
+derive selects 414 and 48 from the preceding high phase. The trigger
+is active T0 (1536 low), branch product 1239, or product 660 with
+delayed hold 1679 low. The trigger, the 265 and 1162 latch transfers
+and low-byte load 639 remain premises. When node 821 disables
 the high-byte load, the previous cycle must have loaded the page and
 the upper five PC bits must be unchanged. Under those conditions the
-retained page agrees with PC storage. Deriving the selects, the PC
+retained page agrees with PC storage. Deriving the trigger, the PC
 increment and the branch carry from the CPU sequencer remains open.
 
 The read witness covers `ReadTrace` alone. In the local Perfect6502

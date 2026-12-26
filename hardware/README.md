@@ -19,7 +19,7 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 |---|---:|---|
 | [Pla](PLA.md) | 60 | Branch selection and flag logic on 6502 rev D |
 | [Ready](READY.md) | 65 | CPU read stalls and write progress |
-| [Fetch](Fetch.antt) | 398 additional | Address drivers and hold, SYNC, predecode and instruction register |
+| [Fetch](Fetch.antt) | 450 additional | Address drivers and hold, SYNC, predecode and instruction register |
 | [Tia](TIA.md) | 272 | Horizontal divider, blanking decodes, PH0 and WSYNC |
 | [Graphics](GRAPHICS.md) | 430 | Player latches, delay, reflection and serial output |
 | [Luma](Luma.antt) | 118 additional | Player priority, palette selection and three luminance controls |
@@ -40,12 +40,16 @@ used by the timed board. The cartridge response, clock connections,
 retention and CPU control state remain premises. The proof does not
 derive the next program counter.
 
-[Timer](Timer.antt) implements the loaded TIM64T timer with a byte,
-a six-bit divider and an underflow flag. Its ticks, reads and writes
-agree with the timed board, including delayed reads. The invariant
-bounds the time to underflow by 16,384 clocks. The board acknowledges
-INTIM at release. Earlier acknowledgements have the same effect if
-the held samples end by the first underflow byte (`holds`).
+[Timer](Timer.antt) starts with the normalized power-on byte 0 and
+1,023 ticks before the first borrow, then switches from a divider
+of 1,024 to 64 on TIM64T writes. The byte, divider and bypass flag
+agree with the board on every valid transition, including delayed
+reads. Time to underflow is bounded by 262,144 clocks before loading
+and 16,384 after. A restoring read restarts the prescaler before
+the first load and preserves its phase afterwards. This models the
+board's restoration rule. The board acknowledges INTIM at release.
+Earlier acknowledgements have the same effect if the held samples
+end by the first underflow byte (`holds`).
 
 [Startup](Startup.antt) assumes the first INTIM poll at tick 3,669,
 then one every seven ticks. In the board's 1024-clock mode, for
@@ -59,15 +63,19 @@ as Monitor. The device may return different peripheral bytes on
 every read. It must satisfy `Console.Wiring` and arm its beam hold on
 writes to address 2. `board-sync` discharges the latter for the timed
 board. The preceding WSYNC supplies the score strip's initial phase.
-For a generic device the 151 instructions are timed by replay from
-that phase. This requires room below the replay cap
-(`origin + 593 < 100000000`). The generic theorem does not track
-the device's clock after entry. The high and low pad samples now
-come from the same beam as the pixels. The replay counts elapsed
-ticks including WSYNC holds. For a store at tick `76*y + delta j`,
-`store-time` identifies the low sample with the GRP transfer time
-on row `y`. Agreement of the physical pads with the bus remains a
-premise.
+The 151 instructions produce a valid relative schedule ending at
+$F200. Both pad phases use the same beam as the pixels, including
+WSYNC holds. For a store at relative tick `76*y + delta j`,
+`store-time` identifies the low sample with the GRP transfer time.
+The pixel result uses this schedule at any origin. The physical pads
+must still agree with bus accesses.
+
+[StripTime.actual](StripTime.antt) also tracks the device clock if
+each read advances from release and each allowed write advances one
+tick and updates WSYNC. The strip ends 593 ticks after entry release,
+at horizontal phase 61 with no pending hold. For the bounded NTSC
+replay, `board-clock` proves the access laws when
+`origin + 593 < 100000000`. This limit applies only to that instance.
 
 Under the pad coupling, retention, player configuration, timing and
 position hypotheses, four readouts on internal
@@ -98,7 +106,10 @@ their CPU ticks and holds the stored bits for future writes. Each
 digit starts at its own clock (83, 91, 107 or 115).
 For every one of its 64 pixels, the three luminance controls three
 half-clocks later encode the corresponding bit of the ROM glyph.
-The proof uses the inactive player's selector and disable signal.
+The other player's disable signal follows from its terminal reset,
+no fresh trigger during the gap, the latch gates and retention.
+The first gap begins on the preceding line. The selector and the
+reset and trigger schedule remain premises.
 It assumes the specified colour bits, quiet missile and playfield
 inputs, unblanked video and latch retention. The ball that supplies
 the decimal point is outside the four cells.

@@ -1183,3 +1183,39 @@ start = len(used)
 cone("Divider0", [1384, 13, 69, 2523, 749, 1273, 642, 685, 373, 750, 620, 2355, 868, 1480])
 cone("Divider1", [2563, 1613, 1266, 1581, 1949, 537, 1406, 1028, 1637, 1920, 1568, 1362, 739, 1243])
 print(f"-- {len(used)-start} additional transistor records for player dividers")
+
+# From the previous terminal low through the high just before this pixel.
+for j, clk, trigger, arm, reset, master, other, keep, blank in [
+    (0, 90, 2498, 1163, 1884, 1126, 2517, 1400, 394),
+    (1, 1219, 2249, 910, 650, 1250, 42, 434, 1895),
+]:
+    print(f"""
+abbrev pub Quiet{j} : (ℕ → Wire) → ℕ → Wire → Type 0
+Quiet{j} w n v =
+  (w 0 {reset} ≡ true) ×
+  ((k : ℕ) → k ≤ n →
+    Launch{j} (w k) × (w k {clk} ≡ false → w k {trigger} ≡ false) ×
+    (0 < k → w k {arm} ≡ false → w k {other} ≡ w (k - 1) {other})) ×
+  Keep{j} (w n) × (w n {clk} ≡ true) ×
+  Enable{j} v × (v {clk} ≡ false) × (v {keep} ≡ w n {keep})
+
+quiet{j} : (w : ℕ → Wire) (n : ℕ) (v : Wire) → Quiet{j} w n v →
+  (k : ℕ) → k ≤ n → w k {other} ≡ true
+quiet{j} w n v h zero bound =
+  let a = h.1 0 bound in
+  let l = reduceLaunch{j} (w 0) a.0 in
+  grind_qf only (h.0, l.1, l.2, l.5, l.6, a.1)
+quiet{j} w n v h (suc k) bound =
+  let i : suc k - 1 ≡ k = omega in
+  let a = h.1 (suc k) bound in
+  let l = reduceLaunch{j} (w (suc k)) a.0 in
+  let off : w (suc k) {arm} ≡ false = grind_qf only (l.1, l.2, a.1) in
+  a.2 omega off ∙ ap (λ i. w i {other}) i ∙ quiet{j} w n v h k omega
+
+pub disabled{j} : (w : ℕ → Wire) (n : ℕ) (v : Wire) → Quiet{j} w n v → v {blank} ≡ true
+disabled{j} w n v h =
+  let held = quiet{j} w n v h n omega in
+  let k = reduceKeep{j} (w n) h.2 in
+  let e = reduceEnable{j} v h.4 in
+  grind_qf only (held, k.0, h.3, e, h.5, h.6)
+""")
