@@ -10,9 +10,13 @@ I got as far as [proving it for the original NTSC cartridge](PROOF.md) and then 
 
 ## How far along am I?
 
-![Proof status from the 6507 transistors through the cartridge, RIOT and TIA to the TV. The game is proved in the CPU model. Full CPU execution, chip coupling and composite video are still open.](hardware/proof-status.svg)
+[![Zoom from a transistor through the Atari to the TV. The game is proved in the CPU model. Full CPU execution, chip timing and composite video remain open.](hardware/proof-status.png)](https://maxproske.github.io/rattle-dragster/)
 
-One example of what I mean by [conditional](hardware/README.md). I can tell you which pixels light up for player 1's time if I know when the Atari starts drawing each digit. I still have to get that timing from the transistors for every possible set of inputs.
+[Zoom in on one transistor](https://maxproske.github.io/rattle-dragster/#gate) and flip the input. Or [try to prove something false](https://maxproske.github.io/rattle-dragster/#tia). Change one of the six bits and see where the proof falls apart.
+
+Yellow means there's an “if”. I can tell you which pixels light up for player 1's time **if** I know when the Atari starts drawing each digit. I still have to [get that timing from the transistors](hardware/README.md).
+
+<sub>The die is the Visual6502 reference layout. The preview and [layout data](docs/die.js) adapt [Greg James' work](https://www.visual6502.org/) under [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/).</sub>
 
 ## What if a solar flare flipped a bit?
 
