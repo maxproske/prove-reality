@@ -11,6 +11,21 @@ from Rattle.dragster.specs.Ntsc use
 from Rattle.dragster.specs.Riot use io, reads_intim, writes_tim64t
 from Rattle.dragster.crate.proofs.Riot use exclusive
 
+from RattleGenerated.Prelude use None, Some, Option, inl, inr
+from Rattle.cpu.types use
+  Cpu, Instr, ReadImm, ReadMem, Store, ModifyMem, ModifyA, OneByte, Branch, Pha, Php, Pla, Plp, Jmp, JmpInd, Jsr,
+  Rts, Rti, Brk, Mode, Zp, ZpX, ZpY, Abs, AbsX, AbsY, IndX, IndY
+from Rattle.cpu.specs.Step use Bus, exec, step, find, pins13, run, ahead, stack
+from Rattle.cpu.specs.Ops use status, changed, register
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.specs.Bound use Wired
+from Rattle.dragster.specs.Abstract use Holds, blank
+from Rattle.dragster.crate.proofs.Sound use alu-sound, implied-sound, register-sound, changed-small
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.specs.Ntsc use board, reset_cpu
+from Rattle.dragster.crate.proofs.Tape use run-same, pins-map
+from std.Path use subst
+
 abbrev pub Timer : Type 0
 Timer = ℕ × ℕ × Bool × Bool
 
@@ -137,3 +152,164 @@ holds b t (suc n) loaded safe =
   let steady : tick true s ≡ tick false s =
     same (tick true s) (tick false s) (grind_qf only ok) (grind_qf only ok) (grind_qf only ok) refl in
   ap (tick true) prev ∙ steady
+
+-- Lift a bus invariant through arbitrary CPU instructions, including both
+-- writes of an RMW. The write rule needs only physical byte values.
+abbrev pub Preserved : {D : Type 0} → Bus D → (D → Type 0) → Type 0
+Preserved {D} b P =
+  ((d : D) (a : ℕ) → P d → P (b.after_read d a)) ×
+  ((d : D) (a v : ℕ) → P d → v < 256 → P (b.after_write d a v)) ×
+  ((d : D) (a : ℕ) → b.value d a < 256)
+
+operand : {D : Type 0} (b : Bus D) (P : D → Type 0) → Preserved b P →
+  (w : Bool) (m : Mode) (c : Cpu) (d : D) → P d → P (find b w m c d).bus
+operand b P ok w Zp c d prev = grind only (ok.0, prev)
+operand b P ok w ZpX c d prev = grind only (ok.0, prev)
+operand b P ok w ZpY c d prev = grind only (ok.0, prev)
+operand b P ok w Abs c d prev = grind only (ok.0, prev)
+operand b P ok w AbsX c d prev = grind only (ok.0, prev)
+operand b P ok w AbsY c d prev = grind only (ok.0, prev)
+operand b P ok w IndX c d prev = grind only (ok.0, prev)
+operand b P ok w IndY c d prev = grind only (ok.0, prev)
+
+unknown : (c : Cpu) → Wired c → Holds (blank c.pc) c
+unknown c h = (refl, tt, tt, tt, tt, tt, tt, tt, tt, tt, h.0, h.1, h.2, h.3)
+
+flags : (c : Cpu) → status c < 256
+flags c = grind_qf
+
+instruction : {D : Type 0} (b : Bus D) (P : D → Type 0) → Preserved b P →
+  (i : Instr) (c : Cpu) (d : D) → Wired c → P d →
+  let z = exec b i c d in Wired z.cpu × P z.bus
+instruction b P ok (ReadImm op) c d h prev =
+  let x = alu-sound op (blank c.pc) c (unknown c h) None (b.value d (ahead c.pc 1)) tt (ok.2 d (ahead c.pc 1)) in
+  ((x.10, x.11, x.12, x.13), ok.0 d (ahead c.pc 1) prev)
+instruction b P ok (ReadMem op m) c d h prev =
+  let f = find b false m c d in
+  let x = alu-sound op (blank c.pc) c (unknown c h) None (b.value f.bus f.addr) tt (ok.2 f.bus f.addr) in
+  ((x.10, x.11, x.12, x.13), ok.0 f.bus f.addr (operand b P ok false m c d prev))
+instruction b P ok (Store reg m) c d h prev =
+  let f = find b true m c d in
+  (h, ok.1 f.bus f.addr (register reg c) (operand b P ok true m c d prev) (register-sound reg (blank c.pc) c (unknown c h)).1)
+instruction b P ok (ModifyMem op m) c d h prev =
+  let f = find b true m c d in
+  let v = b.value f.bus f.addr in
+  let r = b.after_read f.bus f.addr in
+  let first = ok.1 r f.addr v (ok.0 f.bus f.addr (operand b P ok true m c d prev)) (ok.2 f.bus f.addr) in
+  (h, ok.1 (b.after_write r f.addr v) f.addr (changed op c v) first (changed-small op c v (ok.2 f.bus f.addr)))
+instruction b P ok (ModifyA op) c d h prev =
+  ((changed-small op c c.a h.0, h.1, h.2, h.3), ok.0 d (ahead c.pc 1) prev)
+instruction b P ok (OneByte op) c d h prev =
+  let x = implied-sound op (blank c.pc) c (unknown c h) in
+  ((x.10, x.11, x.12, x.13), ok.0 d (ahead c.pc 1) prev)
+instruction b P ok (Branch test) c d h prev = grind only (ok.0, prev, h)
+instruction b P ok Pha c d h prev = grind only (ok.0, ok.1, ok.2, prev, h, flags c)
+instruction b P ok Php c d h prev = grind only (ok.0, ok.1, ok.2, prev, h, flags c)
+instruction b P ok Pla c d h prev = grind only (ok.0, ok.1, ok.2, prev, h, flags c)
+instruction b P ok Plp c d h prev = grind only (ok.0, ok.1, ok.2, prev, h, flags c)
+instruction b P ok Jmp c d h prev = grind only (ok.0, ok.1, ok.2, prev, h, flags c)
+instruction b P ok JmpInd c d h prev = grind only (ok.0, ok.1, ok.2, prev, h, flags c)
+instruction b P ok Jsr c d h prev = grind only (ok.0, ok.1, ok.2, prev, h, flags c)
+instruction b P ok Rts c d h prev = grind only (ok.0, ok.1, ok.2, prev, h, flags c)
+instruction b P ok Rti c d h prev = grind only (ok.0, ok.1, ok.2, prev, h, flags c)
+instruction b P ok Brk c d h prev = grind only (ok.0, ok.1, ok.2, prev, h, flags c)
+
+one : {D : Type 0} (b : Bus D) (P : D → Type 0) → Preserved b P →
+  (c : Cpu) (d : D) → Wired c → P d →
+  let z = step D b c d in Wired z.0 × P z.1
+one {D} b P ok c d h prev = cases (decode (b.value d c.pc))
+  where
+    cases : (op : Option Instr) →
+      let r : Cpu × D × Option ℕ = elim op [
+        None ↦ (c, b.after_read d c.pc, None)
+      | Some i ↦ let f = exec b i c (b.after_read d c.pc) in (f.cpu, f.bus, Some f.cycles)
+      ] in Wired r.0 × P r.1
+    cases None = (h, ok.0 d c.pc prev)
+    cases (Some i) = instruction b P ok i c (b.after_read d c.pc) h (ok.0 d c.pc prev)
+
+pub preserve : {D : Type 0} (b : Bus D) (P : D → Type 0) → Preserved b P →
+  (n : ℕ) (c : Cpu) (d : D) → Wired c → P d →
+  let z = run D b n c d in Wired z.0 × P z.1
+preserve b P ok zero c d h prev = (h, prev)
+preserve {D} b P ok (suc n) c d h prev =
+  let f = step D b c d in
+  let x = one b P ok c d h prev in
+  cases f.2 x (preserve b P ok n f.0 f.1 x.0 x.1)
+  where
+    cases : (o : Option ℕ) →
+      let f = step D b c d in
+      let t = run D b n f.0 f.1 in
+      let z : Cpu × D × Option ℕ = elim o [
+        None ↦ f
+      | Some k ↦ (t.0, t.1, elim t.2 [ None ↦ None | Some r ↦ Some (k + r) ])
+      ] in Wired f.0 × P f.1 → Wired t.0 × P t.1 → Wired z.0 × P z.1
+    cases None x y = x
+    cases (Some k) x y = y
+
+-- A second timer, advanced only by ticks, bus strobes and the WSYNC
+-- wait. It never reads the board's deadline or absolute clock.
+abbrev pub Pair : Type 0
+Pair = Board × Timer
+
+abbrev pub watch : Bus Pair
+watch = record {
+  value = λ p a. board_value p.0 a;
+  after_read = λ p a. (board_read p.0 a, tick (reads_intim a) (idle p.1 (stall p.0.beam)));
+  after_write = λ p a v. (board_write p.0 a v,
+    tick false (cond (writes_tim64t a) (v, 0, false, true) p.1));
+}
+
+abbrev pub Tracks : Pair → Type 0
+Tracks p =
+  let b = p.0.beam in
+  b.now < 100000000 → Valid b (base b) × (p.1 ≡ at b (base b))
+
+live : (d : Board) (t : Timer) →
+  Valid d.beam d.beam.now → t ≡ at d.beam d.beam.now → Tracks (d, t)
+live d t v eq end =
+  let id : d.beam.now ≡ base d.beam = grind_qf only end in
+  (subst (Valid d.beam) id v, eq ∙ ap (at d.beam) id)
+
+read-ok : (p : Pair) (a : ℕ) → Tracks p → Tracks (watch.after_read p a)
+read-ok p a prev end =
+  let h = prev (grind_qf only end) in
+  let r = read p.0 a h.0 in
+  live (board_read p.0 a) (watch.after_read p a).1 r.1
+    (ap (λ s. tick (reads_intim a) (idle s (stall p.0.beam))) h.1 ∙ r.2) end
+
+write-ok : (p : Pair) (a v : ℕ) → Tracks p → v < 256 → Tracks (watch.after_write p a v)
+write-ok p a v prev small end =
+  let h = prev (grind_qf only end) in
+  let x = watch.after_write p a v in
+  elim (either (writes_tim64t a)) [
+    inl hit ↦ let r = load p.0 a v hit small in
+      live x.0 x.1 r.0 (ap (λ z. tick false (cond z (v, 0, false, true) p.1)) hit ∙ r.1) end
+  | inr miss ↦ let r = write p.0 a v h.0 miss in
+      live x.0 x.1 r.0 (ap (λ z. tick false (cond z (v, 0, false, true) p.1)) miss ∙
+        ap (tick false) h.1 ∙ r.1) end
+  ]
+
+pub continuous : (rom keys : List ℕ) (n : ℕ) →
+  let d = initial rom keys in
+  let r = run Board (pins13 Board board) n reset_cpu d in
+  let s = run Pair (pins13 Pair watch) n reset_cpu (d, (0, 1023, false, false)) in
+  (r.0 ≡ s.0) × (r.1 ≡ s.1.0) × (r.2 ≡ s.2) × Wired s.0 × Tracks s.1
+continuous rom keys n =
+  let d = initial rom keys in
+  let p : Pair = (d, (0, 1023, false, false)) in
+  let b = pins13 Pair watch in
+  let m = run-same Pair Board b (pins13 Board board) (λ x. x.0)
+    (λ x a. refl, λ x a. refl, λ x a v. refl) n reset_cpu p in
+  let ok : Preserved b Tracks =
+    (λ x a. read-ok x (a % 8192), λ x a v. write-ok x (a % 8192) v, λ x a. grind_qf) in
+  let r = reset rom keys in
+  let z = preserve b Tracks ok n reset_cpu p (omega, omega, omega, omega) (λ end. (r.0, sym r.1)) in
+  (m.0, m.1, m.2, z.0, z.1)
+
+-- An INTIM read at a tracked state returns the tick timer's byte at
+-- release, including any clocks spent waiting for horizontal sync.
+pub intim : (p : Pair) (a : ℕ) → Tracks p → p.0.beam.now < 100000000 →
+  reads_intim a ≡ true → watch.value p a ≡ (idle p.1 (stall p.0.beam)).0
+intim p a tracked end hit =
+  let h = tracked end in
+  (read p.0 a h.0).0 hit ∙ ap (λ s. (idle s (stall p.0.beam)).0) (sym h.1)
