@@ -1,0 +1,311 @@
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+    List, length, Some, [], ◌∷◌, ◌-◌, ◌≢◌, false, inl, inr, refl, ℕ,
+    ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use get_or, get_or-replicate, length-replicate, replicate
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.specs.Step use Bus, pins13, run, step
+from Rattle.cpu.types use Cpu
+from Rattle.dragster.types use Lane, frame-Game as Game, Lost, Kept, One, lift-State as State, frame-Car as Car
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Frame use car, view
+from Rattle.dragster.specs.Rules use Fastest
+from Rattle.dragster.specs.Abstract use Fits, Good, Agrees, Holds, Keeps, a_step
+from Rattle.dragster.specs.Blocks use plain, lays
+from Rattle.dragster.specs.Bound use Lift, At, Wired, Panel, Screens, vector, TOP, machine, ran
+from Rattle.dragster.specs.Scope use
+    Calm, Safe, Screen, AtRow, Regs, Untouched, Visit, Displays, Stage, Stages, PathTo, Kernel, Probe, Probes, Known, Pointers, initial, inputs, icon, separator, tail_base, tail_inputs
+from Rattle.dragster.crate.proofs.Sound use Steps, step-sound
+from Rattle.dragster.crate.proofs.Bound use power, slow, join
+from Rattle.dragster.crate.proofs.Walk use under-meets, walk
+from Rattle.dragster.crate.proofs.Boots use view-same
+from Rattle.dragster.crate.proofs.Tape use more
+from Rattle.dragster.crate.proofs.Hops use Fed, lays-in, lays-length, lays-shape
+from Rattle.dragster.specs.Video use layout
+from Rattle.dragster.crate.proofs.Console use Wiring, replay, replay-all
+
+pub advance : (rom : List ℕ) (s t u : State) → PathTo rom s t → t.pc ≢ 0xF226 → Calm rom t → a_step rom t ≡ One u → PathTo rom s u
+advance rom s t u path away calm one world c b h k =
+  let r = path world c b h k in
+  let next = step Atari (machine rom world) r.2 r.3 in
+  let lands = subst (λ v. Steps b.ram v next) one (step-sound rom world b.ram t r.2 r.3 r.5 r.6) in
+  let ok = more Atari (machine rom world) r.0 c b r.2 r.3 r.1 r.4 next.0 next.1 lands.1.0
+    (ap (λ o. (next.0, next.1, o)) lands.1.1) in
+  (suc r.0, ok.0, next.0, next.1, ok.1, lands.0.0, lands.0.1, λ i end.
+    let here : (ran rom world r.0 c b).0.pc ≡ t.pc = ap (λ p. p.0.pc) r.4 ∙ r.5.0 in
+    let diff : r.0 ≢ i = λ e. away (sym here ∙ ap (λ n. (ran rom world n c b).0.pc) e ∙ end) in
+    omega only (diff, r.7 i end),
+    λ i lt.
+      let cases : (i < r.0) ⊎ (i ≡ r.0) = omega only lt in
+      elim cases [
+        inl before ↦ r.8 i before
+      | inr eq ↦ subst (Safe rom) (sym (ap (λ n. (ran rom world n c b).0) eq ∙ ap (λ p. p.0) r.4))
+          (t, r.5, calm) ])
+
+-- Lift the abstract output bytes to full indirect addresses.
+read-mark : (before ram : ℕ → ℕ) (t : State) (j v : ℕ) → Keeps before t ram → j < 128 →
+  Known t j v → ram j % 256 ≡ v
+read-mark before ram t j v k small mark =
+  subst (λ cell. Agrees cell (before j) (ram j)) mark (k.1 j small)
+
+read-kept : (before ram : ℕ → ℕ) (t : State) (j : ℕ) → Keeps before t ram → j < 128 →
+  Untouched t j → ram j % 256 ≡ before j % 256
+read-kept before ram t j k small mark =
+  ap (λ v. v % 256) (subst (λ cell. Agrees cell (before j) (ram j)) mark (k.1 j small))
+
+fresh : (ps : List (ℕ × ℕ)) (base : State) (ram : ℕ → ℕ) → base.ram ≡ replicate 128 Kept →
+  Fed ps ram → Keeps ram (lays base ps) ram
+fresh ps base ram same fed =
+  let len = ap length same ∙ length-replicate 128 Kept in
+  ( lays-length ps base ∙ len
+  , lays-in ps base ram len fed (λ j lt. subst (λ cell. Agrees cell (ram j) (ram j))
+      (sym (ap (λ cells. get_or cells j Lost) same ∙ get_or-replicate Kept Lost 128 lt)) refl) )
+
+regs : (t : State) (c : Cpu) (pc x : ℕ) → Holds t c → Regs t pc x →
+  (c.pc ≡ pc) × (c.x ≡ x) × (c.s ≡ 255) × (c.decimal ≡ false) × Wired c
+regs t c pc x h mark =
+  (h.0 ∙ mark.0, subst (λ o. Fits o c.x) mark.1 h.2, subst (λ o. Fits o c.s) mark.2 h.4,
+    subst (λ o. Fits o c.decimal) mark.3 h.7, (h.10, h.11, h.12, h.13))
+
+lookup : (rom : List ℕ) → Probes rom → (x h m : ℕ) → x < 2 → h < 256 → m < 256 → Probe rom x h m
+lookup rom all x h m lane small low =
+  let i = 65536 * x + 256 * h + m in
+  let ex : i / 65536 ≡ x = omega in
+  let eh : i / 256 % 256 ≡ h = omega in
+  let em : i % 256 ≡ m = omega in
+  subst (λ a. Probe rom a h m) ex
+    (subst (λ v. Probe rom (i / 65536) v m) eh
+      (subst (λ v. Probe rom (i / 65536) (i / 256 % 256) v) em (all i omega)))
+
+pub kernel : (rom : List ℕ) → Probes rom → Kernel rom
+kernel rom all world c b x wired pc sp binary lane which clean ready origin y small =
+  let a = car b.ram x in
+  let h = a.high in
+  let m = a.mid in
+  let g = a.gear in
+  let eh : 51 + x ≡ (0xB3 + x) % 128 = omega only lane in
+  let em : 53 + x ≡ (0xB5 + x) % 128 = omega only lane in
+  let eg : 76 + x ≡ (0xCC + x) % 128 = omega only lane in
+  let tested = (lookup rom all x h m lane omega omega).0 in
+  let ps = inputs x h m in
+  let base = plain 0xF10C false in
+  let holds : Holds (initial x h m) c = subst (λ t. Holds t c) (sym (lays-shape ps base))
+    (pc, tt, tt, tt, sp, tt, tt, binary, tt, tt, wired.0, wired.1, wired.2, wired.3) in
+  let byte = λ (j : ℕ). b.ram j % 256 in
+  let fed : Fed ps b.ram = (which, (clean, (ready, (ap byte eh, (ap byte em, tt))))) in
+  let r = tested.1 world c b holds (fresh ps base b.ram refl fed) in
+  let marks = tested.2 in
+  let get = read-mark b.ram r.3.ram tested.0 in
+  let entry = regs tested.0 r.2 0xF1BF x r.5 marks.0 in
+  let later = (lookup rom all x g m lane omega omega).1 y small in
+  let bs = tail_inputs x g m in
+  let start = tail_base x in
+  let h2 : Holds (lays start bs) r.2 = subst (λ t. Holds t r.2) (sym (lays-shape bs start))
+    (entry.0, tt, entry.1, tt, entry.2, tt, tt, entry.3, tt, tt, entry.4.0, entry.4.1, entry.4.2, entry.4.3) in
+  let f2 : Fed bs r.3.ram =
+    (read-kept b.ram r.3.ram tested.0 (76 + x) r.6 (omega only lane) marks.11 ∙ ap byte eg,
+      (get (53 + x) m r.6 (omega only lane) marks.10, tt)) in
+  let q = later.1 world r.2 r.3 h2 (fresh bs start r.3.ram refl f2) in
+  let kept = read-kept r.3.ram q.3.ram later.0 in
+  let face = layout origin (icon g) 0 a in
+  let ptr : Pointers q.3.ram face =
+    ( omega only (kept 16 q.6 omega later.5 ∙ get 16 _ r.6 omega marks.1,
+                  kept 17 q.6 omega later.6 ∙ get 17 _ r.6 omega marks.2)
+    , omega only (kept 18 q.6 omega later.7 ∙ get 18 _ r.6 omega marks.3,
+                  kept 19 q.6 omega later.8 ∙ get 19 _ r.6 omega marks.4)
+    , omega only (kept 22 q.6 omega later.11 ∙ get 22 _ r.6 omega marks.7,
+                  kept 23 q.6 omega later.12 ∙ get 23 _ r.6 omega marks.8)
+    , omega only (kept 20 q.6 omega later.9 ∙ get 20 _ r.6 omega marks.5,
+                  kept 21 q.6 omega later.10 ∙ get 21 _ r.6 omega marks.6)
+    , omega only (read-mark r.3.ram q.3.ram later.0 24 _ q.6 omega later.4,
+                  kept 25 q.6 omega later.13 ∙ get 25 _ r.6 omega marks.9)
+    , grind ) in
+  let row = regs later.0 q.2 0xF1DC (y + separator m) q.5 later.2 in
+  let at : AtRow face m y q.2 q.3 =
+    (row.0, row.1, subst (λ o. Fits o q.2.y) later.3 q.5.3, row.2, row.3, row.4, ptr) in
+  let j = r.0 in
+  let k = q.0 in
+  let mid = ran rom world j c b in
+  let rest : ran rom world k mid.0 mid.1 ≡ (q.2, q.3, Some q.1) =
+    ap (λ p. ran rom world k p.0 p.1) r.4 ∙ q.4 in
+  let whole = join Atari (machine rom world) j k (j + k) c b refl (r.1, ap (λ p. p.2) r.4) in
+  let fine = whole.2 (q.1, ap (λ p. p.2) rest) in
+  (j + k, fine.0, fine.1,
+    subst (λ d. AtRow face m y d (ran rom world (j + k) c b).1) (sym (whole.0 ∙ ap (λ p. p.0) rest))
+      (subst (AtRow face m y q.2) (sym (whole.1 ∙ ap (λ p. p.1) rest)) at),
+    λ i end.
+      let within = r.7 i end in
+      let cut = join Atari (machine rom world) j (i - j) i c b (omega only within) (r.1, ap (λ p. p.2) r.4) in
+      let after = ap (λ p. (ran rom world (i - j) p.0 p.1).0.pc) r.4 in
+      let bound = q.7 (i - j) (sym after ∙ sym (ap (λ d. d.pc) cut.0) ∙ end) in
+      omega only (within, bound),
+    λ i lt.
+      let cases : (i < j) ⊎ (j ≤ i) = omega in
+      elim cases [
+        inl before ↦ r.8 i before
+      | inr le ↦
+        let cut = join Atari (machine rom world) j (i - j) i c b (omega only le) (r.1, ap (λ p. p.2) r.4) in
+        let same = ap (λ p. (ran rom world (i - j) p.0 p.1).0) r.4 in
+        subst (Safe rom) (sym (cut.0 ∙ same)) (q.8 (i - j) (omega only (lt, le))) ])
+
+-- Every completed draw goes through both score setups. The timer may
+-- keep a draw waiting forever, so we quantify over runs that reach F226.
+abbrev pub Entry : ℕ → ℕ → ℕ → Game → Cpu → Atari → Type 0
+Entry pc j v g c b =
+  (c.pc ≡ pc) × (c.s ≡ 255) × (c.decimal ≡ false) × Wired c × (b.ram j % 256 ≡ v) × (view b.ram ≡ g)
+
+
+stage : (rom : List ℕ) (pc j v target x : ℕ) → Stage rom pc j v target x →
+  pc ≢ target → pc ≢ 0xF226 → (g : Game) (world : ℕ → ℕ) (c : Cpu) (b : Atari) (n : ℕ) →
+  Entry pc j v g c b → (ran rom world n c b).0.pc ≡ 0xF226 →
+  Visit rom world c b n (Entry target 42 x g)
+stage rom pc j v target x checked away early g world c b n at end =
+  let base = plain pc false in
+  let ps = [ (j, v) ] in
+  let s = lays base ps in
+  let h : Holds s c = subst (λ t. Holds t c) (sym (lays-shape ps base))
+    (at.0, tt, tt, tt, at.1, tt, tt, at.2, tt, tt, at.3.0, at.3.1, at.3.2, at.3.3) in
+  let k = fresh ps base b.ram refl (at.4, tt) in
+  let start = under-meets b.ram s checked.1 c b checked.3 (h, k) in
+  elim (walk rom world b.ram checked.0 target 0xF226 (Good (Lane x)) checked.4 c b 0 checked.1 checked.2 start
+    (λ e. away (sym at.0 ∙ start.0.0 ∙ e)) n) [
+    inl inside ↦ elim inside.3 [
+      inl none ↦ absurd (early (sym at.0 ∙ sym (ap (λ i. (ran rom world i c b).0.pc) none) ∙ end))
+    | inr skip ↦ absurd (skip end) ]
+  | inr done ↦
+    let d = (ran rom world done.0 c b).0 in
+    let ram = (ran rom world done.0 c b).1.ram in
+    let good = done.5.1.0 in
+    let holds = done.5.3.0 in
+    let keeps = done.5.3.1 in
+    ( done.0, done.2, (done.3, done.4)
+    , ( holds.0 ∙ done.5.2, subst (λ o. Fits o d.s) good.0 holds.4, subst (λ o. Fits o d.decimal) good.1 holds.7
+      , (holds.10, holds.11, holds.12, holds.13), read-mark b.ram ram done.5.0 42 x keeps omega done.5.1.1
+      , view-same ram b.ram (λ i lt read. ap (λ a. a % 256)
+          (subst (λ cell. Agrees cell (b.ram i) (ram i)) (good.2 i lt read) (keeps.1 i lt))) ∙ at.5 ) )
+  ]
+
+next-stage : (rom : List ℕ) (pc v target x : ℕ) → Stage rom pc 42 v target x →
+  pc ≢ target → pc ≢ 0xF226 → (g : Game) (world : ℕ → ℕ) (c : Cpu) (b : Atari) (n : ℕ) →
+  Visit rom world c b n (Entry pc 42 v g) → (ran rom world n c b).0.pc ≡ 0xF226 →
+  Visit rom world c b n (Entry target 42 x g)
+next-stage rom pc v target x checked away early g world c b n first end =
+  let j = first.0 in
+  let mid = ran rom world j c b in
+  let cut = join Atari (machine rom world) j (n - j) n c b (omega only first.1) first.2 in
+  let later = stage rom pc 42 v target x checked away early g world mid.0 mid.1 (n - j) first.3
+    (sym (ap (λ d. d.pc) cut.0) ∙ end) in
+  let k = later.0 in
+  let together = join Atari (machine rom world) j k (j + k) c b refl first.2 in
+  (j + k, omega only (first.1, later.1), together.2 later.2,
+    subst (λ d. Entry target 42 x g d (ran rom world (j + k) c b).1) (sym together.0)
+      (subst (λ e. Entry target 42 x g (ran rom world k mid.0 mid.1).0 e) (sym together.1) later.3))
+
+pub lanes : (rom : List ℕ) → Stages rom → (world : ℕ → ℕ) (c : Cpu) (b : Atari) (n : ℕ) →
+  At c b → (ran rom world n c b).0.pc ≡ 0xF226 →
+  Visit rom world c b n (Entry 0xF10C 42 0 (view b.ram)) × Visit rom world c b n (Entry 0xF10C 42 1 (view b.ram))
+lanes rom checks world c b n at end =
+  let g = view b.ram in
+  let v = b.ram 15 % 256 in
+  let cases : (v ≡ 0) ⊎ (v ≡ 1) = omega only at.6 in
+  let path : Stage rom 0xF016 15 v 0xF10C 0 = elim cases [
+    inl z ↦ subst (λ i. Stage rom 0xF016 15 i 0xF10C 0) (sym z) checks.0
+  | inr o ↦ subst (λ i. Stage rom 0xF016 15 i 0xF10C 0) (sym o) checks.1 ] in
+  let first = stage rom 0xF016 15 v 0xF10C 0 path (λ e. absurd (omega only e)) (λ e. absurd (omega only e))
+    g world c b n (at.0, at.1, at.2, (at.3, at.4, at.5, omega only at.1), refl, refl) end in
+  let middle = next-stage rom 0xF10C 0 0xF051 1 checks.2 (λ e. absurd (omega only e)) (λ e. absurd (omega only e))
+    g world c b n first end in
+  (first, next-stage rom 0xF051 1 0xF10C 1 checks.3 (λ e. absurd (omega only e)) (λ e. absurd (omega only e))
+    g world c b n middle end)
+
+pub after-entry : (rom : List ℕ) → Kernel rom → (world : ℕ → ℕ) (c : Cpu) (b : Atari) (n x : ℕ) →
+  x < 2 → (visit : Visit rom world c b n (Entry 0xF10C 42 x (view b.ram))) →
+  (ran rom world n c b).0.pc ≡ 0xF226 →
+  Panel (b.ram 13 % 256) (car b.ram x) →
+  let a = car b.ram x in
+  a.out ≡ 0 → 0x61 ≤ a.far → (origin y : ℕ) → y < 8 →
+  (v : Visit rom world c b n (AtRow (layout origin (icon a.gear) 0 a) a.mid y)) × (visit.0 ≤ v.0)
+  × ((i : ℕ) → visit.0 ≤ i → i < v.0 → Safe rom (ran rom world i c b).0)
+after-entry rom checked world c b n x lane visit end panel clean over origin y small =
+  let j = visit.0 in
+  let mid = ran rom world j c b in
+  let at = visit.3 in
+  let cut = join Atari (machine rom world) j (n - j) n c b (omega only visit.1) visit.2 in
+  let same : car mid.1.ram x ≡ car b.ram x =
+    let cases : (x ≡ 0) ⊎ (x ≡ 1) = omega only lane in
+    elim cases [
+      inl z ↦ subst (λ i. car mid.1.ram i ≡ car b.ram i) (sym z) (ap (λ g. g.one) at.5)
+    | inr o ↦ subst (λ i. car mid.1.ram i ≡ car b.ram i) (sym o) (ap (λ g. g.two) at.5) ] in
+  let go : mid.1.ram 13 % 256 ≡ 0 = ap (λ g. g.wait) at.5 ∙ (panel clean over).0 in
+  let eo : 84 + x ≡ (0xD4 + x) % 128 = omega only lane in
+  let out : mid.1.ram (84 + x) % 256 ≡ 0 =
+    ap (λ i. mid.1.ram i % 256) eo ∙ ap (λ a. a.out) same ∙ clean in
+  let r = checked world mid.0 mid.1 x at.3 at.0 at.1 at.2 lane at.4 out go origin y small in
+  let k = r.0 in
+  let bound = r.4 (n - j) (sym (ap (λ d. d.pc) cut.0) ∙ end) in
+  let whole = join Atari (machine rom world) j k (j + k) c b refl visit.2 in
+  let row = λ (a : Car). AtRow (layout origin (icon a.gear) 0 a) a.mid y in
+  let a = car b.ram x in
+  let tail = ran rom world k mid.0 mid.1 in
+  ((j + k, omega only (visit.1, bound), whole.2 (r.1, r.2),
+    subst (λ d. row a d (ran rom world (j + k) c b).1) (sym whole.0)
+      (subst (row a tail.0) (sym whole.1)
+        (subst (λ v. row v tail.0 tail.1) same r.3))), omega,
+    λ i le lt.
+      let part = join Atari (machine rom world) j (i - j) i c b (omega only le) visit.2 in
+      subst (Safe rom) (sym part.0) (r.5 (i - j) (omega only (le, lt))))
+
+pub picture : (rom : List ℕ) → Stages rom × Kernel rom → (world : ℕ → ℕ) (c : Cpu) (b : Atari) (n : ℕ) →
+  At c b → Screens b.ram → (ran rom world n c b).0.pc ≡ 0xF226 →
+  Displays rom world c b n (car b.ram 0) × Displays rom world c b n (car b.ram 1)
+picture rom ok world c b n at screens end =
+  let both = lanes rom ok.0 world c b n at end in
+  (λ clean over origin y lt. (after-entry rom ok.1 world c b n 0 omega both.0 end screens.0 clean over origin y lt).0,
+   λ clean over origin y lt. (after-entry rom ok.1 world c b n 1 omega both.1 end screens.1 clean over origin y lt).0)
+
+pub screen : (rom : List ℕ) → Lift rom → Fastest 167 → Stages rom × Kernel rom → Screen rom
+screen rom lift fastest ok world ram0 c0 reset wired k n top end =
+  let at = (power (slow fastest) rom lift world ram0 c0 reset wired k).2 top in
+  let start = ran rom world k c0 (record { ram = ram0; heard = 0 }) in
+  picture rom ok world start.0 start.1 n at.0 at.1 end
+
+-- Every row is visited on the device's own run. The origin field here
+-- is a parameter to the layout, not a measurement of the release tick.
+abbrev pub DeviceRows : (D : Type 0) → Bus D → (D → ℕ → ℕ) → Cpu → D → ℕ → Car → Type 0
+DeviceRows D dev ram c d n a = a.out ≡ 0 → 0x61 ≤ a.far → (origin y : ℕ) → y < 8 →
+  (i : ℕ) × (i ≤ n) × (let r = run D (pins13 D dev) i c d in
+    ((cycles : ℕ) × (r.2 ≡ Some cycles))
+    × AtRow (layout origin (icon a.gear) 0 a) a.mid y r.0 (record { ram = ram r.1; heard = 0 }))
+
+pub console-rows : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) →
+  Wiring D rom dev ram → Lift rom → Fastest 167 → Stages rom × Kernel rom →
+  (d0 : D) (c0 : Cpu) → c0.pc ≡ vector rom → Wired c0 → (k n : ℕ) →
+  let start = run D (pins13 D dev) k c0 d0 in
+  start.0.pc ≡ TOP → (run D (pins13 D dev) n start.0 start.1).0.pc ≡ 0xF226 →
+  DeviceRows D dev ram start.0 start.1 n (car (ram start.1) 0)
+  × DeviceRows D dev ram start.0 start.1 n (car (ram start.1) 1)
+console-rows D rom dev ram wire lift fastest checks d0 c0 reset wired k n top end =
+  let start = run D (pins13 D dev) k c0 d0 in
+  let c = start.0 in
+  let d = start.1 in
+  let b : Atari = record { ram = ram d; heard = 0 } in
+  let reached = replay D rom dev ram wire k c0 d0 in
+  let here = (power (slow fastest) rom lift reached.0 (ram d0) c0 reset wired k).2
+    (ap (λ cpu. cpu.pc) reached.1.0 ∙ top) in
+  let at : At c b =
+    subst (λ cpu. At cpu b) reached.1.0
+      (subst (λ mem. At (ran rom reached.0 k c0 (record { ram = ram d0; heard = 0 })).0
+        (record { ram = mem; heard = 0 })) reached.1.1 here.0) in
+  let along = replay-all D rom dev ram wire n c d in
+  let both = picture rom checks along.0 c b n at (subst Screens reached.1.1 here.1)
+    (ap (λ cpu. cpu.pc) (along.1 n omega).0 ∙ end) in
+  let transfer : (a : Car) → Displays rom along.0 c b n a → DeviceRows D dev ram c d n a =
+    λ a rows clean over origin y lt.
+      let visit = rows clean over origin y lt in
+      let same = along.1 visit.0 visit.1 in
+      let actual = run D (pins13 D dev) visit.0 c d in
+      let row = AtRow (layout origin (icon a.gear) 0 a) a.mid y in
+      (visit.0, visit.1, ((visit.2.0, sym same.2 ∙ visit.2.1),
+        subst (λ cpu. row cpu (record { ram = ram actual.1; heard = 0 })) same.0
+          (subst (λ mem. row (ran rom along.0 visit.0 c b).0 (record { ram = mem; heard = 0 })) same.1 visit.3))) in
+  (transfer (car b.ram 0) both.0, transfer (car b.ram 1) both.1)

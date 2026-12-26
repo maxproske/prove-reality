@@ -2,24 +2,65 @@
 //! what it gives for the cartridge. specs/Lib.antt says where to read what is claimed.
 #![targets("x86_64-linux")]
 
+use crate::restrict::misses;
+
 mod check;
+mod beamtime;
+mod cost;
 mod fault;
 mod frame;
+mod gates;
 mod lift;
 mod lowest;
 mod met;
+mod ntsc;
+mod video;
 mod play;
+mod position;
+mod restrict;
 mod search;
+mod scope;
 mod witness;
 
-/// Without an argument, the theorem. With one, what a fault could show: see BITFLIPS.md.
+/// The normal cartridge proof, a fault replay, or one independent input bound.
 #[unconfined]
 #[partial]
 fn main() {
     let mut args = std::env::args();
     let _ = args.next();
     match args.next() {
-        Some(_) => witness::run(check::dump()),
+        Some(arg) => {
+            let proved = match arg.as_str() {
+                "fault" => return witness::run(check::dump()),
+                "position" => position::position(&check::dump()),
+                "pointers" => scope::pointers(&check::dump()),
+                "picture" => scope::picture(&check::dump()),
+                "screen" => scope::screen(&check::dump()),
+                "timing" => {
+                    let bytes = check::dump();
+                    ntsc::sprint(check::part(&bytes, 0, 2048), check::part(&bytes, 2048, bytes.len()))
+                }
+                "splits" => cost::check(false),
+                "pulls" => cost::check(true),
+                "gates" => gates::check(),
+                "late" => misses(0, 67, false, false, 2),
+                "held" => misses(67, 167, true, false, 2),
+                "hands-off" => misses(151, 167, false, false, 0),
+                "coast" => misses(133, 167, false, false, 0),
+                "gas" => misses(133, 167, true, false, 0),
+                "left" => misses(133, 167, false, true, 0),
+                "draw-time" => beamtime::minimum(&check::dump()),
+                "picture-time" => beamtime::picture(&check::dump()),
+                "frame-time" => beamtime::frame_time(&check::dump()),
+                "both" => misses(133, 167, true, true, 0),
+                _ => {
+                    let k: u8 = arg.parse().expect("expected a check name or clutch turn");
+                    if k >= 167 { panic!("turn must be 0 through 166"); }
+                    misses(k, k + 1, false, true, 1)
+                }
+            };
+            println!("{arg}: {}", if proved { "proved" } else { "refused" });
+        },
         None => check::run(check::dump()),
     }
 }

@@ -1,0 +1,41 @@
+-- One budget argument for two controls. Count clutch pulls (including a held
+-- start), or turns when a shared switch must change between the two reads.
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, false, length, max, true, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.dragster.specs.Rules use Input, Start, State, Valid, after, look, run
+
+abbrev pub event : Bool → Bool → Bool → Bool → ℕ
+event pulls held gas left =
+  cond pulls (cond held 0 (cond left 1 0)) (cond gas (cond left 0 1) (cond left 1 0))
+
+abbrev pub events : Bool → Bool → List Input → ℕ
+events pulls held [] = 0
+events pulls held (i ∷ rest) = event pulls held i.0 i.1 + events pulls i.1 rest
+
+abbrev pub initial : Bool → Bool → ℕ
+initial pulls held = cond pulls (cond held 1 0) 0
+
+-- Deduct a fixed price per event from the remaining distance, rounding up
+-- to zero. This overestimates what a budget can buy and saves a table axis.
+abbrev pub fee : Bool → ℕ → ℕ
+fee pulls n = cond pulls (100 * n) (25 * n)
+
+-- Eight pulls give at most 24,803. Twenty-eight splits give at most 24,828.
+abbrev pub CostBound : Bool → Type 0
+CostBound p = (s : State) (xs : List Input) → Start s → length xs ≡ 167 →
+  run xs s ≤ cond p 24003 24128 + fee p (initial p s.clutch + events p s.clutch xs)
+
+abbrev pub net : Bool → (State → ℕ) → State → Bool → Bool → ℕ
+net p v s g c = after v s g c - fee p (event p s.clutch g c)
+
+abbrev pub priced : Bool → (State → ℕ) → State → ℕ
+priced p v s = s.speed + max
+  (max (net p v s false false) (net p v s false true))
+  (max (net p v s true false) (net p v s true true))
+
+abbrev pub Enough : Bool → ℕ → List ℕ → Type 0
+Enough p n table = (s : State) → Valid s → (xs : List Input) → length xs ≡ n →
+  run xs s ≤ look table s + fee p (events p s.clutch xs)
+
+abbrev pub cap : Bool → Bool → ℕ
+cap p held = cond p 24003 24128 + fee p (initial p held) + 1

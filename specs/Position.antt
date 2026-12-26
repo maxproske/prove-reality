@@ -1,0 +1,136 @@
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, None, cond, eqb, false, true, ℕ, ◌%◌, ◌*◌, ◌-◌, ◌+◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌
+from native.List use get_or
+from Rattle.cpu.types use Cpu
+from Rattle.dragster.types use position-Pulse as Pulse, lift-State as State, Kept, Lost
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Abstract use blank, Holds, Keeps
+from Rattle.dragster.specs.Bound use vector, ran
+from Rattle.dragster.specs.Blocks use plain
+
+-- Selected stores in execution order. STA zp,X also reads the base address.
+-- Use the reset vector for pulse true and $F10C for pulse false.
+-- The TIA addresses $4B and $4C mirror REFP0 and REFP1.
+abbrev pub pulse : Bool → ℕ → Option Pulse
+pulse true i =
+  cond (eqb i 16) (Some (record { pc = 0xF006; indexed = true; base = 0; value = 0; x = 3; y = 0 })) (
+  cond (eqb i 272) (Some (record { pc = 0xF006; indexed = true; base = 0; value = 0; x = 67; y = 0 })) (
+  cond (eqb i 128) (Some (record { pc = 0xF006; indexed = true; base = 0; value = 0; x = 31; y = 0 })) (
+  cond (eqb i 304) (Some (record { pc = 0xF006; indexed = true; base = 0; value = 0; x = 75; y = 0 })) (
+  cond (eqb i 308) (Some (record { pc = 0xF006; indexed = true; base = 0; value = 0; x = 76; y = 0 })) (
+  cond (eqb i 384) (Some (record { pc = 0xF006; indexed = true; base = 0; value = 0; x = 95; y = 0 })) (
+  cond (eqb i 1043) (Some (record { pc = 0xF6DB; indexed = true; base = 37; value = 1; x = 1; y = 1 })) (
+  cond (eqb i 1055) (Some (record { pc = 0xF6DB; indexed = true; base = 37; value = 1; x = 0; y = 1 })) None)))))))
+pulse false i =
+  cond (eqb i 199) (Some (record { pc = 0xF4E9; indexed = false; base = 43; value = 15; x = 0; y = 0 })) (
+  cond (eqb i 225) (Some (record { pc = 0xF50F; indexed = true; base = 32; value = 96; x = 0; y = 4 })) (
+  cond (eqb i 226) (Some (record { pc = 0xF511; indexed = false; base = 2; value = 96; x = 0; y = 4 })) (
+  cond (eqb i 237) (Some (record { pc = 0xF516; indexed = true; base = 16; value = 96; x = 0; y = 255 })) (
+  cond (eqb i 267) (Some (record { pc = 0xF50F; indexed = true; base = 32; value = 224; x = 1; y = 4 })) (
+  cond (eqb i 268) (Some (record { pc = 0xF511; indexed = false; base = 2; value = 224; x = 1; y = 4 })) (
+  cond (eqb i 279) (Some (record { pc = 0xF516; indexed = true; base = 16; value = 224; x = 1; y = 255 })) (
+  cond (eqb i 286) (Some (record { pc = 0xF522; indexed = false; base = 2; value = 23; x = 2; y = 255 })) (
+  cond (eqb i 287) (Some (record { pc = 0xF524; indexed = false; base = 42; value = 23; x = 2; y = 255 })) (
+  cond (eqb i 293) (Some (record { pc = 0xF169; indexed = false; base = 4; value = 6; x = 2; y = 255 })) (
+  cond (eqb i 295) (Some (record { pc = 0xF16D; indexed = false; base = 5; value = 1; x = 2; y = 255 })) (
+  None)))))))))))
+
+abbrev pub CodeAt : List ℕ → Pulse → Type 0
+CodeAt rom p = (0xF000 ≤ p.pc) × (p.pc < 0xF7FF)
+  × (get_or rom (p.pc % 2048) 0 % 256 ≡ cond p.indexed 0x95 0x85)
+  × (get_or rom ((p.pc + 1) % 2048) 0 % 256 ≡ p.base)
+
+abbrev pub FieldCode : List ℕ → ℕ → ℕ → Type 0
+FieldCode rom i pc =
+  (pc ≡ 0xF152 + 2 * (i - 187)) ×
+  (get_or rom (pc % 2048) 0 % 256 ≡ 0x84) ×
+  (get_or rom ((pc + 1) % 2048) 0 % 256 ≡ 13 + (i - 187))
+
+abbrev pub Field : List ℕ → ℕ → Cpu → Type 0
+Field rom i c = FieldCode rom i c.pc × (c.y ≡ 0)
+
+abbrev pub Marked : List ℕ → Bool → ℕ → State → Type 0
+Marked rom boot i s = ((p : Pulse) → pulse boot i ≡ Some p → CodeAt rom p
+  × (s.pc ≡ p.pc) × (s.a ≡ Some p.value) × (s.x ≡ Some p.x) × (p.pc ≢ 0xF006 → s.y ≡ Some p.y))
+  × (boot ≡ false → i ≡ 191 → (s.pc ≡ 0xF15A) × (s.a ≡ Some 16)
+    × (get_or rom 0x15A 0 % 256 ≡ 0x85) × (get_or rom 0x15B 0 % 256 ≡ 10))
+  × (boot ≡ false → 187 ≤ i → i ≤ 189 → FieldCode rom i s.pc × (s.y ≡ Some 0))
+
+abbrev pub control : Cpu → Pulse
+control c = record { pc = 0xF15A; indexed = false; base = 10; value = 16; x = c.x; y = c.y }
+
+abbrev pub Ready : List ℕ → Pulse → Cpu → Type 0
+Ready rom p c = CodeAt rom p × (c.pc ≡ p.pc) × (c.a ≡ p.value) × (c.x ≡ p.x) × (p.pc ≢ 0xF006 → c.y ≡ p.y)
+
+abbrev pub Control : List ℕ → Cpu → Type 0
+Control rom c = Ready rom (control c) c
+
+abbrev pub Positioned : List ℕ → Bool → State → ℕ → State → Type 0
+Positioned rom boot base n s = (world : ℕ → ℕ) (c : Cpu) (b : Atari) →
+  Holds base c → Keeps b.ram base b.ram →
+  let r = ran rom world n c b in
+  ((cycles : ℕ) × (r.2 ≡ Some cycles)) × Holds s r.0 × Keeps b.ram s r.1.ram
+  × ((j : ℕ) → (ran rom world j c b).0.pc ≡ 0xF226 → n ≤ j)
+  × ((i : ℕ) → i < n → (p : Pulse) → pulse boot i ≡ Some p → Ready rom p (ran rom world i c b).0)
+  × ((j : ℕ) → (ran rom world j c b).0.pc ≡ 0xF1DC → n ≤ j)
+  × (boot ≡ false → 191 < n → Control rom (ran rom world 191 c b).0)
+  × (boot ≡ false → (i : ℕ) → 187 ≤ i → i ≤ 189 → i < n → Field rom i (ran rom world i c b).0)
+
+-- Preserve the lane and both disqualification flags up to LDX $AA.
+abbrev pub Incoming : Bool → State → Type 0
+Incoming boot s = boot ≡ false → (s.pc ≡ 0xF16F) × (get_or s.ram 42 Lost ≡ Kept)
+  × (get_or s.ram 84 Lost ≡ Kept) × (get_or s.ram 85 Lost ≡ Kept)
+
+abbrev pub Position : List ℕ → Type 0
+Position rom = (s : State) × Positioned rom false (plain 0xF10C false) 296 s × Incoming false s
+
+abbrev pub Initialized : List ℕ → Type 0
+Initialized rom = (s : State) × Positioned rom true (blank (vector rom)) 1056 s × Incoming true s
+
+abbrev pub DelayCode : List ℕ → Type 0
+DelayCode rom =
+  (get_or rom 0x511 0 % 256 ≡ 0x85) × (get_or rom 0x512 0 % 256 ≡ 2)
+  × (get_or rom 0x513 0 % 256 ≡ 0x88) × (get_or rom 0x514 0 % 256 ≡ 0x10)
+  × (get_or rom 0x515 0 % 256 ≡ 0xFD) × (get_or rom 0x516 0 % 256 ≡ 0x95)
+  × (get_or rom 0x517 0 % 256 ≡ 16)
+  × (get_or rom 0x522 0 % 256 ≡ 0x85) × (get_or rom 0x523 0 % 256 ≡ 2)
+  × (get_or rom 0x524 0 % 256 ≡ 0x85) × (get_or rom 0x525 0 % 256 ≡ 42)
+
+  × (get_or rom 0x518 0 % 256 ≡ 0xA5) × (get_or rom 0x519 0 % 256 ≡ 0xD9)
+  × (get_or rom 0x51A 0 % 256 ≡ 0x18) × (get_or rom 0x51B 0 % 256 ≡ 0x69)
+  × (get_or rom 0x51C 0 % 256 ≡ 0x08) × (get_or rom 0x51D 0 % 256 ≡ 0xE8)
+  × (get_or rom 0x51E 0 % 256 ≡ 0xE0) × (get_or rom 0x51F 0 % 256 ≡ 0x02)
+  × (get_or rom 0x520 0 % 256 ≡ 0x90) × (get_or rom 0x521 0 % 256 ≡ 0xC9)
+  × (get_or rom 0x4EB 0 % 256 ≡ 0xA4) × (get_or rom 0x4EC 0 % 256 ≡ 0x8C)
+  × (get_or rom 0x4ED 0 % 256 ≡ 0x84) × (get_or rom 0x4EE 0 % 256 ≡ 0x02)
+  × (get_or rom 0x4EF 0 % 256 ≡ 0x84) × (get_or rom 0x4F0 0 % 256 ≡ 0x09)
+  × (get_or rom 0x4F1 0 % 256 ≡ 0x18) × (get_or rom 0x4F2 0 % 256 ≡ 0x69)
+  × (get_or rom 0x4F3 0 % 256 ≡ 0x2E) × (get_or rom 0x4F4 0 % 256 ≡ 0xA8)
+  × (get_or rom 0x4F5 0 % 256 ≡ 0x29) × (get_or rom 0x4F6 0 % 256 ≡ 0x0F)
+  × (get_or rom 0x4F7 0 % 256 ≡ 0x85) × (get_or rom 0x4F8 0 % 256 ≡ 0xD8)
+  × (get_or rom 0x4F9 0 % 256 ≡ 0x98) × (get_or rom 0x4FA 0 % 256 ≡ 0x4A)
+  × (get_or rom 0x4FB 0 % 256 ≡ 0x4A) × (get_or rom 0x4FC 0 % 256 ≡ 0x4A)
+  × (get_or rom 0x4FD 0 % 256 ≡ 0x4A) × (get_or rom 0x4FE 0 % 256 ≡ 0xA8)
+  × (get_or rom 0x4FF 0 % 256 ≡ 0x18) × (get_or rom 0x500 0 % 256 ≡ 0x65)
+  × (get_or rom 0x501 0 % 256 ≡ 0xD8) × (get_or rom 0x502 0 % 256 ≡ 0xC9)
+  × (get_or rom 0x503 0 % 256 ≡ 0x0F) × (get_or rom 0x504 0 % 256 ≡ 0x90)
+  × (get_or rom 0x505 0 % 256 ≡ 0x03) × (get_or rom 0x506 0 % 256 ≡ 0xE9)
+  × (get_or rom 0x507 0 % 256 ≡ 0x0F) × (get_or rom 0x508 0 % 256 ≡ 0xC8)
+  × (get_or rom 0x509 0 % 256 ≡ 0x49) × (get_or rom 0x50A 0 % 256 ≡ 0x07)
+  × (get_or rom 0x50B 0 % 256 ≡ 0x0A) × (get_or rom 0x50C 0 % 256 ≡ 0x0A)
+  × (get_or rom 0x50D 0 % 256 ≡ 0x0A) × (get_or rom 0x50E 0 % 256 ≡ 0x0A)
+  × (get_or rom 0x50F 0 % 256 ≡ 0x95) × (get_or rom 0x510 0 % 256 ≡ 0x20)
+  × ((get_or rom 0x15C 0 % 256 ≡ 0xA5) × (get_or rom 0x15D 0 % 256 ≡ 0x86)
+     × (get_or rom 0x15E 0 % 256 ≡ 0x85) × (get_or rom 0x15F 0 % 256 ≡ 0x06)
+     × (get_or rom 0x160 0 % 256 ≡ 0x85) × (get_or rom 0x161 0 % 256 ≡ 0x07))
+  × ((get_or rom 0x526 0 % 256 ≡ 0xA5) × (get_or rom 0x527 0 % 256 ≡ 0x89)
+     × (get_or rom 0x528 0 % 256 ≡ 0x85) × (get_or rom 0x529 0 % 256 ≡ 0x02)
+     × (get_or rom 0x52A 0 % 256 ≡ 0x85) × (get_or rom 0x52B 0 % 256 ≡ 0x09))
+  × ((get_or rom 0x16F 0 % 256 ≡ 0xA6) × (get_or rom 0x170 0 % 256 ≡ 0xAA)
+     × (get_or rom 0x171 0 % 256 ≡ 0xB4) × (get_or rom 0x172 0 % 256 ≡ 0xD4)
+     × (get_or rom 0x173 0 % 256 ≡ 0x85) × (get_or rom 0x174 0 % 256 ≡ 0x02)
+     × (get_or rom 0x175 0 % 256 ≡ 0xF0) × (get_or rom 0x176 0 % 256 ≡ 0x0A)
+     × (get_or rom 0x181 0 % 256 ≡ 0xA5) × (get_or rom 0x182 0 % 256 ≡ 0x8C)
+     × (get_or rom 0x183 0 % 256 ≡ 0x85) × (get_or rom 0x184 0 % 256 ≡ 0x08))
+  × (get_or rom 0x202 0 % 256 ≡ 27) × (get_or rom 0x204 0 % 256 ≡ 28)
+  × (get_or rom 0x206 0 % 256 ≡ 27) × (get_or rom 0x208 0 % 256 ≡ 31)

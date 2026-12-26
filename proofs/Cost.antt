@@ -1,0 +1,103 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Cost ⦃this_target : ThisTarget⦄ where
+
+from Rattle.dragster.crate.needs use cost-extend-returns-clause-room-goal, cost-extend-returns-clause-bound-goal
+from Rattle.dragster.crate.needs use cost-extend-loop-i-preserved-goal, cost-extend-overflow_add-speed-goal
+from Rattle.dragster.crate.needs use cost-check-returns-goal
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, length, max, refl, true, ℕ, ◌++◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use length-append
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Table use after-bound, pushed, start-valid, step-valid
+from Rattle.dragster.specs.Rules use Input, Start, State, Valid, after, index, look, run, step, worth
+from Rattle.dragster.specs.Cost use CostBound, Enough, cap, event, events, fee, initial, net, priced
+
+price-add : (p : Bool) (x y : ℕ) → fee p (x + y) ≡ fee p x + fee p y
+price-add true x y = omega
+price-add false x y = omega
+
+room : (p : Bool) (v : State → ℕ) (k : ℕ) → ((t : State) → Valid t → v t ≤ k)
+  → (s : State) → Valid s → priced p v s ≤ 255 + k
+room p v k h s valid =
+  let small : (g c : Bool) → net p v s g c ≤ k = λ g c. omega only (after-bound v k h s g c valid) in
+  let top : (a b c d : ℕ) → a ≤ k → b ≤ k → c ≤ k → d ≤ k → max (max a b) (max c d) ≤ k =
+        λ a b c d ha hb hc hd. grind in
+  omega only (valid.2, top _ _ _ _ (small false false) (small false true) (small true false) (small true true))
+
+choice : (p : Bool) (v : State → ℕ) (s : State) (g c : Bool) → s.speed + net p v s g c ≤ priced p v s
+choice p v s false false = grind
+choice p v s false true = grind
+choice p v s true false = grind
+choice p v s true true = grind
+
+tail : (p : Bool) (table : List ℕ) (xs : List Input) (c : Bool) (o : Option State)
+  → ((t : State) → o ≡ Some t → Valid t × (t.clutch ≡ c)) → Enough p (length xs) table
+  → worth (run xs) o ≤ worth (look table) o + fee p (events p c xs)
+tail p table xs c None h before = omega
+tail p table xs c (Some t) h before =
+  subst (λ held. run xs t ≤ look table t + fee p (events p held xs)) (h t refl).1 (before t (h t refl).0 xs refl)
+
+advance : (p : Bool) (n : ℕ) (table new : List ℕ) → Enough p n table
+  → ((s : State) → Valid s → look new s ≡ priced p (look table) s) → Enough p (n + 1) new
+advance p n table new before done s valid [] len = omega
+advance p n table new before done s valid (i ∷ xs) len =
+  let good : (t : State) → step s i.0 i.1 ≡ Some t → Valid t × (t.clutch ≡ i.1) =
+        λ t e. (step-valid s i.0 i.1 t valid e, grind_qf) in
+  let same : n ≡ length xs = omega only len in
+  let rest = tail p table xs i.1 (step s i.0 i.1) good (subst (λ k. Enough p k table) same before) in
+  omega only (rest, choice p (look table) s i.0 i.1, done s valid, price-add p (event p s.clutch i.0 i.1) (events p i.1 xs))
+
+pub cost-extend-overflow_add-speed {𝓁} : cost-extend-overflow_add-speed-goal {𝓁}
+cost-extend-overflow_add-speed known =
+  let s = known.state-s.result in
+  let sum : s.speed + known.larger.result ≡ priced known.args.p (look known.args.table.now) s =
+    grind_qf only
+      ( known.larger.ensures.value, known.larger-coast.ensures.value, known.larger-gas.ensures.value
+      , known.net.ensures.value, known.net-2.ensures.value, known.net-3.ensures.value, known.net-4.ensures.value ) in
+  omega only (sum, room known.args.p (look known.args.table.now) (255 * known.args.n) known.requires.room s known.state-s.ensures.valid, known.requires.limit)
+
+pub cost-extend-loop-i-preserved {𝓁} : cost-extend-loop-i-preserved-goal {𝓁}
+cost-extend-loop-i-preserved known =
+  let s = known.state-s.result in
+  let old = look known.args.table.now in
+  let len : length known.loop-i.new ≡ known.loop-i.i = known.loop-i.invariant.1 in
+  let place : index s ≡ known.loop-i.i = known.state-s.ensures.place in
+  let sum : s.speed + known.larger.result ≡ priced known.args.p old s =
+    grind_qf only
+      ( known.larger.ensures.value, known.larger-coast.ensures.value, known.larger-gas.ensures.value
+      , known.net.ensures.value, known.net-2.ensures.value, known.net-3.ensures.value, known.net-4.ensures.value ) in
+  let new : known.borrow-push.new ≡ known.loop-i.new ++ [ priced known.args.p old s ] =
+    known.push.ensures.value ∙ ap (λ v. known.loop-i.new ++ [ v ]) sum in
+  let grown : length known.borrow-push.new ≡ known.loop-i.i + 1 =
+    ap length new ∙ (length-append known.loop-i.new [ priced known.args.p old s ] ∙ ap (λ k. k + 1) len) in
+  ( omega only (known.i.is, known.loop-i-test.is)
+  , grown ∙ sym known.i.is
+  , λ t valid inside.
+      ap (λ table. look table t) new
+      ∙ pushed known.loop-i.new s (priced known.args.p old) known.state-s.ensures.valid (len ∙ sym place)
+          (λ u valid_u lt. known.loop-i.invariant.2 u valid_u (omega only (lt, len)))
+          t valid (omega only (inside, known.i.is, len)) )
+
+pub cost-check-returns {𝓁} : cost-check-returns-goal {𝓁}
+cost-check-returns known ok s xs start len =
+  let inv = known.loop-n.invariant in
+  let same : known.loop-n.table ≡ known.deref-2.result.now = grind_qf only (known.deref-2.ensures.value) in
+  let n : length xs ≡ known.loop-n.n = omega only (len, inv.0, known.loop-n-test.is) in
+  let far = inv.3 s (start-valid s start) xs n in
+  let low = known.below.ensures.value ok s start in
+  let p = known.args.p in
+  omega only (far, low, ap (λ table. look table s) same, price-add p (initial p s.clutch) (events p s.clutch xs))
+
+inside : (s : State) (k : ℕ) → Valid s → 655360 ≤ k → index s < k
+inside s k valid h = grind_qf
+
+pub cost-extend-returns-clause-room {𝓁} : cost-extend-returns-clause-room-goal {𝓁}
+cost-extend-returns-clause-room known s valid =
+  omega only (known.loop-i.invariant.2 s valid (inside s _ valid known.loop-i-test.is),
+    room known.args.p (look known.args.table.now) (255 * known.args.n) known.requires.room s valid)
+
+pub cost-extend-returns-clause-bound {𝓁} : cost-extend-returns-clause-bound-goal {𝓁}
+cost-extend-returns-clause-bound known =
+  advance known.args.p known.args.n known.args.table.now known.loop-i.new known.requires.bound
+    (λ s valid. known.loop-i.invariant.2 s valid (inside s _ valid known.loop-i-test.is))

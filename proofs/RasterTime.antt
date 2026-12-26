@@ -1,0 +1,103 @@
+-- The CPU tap erases read addresses. Any assignment of those addresses
+-- gives the same time and GRP log when replayed on the timed board.
+from RattleGenerated.Prelude use
+  Bool, List, None, Some, [], cond, eqb, false, length, refl, true, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.types use ntsc-Beam as Beam, video-Store as Store
+from Rattle.dragster.specs.Ntsc use Board, on_read, on_write, sample_time, stall
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use Bus, run, pins13
+from Rattle.dragster.crate.proofs.Bridge use fixed
+from Rattle.dragster.crate.proofs.Tape use run-same
+from Rattle.dragster.crate.proofs.Period use aligned, boundary
+from Rattle.dragster.crate.proofs.Observe use Observed, empty, tap, unchanged, History, Schedule, schedule, emit, port, allowed, put
+
+abbrev pub play : Beam → (ℕ → ℕ) → History → Beam × List Store
+play b addr [] = (b, [])
+play b addr (None ∷ xs) =
+  let r = play b addr xs in (on_read r.0 (addr (length xs)), r.1)
+play b addr (Some (a, v) ∷ xs) =
+  let r = play b addr xs in
+  let c = on_write r.0 (a % 8192) v in
+  (c, cond (port (a % 64)) (emit r.1 c.now (a % 64) v) r.1)
+
+abbrev pub Start : ℕ → Beam → Type 0
+Start origin b = (sample_time b ≡ origin) × ((b.phase + stall b) % 76 ≡ 0)
+
+abbrev pub Fits : ℕ → Schedule → Beam → List Store → Type 0
+Fits origin s b xs =
+  (sample_time b ≡ origin + s.tick) × ((b.phase + stall b) % 76 ≡ s.tick % 76)
+  × (s.sync ≡ false → b.hold ≡ false) × (xs ≡ s.log)
+
+read : (o : ℕ) (s : Schedule) (b : Beam) (xs : List Store) → Fits o s b xs →
+  (a : ℕ) → o + (s.tick + 1) < 100000000 →
+  Fits o (record s { tick = s.tick + 1; sync = false }) (on_read b a) xs
+read o s b xs fits a live = (grind only (fits.0, live), omega only fits.1, λ h. refl, fits.3)
+
+write : (o : ℕ) (s : Schedule) (b : Beam) (xs : List Store) → Fits o s b xs →
+  (a v : ℕ) → (put o s a v).ok ≡ true → o + (put o s a v).tick < 100000000 →
+  let c = on_write b (a % 8192) v in
+  Fits o (put o s a v) c (cond (port (a % 64)) (emit xs c.now (a % 64) v) xs)
+write o s b xs fits a v ok live =
+  let free = fits.2 (grind only ok) in
+  let paid = boundary (s.tick + 1) in
+  let time : b.now ≡ o + s.tick = grind only (fits.0, free, live, paid.0) in
+  let phase : b.phase % 76 ≡ s.tick % 76 = grind only (fits.1, free) in
+  let valid : allowed a ≡ true = grind only ok in
+  (grind only (valid, time, phase, free, live, paid.0),
+    grind only (valid, phase, free), λ h. grind only (valid, free, h),
+    grind only (valid, time, live, paid.0, fits.3))
+
+pub synchronized : (o : ℕ) (b : Beam) → Start o b → (addr : ℕ → ℕ) (xs : History) →
+  let s = schedule o xs in
+  let r = play b addr xs in
+  s.ok ≡ true → o + s.tick < 100000000 → Fits o s r.0 r.1
+synchronized o b start addr [] ok live = (omega only start.0, start.1, λ h. absurd (grind only h), refl)
+synchronized o b start addr (None ∷ xs) ok live =
+  read o (schedule o xs) (play b addr xs).0 (play b addr xs).1
+    (synchronized o b start addr xs ok (omega only live)) (addr (length xs)) live
+synchronized o b start addr (Some (a, v) ∷ xs) ok live =
+  let s = schedule o xs in
+  let h = synchronized o b start addr xs (grind only ok)
+    (grind only (live, (boundary (s.tick + 1)).0)) in
+  write o s (play b addr xs).0 (play b addr xs).1 h a v ok live
+
+-- A pending WSYNC is sufficient. No assumption on the preceding line's
+-- phase, timer or controller state is needed.
+pub pending : (b : Beam) → b.hold ≡ true → Start (sample_time b) b
+pending b held = (refl, grind only held)
+
+-- Couple the reconstruction to the actual board, including dummy reads.
+-- The address choice can change the timer but never the beam or the hold.
+abbrev Plain : List ℕ → Bus (Observed Board)
+Plain rom = tap Board (pins13 Board (fixed rom))
+
+abbrev Agrees : Beam → (ℕ → ℕ) → Observed Board → Type 0
+Agrees b addr s =
+  let u = (play b addr s.history).0 in
+  let v = s.console.beam in
+  (v.now ≡ u.now) × (v.phase ≡ u.phase) × (v.hold ≡ u.hold)
+
+abbrev Paired : Beam → (ℕ → ℕ) → Type 0
+Paired b addr = (s : Observed Board) × Agrees b addr s
+
+abbrev shadow : List ℕ → (b : Beam) → (addr : ℕ → ℕ) → Bus (Paired b addr)
+shadow rom b addr = record {
+  value = λ p a. (Plain rom).value p.0 a;
+  after_read = λ p a. ((Plain rom).after_read p.0 a,
+    (grind_qf only (p.1.0, p.1.1, p.1.2), grind_qf only (p.1.1, p.1.2), refl));
+  after_write = λ p a v. ((Plain rom).after_write p.0 a v,
+    (grind_qf only p.1.0, grind_qf only p.1.1, grind_qf only (p.1.1, p.1.2)));
+}
+
+pub actual : (rom : List ℕ) (c : Cpu) (d : Board) (n : ℕ) (addr : ℕ → ℕ) →
+  let r = run Board (pins13 Board (fixed rom)) n c d in
+  let hist = (run (Observed Board) (Plain rom) n c (empty d)).1.history in
+  r.1.beam.now ≡ (play d.beam addr hist).0.now
+actual rom c d n addr =
+  let s : Paired d.beam addr = (empty d, (refl, refl, refl)) in
+  let dev = shadow rom d.beam addr in
+  let m = run-same (Paired d.beam addr) (Observed Board) dev (Plain rom) (λ p. p.0)
+    (λ p a. refl, λ p a. refl, λ p a v. refl) n c s in
+  let h = subst (Agrees d.beam addr) (sym m.1) (run (Paired d.beam addr) dev n c s).1.1 in
+  ap (λ q. q.beam.now) (unchanged Board (pins13 Board (fixed rom)) n c d).1 ∙ h.0

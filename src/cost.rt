@@ -1,0 +1,64 @@
+//! Deduct distance for each split read or clutch pull. See specs/Cost.antt.
+use crate::search::{after, index, larger, state, State, STATES};
+
+#[total]
+fn net(table: &[u16], s: State, p: bool, gas: bool, left: bool) -> u16
+    requires { specs.Valid s }
+    requires size { length table.now ≡ types.search-STATES }
+    ensures { result ≡ specs.net p (specs.look table.now) s gas left }
+{
+    let d = after(table, s, gas, left);
+    let fee: u16 = if p { if !s.clutch && left { 100 } else { 0 } }
+                   else if gas != left { 25 } else { 0 };
+    if d < fee { 0 } else { d - fee }
+}
+
+#[total]
+fn extend(table: &[u16], p: bool, n: u8) -> Vec<u16>
+    requires size { length table.now ≡ types.search-STATES }
+    requires limit { n < 167 }
+    requires room { (s : types.search-State) → specs.Valid s → specs.look table.now s ≤ 255 * n }
+    requires bound { specs.Enough p n table.now }
+    ensures size { length result ≡ types.search-STATES }
+    ensures room { (s : types.search-State) → specs.Valid s → specs.look result s ≤ 255 * (n + 1) }
+    ensures bound { specs.Enough p (n + 1) result }
+{
+    let mut new: Vec<u16> = Vec::with_capacity(STATES);
+    let mut i = 0;
+    while i < STATES {
+        let s = state(i);
+        let coast = larger(net(table, s, p, false, false), net(table, s, p, false, true));
+        let gas = larger(net(table, s, p, true, false), net(table, s, p, true, true));
+        new.push(s.speed as u16 + larger(coast, gas));
+        i += 1;
+    }
+    new
+}
+
+#[total]
+fn below(table: &[u16], p: bool) -> bool
+    requires size { length table.now ≡ types.search-STATES }
+    ensures { result ≡ true → (s : types.search-State) → specs.Start s → specs.look table.now s < specs.cap p s.clutch }
+{
+    let mut k: usize = 0;
+    while k < 512 {
+        let s = State { frame: (k % 8) as u8, gear: 0, clutch: k < 256, speed: 0, tach: (k / 8 % 32) as u8 };
+        let cap: u16 = if p { if s.clutch { 24104 } else { 24004 } } else { 24129 };
+        if table[index(s)] >= cap { return false; }
+        k += 1;
+    }
+    true
+}
+
+#[total]
+pub fn check(p: bool) -> bool
+    ensures { result ≡ true → specs.CostBound p }
+{
+    let mut table: Vec<u16> = vec![0; STATES];
+    let mut n: u8 = 0;
+    while n < 167 {
+        table = extend(&table, p, n);
+        n += 1;
+    }
+    below(&table, p)
+}

@@ -39,6 +39,7 @@ pub enum Goal {
     Boot,
     Draw,
     Block(State),
+    Lane(u8),
 }
 
 /// What one instruction leads to.
@@ -428,7 +429,7 @@ fn on(s: State, k: u16) -> State
 }
 
 #[total]
-fn branch_target(from: u16, distance: u8) -> u16
+pub fn branch_target(from: u16, distance: u8) -> u16
     ensures { result ≡ target from distance }
 {
     if distance >= 128 {
@@ -445,6 +446,19 @@ fn stack_at(sp: u8) -> u16
     256 + sp as u16
 }
 
+/// Split the timer load so the branch that leaves the loop knows A is zero.
+#[total]
+fn poll(op: Read, flag: bool, t: State) -> Next
+    ensures { result ≡ specs.poll op flag t }
+{
+    match op {
+        Read::Lda => if flag {
+            Next::Two(State { a: Some(0), zero: Some(true), ..t }, State { zero: Some(false), ..t })
+        } else { Next::One(t) },
+        _ => Next::One(t),
+    }
+}
+
 #[total]
 fn a_exec(rom: &[u8], instr: Instr, s: State) -> Next
     ensures { result ≡ specs.a_exec rom.now instr s }
@@ -453,7 +467,7 @@ fn a_exec(rom: &[u8], instr: Instr, s: State) -> Next
         Instr::ReadImm(op) => Next::One(on(a_alu(op, s, operand(rom, &s, 1)), 2)),
         Instr::ReadMem(op, mode) => {
             let m = look(rom, &s, a_find(rom, mode, &s));
-            Next::One(on(a_alu(op, s, m), size(mode)))
+            poll(op, s.pc == 0xF046, on(a_alu(op, s, m), size(mode)))
         }
         Instr::Store(reg, mode) => match a_find(rom, mode, &s) {
             None => Next::Stuck,
@@ -776,12 +790,13 @@ fn good(goal: Goal, s: &State) -> bool
         Goal::Boot => boot_good(s),
         Goal::Draw => draw_good(s),
         Goal::Block(w) => near(s, &w),
+        Goal::Lane(x) => draw_good(s) && match s.ram[42] { Cell::Byte(v) => v == x, _ => false },
     }
 }
 
 /// The instruction starts in specs/Bound.antt, 32 bytes per word.
 #[total]
-fn starts_word(k: usize) -> u32
+pub fn starts_word(k: usize) -> u32
     ensures { result ≡ specs.starts_word k }
 {
     let words: [u32; 64] = [
@@ -959,7 +974,21 @@ fn place(seen: &mut Vec<State>, table: &mut Vec<usize>, t: State) -> usize {
 /// While the picture is drawn, Y counts lines at two places, and what it holds there is
 /// forgotten so that the set stays small. This only makes a state say less.
 #[total]
-fn blur(t: State, draw: bool) -> State {
+fn blur(t: State, draw: bool, top: u16) -> State {
+    if top == 0xF046 {
+        let mut ram = [Cell::Lost; 128];
+        ram[15] = t.ram[15];
+        ram[126] = t.ram[126];
+        ram[127] = t.ram[127];
+        let p = t.pc;
+        let keep_a = p == 0xF4AF || p == 0xF4B1 || p == 0xF4CE || p == 0xF4D0
+            || (p >= 0xF6E7 && p <= 0xF6F0);
+        let keep_y = p >= 0xF4B2 && p <= 0xF4BA;
+        return State {
+            a: if keep_a { t.a } else { None }, y: if keep_y { t.y } else { None },
+            ram, overflow: None, ..t
+        };
+    }
     if draw && (t.pc == 0xF035 || t.pc == 0xF03F) { State { y: None, ..t } } else { t }
 }
 
@@ -990,10 +1019,10 @@ pub fn search(
             if s.pc != top {
                 match a_step(rom, s) {
                     Next::Stuck => {}
-                    Next::One(t) => a = place(seen, &mut table, blur(t, draw)),
+                    Next::One(t) => a = place(seen, &mut table, blur(t, draw, top)),
                     Next::Two(t, u) => {
-                        a = place(seen, &mut table, blur(t, draw));
-                        b = place(seen, &mut table, blur(u, draw));
+                        a = place(seen, &mut table, blur(t, draw, top));
+                        b = place(seen, &mut table, blur(u, draw, top));
                     }
                 }
             }
@@ -1010,7 +1039,7 @@ pub fn search(
 pub const TOP: u16 = 0xF016;
 
 #[total]
-fn blank(pc: u16) -> State
+pub fn blank(pc: u16) -> State
     ensures { result ≡ specs.blank pc }
 {
     State {
@@ -1029,7 +1058,7 @@ fn blank(pc: u16) -> State
 }
 
 #[total]
-fn vector(rom: &[u8]) -> u16
+pub fn vector(rom: &[u8]) -> u16
     requires { length rom.now ≡ 2048 }
     ensures { result ≡ specs.vector rom.now }
 {
@@ -1060,7 +1089,7 @@ pub fn boots(rom: &[u8]) -> bool
 pub const DRAWN: u16 = 0xF226;
 
 #[total]
-fn top_state(pc: u16, v: u8) -> State
+pub fn top_state(pc: u16, v: u8) -> State
     ensures { result ≡ specs.top_state pc v }
 {
     let mut ram = [Cell::Kept; 128];

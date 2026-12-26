@@ -1,0 +1,450 @@
+-- From instruction boundaries on the NTSC board to the draw-time bound.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, cond, eqb, false, inl, inr, leb, not, refl, true, ℕ,
+    ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌, ◌&&◌
+from native.List use get_or
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use
+    Cpu, Instr, ReadImm, ReadMem, Store, ModifyMem, ModifyA, OneByte, Branch, Pha, Php, Pla, Plp, Jmp, JmpInd, Jsr,
+    Rts, Rti, Brk, Mode, Zp, ZpX, ZpY, Abs, AbsX, AbsY, IndX, IndY, RegA, RegX, RegY, Reg
+from Rattle.cpu.specs.Step use step, Bus, After, after, ahead, exec, find, high, jump, low, target, word, stack, pins13, run
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.types use ntsc-Beam as Beam
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Bound use machine
+from Rattle.dragster.specs.Riot use intim64
+from Rattle.dragster.specs.Ntsc use Board, board, sample_time, stall, base, on_read, on_write
+from Rattle.dragster.types use lift-State as State
+from Rattle.dragster.specs.Abstract use Holds, Fits
+from Rattle.dragster.specs.BeamTime use away, offset_ok, push_ok, store_ok, quiet, quiet_at, checked_op,
+    sync_at, DrawSegment, DrawTime, Stop
+from Rattle.dragster.crate.proofs.Console use replay-step
+from Rattle.dragster.crate.proofs.Tape use step-same, pins-map
+from Rattle.dragster.crate.proofs.Bridge use fixed, wired, plug, maps
+
+-- Work backwards from a live final time so saturation can never
+-- contribute an apparent speedup. The opcode fetch accounts for the
+-- hold at entry. Each later bus access takes at least one clock.
+abbrev Costs : {D : Type 0} → Bus D → (D → ℕ) → ℕ → Type 0
+Costs {D} bus now cap =
+  ((d : D) (a : ℕ) → now (bus.after_read d a) < cap → now d + 1 ≤ now (bus.after_read d a))
+  × ((d : D) (a v : ℕ) → now (bus.after_write d a v) < cap → now d + 1 ≤ now (bus.after_write d a v))
+
+find-time : {D : Type 0} (bus : Bus D) (now : D → ℕ) (cap : ℕ) → Costs bus now cap →
+  (w : Bool) (m : Mode) (c : Cpu) (d : D) →
+  let r = find bus w m c d in now r.bus < cap → now d + r.cycles ≤ now r.bus
+find-time bus now cap ok w Zp c d live = grind only (ok.0, live)
+find-time bus now cap ok w ZpX c d live = grind only (ok.0, live)
+find-time bus now cap ok w ZpY c d live = grind only (ok.0, live)
+find-time bus now cap ok w Abs c d live = grind only (ok.0, live)
+find-time bus now cap ok w AbsX c d live = grind only (ok.0, live)
+find-time bus now cap ok w AbsY c d live = grind only (ok.0, live)
+find-time bus now cap ok w IndX c d live = grind only (ok.0, live)
+find-time bus now cap ok w IndY c d live = grind only (ok.0, live)
+
+exec-time : {D : Type 0} (bus : Bus D) (now : D → ℕ) (cap : ℕ) → Costs bus now cap →
+  (instr : Instr) (c : Cpu) (d : D) →
+  let r = exec bus instr c d in now r.bus < cap → now d + r.cycles ≤ now r.bus + 1
+exec-time bus now cap ok (ReadImm op) c d live = grind only (ok.0, ok.1, live)
+exec-time bus now cap ok (ReadMem op mode) c d live = grind only (ok.0, ok.1, live, find-time bus now cap ok false mode c d)
+exec-time bus now cap ok (Store reg mode) c d live = grind only (ok.0, ok.1, live, find-time bus now cap ok true mode c d)
+exec-time bus now cap ok (ModifyMem op mode) c d live = grind only (ok.0, ok.1, live, find-time bus now cap ok true mode c d)
+exec-time bus now cap ok (ModifyA op) c d live = grind only (ok.0, ok.1, live)
+exec-time bus now cap ok (OneByte op) c d live = grind only (ok.0, ok.1, live)
+exec-time bus now cap ok (Branch test) c d live = grind only (ok.0, ok.1, live)
+exec-time bus now cap ok Pha c d live = grind only (ok.0, ok.1, live)
+exec-time bus now cap ok Php c d live = grind only (ok.0, ok.1, live)
+exec-time bus now cap ok Pla c d live = grind only (ok.0, ok.1, live)
+exec-time bus now cap ok Plp c d live = grind only (ok.0, ok.1, live)
+exec-time bus now cap ok Jmp c d live = grind only (ok.0, ok.1, live)
+exec-time bus now cap ok JmpInd c d live = grind only (ok.0, ok.1, live)
+exec-time bus now cap ok Jsr c d live = grind only (ok.0, ok.1, live)
+exec-time bus now cap ok Rts c d live = grind only (ok.0, ok.1, live)
+exec-time bus now cap ok Rti c d live = grind only (ok.0, ok.1, live)
+exec-time bus now cap ok Brk c d live = grind only (ok.0, ok.1, live)
+
+abbrev bus : Bus Board
+bus = pins13 Board board
+
+abbrev now : Board → ℕ
+now d = d.beam.now
+
+abbrev pub fetch : Board → ℕ
+fetch d = sample_time d.beam
+
+costs : Costs bus now 100000000
+costs = (λ d a live. grind_qf only live, λ d a v live. grind_qf only live)
+
+abbrev go : Cpu → Board → Cpu × Board × Option ℕ
+go c d = step Board bus c d
+
+pub step-cost : (c : Cpu) (d : Board) (k : ℕ) → (go c d).2 ≡ Some k → now (go c d).1 < 100000000 →
+  fetch d + k ≤ now (go c d).1
+step-cost c d k = cases (decode (bus.value d c.pc))
+  where
+    cases : (op : Option Instr) →
+      let r : Cpu × Board × Option ℕ = elim op [
+        None ↦ (c, bus.after_read d c.pc, None)
+      | Some instr ↦ let f = exec bus instr c (bus.after_read d c.pc) in (f.cpu, f.bus, Some f.cycles)
+      ] in r.2 ≡ Some k → now r.1 < 100000000 → fetch d + k ≤ now r.1
+    cases None e live = absurd (grind_qf only e)
+    cases (Some instr) e live =
+      let first = bus.after_read d c.pc in
+      let eq : (exec bus instr c first).cycles ≡ k = grind_qf only e in
+      let read : now first ≡ fetch d + 1 = refl in
+      omega only (eq, read, exec-time bus now 100000000 costs instr c first live)
+
+-- Map the board to a stream machine at this single instruction.
+pub same : (c : Cpu) (d : Board) →
+  let r = go c d in
+  (r.1.rom ≡ d.rom) × (w : ℕ → ℕ) ×
+    (let s = step Atari (machine d.rom w) c (record { ram = d.ram; heard = 0 }) in
+      (s.0 ≡ r.0) × (s.1.ram ≡ r.1.ram) × (s.2 ≡ r.2))
+same c d =
+  let rom = d.rom in
+  let equal = step-same Board Board (pins13 Board (fixed rom)) bus (plug rom)
+        (pins-map Board Board (fixed rom) board (plug rom) (maps rom)) c d in
+  let s = replay-step Board rom (fixed rom) (λ b. b.ram) (wired rom) c d in
+  (ap (λ b. b.rom) equal.1, s.0,
+    (s.1.0 ∙ sym equal.0, s.1.1 ∙ sym (ap (λ b. b.ram) equal.1), s.1.2 ∙ sym equal.2))
+
+store-holds : (c : Cpu) (d : Board) (reg : Reg) →
+  decode (bus.value d c.pc) ≡ Some (Store reg Zp) →
+  bus.value (bus.after_read d c.pc) (ahead c.pc 1) ≡ 2 →
+  (go c d).1.beam.hold ≡ true
+store-holds c d reg op addr =
+  let f = exec bus (Store reg Zp) c (bus.after_read d c.pc) in
+  let path : go c d ≡ (f.cpu, f.bus, Some f.cycles) = ap next op in
+  ap (λ r. r.1.beam.hold) path ∙ grind_qf only addr
+  where
+    next : Option Instr → Cpu × Board × Option ℕ
+    next None = (c, bus.after_read d c.pc, None)
+    next (Some i) = let r = exec bus i c (bus.after_read d c.pc) in (r.cpu, r.bus, Some r.cycles)
+
+held : (c : Cpu) (d : Board) → 0xF000 ≤ c.pc → c.pc ≤ 0xF7FD →
+  sync_at d.rom c.pc ≡ true → (go c d).1.beam.hold ≡ true
+held c d lo hi sync =
+  let op = bus.value d c.pc in
+  let code : (op ≡ 0x85) ⊎ ((op ≡ 0x86) ⊎ (op ≡ 0x84)) = grind_qf only (lo, hi, sync) in
+  let addr : bus.value (bus.after_read d c.pc) (ahead c.pc 1) ≡ 2 = grind_qf only (lo, hi, sync) in
+  elim code [
+    inl a ↦ store-holds c d RegA (ap decode a) addr
+  | inr pair ↦ elim pair [
+      inl x ↦ store-holds c d RegX (ap decode x) addr
+    | inr y ↦ store-holds c d RegY (ap decode y) addr
+    ]
+  ]
+
+-- Relative beam phase at instruction boundaries. This excludes a
+-- horizontal reset (RSYNC) changing the phase during the segment.
+abbrev pub Phase : ℕ → Board → Type 0
+Phase start d = now d % 76 ≡ (start + d.beam.phase) % 76
+
+-- Every ordinary bus cycle preserves the phase relative to the
+-- initial fetch. This proof also accounts for holds on dummy reads.
+abbrev pub Preserves : {D : Type 0} → Bus D → (D → Type 0) → Type 0
+Preserves {D} b P =
+  ((d : D) (a : ℕ) → P d → P (b.after_read d a)) ×
+  ((d : D) (a v : ℕ) → P d → away a ≡ true → P (b.after_write d a v))
+
+abbrev Relative : ℕ → Board → Type 0
+Relative start d = now d < 100000000 → Phase start d
+
+ordinary : (start : ℕ) → Preserves bus (Relative start)
+ordinary start =
+  (λ d a prev live. grind_qf only (prev, live, costs.0 d a live),
+   λ d a v prev safe live. grind_qf only (prev, safe, live, costs.1 d a v live))
+
+find-phase : {D : Type 0} (b : Bus D) (P : D → Type 0) → Preserves b P →
+  (w : Bool) (m : Mode) (c : Cpu) (d : D) → P d → P (find b w m c d).bus
+find-phase b P ok w Zp c d prev = grind only (ok.0, prev)
+find-phase b P ok w ZpX c d prev = grind only (ok.0, prev)
+find-phase b P ok w ZpY c d prev = grind only (ok.0, prev)
+find-phase b P ok w Abs c d prev = grind only (ok.0, prev)
+find-phase b P ok w AbsX c d prev = grind only (ok.0, prev)
+find-phase b P ok w AbsY c d prev = grind only (ok.0, prev)
+find-phase b P ok w IndX c d prev = grind only (ok.0, prev)
+find-phase b P ok w IndY c d prev = grind only (ok.0, prev)
+
+offset : (v : ℕ) (opt : Option ℕ) (i : ℕ) → Fits opt i → offset_ok v opt ≡ true → away (v + i) ≡ true
+offset v None i fit ok = absurd (grind_qf only ok)
+offset v (Some k) i fit ok = grind_qf only (fit, ok)
+
+pub safe-stack : (s : Option ℕ) (i : ℕ) → Fits s i → push_ok s ≡ true →
+  (away (stack i) ≡ true) × (away (stack (i + 255)) ≡ true)
+safe-stack None i fit ok = absurd (grind_qf only ok)
+safe-stack (Some k) i fit ok = grind_qf only (fit, ok)
+
+pub safe-store : {D : Type 0} (b : Bus D) (m : Mode) (c : Cpu) (d : D) (s : State) → Holds s c →
+  store_ok m (b.value d (ahead c.pc 1)) s.x s.y ≡ true → away (find b true m c d).addr ≡ true
+safe-store b Zp c d s h safe = safe
+safe-store b ZpX c d s h safe = grind_qf only (offset (b.value d (ahead c.pc 1)) s.x c.x h.2 safe)
+safe-store b AbsY c d s h safe = grind_qf only (offset (b.value d (ahead c.pc 1)) s.y c.y h.3 safe)
+safe-store b ZpY c d s h safe = absurd (grind_qf only safe)
+safe-store b Abs c d s h safe = absurd (grind_qf only safe)
+safe-store b AbsX c d s h safe = absurd (grind_qf only safe)
+safe-store b IndX c d s h safe = absurd (grind_qf only safe)
+safe-store b IndY c d s h safe = absurd (grind_qf only safe)
+
+exec-phase : {D : Type 0} (b : Bus D) (P : D → Type 0) → Preserves b P →
+  (i : Instr) (c : Cpu) (d : D) (s : State) → Holds s c → P d →
+  quiet i (b.value d (ahead c.pc 1)) s.x s.y s.s ≡ true → P (exec b i c d).bus
+exec-phase b P ok (ReadImm op) c d s h prev safe = grind only (ok.0, prev)
+exec-phase b P ok (ReadMem op m) c d s h prev safe = grind only (ok.0, find-phase b P ok false m c d prev)
+exec-phase b P ok (Store reg m) c d s h prev safe =
+  grind only (ok.1, find-phase b P ok true m c d prev, safe-store b m c d s h safe)
+exec-phase b P ok (ModifyMem op m) c d s h prev safe =
+  grind only (ok.0, ok.1, find-phase b P ok true m c d prev, safe-store b m c d s h safe)
+exec-phase b P ok (ModifyA op) c d s h prev safe = grind only (ok.0, prev)
+exec-phase b P ok (OneByte op) c d s h prev safe = grind only (ok.0, prev)
+exec-phase b P ok (Branch test) c d s h prev safe = grind only (ok.0, prev)
+exec-phase b P ok Pha c d s h prev safe = absurd (grind_qf only safe)
+exec-phase b P ok Php c d s h prev safe = absurd (grind_qf only safe)
+exec-phase b P ok Pla c d s h prev safe = grind only (ok.0, prev)
+exec-phase b P ok Plp c d s h prev safe = grind only (ok.0, prev)
+exec-phase b P ok Jmp c d s h prev safe = grind only (ok.0, prev)
+exec-phase b P ok JmpInd c d s h prev safe = grind only (ok.0, prev)
+exec-phase b P ok Jsr c d s h prev safe = grind only (ok.0, ok.1, prev, safe-stack s.s c.s h.4 safe)
+exec-phase b P ok Rts c d s h prev safe = grind only (ok.0, prev)
+exec-phase b P ok Rti c d s h prev safe = grind only (ok.0, prev)
+exec-phase b P ok Brk c d s h prev safe = absurd (grind_qf only safe)
+
+pub safe-step : {D : Type 0} (bus : Bus D) (P : D → Type 0) → Preserves bus P →
+  (rom : List ℕ) (c : Cpu) (d : D) (s : State) → Holds s c →
+  bus.value d c.pc ≡ get_or rom (s.pc % 2048) 0 % 256 →
+  bus.value (bus.after_read d c.pc) (ahead c.pc 1) ≡ get_or rom (s.pc % 2048 + 1) 0 % 256 →
+  quiet_at rom s ≡ true → P d → P (step D bus c d).1
+safe-step {D} bus P laws rom c d s h op addr ok prev =
+  let f = bus.after_read d c.pc in
+  let safe : checked_op (bus.value d c.pc) (bus.value f (ahead c.pc 1)) s ≡ true =
+        ap (λ v. checked_op v (bus.value f (ahead c.pc 1)) s) op
+          ∙ ap (λ v. checked_op (get_or rom (s.pc % 2048) 0 % 256) v s) addr ∙ ok in
+  cases (decode (bus.value d c.pc)) safe prev
+  where
+    cases : (o : Option Instr) →
+      let b = bus.after_read d c.pc in
+      let r : Cpu × D × Option ℕ = elim o [
+        None ↦ (c, b, None)
+      | Some i ↦ let f = exec bus i c b in (f.cpu, f.bus, Some f.cycles)
+      ] in
+      elim o [ None ↦ false | Some i ↦ quiet i (bus.value b (ahead c.pc 1)) s.x s.y s.s ] ≡ true →
+      P d → P r.1
+    cases None safe prev = absurd (grind_qf only safe)
+    cases (Some i) safe prev =
+      exec-phase bus P laws i c (bus.after_read d c.pc) s h
+        (laws.0 d c.pc prev) safe
+
+step-phase : (start : ℕ) (c : Cpu) (d : Board) (s : State) → Holds s c →
+  0xF000 ≤ c.pc → c.pc ≤ 0xF7FD → quiet_at d.rom s ≡ true →
+  Relative start d → Relative start (go c d).1
+step-phase start c d s h lo hi ok prev =
+  let f = bus.after_read d c.pc in
+  let op : bus.value d c.pc ≡ get_or d.rom (s.pc % 2048) 0 % 256 = grind_qf only (h.0, lo, hi) in
+  let addr : bus.value f (ahead c.pc 1) ≡ get_or d.rom (s.pc % 2048 + 1) 0 % 256 = grind_qf only (h.0, lo, hi) in
+  safe-step bus (Relative start) (ordinary start) d.rom c d s h op addr ok prev
+
+released : (start : ℕ) (d : Board) → Phase start d → now d < 100000000 →
+  start ≤ fetch d → d.beam.hold ≡ true → (fetch d - start) % 76 ≡ 0
+released start d phase live le hold =
+  let stopped : stall d.beam ≡ (76 - d.beam.phase % 76) % 76 = grind_qf only hold in
+  let eq : base d.beam ≡ now d = grind_qf only live in
+  omega only (phase, le, stopped, eq)
+
+-- A successful run splits into a charged instruction and a successful suffix.
+abbrev pub DrawPath : ℕ → Cpu → Board → Board → Type 0
+DrawPath zero c d end = Stop c × (d ≡ end)
+DrawPath (suc n) c d end =
+  let r = go c d in (k : ℕ) × (r.2 ≡ Some k) × DrawPath n r.0 r.1 end
+
+pub path-of : (n : ℕ) (c : Cpu) (d end : Board) (k : ℕ) →
+  let r = run Board bus n c d in
+  r.2 ≡ Some k → Stop r.0 → r.1 ≡ end → DrawPath n c d end
+path-of zero c d end k fine pc eq = (pc, eq)
+path-of (suc n) c d end k fine pc eq =
+  let r = go c d in
+  let t = run Board bus n r.0 r.1 in
+  let parts : (j : ℕ) × (r.2 ≡ Some j) × (l : ℕ) × (t.2 ≡ Some l) × Stop t.0 × (t.1 ≡ end) =
+        split r.2 t.2 refl refl fine pc eq in
+  (parts.0, parts.1, path-of n r.0 r.1 end parts.2 parts.3 parts.4 parts.5)
+  where
+    split : (x y : Option ℕ) →
+      let r = go c d in
+      let t = run Board bus n r.0 r.1 in
+      let result : Cpu × Board × Option ℕ = elim x [
+        None ↦ r
+      | Some j ↦ (t.0, t.1, elim y [ None ↦ None | Some l ↦ Some (j + l) ])
+      ] in
+      r.2 ≡ x → t.2 ≡ y → result.2 ≡ Some k → Stop result.0 → result.1 ≡ end →
+      (j : ℕ) × (r.2 ≡ Some j) × (l : ℕ) × (t.2 ≡ Some l) × Stop t.0 × (t.1 ≡ end)
+    split None y one more fine pc eq = absurd (grind_qf only (one, fine))
+    split (Some j) None one more fine pc eq = absurd (grind_qf only fine)
+    split (Some j) (Some l) one more fine pc eq = (j, one, l, more, pc, eq)
+
+pub monotone : (n : ℕ) (c : Cpu) (d end : Board) →
+  DrawPath n c d end → now end < 100000000 → (now d < 100000000) × (fetch d ≤ fetch end)
+monotone zero c d end path live = (subst (λ x. now x < 100000000) (sym path.1) live, grind_qf only path.1)
+monotone (suc n) c d end path live =
+  let r = go c d in
+  let next = monotone n r.0 r.1 end path.2 live in
+  let spent = step-cost c d path.0 path.1 next.0 in
+  (grind_qf only (spent, next.0), grind_qf only (spent, next.0, next.1))
+
+-- Trim at the first timer store. If a run could skip the store and
+-- reach $F2C5, its entire path would survive this operation.
+abbrev Prefix : ℕ → Cpu → Board → Cpu → Board → Type 0
+Prefix zero c d last end = Stop c × (d ≡ end) × (c ≡ last)
+Prefix (suc n) c d last end =
+  let r = go c d in
+  (k : ℕ) × (r.2 ≡ Some k) × Prefix n r.0 r.1 last end × (c.pc ≢ 0xF223)
+
+abbrev Cut : ℕ → Cpu → Board → Board → Type 0
+Cut n c d end =
+  (j : ℕ) × (j ≤ n) × (last : Cpu) × (mid : Board) ×
+  ((run Board bus j c d).0 ≡ last) × ((run Board bus j c d).1 ≡ mid) ×
+  (now mid < 100000000) × (fetch mid ≤ fetch end) × Prefix j c d last mid
+
+trim : (n : ℕ) (c : Cpu) (d end : Board) → DrawPath n c d end → now end < 100000000 → Cut n c d end
+trim zero c d end path live =
+  (0, omega, c, end, refl, path.1, live, omega, (path.0, path.1, refl))
+trim (suc n) c d end path live =
+  let r = go c d in
+  let cases : (c.pc ≡ 0xF223) ⊎ ((c.pc < 0xF223) ⊎ (0xF223 < c.pc)) = omega in
+  elim cases [
+    inl at ↦
+      let safe = monotone (suc n) c d end path live in
+      (0, omega, c, d, refl, refl, safe.0, safe.1, (inl at, refl, refl))
+  | inr apart ↦
+      let cut = trim n r.0 r.1 end path.2 live in
+      let t = run Board bus cut.0 r.0 r.1 in
+      let next : Option ℕ → Cpu × Board × Option ℕ = λ o. elim o [
+        None ↦ r
+      | Some j ↦ (t.0, t.1, elim t.2 [ None ↦ None | Some l ↦ Some (j + l) ])
+      ] in
+      let eq = ap next path.1 in
+      (suc cut.0, omega only cut.1, cut.2, cut.3, ap (λ x. x.0) eq ∙ cut.4,
+       ap (λ x. x.1) eq ∙ cut.5, cut.6, cut.7, (path.0, path.1, cut.8, λ at. absurd (omega only (at, apart))))
+  ]
+
+shorter : (n : ℕ) (c : Cpu) (d : Board) (last : Cpu) (end : Board) →
+  Prefix n c d last end → DrawPath n c d end
+shorter zero c d last end p = (p.0, p.1)
+shorter (suc n) c d last end p =
+  let r = go c d in (p.0, p.1, shorter n r.0 r.1 last end p.2)
+
+abbrev aligned : ℕ → Board → Bool
+aligned start end = eqb (now end % 76) ((start + end.beam.phase) % 76)
+
+segment : (start n : ℕ) (c : Cpu) (d : Board) (last : Cpu) (end : Board) →
+  Prefix n c d last end → now end < 100000000 → start ≤ fetch d → Relative start d →
+  DrawSegment d.rom n c d.ram (fetch d - start) (fetch end - start) last (aligned start end)
+segment start zero c d last end path live le prev =
+  let eq : Phase start end = subst (Phase start) path.1 (prev (subst (λ x. now x < 100000000) (sym path.1) live)) in
+  (path.0, ap (λ x. fetch x - start) path.1, path.2, grind_qf only eq)
+segment start (suc n) c d last end path live le prev =
+  let r = go c d in
+  let next = monotone n r.0 r.1 end (shorter n r.0 r.1 last end path.2) live in
+  let spent = step-cost c d path.0 path.1 next.0 in
+  let more : now r.1 ≤ fetch r.1 = grind_qf only next.0 in
+  let later : start ≤ fetch r.1 = omega only (le, spent, more) in
+  (path.3, λ state h lo hi quiet.
+  let phase = step-phase start c d state h lo hi quiet prev in
+  let model = same c d in
+  let s = step Atari (machine d.rom model.1) c (record { ram = d.ram; heard = 0 }) in
+  let tail = segment start n r.0 r.1 last end path.2 live later phase in
+  let moved : DrawSegment d.rom n r.0 r.1.ram (fetch r.1 - start) (fetch end - start) last (aligned start end) =
+        subst (λ rom. DrawSegment rom n r.0 r.1.ram (fetch r.1 - start) (fetch end - start) last (aligned start end)) model.0 tail in
+  (path.0, fetch r.1 - start, model.1, model.2.2 ∙ path.1,
+   omega only (spent, more, le),
+   λ sync. released start r.1 (phase next.0) next.0 later (held c d lo hi sync),
+   subst (λ x. DrawSegment d.rom n x s.1.ram (fetch r.1 - start) (fetch end - start) last (aligned start end)) (sym model.2.0)
+     (subst (λ ram. DrawSegment d.rom n r.0 ram (fetch r.1 - start) (fetch end - start) last (aligned start end)) (sym model.2.1) moved)))
+
+-- A run to either milestone contains a fetch of the timer store
+-- with the right value, phase and time. Nothing about the later
+-- instructions is needed except that they run without saturating.
+abbrev pub TimerFetch : ℕ → Cpu → Board → Type 0
+TimerFetch n c d =
+  (j : ℕ) × (j ≤ n) ×
+  (let r = run Board (pins13 Board board) j c d in
+    (r.0.pc ≡ 0xF223) × (r.0.a ≡ 33) × Phase (fetch d) r.1 ×
+    (fetch d + 209 * 76 + 8 ≤ fetch r.1) × (fetch r.1 ≤ fetch (run Board bus n c d).1) ×
+    (r.1.beam.now < 100000000))
+
+pub timer-fetch : (n : ℕ) (c : Cpu) (d : Board) (cycles : ℕ) → DrawTime d.rom →
+  c.pc ≡ 0xF04D → c.a ≡ 0 → c.s ≡ 255 → c.x < 256 → c.y < 256 → d.beam.hold ≡ true →
+  let r = run Board (pins13 Board board) n c d in
+  r.2 ≡ Some cycles → Stop r.0 → r.1.beam.now < 100000000 → TimerFetch n c d
+timer-fetch n c d cycles checked pc a sp x y hold fine target live =
+  let end = (run Board bus n c d).1 in
+  let path = path-of n c d end cycles fine target refl in
+  let cut = trim n c d end path live in
+  let phase : Relative (fetch d) d = λ small. grind_qf only (hold, small) in
+  let seg = segment (fetch d) cut.0 c d cut.2 cut.3 cut.8 cut.6 omega phase in
+  let zeroed : fetch d - fetch d ≡ 0 = omega in
+  let flag = aligned (fetch d) cut.3 in
+  let ticks = fetch cut.3 - fetch d in
+  let hit = checked cut.0 c d.ram pc a sp x y ticks cut.2 flag
+        (subst (λ t. DrawSegment d.rom cut.0 c d.ram t ticks cut.2 flag) zeroed seg) in
+  let locked : Phase (fetch d) cut.3 = grind_qf only hit.3 in
+  let paid : fetch d + 209 * 76 + 8 ≤ fetch cut.3 = omega only hit.0 in
+  (cut.0, cut.1, (ap (λ x. x.pc) cut.4 ∙ hit.1, ap (λ x. x.a) cut.4 ∙ hit.2,
+   subst (Phase (fetch d)) (sym cut.5) locked,
+   subst (λ x. fetch d + 209 * 76 + 8 ≤ fetch x) (sym cut.5) paid,
+   subst (λ x. fetch x ≤ fetch end) (sym cut.5) cut.7,
+   subst (λ x. now x < 100000000) (sym cut.5) cut.6))
+
+-- The only beam premise at entry is the pending WSYNC from $F04B.
+pub board-draw : (n : ℕ) (c : Cpu) (d : Board) (cycles : ℕ) → DrawTime d.rom →
+  c.pc ≡ 0xF04D → c.a ≡ 0 → c.s ≡ 255 → c.x < 256 → c.y < 256 → d.beam.hold ≡ true →
+  let r = run Board (pins13 Board board) n c d in
+  r.2 ≡ Some cycles → r.0.pc ≡ 0xF223 → r.1.beam.now < 100000000 →
+  fetch d + 209 * 76 + 8 ≤ fetch r.1
+board-draw n c d cycles checked pc a sp x y hold fine target live =
+  let hit = timer-fetch n c d cycles checked pc a sp x y hold fine (inl target) live in
+  omega only (hit.2.3, hit.2.4)
+
+-- Compose with observations from the timer and vertical-blank portions.
+-- All timestamps below are opcode fetches, except the INTIM samples.
+-- No upper bound on how long either poll takes is needed.
+
+abbrev pub Opening : ℕ → ℕ → Type 0
+Opening anchor draw =
+  (t : ℕ) × (intim64 25 t ≡ 0) × (anchor + 4 + t + 5 ≤ draw) × ((draw - anchor) % 76 ≡ 0)
+
+abbrev pub Line : ℕ → ℕ → Type 0
+Line a b = (a < b) × ((b - a) % 76 ≡ 0)
+
+abbrev pub Closing : ℕ → ℕ → ℕ → Type 0
+Closing draw store next =
+  (u : ℕ) × (intim64 33 u ≡ 0) × (v : ℕ) × (store + 4 + u + 7 ≤ v) × ((v - draw) % 76 ≡ 0) ×
+  (p : ℕ) × (q : ℕ) × (r : ℕ) × Line v p × Line p q × Line q r × Line r next
+
+-- The four strict line advances are from $F28C to $F292, $F294,
+-- $F296 and $F2C3, each measured at release of the indicated WSYNC.
+pub picture-minimum : (anchor draw store next : ℕ) → Opening anchor draw →
+  draw + 209 * 76 + 8 ≤ store → Closing draw store next → anchor + 262 * 76 ≤ next
+picture-minimum anchor draw store next first paid last =
+  let early : 1536 < first.0 = grind only first.1 in
+  let late : 2048 < last.0 = grind only last.1 in
+  let front : anchor + 21 * 76 ≤ draw = omega only (early, first.2, first.3) in
+  let mid : draw + 237 * 76 ≤ last.2 = omega only (paid, late, last.3, last.4) in
+  omega only (front, mid, last.8, last.9, last.10, last.11)
+
+-- The caller supplies facts about the two polling loops only. In
+-- particular it need not identify the instruction index of the second
+-- timer store, guess its accumulator, or assume a draw duration.
+pub frame-gap : (anchor n : ℕ) (c : Cpu) (d : Board) (cycles : ℕ) → DrawTime d.rom →
+  c.pc ≡ 0xF04D → c.a ≡ 0 → c.s ≡ 255 → c.x < 256 → c.y < 256 → d.beam.hold ≡ true →
+  let r = run Board (pins13 Board board) n c d in
+  r.2 ≡ Some cycles → r.0.pc ≡ 0xF2C5 → r.1.beam.now < 100000000 →
+  Opening anchor (fetch d) →
+  ((j : ℕ) → j ≤ n →
+    let t = run Board (pins13 Board board) j c d in
+    t.0.pc ≡ 0xF223 → t.0.a ≡ 33 → Phase (fetch d) t.1 → t.1.beam.now < 100000000 →
+    Closing (fetch d) (fetch t.1) (fetch r.1)) →
+  anchor + 262 * 76 ≤ fetch r.1
+frame-gap anchor n c d cycles checked pc a sp x y hold fine target live first tail =
+  let hit = timer-fetch n c d cycles checked pc a sp x y hold fine (inr target) live in
+  picture-minimum anchor (fetch d) (fetch (run Board bus hit.0 c d).1) (fetch (run Board bus n c d).1)
+    first hit.2.3 (tail hit.0 hit.1 hit.2.0 hit.2.1 hit.2.2 hit.2.5)

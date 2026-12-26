@@ -1,0 +1,135 @@
+-- One pass through LDA INTIM / BNE -5, including the taken branch dummy fetch.
+from RattleGenerated.Prelude use
+  Bool, None, Option, Some, cond, eqb, false, not, refl, true, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.specs.Step use Bus, exec, step, run, jump, ahead, high, target
+from Rattle.cpu.specs.Ops use load_a
+from Rattle.cpu.specs.Decode use decode
+from Rattle.cpu.types use Cpu, Instr, ReadMem, Lda, Abs, Branch, Bne
+from Rattle.dragster.specs.Riot use intim64, sample
+from Rattle.dragster.crate.proofs.Riot use before, poll, earlier
+
+abbrev pub Site : ℕ → Type 0
+Site p = (p + 5 < 65536) × (p / 256 ≡ (p + 5) / 256)
+
+pub sites : Site 0xF046 × Site 0xF285
+sites = ((omega, refl), (omega, refl))
+
+abbrev pub fetch3 : {B : Type 0} → Bus B → B → ℕ → B
+fetch3 bus b p = bus.after_read (bus.after_read (bus.after_read b p) (p + 1)) (p + 2)
+
+pub fetched : (B : Type 0) (bus : Bus B) (c : Cpu) (b : B) (inst : Instr) →
+  decode (bus.value b c.pc) ≡ Some inst →
+  let r = exec bus inst c (bus.after_read b c.pc) in
+  step B bus c b ≡ (r.cpu, r.bus, Some r.cycles)
+fetched B bus c b inst op = ap next op
+  where
+    next : Option Instr → Cpu × B × Option ℕ
+    next None = (c, bus.after_read b c.pc, None)
+    next (Some i) =
+      let r = exec bus i c (bus.after_read b c.pc) in (r.cpu, r.bus, Some r.cycles)
+
+pub lda : (B : Type 0) (bus : Bus B) (c : Cpu) (b : B) → Site c.pc →
+  bus.value b c.pc ≡ 0xAD → bus.value (bus.after_read b c.pc) (c.pc + 1) ≡ 0x84 →
+  bus.value (bus.after_read (bus.after_read b c.pc) (c.pc + 1)) (c.pc + 2) ≡ 2 →
+  let t = fetch3 bus b c.pc in
+  step B bus c b ≡ (jump (load_a c (bus.value t 0x284)) (c.pc + 3), bus.after_read t 0x284, Some 4)
+lda B bus c b site op lo hi =
+  let instruction : decode (bus.value b c.pc) ≡ Some (ReadMem Lda Abs) = ap decode op in
+  fetched B bus c b (ReadMem Lda Abs) instruction ∙ grind only (site.0, lo, hi)
+
+pub bne : (B : Type 0) (bus : Bus B) (c : Cpu) (b : B) (p : ℕ) → Site p → c.pc ≡ p + 3 →
+  bus.value b c.pc ≡ 0xD0 → bus.value (bus.after_read b c.pc) (p + 4) ≡ 0xFB →
+  let done = bus.after_read (bus.after_read b c.pc) (p + 4) in
+  step B bus c b ≡ cond c.zero (jump c (p + 5), done, Some 2)
+    (jump c p, bus.after_read done (p + 5), Some 3)
+bne B bus c b p site pc op off =
+  let instruction : decode (bus.value b c.pc) ≡ Some (Branch Bne) = ap decode op in
+  fetched B bus c b (Branch Bne) instruction ∙ grind only (site.0, site.1, pc, off)
+
+-- Earliest possible release, in ticks from a horizontal boundary.
+abbrev pub aligned : ℕ → ℕ
+aligned ticks = ticks + (76 - ticks % 76) % 76
+
+pub boundary : (ticks : ℕ) →
+  (ticks ≤ aligned ticks) × (aligned ticks < ticks + 76) × (aligned ticks % 76 ≡ 0)
+boundary ticks = (omega, omega, omega)
+
+-- Relative to release at F2C3. STA TIM64T takes 4 ticks. The zero sample
+-- is followed by BNE (not taken) and STA WSYNC (2 + 3).
+pub first : (t : ℕ) → intim64 25 t ≡ 0 → 21 * 76 ≤ aligned (4 + t + 5)
+first t zero =
+  let late : 1536 < t = grind only zero in
+  omega only (late, boundary (4 + t + 5))
+
+-- Relative to release at F567. RTS, LDA #33, STA TIM64T take 12 ticks.
+-- BNE (not taken), LDY #$82, STY WSYNC take another 7.
+pub last : (t : ℕ) → intim64 33 t ≡ 0 → 28 * 76 ≤ aligned (12 + t + 7)
+last t zero =
+  let late : 2048 < t = grind only zero in
+  omega only (late, boundary (12 + t + 7))
+
+-- The same line is reached for every starting phase that enters the
+-- loop by the first zero clock.
+pub first-on-time : (s : ℕ) → s ≤ 1537 → aligned (4 + sample 25 s + 5) ≡ 21 * 76
+first-on-time s early =
+  let slot : (1537 ≤ sample 25 s) × (sample 25 s ≤ 1543) = (omega, omega) in
+  omega only (slot, boundary (4 + sample 25 s + 5))
+
+pub last-on-time : (s : ℕ) → s ≤ 2049 → aligned (12 + sample 33 s + 7) ≡ 28 * 76
+last-on-time s early =
+  let slot : (2049 ≤ sample 33 s) × (sample 33 s ≤ 2055) = (omega, omega) in
+  omega only (slot, boundary (12 + sample 33 s + 7))
+
+-- After the F28C release the first three WSYNC writes take 9, 3 and
+-- 3 CPU clocks. No positive time to the fourth strobe can cost less
+-- than one more scanline.
+abbrev pub gap : ℕ → ℕ → ℕ → ℕ → ℕ
+gap t draw u tail =
+  aligned (4 + t + 5) + draw + aligned (12 + u + 7)
+    + aligned 9 + aligned 3 + aligned 3 + aligned tail
+
+pub minimum : (t draw u tail : ℕ) → intim64 25 t ≡ 0 → 209 * 76 ≤ draw →
+  intim64 33 u ≡ 0 → 0 < tail → 262 * 76 ≤ gap t draw u tail
+minimum t draw u tail hit drawn done pos =
+  let line : 76 ≤ aligned tail = omega only (pos, boundary tail) in
+  omega only (first t hit, drawn, last u done, line)
+
+pub cadence : (s r tail : ℕ) → s ≤ 1537 → r ≤ 2049 → 0 < tail → tail ≤ 76 →
+  gap (sample 25 s) (209 * 76) (sample 33 r) tail ≡ 262 * 76
+cadence s r tail by25 by33 pos short =
+  let line : aligned tail ≡ 76 = omega only (pos, short, boundary tail) in
+  omega only (first-on-time s by25, last-on-time r by33, line)
+
+-- Compose the two steps without unfolding the whole opcode table.
+pair : (B : Type 0) (bus : Bus B) (c c' c'' : Cpu) (b b' b'' : B) (n m : ℕ) →
+  step B bus c b ≡ (c', b', Some n) → step B bus c' b' ≡ (c'', b'', Some m) →
+  run B bus 2 c b ≡ (c'', b'', Some (n + m))
+pair B bus c c' c'' b b' b'' n m one two = grind only (one, two)
+
+abbrev pub Turn : {B : Type 0} → Bus B → Cpu → B → Bool → Type 0
+Turn bus c b exit =
+  let v = bus.value (fetch3 bus b c.pc) 0x284 in
+  let b4 = bus.after_read (fetch3 bus b c.pc) 0x284 in
+  let b6 = bus.after_read (bus.after_read b4 (c.pc + 3)) (c.pc + 4) in
+  run _ bus 2 c b ≡ (jump (load_a c v) (cond exit (c.pc + 5) c.pc),
+    cond exit b6 (bus.after_read b6 (c.pc + 5)), Some (cond exit 6 7))
+
+pub turn : (B : Type 0) (bus : Bus B) (c : Cpu) (b : B) → Site c.pc →
+  bus.value b c.pc ≡ 0xAD → bus.value (bus.after_read b c.pc) (c.pc + 1) ≡ 0x84 →
+  bus.value (bus.after_read (bus.after_read b c.pc) (c.pc + 1)) (c.pc + 2) ≡ 2 →
+  let t = fetch3 bus b c.pc in
+  let b4 = bus.after_read t 0x284 in
+  bus.value b4 (c.pc + 3) ≡ 0xD0 →
+  bus.value (bus.after_read b4 (c.pc + 3)) (c.pc + 4) ≡ 0xFB →
+  Turn bus c b (eqb (bus.value t 0x284) 0)
+turn B bus c b site op lo hi branch off =
+  let v = bus.value (fetch3 bus b c.pc) 0x284 in
+  let c' = jump (load_a c v) (c.pc + 3) in
+  let b4 = bus.after_read (fetch3 bus b c.pc) 0x284 in
+  let b6 = bus.after_read (bus.after_read b4 (c.pc + 3)) (c.pc + 4) in
+  let first = lda B bus c b site op lo hi in
+  let second = bne B bus c' b4 c.pc site refl branch off in
+  pair B bus c c' (jump (load_a c v) (cond (eqb v 0) (c.pc + 5) c.pc)) b b4
+    (cond (eqb v 0) b6 (bus.after_read b6 (c.pc + 5))) 4 (cond (eqb v 0) 2 3) first
+    (second ∙ grind only site.0) ∙ grind only site.0

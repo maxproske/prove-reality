@@ -20,7 +20,7 @@ from Rattle.cpu.specs.Ops use alu, bit, changed, compare, pushed_out
 from Rattle.cpu.specs.Step use ahead, bytes, high, low, stack, target, word
 from Rattle.dragster.types use
     lift-Cell as Cell, Kept, Byte, Lost,
-    lift-State as State, lift-Next as Next, Stuck, One, Two, lift-Goal as Goal, Boot, Draw, Block
+    lift-State as State, lift-Next as Next, Stuck, One, Two, lift-Goal as Goal, Boot, Draw, Block, Lane
 from Rattle.dragster.types use frame-Game as Game
 from Rattle.dragster.specs.Atari use in_ram, in_rom
 from Rattle.dragster.specs.Bound use Code, returns
@@ -227,12 +227,29 @@ on s k = record s { pc = ahead s.pc k }
 abbrev pub to : State → ℕ → State
 to s pc = record s { pc = pc }
 
+-- At the timer poll retain A=0 on the branch with Z set. Only the
+-- zero branch continues to STA $AA, which selects the first player.
+abbrev pub poll : Read → Bool → State → Next
+poll Lda true t = Two (record t { a = Some 0; zero = Some true }) (record t { zero = Some false })
+poll Lda false t = One t
+poll Ora flag t = One t
+poll And flag t = One t
+poll Eor flag t = One t
+poll Adc flag t = One t
+poll Sbc flag t = One t
+poll Cmp flag t = One t
+poll Cpx flag t = One t
+poll Cpy flag t = One t
+poll Bit flag t = One t
+poll Ldx flag t = One t
+poll Ldy flag t = One t
+
 -- Stuck where the step is not known well enough to follow: a write or a jump to an unknown
 -- address, an unknown stack pointer, or an instruction that the cartridge has no use for.
 -- A branch on an unknown flag goes both ways.
 abbrev pub a_exec : List ℕ → Instr → State → Next
 a_exec rom (ReadImm op) s = One (on (a_alu op s (operand rom s 1)) 2)
-a_exec rom (ReadMem op mode) s = One (on (a_alu op s (peek rom s (a_find rom mode s))) (bytes mode))
+a_exec rom (ReadMem op mode) s = poll op (eqb s.pc 0xF046) (on (a_alu op s (peek rom s (a_find rom mode s))) (bytes mode))
 a_exec rom (Store reg mode) s =
   elim (a_find rom mode s) [
     None ↦ Stuck
@@ -414,6 +431,7 @@ abbrev pub Good : Goal → State → Type 0
 Good Boot t = BootGood t
 Good Draw t = DrawGood t
 Good (Block w) t = Near t w
+Good (Lane x) t = DrawGood t × (get_or t.ram 42 Lost ≡ Byte x)
 
 -- ---- Where a run starts
 

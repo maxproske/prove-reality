@@ -1,0 +1,202 @@
+-- Find the real row entry in each lane, then instrument its continuation
+-- with a clock and two graphics ports. No log is an input to this theorem.
+from RattleGenerated.Prelude use
+  [], ◌∷◌, true, false, List, eqb, cond, inl, inr, Some, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Prim.Native.Nat use suc
+from Rattle.dragster.crate.proofs.Period use fetched
+from Rattle.dragster.crate.proofs.Bound use Fine, join
+from Rattle.dragster.crate.proofs.Span use complete
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+from Rattle.dragster.crate.proofs.Tape use more
+from Rattle.cpu.specs.Decode use decode
+from Rattle.cpu.types use Cpu, Store, RegA, Zp
+from Rattle.cpu.specs.Step use Bus, pins13, run, step, jump
+from Rattle.dragster.types use frame-Car as Car
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Frame use car, byte
+from Rattle.dragster.specs.Bound use Bound, Panel, Lift, TOP, Wired, vector
+from Rattle.dragster.specs.Rules use Fastest
+from Rattle.dragster.specs.Video use Face, Font, Program, image, layout
+from Rattle.dragster.specs.Scope use separator, AtRow, Kernel, Stages, icon
+from Rattle.dragster.crate.proofs.Console use Wiring, console-bound, observed
+from Rattle.dragster.crate.proofs.Display use console-rows, DeviceRows
+from Rattle.dragster.crate.proofs.Picture use Readable, Result, clock, picture
+from Rattle.dragster.crate.proofs.Scan use Latches, Raster, readout
+from Rattle.dragster.crate.proofs.Strip use Setup, strip, balls, pattern, marks, ticks
+from Rattle.dragster.crate.proofs.Observe use Observed, Probe, tap, empty, unchanged, schedule
+from Rattle.dragster.specs.Video use Sequence
+from Rattle.dragster.types use ntsc-Beam as Beam
+from Rattle.dragster.specs.Ntsc use Board, sample_time
+from Rattle.dragster.crate.proofs.Bridge use fixed
+from Rattle.dragster.crate.proofs.RasterTime use play, Start, synchronized, pending, actual
+
+setup : (f : Face) (rom : List ℕ) (m : ℕ) (c : Cpu) (d : Atari) → Program rom → Readable f →
+  AtRow f m 7 c d → Setup f rom d.ram
+setup f rom m c d program ok entry =
+  let p = entry.6 in
+  (program, ((omega, omega, grind only (p.0, ok.0), grind only (p.0, ok.0), omega only ok.0),
+    (omega, omega, grind only (p.1, ok.1), grind only (p.1, ok.1), omega only ok.1),
+    (omega, omega, grind only (p.2, ok.2), grind only (p.2, ok.2), omega only ok.2),
+    (omega, omega, grind only (p.3, ok.3), grind only (p.3, ok.3), omega only ok.3),
+    (omega, omega, grind only (p.4, p.5), grind only (p.4, p.5), p.5)))
+
+-- The score strip starts with an actual WSYNC. Its two reads and
+-- strobe preserve the pointers and leave the device at the write.
+pub sync : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) →
+  Wiring D rom dev ram → Program rom → (c : Cpu) (d : D) → c.pc ≡ 0xF1DC →
+  let bus = pins13 D dev in
+  let e = bus.after_read (bus.after_read d 0xF1DC) 0xF1DD in
+  let z = dev.after_write e 2 c.a in
+  (step D bus c d ≡ (jump c 0xF1DE, z, Some 3)) × (ram z ≡ ram d)
+sync D rom dev ram wire program c d pc =
+  let bus = pins13 D dev in
+  let b = bus.after_read d 0xF1DC in
+  let e = bus.after_read b 0xF1DD in
+  let loop = (program (ram d)).1 in
+  let op : bus.value d c.pc ≡ 0x85 =
+    ap (bus.value d) pc ∙ wire.reads d (0xF1DC % 8192) omega ∙ loop.9 in
+  let addr : bus.value b 0xF1DD ≡ 2 = wire.reads b (0xF1DD % 8192) omega ∙ loop.10 in
+  (fetched D bus c d (Store RegA Zp) (ap decode op) ∙ grind_qf only (pc, addr),
+    wire.writes e 2 c.a omega ∙ wire.keeps b (0xF1DD % 8192) omega ∙ wire.keeps d (0xF1DC % 8192) omega)
+
+-- Newest first. The final write is after the last digit. If the
+-- ball starts disabled, the preceding seven supply the next seven rows.
+abbrev pub enables : ℕ → List ℕ
+enables m = cond (eqb m 170) [ 2, 0, 0, 0, 0, 0, 0, 0 ] [ 2, 2, 2, 2, 0, 0, 0, 0 ]
+
+signals : (m : ℕ) → pattern 7 (7 + separator m) [] ≡ enables m
+signals m =
+  let a = [ 2, 0, 0, 0, 0, 0, 0, 0 ] in
+  let b = [ 2, 2, 2, 2, 0, 0, 0, 0 ] in
+  elim (either (eqb m 170)) [
+    inl blank ↦ ap (λ x. pattern 7 (7 + x) []) (taken (eqb m 170) 3 0 blank)
+      ∙ sym (taken (eqb m 170) a b blank)
+  | inr digits ↦ ap (λ x. pattern 7 (7 + x) []) (skipped (eqb m 170) 3 0 digits)
+      ∙ sym (skipped (eqb m 170) a b digits)
+  ]
+
+abbrev pub Shown : (D : Type 0) → List ℕ → Bus D → (D → ℕ → ℕ) → Cpu → D → ℕ → Car → Type 0
+Shown D rom dev ram c d n a =
+  a.out ≡ 0 → 0x61 ≤ a.far → (time : D → ℕ) →
+  (i : ℕ) × (i + 151 < n) × (let r = run D (pins13 D dev) i c d in
+    let origin = time r.1 in
+    let f = layout origin (icon a.gear) 0 a in
+    ((e : D) × (v : ℕ) × (r.1 ≡ dev.after_write e 2 v)) ×
+    (r.0.pc ≡ 0xF1DE) × ((cycles : ℕ) × (r.2 ≡ Some cycles)) ×
+    (let raw = run D (pins13 D dev) 151 r.0 r.1 in
+     let history = (run (Observed D) (tap D (pins13 D dev)) 151 r.0 (empty r.1)).1.history in
+     (raw.0.pc ≡ 0xF200) × (raw.2 ≡ Some 523) ×
+     (balls history ≡ enables a.mid) ×
+     ((schedule origin history).ok ≡ true) × ((schedule origin history).tick ≡ 593) ×
+     ((schedule origin history).sync ≡ false) × Sequence f (schedule origin history).log rom ×
+     ((beam : Beam) (addr : ℕ → ℕ) → Start origin beam → origin + 593 < 100000000 →
+      let out = play beam addr history in
+      (out.0.now ≡ origin + 593) × Sequence f out.1 rom ×
+    ((before : ℕ → Latches) (x lag : ℕ) → 81 ≤ x → x ≤ 84 → lag ≤ 2 →
+      let at = Raster f out.1 before x lag in
+      Result a (readout (at 0 (λ s. s.delayed0))) (readout (at 8 (λ s. s.delayed1)))
+        (readout (at 24 (λ s. s.delayed1))) (readout (at 32 (λ s. s.delayed0))))) ×
+     (marks origin history ≡ ticks 7 0 []) × (raw.0.y ≡ 255)))
+
+unfoldable lane : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) (c : Cpu) (d : D) (n wait : ℕ) (a : Car) →
+  Wiring D rom dev ram → Font rom → Program rom → Panel wait a → DeviceRows D dev ram c d n a → (run D (pins13 D dev) n c d).0.pc ≡ 0xF226 → Shown D rom dev ram c d n a
+lane D rom dev ram c d n wait a wire font program panel rows end clean over time =
+  let safe = subst (λ w. Panel w a) (panel clean over).0 panel in
+  let seen = rows clean over 0 7 omega in
+  let bus = pins13 D dev in
+  let prev = run D bus seen.0 c d in
+  let at = seen.2.1 in
+  let strict : suc seen.0 ≤ n = grind_qf only (at.0, seen.1, end) in
+  let e = bus.after_read (bus.after_read prev.1 0xF1DC) 0xF1DD in
+  let z = dev.after_write e 2 prev.0.a in
+  let started = sync D rom dev ram wire program prev.0 prev.1 at.0 in
+  let next = more D bus seen.0 c d prev.0 prev.1 seen.2.0.0
+    (ap (λ o. (prev.0, prev.1, o)) seen.2.0.1) (jump prev.0 0xF1DE) z 3 started.0 in
+  let r = run D bus (suc seen.0) c d in
+  let cpu = ap (λ u. u.0) next.1 in
+  let state = ap (λ u. u.1) next.1 in
+  let origin = time r.1 in
+  let f = layout origin (icon a.gear) 0 a in
+  let readable = (clock origin (icon a.gear) 0 a safe clean over).0 in
+  let b : Atari = record { ram = ram r.1; heard = 0 } in
+  let fixed = subst (Setup f rom) (sym (ap ram state ∙ started.1))
+    (setup f rom a.mid prev.0 (record { ram = ram prev.1; heard = 0 }) program readable at) in
+  let row = ap (λ x. x.pc) cpu in
+  let same = observed D rom dev ram wire 151 r.0 r.1 in
+  let raw = unchanged D (pins13 D dev) 151 r.0 r.1 in
+  let done = strip f rom same.0 b fixed r.0 row (ap (λ x. x.y) cpu ∙ at.2) (grind only (cpu, at.1)) (grind only (cpu, at.1)) in
+  let exit = raw.0 ∙ sym same.1.0 ∙ ap (λ p. p.0) done.2 in
+  let pc = ap (λ cpu. cpu.pc) exit ∙ done.3.0 in
+  let cycles = raw.2 ∙ sym same.1.2 ∙ ap (λ p. p.2) done.2 in
+  let equal = sym (ap (λ p. p.1.history) done.2) ∙ same.1.1 in
+  let dots = sym (ap balls equal) ∙ done.4 ∙ ap (λ x. pattern 7 x []) (ap (λ d. d.x) cpu ∙ at.1) ∙ signals a.mid in
+  let trace = ap (schedule origin) equal in
+  let tick = sym (ap (λ s. s.tick) trace) ∙ done.3.1 in
+  let log = ap (λ s. s.log) trace in
+  let events = subst (λ xs. Sequence f xs rom) log done.3.2 in
+  let history = (run (Observed D) (tap D (pins13 D dev)) 151 r.0 (empty r.1)).1.history in
+  let good = sym (ap (λ s. s.ok) trace) ∙ done.3.3 in
+  let quiet = sym (ap (λ s. s.sync) trace) ∙ done.3.4 in
+  let fine : Fine r.2 = (next.0, ap (λ u. u.2) next.1) in
+  let split = join D bus (suc seen.0) (n - suc seen.0) n c d (omega only strict) fine in
+  let span = complete D dev ram rom wire program r.0 r.1 (n - suc seen.0)
+    row (ap (λ x. x.y) cpu ∙ at.2) (sym (ap (λ x. x.pc) split.0) ∙ end) in
+  (suc seen.0, omega only (strict, span), ((e, prev.0.a, state), row, fine, (pc, cycles, dots, good, tick, quiet, events, λ beam addr start live.
+    let real = synchronized origin beam start addr history good (omega only (tick, live)) in
+    let writes = subst (λ xs. Sequence f xs rom) (sym real.3) events in
+    let free = real.2 quiet in
+    let time = real.0 ∙ ap (λ t. origin + t) tick in
+    (grind only (free, time, live), writes,
+      picture origin (icon a.gear) 0 a safe clean over rom (play beam addr history).1 font writes),
+    sym (ap (marks origin) equal) ∙ done.5, ap (λ cpu. cpu.y) exit ∙ done.3.5)))
+
+pub monitor : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) →
+  Wiring D rom dev ram → Bound rom → Lift rom → Fastest 167 → Stages rom × Kernel rom → Font rom → Program rom →
+  (d : D) (c : Cpu) → c.pc ≡ vector rom → Wired c → (k n : ℕ) →
+  let s = run D (pins13 D dev) k c d in
+  s.0.pc ≡ TOP → (run D (pins13 D dev) n s.0 s.1).0.pc ≡ 0xF226 →
+  Shown D rom dev ram s.0 s.1 n (car (ram s.1) 0) × Shown D rom dev ram s.0 s.1 n (car (ram s.1) 1)
+monitor D rom dev ram wire bound lift fastest checks font program d c reset wired k n top end =
+  let s = run D (pins13 D dev) k c d in
+  let wait = byte (ram s.1) 0x8D in
+  let panels = (console-bound D rom dev ram wire bound d c reset wired k).1 top in
+  let rows = console-rows D rom dev ram wire lift fastest checks d c reset wired k n top end in
+  (lane D rom dev ram s.0 s.1 n wait (car (ram s.1) 0) wire font program panels.0 rows.0 end,
+   lane D rom dev ram s.0 s.1 n wait (car (ram s.1) 1) wire font program panels.1 rows.1 end)
+
+-- Instantiate the universal result with the beam at the actual row
+-- entry. The immediately preceding WSYNC supplies the phase.
+pub timed : (rom : List ℕ) (c : Cpu) (d : Board) (n : ℕ) (a : Car) →
+  Shown Board rom (fixed rom) (λ b. b.ram) c d n a → a.out ≡ 0 → 0x61 ≤ a.far →
+  (i : ℕ) × (i + 151 < n) × (let dev = pins13 Board (fixed rom) in
+    let r = run Board dev i c d in
+    let origin = sample_time r.1.beam in
+    let hist = (run (Observed Board) (tap Board dev) 151 r.0 (empty r.1)).1.history in
+    (r.0.pc ≡ 0xF1DE) × ((addr : ℕ → ℕ) → origin + 593 < 100000000 →
+      let out = play r.1.beam addr hist in
+      let f = layout origin (icon a.gear) 0 a in
+      ((run Board dev 151 r.0 r.1).1.beam.now ≡ origin + 593) × Sequence f out.1 rom ×
+      ((before : ℕ → Latches) (x lag : ℕ) → 81 ≤ x → x ≤ 84 → lag ≤ 2 →
+        let at = Raster f out.1 before x lag in
+        Result a (readout (at 0 (λ s. s.delayed0))) (readout (at 8 (λ s. s.delayed1)))
+          (readout (at 24 (λ s. s.delayed1))) (readout (at 32 (λ s. s.delayed0))))))
+timed rom c d n a shown clean over =
+  let s = shown clean over (λ b. sample_time b.beam) in
+  let r = run Board (pins13 Board (fixed rom)) s.0 c d in
+  let hold : r.1.beam.hold ≡ true = ap (λ b. b.beam.hold) s.2.0.2 in
+  (s.0, s.1, (s.2.1, λ addr live.
+    let h = s.2.3.7 r.1.beam addr (pending r.1.beam hold) live in
+    (actual rom r.0 r.1 151 addr ∙ h.0, h.1, h.2)))
+
+-- Preserve the index chosen by the caller's row proof.
+pub selected : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ)
+  (c : Cpu) (d : D) (n wait : ℕ) (a : Car) →
+  Wiring D rom dev ram → Font rom → Program rom → Panel wait a →
+  (rows : DeviceRows D dev ram c d n a) → (run D (pins13 D dev) n c d).0.pc ≡ 0xF226 →
+  (view : Shown D rom dev ram c d n a) ×
+  ((clean : a.out ≡ 0) (over : 0x61 ≤ a.far) (time : D → ℕ) →
+    (view clean over time).0 ≡ suc (rows clean over 0 7 omega).0)
+unfolding lane
+selected D rom dev ram c d n wait a wire font program panel rows end =
+  (lane D rom dev ram c d n wait a wire font program panel rows end, λ clean over time i. suc (rows clean over 0 7 omega).0)

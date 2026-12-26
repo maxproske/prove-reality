@@ -1,0 +1,121 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Restrict ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, eqb, inl, inr, ◌⊎◌, List, None, Option, Some, [], cond, false, length, max, refl, true, ℕ,
+    ◌++◌, ◌*◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use length-append
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Table use after-bound, pushed, start-valid, step-valid, turn-bound, turn-same
+from Rattle.dragster.crate.proofs.Runs use after-le, worth-same
+from Rattle.dragster.specs.Rules use State, Input, Valid, FINISH, after, index, look, run, step, turn, worth
+from Rattle.dragster.specs.Restrict use Allowed, Follows, Misses, active, fixed, next, restricted
+
+from Rattle.dragster.crate.needs use
+    restrict-fixed-loop-i-preserved-goal, restrict-fixed-overflow_add-speed-goal,
+    restrict-misses-advance-table-requires-clause-room-goal, restrict-misses-loop-n-preserved-goal,
+    restrict-misses-returns-goal
+
+one-le : (v : State → ℕ) (s : State) (on g c : Bool) (mode : ℕ) (a b : Bool)
+  → (on ≡ true → Allowed g c mode a b)
+  → s.speed + after v s a b ≤ next on g c mode v s
+one-le v s false g c mode a b h = after-le v s a b
+one-le v s true g c mode a b h =
+  elim (h refl) [
+    inl e ↦ grind only (e.0, e.1)
+  | inr e ↦ grind only (e.0, e.1)
+  ]
+
+worth-le : {v w : State → ℕ} → ((t : State) → v t ≤ w t) → (o : Option State) → worth v o ≤ worth w o
+worth-le h None = omega
+worth-le h (Some t) = h t
+
+below : (lo hi : ℕ) (g c : Bool) (mode : ℕ) (inputs : List Input) → Follows lo hi g c mode inputs
+  → (s : State) → run inputs s ≤ restricted lo hi g c mode (length inputs) s
+below lo hi g c mode [] h s = omega
+below lo hi g c mode (i ∷ rest) h s =
+  omega only (worth-le (below lo hi g c mode rest h.1) (step s i.0 i.1),
+    one-le (restricted lo hi g c mode (length rest)) s (active lo hi (length rest)) g c mode i.0 i.1 h.0)
+
+fixed-bound : (v : State → ℕ) (k : ℕ) → ((t : State) → Valid t → v t ≤ k)
+  → (s : State) → Valid s → (g c : Bool) (mode : ℕ) → fixed g c mode v s ≤ 255 + k
+fixed-bound v k h s valid g c mode =
+  grind only (valid.2, after-bound v k h s (cond (eqb mode 1) false g) (cond (eqb mode 2) false c) valid, after-bound v k h s (cond (eqb mode 1) true g) (cond (eqb mode 2) true c) valid)
+
+next-bound : (v : State → ℕ) (k : ℕ) → ((t : State) → Valid t → v t ≤ k)
+  → (s : State) → Valid s → (on g c : Bool) (mode : ℕ) → next on g c mode v s ≤ 255 + k
+next-bound v k h s valid true g c mode = fixed-bound v k h s valid g c mode
+next-bound v k h s valid false g c mode = turn-bound v k h s valid
+
+bound : (lo hi : ℕ) (g c : Bool) (mode : ℕ) (n : ℕ) (s : State) → Valid s → restricted lo hi g c mode n s ≤ 255 * n
+bound lo hi g c mode zero s valid = omega
+bound lo hi g c mode (suc n) s valid =
+  omega only (next-bound (restricted lo hi g c mode n) (255 * n) (bound lo hi g c mode n) s valid (active lo hi n) g c mode)
+
+same : (v w : State → ℕ) → ((t : State) → Valid t → v t ≡ w t) → (s : State) → Valid s
+  → (on g c : Bool) (mode : ℕ) → next on g c mode v s ≡ next on g c mode w s
+same v w h s valid false g c mode = turn-same v w h s valid
+same v w h s valid true g c mode =
+  let one = λ (a b : Bool). worth-same v w h (step s a b) (λ t e. step-valid s a b t valid e) in
+  λ i. s.speed + max (one (cond (eqb mode 1) false g) (cond (eqb mode 2) false c) i) (one (cond (eqb mode 1) true g) (cond (eqb mode 2) true c) i)
+
+pub restrict-fixed-overflow_add-speed {𝓁} : restrict-fixed-overflow_add-speed-goal {𝓁}
+restrict-fixed-overflow_add-speed known =
+  let s = known.state-s.result in
+  let a = known.args in
+  let sum : s.speed + known.larger.result ≡ fixed a.gas a.clutch a.mode (look a.table.now) s = grind_qf in
+  omega only (sum, fixed-bound (look a.table.now) 60000 known.requires.room s known.state-s.ensures.valid a.gas a.clutch a.mode)
+
+pub restrict-fixed-loop-i-preserved {𝓁} : restrict-fixed-loop-i-preserved-goal {𝓁}
+restrict-fixed-loop-i-preserved known =
+  let s = known.state-s.result in
+  let a = known.args in
+  let f = fixed a.gas a.clutch a.mode (look a.table.now) in
+  let len : length known.loop-i.new ≡ known.loop-i.i = known.loop-i.invariant.1 in
+  let place : index s ≡ known.loop-i.i = known.state-s.ensures.place in
+  let sum : s.speed + known.larger.result ≡ f s = grind_qf in
+  let new : known.borrow-push.new ≡ known.loop-i.new ++ [ f s ] =
+    known.push.ensures.value ∙ ap (λ v. known.loop-i.new ++ [ v ]) sum in
+  let grown : length known.borrow-push.new ≡ known.loop-i.i + 1 =
+    ap length new ∙ (length-append known.loop-i.new [ f s ] ∙ ap (λ k. k + 1) len) in
+  ( omega only (known.i.is, known.loop-i-test.is)
+  , grown ∙ sym known.i.is
+  , λ t valid inside.
+      ap (λ table. look table t) new
+      ∙ pushed known.loop-i.new s f known.state-s.ensures.valid (len ∙ sym place)
+          (λ u valid_u lt. known.loop-i.invariant.2 u valid_u (omega only (lt, len)))
+          t valid (omega only (inside, known.i.is, len)) )
+
+pub restrict-misses-advance-table-requires-clause-room {𝓁} : restrict-misses-advance-table-requires-clause-room-goal {𝓁}
+restrict-misses-advance-table-requires-clause-room known s valid =
+  let a = known.args in
+  let n = known.loop-n.n in
+  let eq : known.loop-n.table ≡ known.deref.result.now = grind_qf only (known.deref.ensures.value) in
+  let val = ap (λ t. look t s) (sym eq) ∙ known.loop-n.invariant.2 s valid in
+  omega only (val, bound a.lo a.hi a.gas a.clutch a.mode n s valid, known.loop-n-test.is)
+
+pub restrict-misses-loop-n-preserved {𝓁} : restrict-misses-loop-n-preserved-goal {𝓁}
+restrict-misses-loop-n-preserved known =
+  let a = known.args in
+  let n = known.loop-n.n in
+  let f = restricted a.lo a.hi a.gas a.clutch a.mode in
+  let inc : known.n.result ≡ suc n = omega only known.n.is in
+  let eq : known.loop-n.table ≡ known.deref.result.now = grind_qf only (known.deref.ensures.value) in
+  ( omega only (known.n.is, known.loop-n-test.is)
+  , known.advance-table.ensures.size
+  , λ s valid.
+      known.advance-table.ensures.turn s valid
+      ∙ (same (look known.deref.result.now) (f n)
+          (λ t vt. ap (λ v. look v t) (sym eq) ∙ known.loop-n.invariant.2 t vt) s valid (active a.lo a.hi n) a.gas a.clutch a.mode
+      ∙ ap (λ m. f m s) (sym inc)) )
+
+pub restrict-misses-returns {𝓁} : restrict-misses-returns-goal {𝓁}
+restrict-misses-returns known accepted s inputs start len follows =
+  let a = known.args in
+  let f = restricted a.lo a.hi a.gas a.clutch a.mode in
+  let eq : known.loop-n.table ≡ known.deref-2.result.now = grind_qf only (known.deref-2.ensures.value) in
+  let n : known.loop-n.n ≡ length inputs = omega only (known.loop-n.invariant.0, known.loop-n-test.is, len) in
+  let val = ap (λ t. look t s) (sym eq) ∙ (known.loop-n.invariant.2 s (start-valid s start) ∙ ap (λ k. f k s) n) in
+  let lost : known.finishes.result ≡ false = grind only accepted in
+  omega only (val, known.finishes.ensures.no lost s start, below a.lo a.hi a.gas a.clutch a.mode inputs follows s)

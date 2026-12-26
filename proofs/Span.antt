@@ -1,0 +1,157 @@
+-- A draw endpoint cannot occur inside the score loop. Only PC, Y
+-- and the negative flag just after DEY matter for this argument.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use List, Some, refl, false, true, leb, ℕ, ◌+◌, ◌%◌, ◌*◌, ◌≡◌, ◌<◌, ◌≤◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.cpu.types use Cpu, Instr, OneByte, Nop, Dex, Dey, ReadMem, Lda, IndY, AbsX, Store, RegA, Zp, Branch, Bpl
+from Rattle.cpu.specs.Step use Bus, pins13, run, step, exec
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.specs.Video use Program
+from Rattle.dragster.crate.proofs.Console use Wiring
+from Rattle.dragster.crate.proofs.Period use fetched
+
+abbrev At : ℕ → ℕ → Cpu → Type 0
+At p y c = (c.pc ≡ p) × (c.y ≡ y) × (p ≡ 0xF1FE → c.negative ≡ leb 128 y)
+
+abbrev Need : (D : Type 0) → Bus D → ℕ → ℕ → ℕ → Type 0
+Need D bus p y m = (c : Cpu) (d : D) (n : ℕ) → At p y c →
+  (run D bus n c d).0.pc ≡ 0xF226 → m ≤ n
+
+pass : {D : Type 0} {bus : Bus D} {p y q z m : ℕ} (op : Instr) →
+  p < 0xF226 → ((d : D) → decode (bus.value d p) ≡ Some op) →
+  ((c : Cpu) (d : D) → At p y c → At q z (exec bus op c d).cpu) →
+  Need D bus q z m → Need D bus p y (suc m)
+pass {D} {bus} {p} {y} {q} {z} {m} op low code move rest c d zero at end =
+  absurd (grind only (at.0, low, end))
+pass {D} {bus} {p} {y} {q} {z} {m} op low code move rest c d (suc n) at end =
+  let b = bus.after_read d c.pc in
+  let r = exec bus op c b in
+  let h = fetched D bus c d op (ap decode (ap (bus.value d) at.0) ∙ code d) in
+  let e : (run D bus n r.cpu r.bus).0.pc ≡ 0xF226 = grind only (end, h) in
+  omega only (rest r.cpu r.bus n (move c b at) e)
+
+-- The branch runs after the decrement. Either way it consumes one
+-- instruction before the continuation can reach the endpoint.
+abbrev steps : ℕ → ℕ → ℕ
+steps zero m = m
+steps (suc n) m = suc (steps n m)
+
+row : (D : Type 0) (dev : Bus D) (ram : D → ℕ → ℕ) (rom : List ℕ) →
+  Wiring D rom dev ram → Program rom → (y m : ℕ) → y < 8 →
+  let bus = pins13 D dev in
+  Need D bus 0xF1FE ((y + 255) % 256) m → Need D bus 0xF1DE y (steps 17 m)
+row D dev ram rom wire prog y m small tail =
+  let b = pins13 D dev in
+  let a = (prog (λ k. 0)).0 in
+  let l = (prog (λ k. 0)).1 in
+  let dec : Need D b 0xF1FD y (suc m) =
+    pass {bus = b} {p = 0xF1FD} {y = y} {q = 0xF1FE} {z = ((y + 255) % 256)}
+      (OneByte Dey) omega (λ d. ap decode (wire.reads d (0xF1FD % 8192) omega ∙ l.6))
+      (λ c d at. (grind only at.0, grind only at.1, λ h. grind only at.1)) tail in
+  let k2 : Need D b 0xF1FC y (steps 2 m) =
+    pass {bus = b} {p = 0xF1FC} {y = y} {q = 0xF1FD} {z = y}
+      (OneByte Dex) omega (λ d. ap decode (wire.reads d (0xF1FC % 8192) omega ∙ l.5))
+      (λ c d at. (grind only at.0, at.1, λ h. absurd (omega only h))) dec in
+  let k3 : Need D b 0xF1FA y (steps 3 m) =
+    pass {bus = b} {p = 0xF1FA} {y = y} {q = 0xF1FC} {z = y}
+      (Store RegA Zp) omega (λ d. ap decode (wire.reads d (0xF1FA % 8192) omega ∙ l.3))
+      (λ c d at. (grind only at.0, at.1, λ h. absurd (omega only h))) k2 in
+  let k4 : Need D b 0xF1F7 y (steps 4 m) =
+    pass {bus = b} {p = 0xF1F7} {y = y} {q = 0xF1FA} {z = y}
+      (ReadMem Lda AbsX) omega (λ d. ap decode (wire.reads d (0xF1F7 % 8192) omega ∙ l.0))
+      (λ c d at. (grind only at.0, at.1, λ h. absurd (omega only h))) k3 in
+  let k5 : Need D b 0xF1F5 y (steps 5 m) =
+    pass {bus = b} {p = 0xF1F5} {y = y} {q = 0xF1F7} {z = y}
+      (Store RegA Zp) omega (λ d. ap decode (wire.reads d (0xF1F5 % 8192) omega ∙ a.12.0))
+      (λ c d at. (grind only at.0, at.1, λ h. absurd (omega only h))) k4 in
+  let k6 : Need D b 0xF1F3 y (steps 6 m) =
+    pass {bus = b} {p = 0xF1F3} {y = y} {q = 0xF1F5} {z = y}
+      (Store RegA Zp) omega (λ d. ap decode (wire.reads d (0xF1F3 % 8192) omega ∙ a.11.0))
+      (λ c d at. (grind only at.0, at.1, λ h. absurd (omega only h))) k5 in
+  let k7 : Need D b 0xF1F1 y (steps 7 m) =
+    pass {bus = b} {p = 0xF1F1} {y = y} {q = 0xF1F3} {z = y}
+      (ReadMem Lda IndY) omega (λ d. ap decode (wire.reads d (0xF1F1 % 8192) omega ∙ a.10.0))
+      (λ c d at. (grind only at.0, at.1, λ h. absurd (omega only h))) k6 in
+  let k8 : Need D b 0xF1EF y (steps 8 m) =
+    pass {bus = b} {p = 0xF1EF} {y = y} {q = 0xF1F1} {z = y}
+      (Store RegA Zp) omega (λ d. ap decode (wire.reads d (0xF1EF % 8192) omega ∙ a.9.0))
+      (λ c d at. (grind only at.0, at.1, λ h. absurd (omega only h))) k7 in
+  let k9 : Need D b 0xF1ED y (steps 9 m) =
+    pass {bus = b} {p = 0xF1ED} {y = y} {q = 0xF1EF} {z = y}
+      (Store RegA Zp) omega (λ d. ap decode (wire.reads d (0xF1ED % 8192) omega ∙ a.8.0))
+      (λ c d at. (grind only at.0, at.1, λ h. absurd (omega only h))) k8 in
+  let k10 : Need D b 0xF1EB y (steps 10 m) =
+    pass {bus = b} {p = 0xF1EB} {y = y} {q = 0xF1ED} {z = y}
+      (ReadMem Lda IndY) omega (λ d. ap decode (wire.reads d (0xF1EB % 8192) omega ∙ a.7.0))
+      (λ c d at. (grind only at.0, at.1, λ h. absurd (omega only h))) k9 in
+  let k11 : Need D b 0xF1E9 y (steps 11 m) =
+    pass {bus = b} {p = 0xF1E9} {y = y} {q = 0xF1EB} {z = y}
+      (Store RegA Zp) omega (λ d. ap decode (wire.reads d (0xF1E9 % 8192) omega ∙ a.6.0))
+      (λ c d at. (grind only at.0, at.1, λ h. absurd (omega only h))) k10 in
+  let k12 : Need D b 0xF1E7 y (steps 12 m) =
+    pass {bus = b} {p = 0xF1E7} {y = y} {q = 0xF1E9} {z = y}
+      (ReadMem Lda IndY) omega (λ d. ap decode (wire.reads d (0xF1E7 % 8192) omega ∙ a.5.0))
+      (λ c d at. (grind only at.0, at.1, λ h. absurd (omega only h))) k11 in
+  let k13 : Need D b 0xF1E5 y (steps 13 m) =
+    pass {bus = b} {p = 0xF1E5} {y = y} {q = 0xF1E7} {z = y}
+      (Store RegA Zp) omega (λ d. ap decode (wire.reads d (0xF1E5 % 8192) omega ∙ a.4.0))
+      (λ c d at. (grind only at.0, at.1, λ h. absurd (omega only h))) k12 in
+  let k14 : Need D b 0xF1E3 y (steps 14 m) =
+    pass {bus = b} {p = 0xF1E3} {y = y} {q = 0xF1E5} {z = y}
+      (ReadMem Lda IndY) omega (λ d. ap decode (wire.reads d (0xF1E3 % 8192) omega ∙ a.3.0))
+      (λ c d at. (grind only at.0, at.1, λ h. absurd (omega only h))) k13 in
+  let k15 : Need D b 0xF1E1 y (steps 15 m) =
+    pass {bus = b} {p = 0xF1E1} {y = y} {q = 0xF1E3} {z = y}
+      (Store RegA Zp) omega (λ d. ap decode (wire.reads d (0xF1E1 % 8192) omega ∙ a.2.0))
+      (λ c d at. (grind only at.0, at.1, λ h. absurd (omega only h))) k14 in
+  let k16 : Need D b 0xF1DF y (steps 16 m) =
+    pass {bus = b} {p = 0xF1DF} {y = y} {q = 0xF1E1} {z = y}
+      (ReadMem Lda IndY) omega (λ d. ap decode (wire.reads d (0xF1DF % 8192) omega ∙ a.1.0))
+      (λ c d at. (grind only at.0, at.1, λ h. absurd (omega only h))) k15 in
+  let k17 : Need D b 0xF1DE y (steps 17 m) =
+    pass {bus = b} {p = 0xF1DE} {y = y} {q = 0xF1DF} {z = y}
+      (OneByte Nop) omega (λ d. ap decode (wire.reads d (0xF1DE % 8192) omega ∙ a.0))
+      (λ c d at. (grind only at.0, at.1, λ h. absurd (omega only h))) k16 in
+  k17
+
+abbrev depth : ℕ → ℕ
+depth zero = 19
+depth (suc n) = steps 17 (suc (suc (depth n)))
+
+rows : (D : Type 0) (dev : Bus D) (ram : D → ℕ → ℕ) (rom : List ℕ) →
+  Wiring D rom dev ram → Program rom → (y : ℕ) → y < 8 →
+  Need D (pins13 D dev) 0xF1DE y (depth y)
+rows D dev ram rom wire prog zero small =
+  let b = pins13 D dev in
+  let l = (prog (λ k. 0)).1 in
+  let stop : Need D b 0xF200 255 1 = λ c d n at end.
+    let nz : n ≡ 0 → false ≡ true = λ eq.
+      let hit = sym (ap (λ k. (run D b k c d).0.pc) eq) ∙ end in
+      absurd (grind only (at.0, hit)) in
+    grind only nz in
+  row D dev ram rom wire prog 0 2 small
+    (pass {bus = b} {p = 0xF1FE} {y = 255} {q = 0xF200} {z = 255}
+      (Branch Bpl) omega (λ d. ap decode (wire.reads d (0xF1FE % 8192) omega ∙ l.7))
+      (λ c d at. (grind only (at.0, at.2 refl), grind only (at.1, at.2 refl), λ h. absurd (omega only h))) stop)
+rows D dev ram rom wire prog (suc y) small =
+  let b = pins13 D dev in
+  let l = (prog (λ k. 0)).1 in
+  let next = rows D dev ram rom wire prog y (omega only small) in
+  let sync : Need D b 0xF1DC y (suc (depth y)) =
+    pass {bus = b} {p = 0xF1DC} {y = y} {q = 0xF1DE} {z = y}
+      (Store RegA Zp) omega (λ d. ap decode (wire.reads d (0xF1DC % 8192) omega ∙ l.9))
+      (λ c d at. (grind only at.0, at.1, λ h. absurd (omega only h))) next in
+  let stayed : (suc y + 255) % 256 ≡ y = omega only small in
+  row D dev ram rom wire prog (suc y) (suc (suc (depth y))) small
+    (pass {bus = b} {p = 0xF1FE} {y = ((suc y + 255) % 256)} {q = 0xF1DC} {z = y}
+      (Branch Bpl) omega (λ d. ap decode (wire.reads d (0xF1FE % 8192) omega ∙ l.7))
+      (λ c d at.
+        let off : b.value d 0xF1FF ≡ 0xDC = wire.reads d (0xF1FF % 8192) omega ∙ l.8 in
+        let taken : c.negative ≡ false = grind only (at.2 refl, stayed, small) in
+        (grind only (at.0, taken, off), grind only (at.0, taken, off, at.1, stayed), λ h. absurd (omega only h))) sync)
+
+pub complete : (D : Type 0) (dev : Bus D) (ram : D → ℕ → ℕ) (rom : List ℕ) →
+  Wiring D rom dev ram → Program rom → (c : Cpu) (d : D) (n : ℕ) →
+  c.pc ≡ 0xF1DE → c.y ≡ 7 → (run D (pins13 D dev) n c d).0.pc ≡ 0xF226 → 151 < n
+complete D dev ram rom wire prog c d n pc y end =
+  rows D dev ram rom wire prog 7 omega c d n (pc, y, λ h. absurd (omega only h)) end

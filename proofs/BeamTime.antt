@@ -1,0 +1,240 @@
+from RattleGenerated.Prelude use ThisTarget
+mod BeamTime ⦃this_target : ThisTarget⦄ where
+
+-- Lift a checked lower label through the existing abstract-step proof.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, cond, eqb, false, inl, inr, leb, not, refl, true, ℕ,
+    ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, get_elem?-eq-none, get_or, get_or-replicate, length-replicate
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use
+    Cpu, Instr, ReadImm, ReadMem, Store, ModifyMem, ModifyA, OneByte, Branch, Pha, Php, Pla, Plp, Jmp, JmpInd, Jsr,
+    Rts, Rti, Brk, Mode, Zp, ZpX, ZpY, Abs, AbsX, AbsY, IndX, IndY
+from Rattle.cpu.specs.Step use step, Bus, After, after, ahead, exec, find, high, jump, low, target, word
+from Rattle.cpu.specs.Ops use taken
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.types use lift-Cell as Cell, Kept, Lost, lift-State as State, lift-Next as Next, Stuck, One, Two
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Bound use machine
+from Rattle.dragster.specs.Abstract use a_step, Agrees, Fits
+from Rattle.dragster.specs.BeamTime use
+    address_cost, bus_cost, origin, next_tick, rounded, sync_at, DrawSegment, DrawTime, Arrival, opcode_cost,
+    Link, Links, Label, Labels, Certificate
+from Rattle.dragster.crate.proofs.Sound use Meets, Steps, step-sound
+from Rattle.dragster.crate.proofs.Walk use under-meets
+from Rattle.dragster.crate.needs use
+    beamtime-cover-returns-goal, beamtime-approach-returns-goal, beamtime-labels-loop-k-preserved-goal, beamtime-labels-returns-goal, beamtime-certified-returns-goal,
+    beamtime-minimum-returns-goal
+
+abbrev pub Located : (ℕ → ℕ) → List State → List ℕ → Cpu → Atari → ℕ → Type 0
+Located ram seen ds c b tick =
+  (i : ℕ) × (s : State) × (get_elem? seen i ≡ Some s) × Meets ram s c b × (get_or ds i 0 ≤ tick)
+
+pub locate : (ram : ℕ → ℕ) (seen : List State) (ds : List ℕ) (s : State) (c : Cpu) (b : Atari) (t : ℕ) →
+  Link seen ds s t → Meets ram s c b → Located ram seen ds c b t
+locate ram seen ds s c b t link m =
+  (link.0, link.1, link.2, under-meets ram s link.1 c b link.3 m, link.4)
+
+move : (rom : List ℕ) (ram : ℕ → ℕ) (seen : List State) (ds : List ℕ) (pc d : ℕ)
+  (s : State) (c : Cpu) (b : Atari) →
+  Link seen ds s (next_tick rom pc s.pc d) → Meets ram s c b →
+  Located ram seen ds c b (next_tick rom pc c.pc d)
+move rom ram seen ds pc d s c b link m =
+  locate ram seen ds s c b _ (subst (λ p. Link seen ds s (next_tick rom pc p d)) (sym m.0.0) link) m
+
+pub advance : (rom : List ℕ) (ram : ℕ → ℕ) (seen : List State) (ds : List ℕ) (pc d : ℕ)
+  (next : Next) (r : Cpu × Atari × Option ℕ) →
+  Links rom seen ds pc d next → Steps ram next r →
+  Located ram seen ds r.0 r.1 (next_tick rom pc r.0.pc d)
+advance rom ram seen ds pc d Stuck r edges steps = absurd edges
+advance rom ram seen ds pc d (One s) r edges steps = move rom ram seen ds pc d s r.0 r.1 edges steps.0
+advance rom ram seen ds pc d (Two s u) r edges steps =
+  elim steps.0 [
+    inl m ↦ move rom ram seen ds pc d s r.0 r.1 edges.0 m
+  | inr m ↦ move rom ram seen ds pc d u r.0 r.1 edges.1 m
+  ]
+found : {B : Type 0} (bus : Bus B) (w : Bool) (m : Mode) (c : Cpu) (b : B) →
+  address_cost w m ≤ (find bus w m c b).cycles
+found bus w Zp c b = omega
+found bus w ZpX c b = omega
+found bus w ZpY c b = omega
+found bus w Abs c b = omega
+found bus true AbsX c b = omega
+found bus false AbsX c b = omega
+found bus true AbsY c b = omega
+found bus false AbsY c b = omega
+found bus w IndX c b = omega
+found bus true IndY c b = omega
+found bus false IndY c b = omega
+
+-- No charge for a page crossing. The third cycle of a branch is
+-- counted only when the destination proves the branch was taken.
+branch-cost : {B : Type 0} (take same : Bool) (pc : ℕ) (a b d : After B) →
+  a.cycles ≡ 3 → b.cycles ≡ 4 → d.cycles ≡ 2 → d.cpu.pc ≡ pc + 2 →
+  let r = cond take (cond same a b) d in
+  cond (not (eqb (pc + 2) r.cpu.pc)) 3 2 ≤ r.cycles
+branch-cost true true pc a b d x y z next = grind_qf only x
+branch-cost true false pc a b d x y z next = grind_qf only y
+branch-cost false same pc a b d x y z next = grind_qf only (z, next)
+
+priced : {B : Type 0} (bus : Bus B) (instr : Instr) (c : Cpu) (b : B) → c.pc ≤ 0xF7FD →
+  let r = exec bus instr c b in
+  bus_cost instr (not (eqb (c.pc + 2) r.cpu.pc)) ≤ r.cycles
+priced bus (ReadImm op) c b small = omega
+priced bus (ReadMem op m) c b small = omega only (found bus false m c b)
+priced bus (Store reg m) c b small = omega only (found bus true m c b)
+priced bus (ModifyMem op m) c b small = omega only (found bus true m c b)
+priced bus (ModifyA op) c b small = omega
+priced bus (OneByte op) c b small = omega
+priced bus (Branch test) c b small =
+  let next = ahead c.pc 2 in
+  let to = target next (bus.value b (ahead c.pc 1)) in
+  let b1 = bus.after_read b (ahead c.pc 1) in
+  branch-cost (taken test c) (eqb (high to) (high next)) c.pc
+    (after (jump c to) (bus.after_read b1 next) 3)
+    (after (jump c to) (bus.after_read (bus.after_read b1 next) (word (low to) (high next))) 4)
+    (after (jump c next) b1 2) refl refl refl (omega only small)
+priced bus Pha c b small = omega
+priced bus Php c b small = omega
+priced bus Pla c b small = omega
+priced bus Plp c b small = omega
+priced bus Jmp c b small = omega
+priced bus JmpInd c b small = omega
+priced bus Jsr c b small = omega
+priced bus Rts c b small = omega
+priced bus Rti c b small = omega
+priced bus Brk c b small = omega
+
+decoded : {B : Type 0} (bus : Bus B) (op : Option Instr) (c : Cpu) (b : B) → c.pc ≤ 0xF7FD →
+  let r : Cpu × B × Option ℕ = elim op [
+    None ↦ (c, bus.after_read b c.pc, None)
+  | Some instr ↦ let f = exec bus instr c (bus.after_read b c.pc) in (f.cpu, f.bus, Some f.cycles)
+  ] in
+  (k : ℕ) → r.2 ≡ Some k →
+  elim op [ None ↦ 0 | Some instr ↦ bus_cost instr (not (eqb (c.pc + 2) r.0.pc)) ] ≤ k
+decoded bus None c b small k fine = omega
+decoded bus (Some instr) c b small k fine =
+  let cost = priced bus instr c (bus.after_read b c.pc) small in
+  let eq : (exec bus instr c (bus.after_read b c.pc)).cycles ≡ k = grind_qf only fine in
+  omega only (cost, eq)
+
+round-le : (s : Bool) (x t : ℕ) → x ≤ t → (s ≡ true → t % 76 ≡ 0) →
+  cond s (rounded x) x ≤ t
+round-le false x t le align = le
+round-le true x t le align = omega only (le, align refl)
+
+budget : (rom : List ℕ) (world : ℕ → ℕ) (c : Cpu) (b : Atari) (d k t : ℕ) →
+  0xF000 ≤ c.pc → c.pc ≤ 0xF7FD → (step Atari (machine rom world) c b).2 ≡ Some k →
+  d + k ≤ t → (sync_at rom c.pc ≡ true → t % 76 ≡ 0) →
+  next_tick rom c.pc (step Atari (machine rom world) c b).0.pc d ≤ t
+budget rom world c b d k t lo hi fine room align =
+  let bus = machine rom world in
+  let op = bus.value b c.pc in
+  let dest = (step Atari bus c b).0.pc in
+  let paid : opcode_cost op (not (eqb (c.pc + 2) dest)) ≤ k =
+        decoded bus (decode op) c b hi k fine in
+  let addr : c.pc % 8192 % 2048 ≡ c.pc % 2048 = omega in
+  let same : op ≡ get_or rom (c.pc % 2048) 0 % 256 = grind_qf only (addr, lo, hi) in
+  let lower = subst (λ v. opcode_cost v (not (eqb (c.pc + 2) dest)) ≤ k) same paid in
+  round-le (sync_at rom c.pc) _ t (omega only (lower, room)) align
+
+follow : (rom : List ℕ) (ram : ℕ → ℕ) (seen : List State) (ds : List ℕ) →
+  Labels rom seen ds → (n : ℕ) (c : Cpu) (b : Atari) (tick finish : ℕ) →
+  (last : Cpu) (flag : Bool) →
+  Located ram seen ds c b tick → DrawSegment rom n c b.ram tick finish last flag → Arrival finish last flag
+follow rom ram seen ds closed zero c b tick finish last flag here seg =
+  let label = closed here.0 here.1 here.2 in
+  let pc = here.3.0.0 in
+  elim seg.0 [
+    inr skip ↦ absurd (label.1 (sym pc ∙ skip))
+  | inl at ↦
+      let end = label.0 (sym pc ∙ at) in
+      let a : c.a ≡ 33 = subst (λ v. Fits v c.a) end.1 here.3.0.1 in
+      (omega only (end.0, here.4, seg.1), sym (ap (λ x. x.pc) seg.2) ∙ at, sym (ap (λ x. x.a) seg.2) ∙ a, seg.3)
+  ]
+follow rom ram seen ds closed (suc n) c b tick finish last flag here path =
+  let label = closed here.0 here.1 here.2 in
+  let d = get_or ds here.0 0 in
+  let pc = here.1.pc in
+  let equal = here.3.0.0 in
+  let edges = label.2 (λ at. path.0 (equal ∙ at)) in
+  let seg = path.1 here.1 here.3.0 (omega only (equal, edges.0)) (omega only (equal, edges.1)) edges.2 in
+  let start : Atari = record b { heard = 0 } in
+  let r = step Atari (machine rom seg.2) c start in
+  let there = advance rom ram seen ds pc d (a_step rom here.1) r edges.3
+        (step-sound rom seg.2 ram here.1 c start here.3.0 here.3.1) in
+  let le = budget rom seg.2 c start d seg.0 seg.1 (omega only (equal, edges.0))
+        (omega only (equal, edges.1)) seg.3 (omega only (here.4, seg.4)) seg.5 in
+  let limit = subst (λ a. next_tick rom a r.0.pc d ≤ seg.1) equal le in
+  follow rom ram seen ds closed n r.0 r.1 seg.1 finish last flag
+    (there.0, there.1, there.2, there.3, omega only (there.4, limit)) seg.6
+
+-- No countdown, display, controller, game-mode or RAM assumptions.
+pub draw-time : (rom : List ℕ) → Certificate rom → DrawTime rom
+draw-time rom cert n c mem start a stack x y ticks last flag seg =
+  let b : Atari = record { ram = mem; heard = 0 } in
+  let entry : Meets b.ram origin c b =
+        ( (start, a, tt, tt, stack, tt, tt, tt, tt, tt, omega only a, x, y, omega only stack)
+        , (length-replicate 128 Kept, λ j lt.
+            subst (λ cell. Agrees cell (b.ram j) (b.ram j)) (sym (get_or-replicate Kept Lost 128 lt)) refl) ) in
+  follow rom b.ram cert.0 cert.1 cert.3 n c b 0 ticks last flag
+    (locate b.ram cert.0 cert.1 origin c b 0 cert.2 entry) seg
+
+pub beamtime-labels-loop-k-preserved {𝓁} : beamtime-labels-loop-k-preserved-goal {𝓁}
+beamtime-labels-loop-k-preserved known i s lt member =
+  let cases : (i < known.loop-k.k) ⊎ (i ≡ known.loop-k.k) = omega only (lt, known.k.is) in
+  elim cases [
+    inl before ↦ known.loop-k.invariant i s before member
+  | inr here ↦
+      let there : get_elem? known.args.seen.now known.loop-k.k ≡ Some s =
+        subst (λ x. get_elem? known.args.seen.now x ≡ Some s) here member in
+      let same : known.element-seen.value ≡ s = grind_qf only (there, known.element-seen.is) in
+      subst (λ k. Label known.args.rom.now known.args.seen.now known.args.ds.now k s) (sym here)
+        (subst (λ t. Label known.args.rom.now known.args.seen.now known.args.ds.now known.loop-k.k t)
+          same (known.check.ensures.value known.if-not-check.is))
+  ]
+
+pub beamtime-labels-returns {𝓁} : beamtime-labels-returns-goal {𝓁}
+beamtime-labels-returns known _ i s member =
+  let cases : (i < known.loop-k.k) ⊎ (known.loop-k.k ≤ i) = omega in
+  elim cases [
+    inl before ↦ known.loop-k.invariant i s before member
+  | inr after ↦
+      absurd (grind_qf only
+        ( member
+        , get_elem?-eq-none known.args.seen.now {n = i}
+            (omega only (after, known.loop-k-test.is, known.len.ensures.value)) ))
+  ]
+
+pub beamtime-certified-returns {𝓁} : beamtime-certified-returns-goal {𝓁}
+beamtime-certified-returns known accepted =
+  (known.args.seen.now, known.args.ds.now,
+    subst (λ t. Link known.args.seen.now known.args.ds.now t 0) known.origin-start.ensures.value
+      (known.link.ensures.value known.if-not-link.is),
+    known.labels.ensures.value accepted)
+
+pub beamtime-minimum-returns {𝓁} : beamtime-minimum-returns-goal {𝓁}
+beamtime-minimum-returns known accepted =
+  draw-time known.args.rom.now (known.certified.ensures.value accepted)
+
+pub beamtime-cover-returns {𝓁} : beamtime-cover-returns-goal {𝓁}
+beamtime-cover-returns known _ i s member =
+  let cases : (i < known.loop-k.k) ⊎ (known.loop-k.k ≤ i) = omega in
+  elim cases [
+    inl before ↦ known.loop-k.invariant i s before member
+  | inr after ↦
+      absurd (grind_qf only
+        ( member
+        , get_elem?-eq-none known.args.seen.now {n = i}
+            (omega only (after, known.loop-k-test.is, known.len.ensures.value)) ))
+  ]
+
+pub beamtime-approach-returns {𝓁} : beamtime-approach-returns-goal {𝓁}
+beamtime-approach-returns known accepted =
+  (known.args.seen.now, known.args.ds.now,
+    subst (λ t. Link known.args.seen.now known.args.ds.now t 0) known.top_state-zero.ensures.value
+      (known.link.ensures.value known.if-not-link.is),
+    subst (λ t. Link known.args.seen.now known.args.ds.now t 0) known.top_state-one.ensures.value
+      (known.link-2.ensures.value known.if-not-link-2.is),
+    known.cover.ensures.value accepted)

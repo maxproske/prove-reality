@@ -1,0 +1,49 @@
+//! Search with one or both controls fixed on a turn interval.
+ghost { from Rattle.dragster.specs.Restrict use fixed, next, active, Misses };
+use crate::search::{after, extend, finishes, larger, state, STATES};
+
+#[total]
+fn fixed(table: &[u16], gas: bool, clutch: bool, mode: u8) -> Vec<u16>
+    requires size { length table.now ≡ types.search-STATES }
+    requires room { (s : types.search-State) → specs.Valid s → specs.look table.now s ≤ 60000 }
+    ensures size { length result ≡ types.search-STATES }
+    ensures turn { (s : types.search-State) → specs.Valid s → specs.look result s ≡ fixed gas clutch mode (specs.look table.now) s }
+{
+    let mut new: Vec<u16> = Vec::with_capacity(STATES);
+    let mut i = 0;
+    while i < STATES {
+        let s = state(i);
+        let a = after(table, s, if mode == 1 { false } else { gas }, if mode == 2 { false } else { clutch });
+        let b = after(table, s, if mode == 1 { true } else { gas }, if mode == 2 { true } else { clutch });
+        new.push(s.speed as u16 + larger(a, b));
+        i += 1;
+    }
+    new
+}
+
+#[total]
+fn advance(table: &[u16], n: u8, lo: u8, hi: u8, gas: bool, clutch: bool, mode: u8) -> Vec<u16>
+    requires { n < 167 }
+    requires size { length table.now ≡ types.search-STATES }
+    requires room { (s : types.search-State) → specs.Valid s → specs.look table.now s ≤ 60000 }
+    ensures size { length result ≡ types.search-STATES }
+    ensures turn { (s : types.search-State) → specs.Valid s → specs.look result s ≡ next (active lo hi n) gas clutch mode (specs.look table.now) s }
+{
+    let k = 166 - n;
+    if lo <= k && k < hi { fixed(table, gas, clutch, mode) } else { extend(table) }
+}
+
+/// A yes rules out a 167-turn finish with the given controls on [lo, hi).
+/// Mode 1 leaves gas free, mode 2 leaves the clutch free, and 0 fixes both.
+#[total]
+pub fn misses(lo: u8, hi: u8, gas: bool, clutch: bool, mode: u8) -> bool
+    ensures { result ≡ true → Misses lo hi gas clutch mode }
+{
+    let mut table: Vec<u16> = vec![0; STATES];
+    let mut n: u8 = 0;
+    while n < 167 {
+        table = advance(&table, n, lo, hi, gas, clutch, mode);
+        n += 1;
+    }
+    !finishes(&table)
+}

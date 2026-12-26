@@ -1,0 +1,236 @@
+//! Bus-cycle replay for the NTSC cartridge. See specs/Ntsc.antt.
+#[derive(Clone, Copy)]
+pub struct Beam {
+    pub now: u32,
+    pub phase: u8,
+    pub hold: bool,
+    pub due: u32,
+    pub loaded: bool,
+    pub pass: u16,
+}
+
+#[derive(Clone, Copy)]
+pub struct Marks {
+    pub armed: bool,
+    pub go: u32,
+    pub launch: u32,
+    pub moved: u32,
+    pub cross: u32,
+    pub stopped: u32,
+}
+
+#[total]
+fn stall(b: Beam) -> u8
+    ensures value { result ≡ specs.stall b }
+    ensures bound { result < 76 }
+{
+    if b.hold { (76 - b.phase % 76) % 76 } else { 0 }
+}
+
+#[total]
+fn base(b: Beam) -> u32
+    ensures value { result ≡ specs.base b }
+    ensures bound { result ≤ 100000000 }
+{
+    if b.now < 100000000 { b.now } else { 100000000 }
+}
+
+#[total]
+fn counter(b: Beam, t: u32) -> u8
+    ensures { result ≡ specs.counter b t }
+{
+    if t < b.due {
+        let left = b.due - t - 1;
+        (if b.loaded { left / 64 } else { left / 1024 } % 256) as u8
+    } else {
+        255 - ((t - b.due) % 256) as u8
+    }
+}
+
+#[total]
+fn intim(a: u16) -> bool
+    ensures { result ≡ specs.reads_intim a }
+{
+    a / 4096 % 2 == 0 && a / 128 % 2 == 1 && a / 512 % 2 == 1 && a / 4 % 2 == 1 && a % 2 == 0
+}
+
+#[total]
+fn on_read(b: Beam, a: u16) -> Beam
+    ensures { result ≡ specs.on_read b a }
+{
+    let pad = stall(b);
+    let t = base(b) + pad as u32;
+    let due = if intim(a) && b.due <= t {
+        let v = counter(b, t);
+        if v == 255 {
+            b.due
+        } else if b.loaded {
+            // The TIM64T prescaler keeps its phase during fast countdown.
+            t + 64 - (t - b.due) % 64 + 64 * v as u32
+        } else {
+            t + 1 + 1024 * v as u32
+        }
+    } else { b.due };
+    Beam { now: t + 1, phase: ((b.phase as u16 + pad as u16 + 1) % 76) as u8,
+        hold: false, due, loaded: b.loaded, pass: b.pass }
+}
+
+#[total]
+fn on_write(b: Beam, a: u16, v: u8) -> Beam
+    ensures { result ≡ specs.on_write b a v }
+{
+    let next = ((b.phase as u16 + 1) % 76) as u8;
+    let tia = a / 4096 % 2 == 0 && a / 128 % 2 == 0;
+    let load = a / 4096 % 2 == 0 && a / 128 % 2 == 1 && a / 512 % 2 == 1 && a / 16 % 2 == 1 && a % 8 == 6;
+    let now = base(b) + 1;
+    Beam {
+        now,
+        phase: if tia && a % 64 == 3 { 75 } else { next },
+        hold: (tia && a % 64 == 2) || (b.hold && next != 0),
+        due: if load { now + 64 * v as u32 } else { b.due },
+        loaded: b.loaded || load,
+        pass: if tia && a % 64 == 0 && v / 2 % 2 == 1 { ((b.pass as u32 + 1) % 65536) as u16 } else { b.pass },
+    }
+}
+
+#[total]
+fn peripheral(b: Beam, k: u8, a: u16) -> u8
+    ensures { result ≡ specs.peripheral b k a }
+{
+    if intim(a) { return counter(b, base(b) + stall(b) as u32); }
+    if a == 640 { return if k / 2 % 2 == 1 { 191 } else { 255 }; }
+    if a == 642 { return 255 - k % 2; }
+    if a == 12 { return if k / 4 % 2 == 1 { 12 } else { 140 }; }
+    if a == 13 { return 140; }
+    (a % 64) as u8
+}
+
+#[total]
+fn watch(mut m: Marks, a: u16, v: u8, t: u32) -> Marks
+    ensures { result ≡ specs.watch m a v t }
+{
+    if a == 13 && v == 1 {
+        return Marks { armed: true, go: 0, launch: 0, moved: 0, cross: 0, stopped: 0 };
+    }
+    if a == 13 && v == 0 && m.armed {
+        m.armed = false;
+        m.go = t;
+        return m;
+    }
+    if m.go == 0 || v == 0 { return m; }
+    if a == 64 && m.launch == 0 { m.launch = t; }
+    if a == 66 && m.moved == 0 { m.moved = t; }
+    if a == 58 && v >= 97 && m.cross == 0 { m.cross = t; }
+    if a == 82 && m.stopped == 0 { m.stopped = t; }
+    m
+}
+
+use crate::video::{Store, capture, band, font, program};
+use cpu::{step_6507, Bus, Cpu, Pins13};
+use std::marker::Model;
+ghost { from native.List use get_or };
+ghost { from Rattle.cpu.specs.Step use pins13, run };
+
+#[derive(Drop)]
+pub struct Board {
+    rom: Vec<u8>,
+    keys: Vec<u8>,
+    ram: Vec<u8>,
+    beam: Beam,
+    marks: Marks,
+    log: Vec<Store>,
+    early: Vec<Store>,
+    ghost sized: { (length rom ≡ 2048) × (length ram ≡ 128) },
+}
+
+impl Model for Board {
+    ghost Value = { specs.Board };
+    ghost Board = {
+        λ rom keys ram beam marks log early. record {
+        rom = rom; keys = keys; ram = λ k. get_or ram k 0; beam = beam; marks = marks; log = log; early = early
+        }
+    };
+}
+
+#[total]
+fn running(log: &mut Vec<Store>, ram: &Vec<u8>, t: u32, a: u16, v: u8)
+    requires { length ram.now ≡ 128 }
+    ensures { log.new ≡ specs.running log.old (λ k. get_or ram.now k 0) t a v }
+{
+    if ram[82] == 0 && ram[58] < 97 && ram[84] == 0 {
+        capture(true, log, t, a, v);
+    }
+}
+
+impl Bus for Board {
+    ghost value = { specs.board_value };
+    ghost after_read = { specs.board_read };
+    ghost after_write = { specs.board_write };
+
+    #[total]
+    fn read(&mut self, addr: u16) -> u8 {
+        let b = self.beam;
+        self.beam = on_read(b, addr);
+        if addr / 4096 % 2 == 1 { return self.rom[(addr % 2048) as usize]; }
+        if addr / 128 % 2 == 1 && addr / 512 % 2 == 0 { return self.ram[(addr % 128) as usize]; }
+        let i = b.pass as usize;
+        peripheral(b, if i < self.keys.len() { self.keys[i] } else { 0 }, addr)
+    }
+
+    #[total]
+    fn write(&mut self, addr: u16, val: u8) {
+        self.beam = on_write(self.beam, addr, val);
+        capture(false, &mut self.log, self.beam.now, addr, val);
+        running(&mut self.early, &self.ram, self.beam.now, addr, val);
+        if addr / 4096 % 2 == 0 && addr / 128 % 2 == 1 && addr / 512 % 2 == 0 {
+            self.marks = watch(self.marks, addr % 128, val, self.beam.now);
+            self.ram[(addr % 128) as usize] = val;
+        }
+    }
+}
+/// That many instructions, unless one is outside the processor's spec.
+#[total]
+fn go(cpu: &mut Cpu, pins: &mut Pins13<Board>, steps: u32) -> bool
+    ensures {
+        result ≡ true →
+            (cycles : ℕ) × (run specs.Board (pins13 specs.Board specs.board) steps cpu.old pins.old ≡ (cpu.new, pins.new, Some cycles))
+    }
+{
+    let mut i = 0;
+    while i < steps {
+        match step_6507(cpu, pins) {
+            Some(_) => {}
+            None => return false,
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+fn finish(c: &Cpu, d: &Board) -> bool
+    ensures { result ≡ true → specs.Finish c.now d.now }
+{
+    let m = d.marks;
+    c.pc == 0xF016 && d.beam.now == 10290865 && d.beam.pass == 508 &&
+        m.go == 3659871 && m.launch == 3699879 && m.moved == 3739590 &&
+        m.cross == 10270741 && m.stopped == 10270817 &&
+        d.ram[84] == 0 && d.ram[82] == 1 && d.ram[58] == 97 &&
+        d.ram[51] == 5 && d.ram[53] == 87 && d.ram[55] == 120 && band(false, &d.log, &d.rom) &&
+        font(&d.rom) && band(true, &d.early, &d.rom)
+}
+
+#[total]
+pub fn sprint(rom: Vec<u8>, keys: Vec<u8>) -> bool
+    ensures { result ≡ true → specs.Sprint rom keys }
+{
+    if rom.len() != 2048 || rom[2044] != 0 || rom[2045] != 240 { return false; }
+    if !program(&rom) { return false; }
+    let mut cpu = Cpu { pc: 0xF000, a: 0, x: 0, y: 0, s: 253,
+        carry: false, zero: false, irq_off: true, decimal: false, overflow: false, negative: false };
+    let beam = Beam { now: 0, phase: 0, hold: false, due: 1024, loaded: false, pass: 0 };
+    let marks = Marks { armed: false, go: 0, launch: 0, moved: 0, cross: 0, stopped: 0 };
+    let ram: Vec<u8> = vec![0; 128];
+    let mut pins = Pins13 { bus: Board { rom, keys, ram, beam, marks, log: Vec::new(), early: Vec::new() } };
+    go(&mut cpu, &mut pins, 2581055) && finish(&cpu, &pins.bus)
+}

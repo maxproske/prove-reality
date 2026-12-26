@@ -1,0 +1,246 @@
+-- Elapsed pictures, independent of how long the console takes to draw one.
+from RattleGenerated.Prelude use
+    Bool, cond, eqb, false, inl, inr, leb, refl, true, ℕ,
+    ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.types use frame-Car as Car, frame-Game as Game, frame-Input as Input
+from Rattle.dragster.specs.Bound use Blank, Safe, time
+from Rattle.dragster.specs.Frame use
+    active, before, clocked, counted, engine, frame, high_sum, next_game, played, reset, resets,
+    selected, shifted, shuffled, steered, stick, stopped, stops, ticked, woken, zeroed
+from Rattle.dragster.crate.proofs.Car use drove, steered-shape, turn-rest
+from Rattle.dragster.crate.proofs.Clock use Ticks, ticks-next, ticks-read
+from Rattle.dragster.crate.proofs.Kept use Kept, kept-safe, phase, selected-shape
+from Rattle.dragster.crate.proofs.Race use Fair
+from Rattle.dragster.crate.proofs.Pick use either, skipped, taken, zero-not
+
+-- Budget in half-turns. Select can blank the clock while leaving distance
+-- intact, but also parks the car until Reset.
+abbrev Within : ℕ → Car → Type 0
+Within b c = ((0 < c.off) × Blank c) ⊎ ((k : ℕ) × (2 * k ≤ b) × Ticks k c)
+
+more : (b d : ℕ) (c : Car) → b ≤ d → Within b c → Within d c
+more b d c le ok = elim ok [ inl parked ↦ inl parked | inr t ↦ inr (t.0, omega only (t.1, le), t.2) ]
+
+abbrev Same : Car → Car → Type 0
+Same c d = (d.high ≡ c.high) × (d.mid ≡ c.mid) × (d.low ≡ c.low)
+
+copy : (k : ℕ) (c d : Car) → Ticks k c → Same c d → Ticks k d
+copy k c d t e = (t.0, e.0 ∙ t.1, e.1 ∙ t.2, e.2 ∙ t.3)
+
+-- No clock overflow is possible in this short prefix.
+room : (k : ℕ) (c : Car) → k ≤ 166 → Ticks k c → high_sum c < 256
+room k c early t =
+  let r = ticks-read k c t in
+  let small : c.high ≤ 5 = omega only (early, t.1) in
+  grind_qf only (small, r.1.0, r.1.1, r.2.0, r.2.1)
+
+advanced : (b : ℕ) (c : Car) → b ≤ 332 → Within b c → Within (b + 2) (before 0 c)
+advanced b c short ok =
+  elim ok [
+    inl parked ↦
+      let same : before 0 c ≡ c = grind_qf only parked.0 in
+      subst (Within (b + 2)) (sym same) (inl parked)
+  | inr t ↦
+      elim (either (eqb c.off 0)) [
+        inr off ↦
+          let same : before 0 c ≡ c = grind_qf only off in
+          subst (Within (b + 2)) (sym same) (more b (b + 2) c omega (inr t))
+      | inl on ↦
+          let next = ticks-next t.0 c t.2 (room t.0 c (omega only (short, t.1)) t.2) in
+          inr (t.0 + 1, omega only t.1, copy (t.0 + 1) (clocked c) (before 0 c) next
+            (grind_qf only on, grind_qf only on, grind_qf only on))
+      ]
+  ]
+
+-- The engine, clutch and steering leave the clock alone.
+turn : (b game count chance : ℕ) (i : Input) (s : ℕ) (c : Car) → b ≤ 332 → Within b c →
+  Within (b + 2) (drove 0 game count chance i s c)
+turn b game count chance i s c short ok =
+  let d = before 0 c in
+  let e = shifted 0 s (engine count i d) in
+  let go = steered game count chance s e in
+  let now = advanced b c short ok in
+  elim (either (stops 0 c)) [
+    inl halt ↦ subst (Within (b + 2)) (sym (taken (stops 0 c) (stopped d) go halt))
+      (elim now [ inl parked ↦ inl (omega, parked.1) | inr t ↦ inr t ])
+  | inr goes ↦
+      let r = turn-rest 0 count s i d in
+      let shape = steered-shape game count chance s e in
+      subst (Within (b + 2)) (sym (skipped (stops 0 c) (stopped d) go goes ∙ shape.2))
+        (elim now [
+          inl parked ↦ inl (omega only (parked.0, r.5), (r.2 ∙ parked.1.0, r.3 ∙ parked.1.1))
+        | inr t ↦ inr (t.0, t.1, copy t.0 d e t.2 (r.2, r.3, r.4))
+        ])
+  ]
+
+-- During a countdown the old digits are irrelevant. Expiry gives both
+-- lanes zero before the active lane takes its first turn.
+abbrev Pair : ℕ → ℕ → Game → Type 0
+Pair a b g = g.wait ≡ 0 → Within a g.one × Within b g.two
+
+start : (b : ℕ) (c : Car) → Within b (zeroed c)
+start b c = inr (0, omega, (omega, refl, refl, refl))
+
+count : (a b : ℕ) (g : Game) → Pair a b g → Pair a b (counted g) × ((counted g).count ≡ g.count)
+count a b g old =
+  elim (either (eqb g.wait 0)) [
+    inl over ↦
+      let same : counted g ≡ g = grind_qf only over in
+      (subst (Pair a b) (sym same) old, ap (λ x. x.count) same)
+  | inr counting ↦
+      elim (either (eqb g.wait 1)) [
+        inl last ↦
+          let ends : counted g ≡ record g { wait = 0; one = zeroed g.one; two = zeroed g.two } =
+            grind_qf only (counting, last) in
+          (subst (Pair a b) (sym ends) (λ go. (start a g.one, start b g.two)), ap (λ x. x.count) ends)
+      | inr early ↦
+          let goes : counted g ≡ record g { wait = g.wait - 1 } = grind_qf only (counting, early) in
+          let left : 2 ≤ g.wait = grind_qf only (counting, early) in
+          (subst (Pair a b) (sym goes) (λ go. absurd (omega only (left, go))), ap (λ x. x.count) goes)
+      ]
+  ]
+
+prepare : (a b : ℕ) (g : Game) (i : Input) → Pair a b g →
+  let m = counted (selected (ticked g) i) in Pair a b m × (m.count ≡ (g.count + 1) % 256)
+prepare a b g i old =
+  let t = ticked g in
+  let s = selected t i in
+  let sel : Pair a b s × (s.count ≡ t.count) =
+        elim (selected-shape t i) [
+          inl new ↦
+            (subst (Pair a b) (sym new) (λ go. (inl (omega, (refl, refl)), inl (omega, (refl, refl)))),
+              ap (λ x. x.count) new)
+        | inr same ↦ (subst (Pair a b) (sym same.1) old, ap (λ x. x.count) same.1)
+        ] in
+  let ready = count a b s sel.0 in
+  (ready.0, ready.1 ∙ sel.1)
+
+drive : (b : ℕ) (g : Game) (i : Input) (s : ℕ) (c : Car) → g.wait ≡ 0 → b ≤ 332 → Within b c →
+  Within (b + 2) (drove g.wait g.game g.count g.chance i s c)
+drive b g i s c go short ok =
+  subst (λ w. Within (b + 2) (drove w g.game g.count g.chance i s c)) (sym go)
+    (turn b g.game g.count g.chance i s c short ok)
+
+-- With n frames completed the lane that goes next has at most n/2
+-- turns. The other lane may have one extra half-turn of budget.
+abbrev pub Young : ℕ → Game → Type 0
+Young n g = Pair (n + g.count % 2) (n + (g.count + 1) % 2) g
+
+first : (n : ℕ) (g : Game) (i : Input) → n < 332 → g.count % 2 ≡ 1 →
+  Pair n (n + 1) g → Young (n + 1) (played g i 0)
+first n g i short odd old =
+  elim (either (leb 128 g.idle)) [
+    inl asleep ↦
+      let same : played g i 0 ≡ record g { chance = shuffled g.chance } = grind_qf only asleep in
+      subst (Young (n + 1)) (sym same) (λ go.
+        (more n _ g.one omega (old go).0, more (n + 1) _ g.two omega (old go).1))
+  | inr awake ↦
+      let idle = cond (woken g i g.one) 0x0C g.idle in
+      let path : played g i 0
+          ≡ record g { one = drove g.wait g.game g.count g.chance i (stick i 0) g.one; idle = idle; chance = shuffled g.chance } =
+        grind_qf only awake in
+      subst (Young (n + 1)) (sym path) (λ go.
+        (more (n + 2) _ (drove g.wait g.game g.count g.chance i (stick i 0) g.one) (omega only odd)
+          (drive n g i (stick i 0) g.one go (omega only short) (old go).0),
+         more (n + 1) _ g.two omega (old go).1))
+  ]
+
+second : (n : ℕ) (g : Game) (i : Input) → n < 332 → g.count % 2 ≡ 0 →
+  Pair (n + 1) n g → Young (n + 1) (played g i 1)
+second n g i short even old =
+  elim (either (leb 128 g.idle)) [
+    inl asleep ↦
+      let same : played g i 1 ≡ record g { chance = shuffled g.chance } = grind_qf only asleep in
+      subst (Young (n + 1)) (sym same) (λ go.
+        (more (n + 1) _ g.one omega (old go).0, more n _ g.two omega (old go).1))
+  | inr awake ↦
+      let idle = cond (woken g i g.two) 0x0C g.idle in
+      let path : played g i 1
+          ≡ record g { two = drove g.wait g.game g.count g.chance i (stick i 1) g.two; idle = idle; chance = shuffled g.chance } =
+        grind_qf only awake in
+      subst (Young (n + 1)) (sym path) (λ go.
+        (more (n + 1) _ g.one omega (old go).0,
+         more (n + 2) _ (drove g.wait g.game g.count g.chance i (stick i 1) g.two) (omega only even)
+           (drive n g i (stick i 1) g.two go (omega only short) (old go).1)))
+  ]
+
+pub next : (n : ℕ) (g : Game) (i : Input) → n < 332 → Kept g → Young n g → Young (n + 1) (frame g i)
+next n g i short kept old =
+  elim (either (resets g i (active g))) [
+    inl press ↦
+      let path : frame g i ≡ reset (ticked g) = grind_qf only (press, kept.1.2) in
+      subst (Young (n + 1)) (sym path) (λ go. absurd (omega only go))
+  | inr free ↦
+      let m = counted (selected (ticked g) i) in
+      let path : frame g i ≡ played m i (active g) = grind_qf only free in
+      let a = n + g.count % 2 in
+      let b = n + (g.count + 1) % 2 in
+      let ready = prepare a b g i old in
+      elim (either (eqb (active g) 0)) [
+        inl even ↦
+          let x : active g ≡ 0 = grind_qf only even in
+          subst (Young (n + 1)) (sym (path ∙ ap (λ j. played m i j) x))
+            (first n m i short (omega only (ready.1, x)) (λ go.
+              (more a n m.one (omega only x) (ready.0 go).0, more b (n + 1) m.two omega (ready.0 go).1)))
+      | inr odd ↦
+          let x : active g ≡ 1 = grind_qf only odd in
+          subst (Young (n + 1)) (sym (path ∙ ap (λ j. played m i j) x))
+            (second n m i short (omega only (ready.1, x)) (λ go.
+              (more a (n + 1) m.one omega (ready.0 go).0, more b n m.two (omega only x) (ready.0 go).1)))
+      ]
+  ]
+
+-- A finish with a time, excluding a blank Select screen.
+abbrev pub Finish : Car → Type 0
+Finish c = (c.out ≡ 0) × (0x61 ≤ c.far) × ((c.high ≢ 0xAA) ⊎ (c.mid ≢ 0xAA))
+
+abbrev pub Finished : Game → Type 0
+Finished g = Finish g.one ⊎ Finish g.two
+
+late : (w idle p b : ℕ) (c : Car) → Fair w idle p c → Safe c → (w ≡ 0 → Within b c) →
+  Finish c → 334 ≤ b
+late w idle p b c fair safe young finish =
+  let go : w ≡ 0 =
+        elim (either (eqb w 0)) [
+          inl running ↦ grind_qf only running
+        | inr waiting ↦ absurd (omega only (((fair.1 finish.0).0 (zero-not w waiting)).3, finish.1))
+        ] in
+  let visible : Blank c → 334 ≤ b = λ blank.
+        elim finish.2 [ inl h ↦ absurd (h blank.0) | inr m ↦ absurd (m blank.1) ] in
+  elim (young go) [
+    inl parked ↦ visible parked.1
+  | inr t ↦
+      elim (safe finish.0 finish.1) [
+        inl blank ↦ visible blank
+      | inr record_time ↦ omega only (record_time.3, (ticks-read t.0 c t.2).3, t.1)
+      ]
+  ]
+
+pub enough : (n : ℕ) (h : Game) → Kept h → Young n h → Finished h → 333 ≤ n
+enough n h kept young finish =
+  let safe = kept-safe h kept in
+  elim finish [
+    inl one ↦
+      let big = late h.wait h.idle (phase 0 h.count) (n + h.count % 2) h.one
+            kept.1.6 (λ clean over. (safe.0 clean over).2) (λ go. (young go).0) one in
+      omega only big
+  | inr two ↦
+      let big = late h.wait h.idle (phase 1 h.count) (n + (h.count + 1) % 2) h.two
+            kept.1.7 (λ clean over. (safe.1 clean over).2) (λ go. (young go).1) two in
+      omega only big
+  ]
+
+-- Before expiry the visible bytes can be anything. At the first TOP
+-- after expiry the active car has already had an opportunity to tick.
+pub waiting : (g : Game) → 0 < g.wait → Young 0 g
+waiting g pos clear = absurd (omega only (pos, clear))
+
+pub expired : (g : Game) (i : Input) → Kept g → 0 < g.wait → Young 1 (frame g i)
+expired g i kept pos = next 0 g i omega kept (waiting g pos)
+
+-- Even the 331 complete gaps remaining from that TOP exceed 5.51
+-- with the nominal CPU frequency increased by one quarter percent.
+pub nominal : (gaps ticks : ℕ) → 331 ≤ gaps → gaps * (262 * 76) ≤ ticks →
+  551 * (105000000 * 401 / 400) < ticks * 8800
+nominal gaps ticks count paid = omega only (count, paid)

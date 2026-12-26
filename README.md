@@ -1,20 +1,20 @@
 # rattle-dragster
 
-5.57 is the fastest time Dragster (Activision, Atari 2600, 1980) can show. This is a machine-checked proof of that, for the actual 2048 bytes on the NTSC cartridge, written in [Rattle](https://github.com/anthropics/rattle).
+**5.57 is the fastest legitimate finish in Dragster** (Activision, Atari 2600, 1980). The [Rattle](https://github.com/anthropics/rattle) proof checks the original 2,048-byte NTSC cartridge against a 6507 model. It rules out faster finishes and verifies a run that achieves 5.57. The running clock can show 5.51 before the car crosses the line.
 
     pictures: 1614
     instructions: 6738479
     bytes from the rest of the console: 48523
     player: 1
-    5.57 is the lowest time that this cartridge can show: proved
+    5.57 is the fastest legitimate finish on this cartridge: proved
 
-The answer isn't new. The old 5.51 record has been argued over for years, and several searches and models already landed on 5.57 (credits below). What I wanted was the version with no "trust my model of the game" step in it. As far as I can find, this is the first one that's finished.
+The answer isn't new. The old 5.51 record has been argued over for years, and several searches and models already landed on 5.57 (credits below). What I wanted was the version with no "trust my model of the game" step in it.
 
 ## What's proved
 
 `Lowest rom = Bound rom × Met rom`, in [specs/Bound.antt](specs/Bound.antt). That is, two things:
 
-- **Nothing beats it.** Start the processor with any junk in RAM and registers, let the joysticks, switches, timer and video chip return any bytes they like, and run for as long as you want. At the top of the game's main loop, a car that is over the line and not disqualified shows either blanks or 5.5778 and up (the screen drops the last two digits).
+- **Nothing beats it.** Start the processor with any junk in RAM and registers, let the joysticks, switches, timer and video chip return any bytes they like, and run for as long as you want. At the top of the game's main loop, a car over the line without a disqualification has either a blank clock or a stored time of at least 5.5778. The score code drops the last two digits.
 - **5.57 happens.** There is a run from power-on that gets there. The inputs are in [tools/557.inputs](tools/557.inputs).
 
 How it gets there:
@@ -34,7 +34,7 @@ You can check the address list by starting at the reset vector, following both p
 
 ## Can anything cheat it?
 
-No, and each way I could think of has its own lemma. They all feed into `game-half` in [proofs/Bound.antt](proofs/Bound.antt), so this is one theorem and not a checklist.
+These routes are covered by the game proof. They all feed into `game-half` in [proofs/Bound.antt](proofs/Bound.antt), so this is one theorem and not a checklist.
 
 | Route | Why it doesn't help | Lemma |
 | --- | --- | --- |
@@ -58,30 +58,45 @@ Is the 5.57 run itself fair? I'd say yes. It's player 1 in game 1, no disqualifi
 
 **One gas press and nine pulls left.** Start with both controls up. Count presses during the countdown and exclude Reset. In game 1, player 2 holds left before the light, presses gas three turns early and lets go of the stick on turn 0. Tap left on turns 10, 30, 55, 86, 95, 108 and 117. Pull left on 144, hold it through the line and release gas on 145.
 
-After [building](#running-it), replay the [ten-press run](tools/buttons.awk) with the proved checker and run the separate [input search](tools/buttons.cpp).
+The minimum is **10 presses and 19 contact changes**. Eight pulls with unlimited gas reach at most 24,803, 29 short. Every winner has gas on at least once in turns 0–66 and off at least once in turns 67–166. That requires at least two gas changes, nine clutch pulls and eight releases.
 
+### What else must a perfect race do?
+
+- **One switch.** Wire left and gas to the same switch. When the two reads disagree, the switch had to change between them. With 28 disagreements a car reaches at most 24,828, four short. One winning tape uses exactly 29. Two winning cars therefore need at least **58** between-read changes. This counts sampled differences, excluding changes between turns. The proof doesn't model the physical switch or its timing.
+- **Mandatory inputs.** Every winner starts with the clutch in, releases it on turn 0 and keeps it out on turns 17–22 and 34–40. [Speed](specs/Gates.antt) must be 2 entering turn 2, then 32, 34, …, 44 entering turns 18–24 and 64, 66, …, 78 entering turns 35–42.
+- **Earliest last input.** Let go of both controls for the last **15 turns**, or hold left without gas for the last **33**. One turn longer fails, even allowing any fixed combination in the second case.
+
+Across **28 checked winning tapes**, every gas sample takes both values, and every clutch sample except the 14 above takes both values. This settles which individual inputs are forced. It doesn’t say the other inputs can be chosen independently.
+
+These results concern 167-turn game 1 runs from all 512 starts in [Rules](specs/Rules.antt). [Routes](proofs/Routes.antt) checks the winning tapes directly. [Cost](specs/Cost.antt) charges distance per pull or disagreement so the search needs no extra table per budget. [Restrict](specs/Restrict.antt) fixes one or both inputs over a turn interval.
+
+After [building](#running-it), run the independent lower bounds and replay the [ten-press run](tools/buttons.awk) from power-on.
+
+    bin="$(bazel info bazel-bin)/dragster"
+    for check in splits pulls late held gates hands-off coast gas left both; do
+        "$bin" "$check"
+    done
     awk -f tools/buttons.awk > buttons.inputs
-    tools/lowest.sh ROM "$(bazel info bazel-bin)/dragster" buttons.inputs
-    c++ -O3 -std=c++17 tools/buttons.cpp -o /tmp/buttons && /tmp/buttons
-
-The checker proves the finish. The game 1 minimum comes from an exhaustive C++ search over all 512 starts in [the rules](specs/Rules.antt). Eight pulls with unlimited gas reach at most 24,803, **29 short**. Never releasing gas, even with a delayed press or no press, reaches at most 24,010. Nine pulls need eight releases, so the run also minimizes contact changes at 19.
-
-How soon can you stop changing inputs on other 5.57 runs? In the model, you can leave both controls up for the last 15 turns or hold a fixed combination for 33. One turn longer fails in either case. These input bounds are computational results without Rattle proofs.
+    tools/lowest.sh ROM "$bin" buttons.inputs
 
 ## What you still have to trust
 
 - **The 6507 spec is the real chip.** Tested, not proved: all 1,510,000 [SingleStepTests](https://github.com/SingleStepTests/65x02) vectors for the 151 documented opcodes pass. An undocumented opcode stops the model, and the proof shows the game never reaches one.
 - **The wiring.** 13 address pins and no interrupts. A12 high reads the 2048-byte ROM, and writes there do nothing. A12 low, A9 low and A7 high is the 128 bytes of RAM, which gives back the byte last written and which nothing else changes. The processor starts at the reset vector, with anything in RAM, registers and flags.
-- **Nothing about the rest.** Video chip, timer and ports can return anything, writes to them do nothing the processor can see, and time is counted in instructions. So no timing is assumed, including the line that halts the processor until the end of a scan line.
-- **What the screen draws.** The proof is about bytes in RAM at the top of the main loop: the clock, the distance and the disqualified flag. That the picture shows the time from those clock bytes, a word in its place for a disqualified car and blanks for `$AA` is something I read off the code, not something proved.
-- **The code that reads your ROM file** and prints the answer (`src/main.rt`, `src/check.rt`, `tools/lowest.sh`, about 250 lines). It is proved safe, not correct. What you trust is that it hands your file's 2048 bytes to `lowest` and prints "proved" only when that returns true.
+- **The peripherals.** [Console](proofs/Console.antt) transfers the bound to stateful devices with that wiring, including devices that track elapsed time during CPU stalls. They can return arbitrary bytes. The universal RAM bound needs no frame-rate assumption.
+- **The display.** [Monitor](proofs/Monitor.antt) follows both lanes through the last score row before the game resumes at `$F226`. Each strip comes from the same car whose distance, disqualification flag and clock were checked. Reading the digits still assumes [player timing and geometry](RIOT.md#from-writes-to-digits). A physical television and its sync, colour and contrast are outside the proof.
+- **Input and output.** The wrappers in `src/main.rt`, `src/check.rt` and `tools/` must pass the right bytes and report the checker result faithfully.
 - **Rattle.** It's an unaudited research preview, and I ran it with a third-party build of the compiler, not one I built from source.
 
-Also, the 5.57 run is a run on the model, where the timer and the video chip always read 0. It has not been played back on a real console.
+## How long is 5.57?
+
+From the first loop boundary after countdown expiry to one with a clean, nonblank finish, the [timed board](proofs/Pace.antt) needs at least **331 complete gaps of 19,912 CPU clocks**. That's over 5.51 seconds at nominal NTSC frequency. This is a lower bound between program points. The distance byte changes before the final loop boundary.
+
+In the [timed replay](RIOT.md) the car crosses **5.540539 seconds after countdown expiry** and **5.507008 seconds after first nonzero speed**. Both splits describe the same 5.57 finish. Even from first speed, over 5.51 seconds pass before the game writes the finishing digits. The original `lowest.sh` uses zero timer and video reads. Neither run has been measured on a physical console here.
 
 ## What if RAM fails?
 
-One flipped or stuck RAM bit can leave a car over the line with 5.51 on the clock and no disqualification. [Three checked examples](BITFLIPS.md) show how. This is a separate result about a faulty console and says nothing about the disputed record.
+One flipped or stuck RAM bit can leave a car over the line with 5.51 on the clock and no disqualification. After a normal finish, exactly three clock readings are one bit away from 5.51. [The proof and replays](BITFLIPS.md) cover 5.71, 7.51 and 25.51. This is a separate result about a faulty console and says nothing about the disputed record.
 
 ## Running it
 
@@ -92,6 +107,12 @@ You need x86-64 Linux with AVX2 (an emulated container on an Apple Silicon Mac w
 That checks every proof. Then check the cartridge (several minutes):
 
     tools/lowest.sh ROM "$(bazel info bazel-bin)/dragster"
+
+For the game bound, score code, sprite setup and NTSC timing checks on the same bytes, then a timed run with real polling loops, run
+
+    bin="$(bazel info bazel-bin)/dragster"
+    od -An -v -tu1 ROM | "$bin" screen
+    tools/timing.sh ROM "$bin"
 
 The ROM isn't included, bring your own copy (NTSC, 2048 bytes, SHA-1 `944c52de85464070a946813b050518977750e939`).
 

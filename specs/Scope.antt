@@ -1,0 +1,135 @@
+-- The score kernel, from LDX #9 (initialise the pointer pages) through
+-- every row entry at $F1DC. RAM addresses below are offsets from $80.
+from RattleGenerated.Prelude use
+    List, Some, [], ◌∷◌, cond, eqb, leb, true, false, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌, ◌≡◌
+from native.List use get_or, get_elem?
+from Rattle.cpu.types use Cpu
+from Rattle.dragster.types use frame-Car as Car, Byte, Kept, Lost, Lane, lift-State as State
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.specs.Video use tens_index, Face, layout
+from Rattle.dragster.specs.Bound use Wired, ran, vector, TOP
+from Rattle.dragster.specs.Abstract use Holds, Keeps, Closed, Good, Under
+from Rattle.dragster.specs.Blocks use plain, lays, Gate
+from Rattle.dragster.specs.BeamTime use PictureTime, quiet_at
+from Rattle.dragster.specs.Position use Position, DelayCode, Initialized
+from Rattle.dragster.specs.Bound use Draws
+
+abbrev pub inputs : ℕ → ℕ → ℕ → List (ℕ × ℕ)
+inputs x h m = [ (42, x), (84 + x, 0), (13, 0), (51 + x, h), (53 + x, m) ]
+
+abbrev pub initial : ℕ → ℕ → ℕ → State
+initial x h m = lays (plain 0xF10C false) (inputs x h m)
+
+abbrev pub Calm : List ℕ → State → Type 0
+Calm rom s = (0xF000 ≤ s.pc) × (s.pc ≤ 0xF7FD) × (quiet_at rom s ≡ true)
+
+abbrev pub Safe : List ℕ → Cpu → Type 0
+Safe rom c = (s : State) × Holds s c × Calm rom s
+
+-- A finite path witnessed on every concrete machine matching the start.
+abbrev pub PathTo : List ℕ → State → State → Type 0
+PathTo rom s t = (world : ℕ → ℕ) (c : Cpu) (b : Atari) → Holds s c → Keeps b.ram s b.ram →
+  (n : ℕ) × (cycles : ℕ) × (d : Cpu) × (e : Atari) × (ran rom world n c b ≡ (d, e, Some cycles))
+  × Holds t d × Keeps b.ram t e.ram
+  × ((i : ℕ) → (ran rom world i c b).0.pc ≡ 0xF226 → n ≤ i)
+  × ((i : ℕ) → i < n → Safe rom (ran rom world i c b).0)
+
+abbrev pub Known : State → ℕ → ℕ → Type 0
+Known t j v = get_or t.ram j Lost ≡ Byte v
+
+abbrev pub Untouched : State → ℕ → Type 0
+Untouched t j = get_or t.ram j Lost ≡ Kept
+
+abbrev pub Regs : State → ℕ → ℕ → Type 0
+Regs t pc x = (t.pc ≡ pc) × (t.x ≡ Some x) × (t.s ≡ Some 255) × (t.decimal ≡ Some false)
+
+abbrev pub Marks : State → ℕ → ℕ → ℕ → Type 0
+Marks t x h m =
+  Regs t 0xF1BF x × Known t 16 (tens_index h * 8) × Known t 17 247 × Known t 18 (h % 16 * 8) × Known t 19 247
+  × Known t 20 (m % 16 * 8) × Known t 21 247 × Known t 22 (m / 16 * 8) × Known t 23 247
+  × Known t 25 247 × Known t (53 + x) m × Untouched t (76 + x)
+
+-- The three ASLs keep the low five bits of any gear code.
+abbrev pub icon : ℕ → ℕ
+icon g = cond (leb 128 g) 12 (cond (eqb g 0) 11 (g % 32))
+
+abbrev pub separator : ℕ → ℕ
+separator m = cond (eqb m 170) 3 0
+
+abbrev pub tail_base : ℕ → State
+tail_base x = record (plain 0xF1BF false) { x = Some x }
+
+abbrev pub tail_inputs : ℕ → ℕ → ℕ → List (ℕ × ℕ)
+tail_inputs x g m = [ (76 + x, g), (53 + x, m) ]
+
+abbrev pub Suffix : List ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+Suffix rom x g m y =
+  (t : State) × PathTo rom (lays (tail_base x) (tail_inputs x g m)) t
+  × Regs t 0xF1DC (y + separator m) × (t.y ≡ Some y) × Known t 24 (icon g * 8)
+  × Untouched t 16 × Untouched t 17 × Untouched t 18 × Untouched t 19
+  × Untouched t 20 × Untouched t 21 × Untouched t 22 × Untouched t 23 × Untouched t 25
+
+-- The two sweeps use the same index for independent bytes. Their
+-- proofs are instantiated separately with the actual seconds and gear.
+abbrev pub Probe : List ℕ → ℕ → ℕ → ℕ → Type 0
+Probe rom x h m = ((t : State) × PathTo rom (initial x h m) t × Marks t x h m)
+  × ((y : ℕ) → y < 8 → Suffix rom x h m y)
+
+abbrev pub Probes : List ℕ → Type 0
+Probes rom = (i : ℕ) → i < 131072 → Probe rom (i / 65536) (i / 256 % 256) (i % 256)
+
+abbrev pub pointer : (ℕ → ℕ) → ℕ → ℕ
+pointer ram j = ram j % 256 + 256 * (ram (j + 1) % 256)
+
+abbrev pub Pointers : (ℕ → ℕ) → Face → Type 0
+Pointers ram f =
+  (pointer ram 16 ≡ 0xF700 + 8 * f.tens) × (pointer ram 18 ≡ 0xF700 + 8 * f.ones)
+  × (pointer ram 22 ≡ 0xF700 + 8 * f.tenths) × (pointer ram 20 ≡ 0xF700 + 8 * f.hundredths)
+  × (pointer ram 24 ≡ 0xF700 + 8 * f.gear) × (f.gear < 32)
+
+abbrev pub AtRow : Face → ℕ → ℕ → Cpu → Atari → Type 0
+AtRow f m y d e = (d.pc ≡ 0xF1DC) × (d.x ≡ y + separator m) × (d.y ≡ y) × (d.s ≡ 255)
+  × (d.decimal ≡ false) × Wired d × Pointers e.ram f
+
+abbrev pub Kernel : List ℕ → Type 0
+Kernel rom = (world : ℕ → ℕ) (c : Cpu) (b : Atari) (x : ℕ) → Wired c →
+  c.pc ≡ 0xF10C → c.s ≡ 255 → c.decimal ≡ false → x < 2 → b.ram 42 % 256 ≡ x →
+  b.ram (84 + x) % 256 ≡ 0 → b.ram 13 % 256 ≡ 0 →
+  (origin y : ℕ) → y < 8 →
+  let a = car b.ram x in
+  (n : ℕ) × (cycles : ℕ) × ((ran rom world n c b).2 ≡ Some cycles) ×
+  AtRow (layout origin (icon a.gear) 0 a) a.mid y (ran rom world n c b).0 (ran rom world n c b).1
+  × ((i : ℕ) → (ran rom world i c b).0.pc ≡ 0xF226 → n ≤ i)
+  × ((i : ℕ) → i < n → Safe rom (ran rom world i c b).0)
+
+-- Before reaching the game code ($F226), each stage has to exit at
+-- its target with the indicated player and the same game bytes.
+abbrev pub Stage : List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+Stage rom pc j v target x =
+  (seen : List State) × (s : State) × (get_elem? seen 0 ≡ Some s)
+  × Under (lays (plain pc false) [ (j, v) ]) s
+  × Closed rom seen target 0xF226 (Good (Lane x))
+
+abbrev pub Stages : List ℕ → Type 0
+Stages rom = Stage rom 0xF016 15 0 0xF10C 0 × Stage rom 0xF016 15 1 0xF10C 0
+  × Stage rom 0xF10C 42 0 0xF051 1 × Stage rom 0xF051 42 1 0xF10C 1
+abbrev pub Visit : List ℕ → (ℕ → ℕ) → Cpu → Atari → ℕ → (Cpu → Atari → Type 0) → Type 0
+Visit rom world c b n P =
+  (i : ℕ) × (i ≤ n) × ((cycles : ℕ) × ((ran rom world i c b).2 ≡ Some cycles)) × P (ran rom world i c b).0 (ran rom world i c b).1
+
+abbrev pub Displays : List ℕ → (ℕ → ℕ) → Cpu → Atari → ℕ → Car → Type 0
+Displays rom world c b n a = a.out ≡ 0 → 0x61 ≤ a.far → (origin y : ℕ) → y < 8 →
+  Visit rom world c b n (AtRow (layout origin (icon a.gear) 0 a) a.mid y)
+
+-- From reset, at every picture that gets as far as the game logic.
+abbrev pub Screen : List ℕ → Type 0
+Screen rom =
+  (world ram0 : ℕ → ℕ) (c0 : Cpu) → c0.pc ≡ vector rom → Wired c0 → (k n : ℕ) →
+  let start = ran rom world k c0 (record { ram = ram0; heard = 0 }) in
+  start.0.pc ≡ TOP → (ran rom world n start.0 start.1).0.pc ≡ 0xF226 →
+  Displays rom world start.0 start.1 n (car start.1.ram 0) × Displays rom world start.0 start.1 n (car start.1.ram 1)
+
+-- All additional premises used by the timing and positioning proofs.
+abbrev pub Hardware : List ℕ → Type 0
+Hardware rom = (PictureTime rom × Gate rom × Draws rom) × (Position rom × DelayCode rom × Initialized rom)

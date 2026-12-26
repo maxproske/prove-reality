@@ -8,7 +8,7 @@
 -- proved for a cartridge by the checkers of src/lift.rt and src/play.rt, and `Lowest` is the
 -- contract of `lowest` in src/lowest.rt.
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, eqb, false, leb, true, ◌||◌, ℕ, ◌∷◌, ◌^◌, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+    Bool, bit_xor, List, None, Option, Some, [], cond, eqb, false, leb, true, ◌||◌, ℕ, ◌∷◌, ◌^◌, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from native.List use get_or
 from Rattle.cpu.specs.Step use Bus, pins13, run, step
 from Rattle.cpu.types use Cpu
@@ -55,10 +55,36 @@ time c = decimal c.high * 10000 + decimal c.mid * 100 + decimal c.low
 abbrev pub Blank : Car → Type 0
 Blank c = (c.high ≡ 0xAA) × (c.mid ≡ 0xAA)
 
+-- The eight neighbours of a byte, flipping one bit of the target back.
+abbrev pub Neighbor : ℕ → ℕ → Type 0
+Neighbor x y =
+  ((x ≡ bit_xor y 1) ⊎ (x ≡ bit_xor y 2) ⊎ (x ≡ bit_xor y 4) ⊎ (x ≡ bit_xor y 8))
+  ⊎ ((x ≡ bit_xor y 16) ⊎ (x ≡ bit_xor y 32) ⊎ (x ≡ bit_xor y 64) ⊎ (x ≡ bit_xor y 128))
+
+-- A single flip after the race. A low-byte flip leaves both visible bytes alone.
+abbrev pub From551 : Car → Type 0
+From551 c = ((c.high ≡ 5) × Neighbor c.mid 0x51) ⊎ (Neighbor c.high 5 × (c.mid ≡ 0x51))
+  ⊎ ((c.high ≡ 5) × (c.mid ≡ 0x51))
+
+abbrev pub Candidates : Car → Type 0
+Candidates c = (time c ≡ 57114) ⊎ (time c ≡ 75150) ⊎ (time c ≡ 255176)
+
+abbrev pub Recorded : Car → Type 0
+Recorded c = Digits c.high × Digits c.mid × Digits c.low × (55778 ≤ time c)
+  × (time c % 334 ≡ 0)
+  × (From551 c → Candidates c) × (Candidates c → From551 c)
+
 -- A car that is over the line and not disqualified shows no time at all, or decimal digits
 -- that read 5.57 or more.
 abbrev pub Safe : Car → Type 0
-Safe c = c.out ≡ 0 → 0x61 ≤ c.far → Blank c ⊎ (Digits c.high × Digits c.mid × Digits c.low × (55778 ≤ time c))
+Safe c = c.out ≡ 0 → 0x61 ≤ c.far → Blank c ⊎ Recorded c
+
+-- At a clean crossing the countdown override is absent and the car is off.
+abbrev pub Panel : ℕ → Car → Type 0
+Panel w c = c.out ≡ 0 → 0x61 ≤ c.far → (w ≡ 0) × (0 < c.off) × (Blank c ⊎ Recorded c)
+
+abbrev pub Screens : (ℕ → ℕ) → Type 0
+Screens ram = Panel (byte ram 0x8D) (car ram 0) × Panel (byte ram 0x8D) (car ram 1)
 
 -- One bit per byte, low bit first. Start at the NTSC reset vector, follow both arms of
 -- branches, follow calls and their continuations, stop at returns. See README.
@@ -98,8 +124,7 @@ Bound rom =
   ((cycles : ℕ) × ((ran rom world n c0 (record { ram = ram0; heard = 0 })).2 ≡ Some cycles))
   × Flow rom world (ran rom world n c0 (record { ram = ram0; heard = 0 })).0 (ran rom world n c0 (record { ram = ram0; heard = 0 })).1
   × ((ran rom world n c0 (record { ram = ram0; heard = 0 })).0.pc ≡ TOP
-      → Safe (car (ran rom world n c0 (record { ram = ram0; heard = 0 })).1.ram 0)
-      × Safe (car (ran rom world n c0 (record { ram = ram0; heard = 0 })).1.ram 1))
+      → Screens (ran rom world n c0 (record { ram = ram0; heard = 0 })).1.ram)
 
 -- The bound is exact if some play shows 5.57: a car over the line, not disqualified, with
 -- the clock at 05 57 78. `met` in src/met.rt proves it of a cartridge by running it.
@@ -114,7 +139,7 @@ Met rom =
   × ((car (ran rom world n c0 (record { ram = ram0; heard = 0 })).1.ram x).mid ≡ 0x57)
   × ((car (ran rom world n c0 (record { ram = ram0; heard = 0 })).1.ram x).low ≡ 0x78)
 
--- 5.57 is the lowest time that the cartridge can show: no play shows less, and one shows it.
+-- 5.57 is the fastest legitimate finish. A running clock can show less.
 abbrev pub Lowest : List ℕ → Type 0
 Lowest rom = Bound rom × Met rom
 

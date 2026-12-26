@@ -1,0 +1,561 @@
+//! Minimum elapsed time from the opcode fetch after the first WSYNC
+//! to the opcode fetch at $F223. An independent verifier checks the
+//! labels against every possible successor of each abstract state.
+use crate::lift::{draws, top_state, branch_target, starts_word, a_step, search, under, Cell, Next, State};
+use cpu::{decode, Instr, Mode};
+ghost { from native.List use get_or };
+ghost { from Rattle.dragster.specs.BeamTime use address_cost, bus_cost, opcode_cost, strobe, next_tick };
+ghost { from Rattle.dragster.specs.BeamTime use Link, Label, Labels, origin, Certificate, DrawTime };
+
+#[total]
+fn address(w: bool, m: Mode) -> u8
+    ensures value { result ≡ address_cost w m }
+    ensures bound { result ≤ 4 }
+{
+    match m {
+        Mode::Zp => 1,
+        Mode::ZpX => 2,
+        Mode::ZpY => 2,
+        Mode::Abs => 2,
+        Mode::AbsX => if w { 3 } else { 2 },
+        Mode::AbsY => if w { 3 } else { 2 },
+        Mode::IndX => 4,
+        Mode::IndY => if w { 4 } else { 3 },
+    }
+}
+
+#[total]
+fn fee(i: Instr, take: bool) -> u8
+    ensures value { result ≡ bus_cost i take }
+    ensures bound { result ≤ 8 }
+{
+    match i {
+        Instr::ReadImm(_) => 2,
+        Instr::ReadMem(_, m) => 2 + address(false, m),
+        Instr::Store(_, m) => 2 + address(true, m),
+        Instr::ModifyMem(_, m) => 4 + address(true, m),
+        Instr::ModifyA(_) => 2,
+        Instr::OneByte(_) => 2,
+        Instr::Branch(_) => if take { 3 } else { 2 },
+        Instr::Pha => 3,
+        Instr::Php => 3,
+        Instr::Pla => 4,
+        Instr::Plp => 4,
+        Instr::Jmp => 3,
+        Instr::JmpInd => 5,
+        Instr::Jsr => 6,
+        Instr::Rts => 6,
+        Instr::Rti => 6,
+        Instr::Brk => 7,
+    }
+}
+
+#[total]
+fn cost(op: u8, take: bool) -> u8
+    ensures value { result ≡ opcode_cost op take }
+    ensures bound { result ≤ 8 }
+{
+    match decode(op) {
+        None => 0,
+        Some(i) => fee(i, take),
+    }
+}
+
+#[total]
+fn read(rom: &[u8], k: usize) -> u8
+    ensures { result ≡ get_or rom.now k 0 % 256 }
+{
+    if k < rom.len() { rom[k] } else { 0 }
+}
+
+#[total]
+fn strobe(op: u8, v: u8) -> bool
+    ensures { result ≡ strobe op v }
+{
+    (op == 0x85 || op == 0x86 || op == 0x84) && v == 2
+}
+
+#[total]
+fn tick(rom: &[u8], pc: u16, dest: u16, t: u16) -> u32
+    ensures { result ≡ next_tick rom.now pc dest t }
+{
+    let k = (pc % 2048) as usize;
+    let op = read(rom, k);
+    let v = read(rom, k + 1);
+    let u = t as u32 + cost(op, pc as u32 + 2 != dest as u32) as u32;
+    if strobe(op, v) {
+        (u + 75) / 76 * 76
+    } else { u }
+}
+
+#[total]
+fn label(ds: &[u16], i: usize) -> u16
+    ensures { result ≡ get_or ds.now i 0 }
+{
+    if i < ds.len() { ds[i] } else { 0 }
+}
+
+#[total]
+fn link(seen: &[State], ds: &[u16], t: &State, j: usize, limit: u32) -> bool
+    ensures { result ≡ true → Link seen.now ds.now t.now limit }
+{
+    if j >= seen.len() || label(ds, j) as u32 > limit {
+        return false;
+    }
+    under(t, &seen[j])
+}
+
+ghost { from Rattle.dragster.specs.BeamTime use away, offset_ok, store_ok, push_ok, quiet, checked_op, quiet_at };
+
+#[total]
+fn away(a: u16) -> bool
+    ensures { result ≡ away a }
+{
+    a % 256 != 3 && a % 256 != 67
+}
+
+#[total]
+fn offset_ok(v: u8, i: Option<u8>) -> bool
+    ensures { result ≡ offset_ok v i }
+{
+    match i {
+        None => false,
+        Some(k) => away(v as u16 + k as u16),
+    }
+}
+
+#[total]
+fn store_ok(m: Mode, v: u8, x: Option<u8>, y: Option<u8>) -> bool
+    ensures { result ≡ store_ok m v x y }
+{
+    match m {
+        Mode::Zp => away(v as u16),
+        Mode::ZpX => offset_ok(v, x),
+        Mode::AbsY => offset_ok(v, y),
+        Mode::ZpY => false,
+        Mode::Abs => false,
+        Mode::AbsX => false,
+        Mode::IndX => false,
+        Mode::IndY => false,
+    }
+}
+
+#[total]
+fn push_ok(s: Option<u8>) -> bool
+    ensures { result ≡ push_ok s }
+{
+    match s {
+        None => false,
+        Some(k) => away(k as u16) && away(k as u16 + 255),
+    }
+}
+
+#[total]
+fn quiet(i: Instr, v: u8, s: &State) -> bool
+    ensures { result ≡ quiet i v s.now.x s.now.y s.now.s }
+{
+    match i {
+        Instr::ReadImm(_) => true,
+        Instr::ReadMem(_, _) => true,
+        Instr::Store(_, m) => store_ok(m, v, s.x, s.y),
+        Instr::ModifyMem(_, m) => store_ok(m, v, s.x, s.y),
+        Instr::ModifyA(_) => true,
+        Instr::OneByte(_) => true,
+        Instr::Branch(_) => true,
+        Instr::Pha => false,
+        Instr::Php => false,
+        Instr::Pla => true,
+        Instr::Plp => true,
+        Instr::Jmp => true,
+        Instr::JmpInd => true,
+        Instr::Jsr => push_ok(s.s),
+        Instr::Rts => true,
+        Instr::Rti => true,
+        Instr::Brk => false,
+    }
+}
+
+#[total]
+fn checked_op(op: u8, v: u8, s: &State) -> bool
+    ensures { result ≡ checked_op op v s.now }
+{
+    match decode(op) {
+        None => false,
+        Some(i) => quiet(i, v, s),
+    }
+}
+
+#[total]
+pub fn quiet_at(rom: &[u8], s: &State) -> bool
+    ensures { result ≡ quiet_at rom.now s.now }
+{
+    let k = (s.pc % 2048) as usize;
+    checked_op(read(rom, k), read(rom, k + 1), s)
+}
+
+#[total]
+fn check(rom: &[u8], seen: &[State], ds: &[u16], i: usize, s: &State, a: usize, b: usize) -> bool
+    ensures { result ≡ true → Label rom.now seen.now ds.now i s.now }
+{
+    let d = label(ds, i);
+    if s.pc == 0xF223 {
+        return match s.a {
+            None => false,
+            Some(a) => a == 33 && d >= 209 * 76 + 8,
+        };
+    }
+    if s.pc == 0xF2C5 || s.pc < 0xF000 || s.pc > 0xF7FD {
+        return false;
+    }
+    if !quiet_at(rom, s) { return false; }
+    match a_step(rom, *s) {
+        Next::Stuck => false,
+        Next::One(t) => link(seen, ds, &t, a, tick(rom, s.pc, t.pc, d)),
+        Next::Two(t, u) => link(seen, ds, &t, a, tick(rom, s.pc, t.pc, d))
+            && link(seen, ds, &u, b, tick(rom, s.pc, u.pc, d)),
+    }
+}
+
+#[total]
+fn labels(rom: &[u8], seen: &[State], ds: &[u16], first: &[usize], second: &[usize]) -> bool
+    ensures { result ≡ true → Labels rom.now seen.now ds.now }
+{
+    let mut k = 0;
+    while k < seen.len() {
+        let a = if k < first.len() { first[k] } else { 0 };
+        let b = if k < second.len() { second[k] } else { 0 };
+        if !check(rom, seen, ds, k, &seen[k], a, b) {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+#[total]
+fn origin() -> State
+    ensures { result ≡ origin }
+{
+    State {
+        pc: 0xF04D, a: Some(0), x: None, y: None, s: Some(255),
+        carry: None, zero: None, decimal: None, overflow: None, negative: None,
+        ram: [Cell::Kept; 128],
+    }
+}
+
+// Untrusted proposal. Repeatedly relax edges in discovery order.
+#[total]
+fn relax(rom: &[u8], seen: &[State], ds: &mut [u16], k: usize, j: usize) -> bool {
+    if k < seen.len() && j < seen.len() && k < ds.len() && j < ds.len() {
+        let d = tick(rom, seen[k].pc, seen[j].pc, ds[k]);
+        if d < ds[j] as u32 {
+            ds[j] = d as u16;
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
+fn propose(rom: &[u8], seen: &[State], first: &[usize], second: &[usize]) -> Vec<u16> {
+    let mut ds: Vec<u16> = vec![0; 60000];
+    for k in 1..60000 {
+        if k < ds.len() { ds[k] = 65535; }
+    }
+    for pass in 0..64 {
+        let mut change = false;
+        for k in 0..60000 {
+            if k < seen.len() && seen[k].pc != 0xF223 {
+                if k < first.len() && relax(rom, seen, &mut ds, k, first[k]) { change = true; }
+                if k < second.len() && relax(rom, seen, &mut ds, k, second[k]) { change = true; }
+            }
+        }
+        if !change { return ds; }
+    }
+    ds
+}
+
+#[total]
+fn certified(rom: &[u8], seen: &[State], ds: &[u16], first: &[usize], second: &[usize]) -> bool
+    ensures { result ≡ true → Certificate rom.now }
+{
+    let start = origin();
+    if !link(seen, ds, &start, 0, 0) { return false; }
+    labels(rom, seen, ds, first, second)
+}
+
+#[total]
+pub fn minimum(rom: &[u8]) -> bool
+    ensures { result ≡ true → DrawTime rom.now }
+{
+    if rom.len() != 2048 { return false; }
+    let start = origin();
+    let mut seen: Vec<State> = Vec::new();
+    let mut first: Vec<usize> = Vec::new();
+    let mut second: Vec<usize> = Vec::new();
+    search(rom, start, start, 0xF223, 60000, false, &mut seen, &mut first, &mut second);
+    let ds = propose(rom, &seen, &first, &second);
+    certified(rom, &seen, &ds, &first, &second)
+}
+
+ghost { from Rattle.dragster.specs.BeamTime use member, tiny, pair, writes, indexed, branches, edge, octet, Edge, Region };
+
+#[total]
+fn member(lo: u16, hi: u16, p: u16) -> bool
+    ensures { result ≡ member lo hi p }
+{
+    let w = starts_word((p % 2048 / 32) as usize);
+    lo <= p && p <= hi && (w >> (p % 32)) % 2 == 1
+}
+
+#[total]
+fn tiny(op: u8) -> bool
+    ensures { result ≡ tiny op }
+{
+    op == 0x0A || op == 0x38 || op == 0x98 || op == 0xA8
+}
+
+#[total]
+fn pair(op: u8) -> bool
+    ensures { result ≡ pair op }
+{
+    op == 0x15 || op == 0x24 || op == 0x29 || op == 0x49 || op == 0xA0 ||
+        op == 0xA5 || op == 0xA9 || op == 0xB5 || op == 0xC9
+}
+
+#[total]
+fn writes(op: u8) -> bool
+    ensures { result ≡ writes op }
+{
+    op == 0x66 || op == 0x84 || op == 0x85 || op == 0x86 || op == 0xE6
+}
+
+#[total]
+fn indexed(op: u8) -> bool
+    ensures { result ≡ indexed op }
+{
+    op == 0x94 || op == 0x95 || op == 0xD6
+}
+
+#[total]
+fn branches(op: u8) -> bool
+    ensures { result ≡ branches op }
+{
+    op == 0x10 || op == 0x30 || op == 0x90 || op == 0xD0 || op == 0xF0
+}
+
+#[total]
+fn edge(lo: u16, hi: u16, p: u16, op: u8, a: u8, b: u8) -> bool
+    requires { p ≤ 0xF7FD }
+    ensures { result ≡ edge lo hi p op a b }
+{
+    if tiny(op) { return member(lo, hi, p + 1); }
+    if pair(op) { return member(lo, hi, p + 2); }
+    if writes(op) { return away(a as u16) && member(lo, hi, p + 2); }
+    if indexed(op) {
+        return lo == 0xF22B && away(a as u16) && away(a as u16 + 1) && member(lo, hi, p + 2);
+    }
+    if branches(op) {
+        return member(lo, hi, p + 2) && member(lo, hi, branch_target(p + 2, a));
+    }
+    if op == 0xAD { return member(lo, hi, p + 3); }
+    op == 0x4C && member(lo, hi, b as u16 * 256 + a as u16)
+}
+
+#[total]
+fn octet(rom: &[u8], p: u16) -> u8
+    ensures { result ≡ octet rom.now p }
+{
+    read(rom, (p % 2048) as usize)
+}
+
+#[total]
+fn at(rom: &[u8], lo: u16, hi: u16, p: u16) -> bool
+    requires { p ≤ 0xF7FD }
+    ensures { result ≡ true → Edge rom.now lo hi p }
+{
+    !member(lo, hi, p) || edge(lo, hi, p, octet(rom, p), octet(rom, p + 1), octet(rom, p + 2))
+}
+
+#[total]
+fn region(rom: &[u8], lo: u16, hi: u16) -> bool
+    ensures { result ≡ true → Region rom.now lo hi }
+{
+    if hi > 0xF7FD { return false; }
+    let mut k = lo;
+    while k < hi {
+        if !at(rom, lo, hi, k) { return false; }
+        k += 1;
+    }
+    true
+}
+
+ghost { from Rattle.dragster.specs.BeamTime use Poll25, Program, Poll33, Vblank, Last_sync, Timing };
+
+#[total]
+fn poll25(rom: &[u8]) -> bool
+    ensures { result ≡ true → Poll25 rom.now }
+{
+    octet(rom, 0xF046) == 0xAD && octet(rom, 0xF047) == 0x84 &&
+    octet(rom, 0xF048) == 0x02 && octet(rom, 0xF049) == 0xD0 &&
+    octet(rom, 0xF04A) == 0xFB && octet(rom, 0xF04B) == 0x85 &&
+    octet(rom, 0xF04C) == 0x02
+}
+
+#[total]
+fn program(rom: &[u8]) -> bool
+    ensures { result ≡ true → Program rom.now }
+{
+    octet(rom, 0xF223) == 0x8D && octet(rom, 0xF224) == 0x96 &&
+    octet(rom, 0xF225) == 0x02 && octet(rom, 0xF226) == 0xA5 &&
+    octet(rom, 0xF227) == 0x81 && octet(rom, 0xF228) == 0x29 &&
+    octet(rom, 0xF229) == 0x01 && octet(rom, 0xF22A) == 0xAA
+}
+
+#[total]
+fn poll33(rom: &[u8]) -> bool
+    ensures { result ≡ true → Poll33 rom.now }
+{
+    octet(rom, 0xF285) == 0xAD && octet(rom, 0xF286) == 0x84 &&
+    octet(rom, 0xF287) == 0x02 && octet(rom, 0xF288) == 0xD0 &&
+    octet(rom, 0xF289) == 0xFB && octet(rom, 0xF28A) == 0xA0 &&
+    octet(rom, 0xF28B) == 0x82
+}
+
+#[total]
+fn vblank(rom: &[u8]) -> bool
+    ensures { result ≡ true → Vblank rom.now }
+{
+    octet(rom, 0xF28C) == 0x84 && octet(rom, 0xF28D) == 0x02 &&
+    octet(rom, 0xF28E) == 0x84 && octet(rom, 0xF28F) == 0x01 &&
+    octet(rom, 0xF290) == 0x84 && octet(rom, 0xF291) == 0x00 &&
+    octet(rom, 0xF292) == 0x84 && octet(rom, 0xF293) == 0x02 &&
+    octet(rom, 0xF294) == 0x84 && octet(rom, 0xF295) == 0x02 &&
+    octet(rom, 0xF296) == 0x84 && octet(rom, 0xF297) == 0x02
+}
+
+#[total]
+fn last_sync(rom: &[u8]) -> bool
+    ensures { result ≡ true → Last_sync rom.now }
+{
+    octet(rom, 0xF2C3) == 0x85 && octet(rom, 0xF2C4) == 0x02
+}
+
+#[total]
+pub fn picture(rom: &[u8]) -> bool
+    ensures { result ≡ true → Timing rom.now }
+{
+    poll25(rom) && program(rom) && poll33(rom) && vblank(rom) && last_sync(rom)
+        && region(rom, 0xF22B, 0xF285) && region(rom, 0xF298, 0xF2C3) && minimum(rom)
+}
+
+ghost { from Rattle.dragster.specs.BeamTime use short_mode, short_op, low_op, Before, BeforeAll, Approach, PictureTime };
+
+#[total]
+fn short_mode(m: Mode, h: u8) -> bool
+    ensures { result ≡ short_mode m h }
+{
+    match m {
+        Mode::Zp => true,
+        Mode::ZpX => true,
+        Mode::AbsY => h == 0,
+        Mode::ZpY => false,
+        Mode::Abs => false,
+        Mode::AbsX => false,
+        Mode::IndX => false,
+        Mode::IndY => false,
+    }
+}
+
+#[total]
+fn short_op(i: Instr, h: u8) -> bool
+    ensures { result ≡ short_op i h }
+{
+    match i {
+        Instr::ReadImm(_) => true,
+        Instr::ReadMem(_, _) => true,
+        Instr::Store(_, m) => short_mode(m, h),
+        Instr::ModifyMem(_, m) => short_mode(m, h),
+        Instr::ModifyA(_) => true,
+        Instr::OneByte(_) => true,
+        Instr::Branch(_) => true,
+        Instr::Pha => false,
+        Instr::Php => false,
+        Instr::Pla => true,
+        Instr::Plp => true,
+        Instr::Jmp => true,
+        Instr::JmpInd => true,
+        Instr::Jsr => true,
+        Instr::Rts => true,
+        Instr::Rti => true,
+        Instr::Brk => false,
+    }
+}
+
+#[total]
+fn low_op(op: u8, h: u8) -> bool
+    ensures { result ≡ low_op op h }
+{
+    match decode(op) {
+        None => false,
+        Some(i) => short_op(i, h),
+    }
+}
+
+#[total]
+fn before(rom: &[u8], seen: &[State], ds: &[u16], s: &State, a: usize, b: usize) -> bool
+    ensures { result ≡ true → Before rom.now seen.now ds.now s.now }
+{
+    if s.pc == 0xF2C5 { return false; }
+    if s.pc == 0xF046 {
+        return match s.s { None => false, Some(k) => k == 255 };
+    }
+    if s.pc < 0xF000 || s.pc > 0xF7FD { return false; }
+    if !quiet_at(rom, s) || !low_op(octet(rom, s.pc), octet(rom, s.pc + 2)) { return false; }
+    match a_step(rom, *s) {
+        Next::Stuck => false,
+        Next::One(t) => link(seen, ds, &t, a, tick(rom, s.pc, t.pc, 0)),
+        Next::Two(t, u) => link(seen, ds, &t, a, tick(rom, s.pc, t.pc, 0))
+            && link(seen, ds, &u, b, tick(rom, s.pc, u.pc, 0)),
+    }
+}
+
+#[total]
+fn cover(rom: &[u8], seen: &[State], ds: &[u16], first: &[usize], second: &[usize]) -> bool
+    ensures { result ≡ true → BeforeAll rom.now seen.now ds.now }
+{
+    let mut k = 0;
+    while k < seen.len() {
+        let a = if k < first.len() { first[k] } else { 0 };
+        let b = if k < second.len() { second[k] } else { 0 };
+        if !before(rom, seen, ds, &seen[k], a, b) { return false; }
+        k += 1;
+    }
+    true
+}
+
+#[total]
+fn approach(rom: &[u8], seen: &[State], ds: &[u16], first: &[usize], second: &[usize]) -> bool
+    ensures { result ≡ true → Approach rom.now }
+{
+    let zero = top_state(0xF2C8, 0);
+    let one = top_state(0xF2C8, 1);
+    if !link(seen, ds, &zero, 0, 0) { return false; }
+    if !link(seen, ds, &one, 1, 0) { return false; }
+    cover(rom, seen, ds, first, second)
+}
+
+#[total]
+pub fn frame_time(rom: &[u8]) -> bool
+    ensures { result ≡ true → PictureTime rom.now × specs.Gate rom.now × specs.Draws rom.now }
+{
+    if !picture(rom) || octet(rom, 0xF2C5) != 0x8D || octet(rom, 0xF2C6) != 0x96 || octet(rom, 0xF2C7) != 2 {
+        return false;
+    }
+    let mut seen: Vec<State> = Vec::new();
+    let mut first: Vec<usize> = Vec::new();
+    let mut second: Vec<usize> = Vec::new();
+    let ds: Vec<u16> = Vec::new();
+    search(rom, top_state(0xF2C8, 0), top_state(0xF2C8, 1), 0xF046, 60000, false, &mut seen, &mut first, &mut second);
+    approach(rom, &seen, &ds, &first, &second) && crate::play::gate(rom) && draws(rom)
+}

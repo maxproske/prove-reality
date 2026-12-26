@@ -1,0 +1,213 @@
+-- Concrete 167-turn runs. The kernel evaluates Rules.run directly. Each tape
+-- stores gas then clutch, two bits per turn starting at the low end.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], bit_and, bit_or, cond, eqb, false, inl, inr, leb, length, ltb, refl, true, ℕ,
+    ◌^◌, ◌-◌, ◌||◌,
+    ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.dragster.specs.Rules use State, Start, Input, run, step, FINISH
+from Rattle.dragster.specs.Cost use CostBound, initial, events, event
+from Rattle.dragster.specs.Restrict use Misses, active, Follows
+
+abbrev decode : ℕ → ℕ → List Input
+decode zero bits = []
+decode (suc n) bits = (eqb (bits % 2) 1, eqb (bits / 2 % 2) 1) ∷ decode n (bits / 4)
+
+abbrev start : ℕ → ℕ → State
+start f t = record { frame = f; gear = 0; clutch = true; speed = 0; tach = t }
+
+-- A blown engine still contributes speed on its final turn in Rules.run.
+abbrev intact : List Input → Option State → Bool
+intact xs None = false
+intact [] (Some s) = true
+intact (i ∷ rest) (Some s) = intact rest (step s i.0 i.1)
+
+abbrev Winner : State → List Input → ℕ → Type 0
+Winner s xs d = Start s × (length xs ≡ 167) × (run xs s ≡ d) × (intact xs (Some s) ≡ true)
+
+abbrev tied-bits : ℕ
+tied-bits = 0xcf300073cc73cf3000400701c04001c0005c004001c0005c0040000001c040400001c44444007505001
+
+abbrev tied : List Input
+tied = decode 167 tied-bits
+
+pub split-route : Winner (start 6 27) tied 24832 × (events false true tied ≡ 29)
+split-route = (((omega, refl, refl, omega), refl, refl, refl), refl)
+
+-- The two lanes read on alternate pictures. The replay uses the same tape
+-- twice. Count differing pairs of samples, not physical button presses.
+pub double : CostBound false → (s t : State) (xs ys : List Input) →
+  Start s → length xs ≡ 167 → FINISH ≤ run xs s →
+  Start t → length ys ≡ 167 → FINISH ≤ run ys t →
+  58 ≤ events false s.clutch xs + events false t.clutch ys
+double bound s t xs ys a n x b m y =
+  omega only (bound s xs a n, bound t ys b m, x, y)
+
+-- Both contacts start up before the countdown. The clutch is already in
+-- when the race begins. Count the first gas sample against an open contact.
+abbrev changes : Bool → Bool → List Input → ℕ
+changes g c [] = 0
+changes g c (i ∷ rest) = event false false g i.0 + event false false c i.1 + changes i.0 i.1 rest
+
+abbrev presses : Bool → List Input → ℕ
+presses g [] = 0
+presses g (i ∷ rest) = event true g false i.0 + presses i.0 rest
+
+abbrev ten-bits : ℕ
+ten-bits = 0x2aaaaaaaaaab5555555555555d5557555555d5557555555555555555d555555555557555555555755555
+
+abbrev ten : List Input
+ten = decode 167 ten-bits
+
+pub ten-route : Winner (start 6 9) ten 24854 × (initial true true + events true true ten ≡ 9)
+  × (presses false ten ≡ 1) × (1 + changes false true ten ≡ 19)
+ten-route = (((omega, refl, refl, omega), refl, refl, refl), refl, refl, refl)
+
+abbrev tail-ok : ℕ → Bool → List Input → Bool
+tail-ok lo left [] = true
+tail-ok lo left (i ∷ rest) =
+  cond (active lo 167 (length rest)) (cond i.0 false (cond i.1 left (cond left false true))) true &&
+    tail-ok lo left rest
+
+tail-proof : (lo : ℕ) (left : Bool) (xs : List Input) → tail-ok lo left xs ≡ true → Follows lo 167 false left 0 xs
+tail-proof lo left [] ok = refl
+tail-proof lo left (i ∷ rest) ok =
+  (λ on. inl (grind, grind), tail-proof lo left rest (grind))
+
+abbrev fixed : List Input
+fixed = decode 167 0x2aaaaaaaaaaaaaaaa01000601810001600118010600180100010001190101010101071111010d5555555
+
+abbrev free-bits : ℕ
+free-bits = 0xaaaaaa9880100060181000160011801060018010001000119010101010107111010355555551
+
+abbrev free : List Input
+free = decode 167 free-bits
+
+pub fixed-route : Winner (start 5 12) fixed 24834 × Follows 134 167 false true 0 fixed
+fixed-route = (((omega, refl, refl, omega), refl, refl, refl), tail-proof 134 true fixed refl)
+
+pub free-route : Winner (start 5 15) free 24832 × Follows 152 167 false false 0 free
+free-route = (((omega, refl, refl, omega), refl, refl, refl), tail-proof 152 false free refl)
+
+-- With at most one gas change from rest, either turns 0..66 are off
+-- or turns 67..166 are on. Both schedules miss, even with free clutch.
+abbrev edges : Bool → List Input → ℕ
+edges g [] = 0
+edges g (i ∷ rest) = event false false g i.0 + edges i.0 rest
+
+abbrev Early : List Input → Type 0
+Early xs = Follows 0 67 false false 2 xs
+
+abbrev Late : List Input → Type 0
+Late xs = Follows 67 167 true false 2 xs
+
+short : (xs : List Input) → length xs ≤ 100 → Early xs
+short [] h = refl
+short (i ∷ rest) h = (λ on. absurd (grind), short rest (omega))
+
+steady : (xs : List Input) → edges true xs ≡ 0 → Late xs
+steady [] h = refl
+steady (i ∷ rest) h = (λ on. grind, steady rest (grind))
+
+single : (xs : List Input) → edges false xs ≤ 1 → Early xs ⊎ Late xs
+single [] h = inl refl
+single (i ∷ rest) h =
+  let cases : (length rest < 100) ⊎ (100 ≤ length rest) = omega in
+  elim cases [
+    inl small ↦ inl (short (i ∷ rest) (omega))
+  | inr big ↦
+      let gas : (i.0 ≡ false) ⊎ (i.0 ≡ true) = grind in
+      elim gas [
+        inl off ↦ elim (single rest (grind)) [
+          inl e ↦ inl (λ on. grind, e)
+        | inr l ↦ inr (λ on. absurd (grind), l)
+        ]
+      | inr on ↦ inr (λ active-now. grind, steady rest (grind))
+      ]
+  ]
+
+-- Each clutch pull except possibly the last needs its own release.
+contacts : (g c : Bool) (xs : List Input) →
+  (edges g xs ≤ 2 * presses g xs + initial true g) ×
+  (edges g xs + 2 * events true c xs + initial true c ≤ changes g c xs + 1)
+contacts g c [] = (grind, grind)
+contacts g c (i ∷ rest) =
+  let ih = contacts i.0 i.1 rest in (grind only (ih.0), grind only (ih.1))
+
+pub buttons : CostBound true → Misses 0 67 false false 2 → Misses 67 167 true false 2 →
+  (s : State) (xs : List Input) → Start s → length xs ≡ 167 → FINISH ≤ run xs s →
+  (10 ≤ initial true s.clutch + events true s.clutch xs + presses false xs) ×
+  (19 ≤ initial true s.clutch + changes false s.clutch xs)
+buttons pulls early late s xs start-ok len win =
+  let cases : (edges false xs ≤ 1) ⊎ (2 ≤ edges false xs) = omega in
+  elim cases [
+    inl small ↦ elim (single xs small) [
+      inl e ↦ absurd (omega only (early s xs start-ok len e, win))
+    | inr l ↦ absurd (omega only (late s xs start-ok len l, win))
+    ]
+  | inr enough ↦
+      let clutch : 9 ≤ initial true s.clutch + events true s.clutch xs = omega only (pulls s xs start-ok len, win) in
+      let counts = contacts false s.clutch xs in
+      (omega only (counts.0, enough, clutch), omega only (counts.1, enough, clutch))
+  ]
+
+-- All other individual samples can go either way. Each row gives initial
+-- frame, tach and 167 packed inputs, low bit first as in decode.
+abbrev Examples : Type 0
+Examples = List (ℕ × ℕ × ℕ)
+
+abbrev examples : Examples
+examples = [
+  (2, 17, 0x13aefffaaaaaaa6204000460041804060400058004060400058004000001840404040405800355551555),
+  (2, 19, 0x2aaaaaaaaaaaa6204000460041804060400058004060400046004000400041c04046444400355555554),
+  (2, 10, 0x2aaaaaaaaaaaa6204000460041804060400058004060400058004000400046404046444444035555555),
+  (2, 13, 0x2aaaaaaaaaaaa6204000418041804018400046004060400040000066404040404046444400355555555),
+  (2, 7, 0x2aaaaaaaaaaaa62040004600418040604000580040604000400001c0404040404046444444441d55555),
+  (2, 13, 0x2aaaaaaaaaaaa6204000460040604060400058004060400058004000400058404000644400355555555),
+  (2, 8, 0x2aaaaaaaaaaaa6204000460041804006400058004060400058004000400060400024444444447555555),
+  (2, 11, 0x2aaaaaaaaaaaa62040004600418040604000580040604000580040004001c04040000644400d5555555),
+  (2, 8, 0x2aaaaaaaaaaaa62040004600418040604000580040064000406040006040404040464444444445d5555),
+  (6, 10, 0x2aaaaaaaaaaaa046205a004060401840004600418040004000406058404040404046444444444475555),
+  (6, 20, 0x2aaaaaa99ade6a8000400601804006400058004060400040004006584040404040464444444444445d5),
+  (6, 10, 0x2aaaaaaaaaaaa0462041a04018406040005800401840004000401858404040404046444444035555555),
+  (6, 20, 0xaaaaa62005faa000040060180406040005800400640004000418058404040404046444444444444755),
+  (6, 17, 0x2aaaaaaaaaaaa0462040004006406040005800460040004000460058404040404046444444444445d55),
+  (2, 7, 0x2aaaaaaaaaaaa6204000460041804001c00058004001c00000180018404040404046444444441d55555),
+  (6, 21, 0x22aaaaaaaaaa862006c0060180406040005800460040004600400040004640404046444444444444475),
+  (6, 24, 0xaaaaaa6205faa00004006018040604000580046004000580040004000604040404041c44444444445d),
+  (2, 10, 0x2aaaaaaaaaaa62004000460041804060400058004060400041804000584040404040406444475555555),
+  (2, 7, 0x2aaaaaaaaaa620004000406040184060400058004060400060004000464040404046444444441d55555),
+  (2, 9, 0x2aaaaaaaaaaaa62040004018400640005800580040604001c000400058404040404c44444444d555555),
+  (7, 13, 0xaaaaaaaaaaaa8118810001600118010061000180010019000100001901010100091111110355555555),
+  (5, 10, 0xaaaaaaaaaaa98800100180601018100016000660100610001000119010101010107111110135555555),
+  (1, 10, 0xaaaaaaaaaaa9881000106010181000160010181006100610000001901010101010711111111111d555),
+  (7, 10, 0xaaaaaaaaaaaa81188100016001180100011e0160010181000100001901010100091111110075555555),
+  (7, 23, 0x22aaaaaaa98800100060001001806010019000160010061000100001901010101010191111111117555),
+  (6, 27, tied-bits),
+  (6, 9, ten-bits),
+  (5, 15, free-bits) ]
+
+abbrev wins : Examples → Bool
+wins [] = true
+wins (r ∷ rs) =
+  let s = start r.0 r.1 in
+  let xs = decode 167 r.2 in
+  ltb r.0 8 && ltb r.1 32 && leb FINISH (run xs s) && intact xs (Some s) && wins rs
+
+abbrev union : Examples → ℕ
+union [] = 0
+union (r ∷ rs) = bit_or r.2 (union rs)
+
+abbrev common : Examples → ℕ
+common [] = 2 ^ 334 - 1
+common (r ∷ rs) = bit_and r.2 (common rs)
+
+-- Two bits for each turn. The only missing ones are the clutch at the gates.
+abbrev possible : ℕ → ℕ
+possible zero = 0
+possible (suc n) =
+  let k = 166 - n in
+  cond (eqb k 0 || (leb 17 k && leb k 22) || (leb 34 k && leb k 40)) 1 3 + 4 * possible n
+
+pub coverage : (wins examples ≡ true) × (union examples ≡ possible 167) × (common examples ≡ 0)
+coverage = (refl, refl, refl)
