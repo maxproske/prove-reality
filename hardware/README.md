@@ -115,8 +115,13 @@ RAM and beam phase are arbitrary.
   direction driver and cartridge pin laws, the dummy cycle reads the
   byte at PC + 1 ($1001 on the original 13-bit bus). The counter
   controls follow from the switch equations. The equations themselves
-  are premises. Preservation of the other registers, device effects
-  and the next opcode fetch remain open.
+  are premises.
+  With `BytePath` and two instances of `Cells`, A, X, Y and the stack
+  pointer at sample 17 also agree with `Step`. The input bytes are
+  symbolic. Decoder outputs disable writes to A, X and Y and select
+  stack feedback in both cycles. The proof assumes the cell switch
+  and charge retention equations. The five other status bits, device
+  effects and next opcode fetch remain open.
 * [StartupBus.deliver](StartupBus.antt) combines two separate obligations.
   `Output` requires the CPU address, data and direction for instruction-final
   TIA writes. `Transfer` requires the R/W wire, capture network and

@@ -1,7 +1,7 @@
 -- Index CPU samples from the high phase preceding the two vector reads.
 -- A reset-vector pair consumes two CPU cycles. The entry PC sample is
 -- at 14, corresponding to +5 on the running beam.
-from Rattle.dragster.crate.proofs.ResetStart use Networks, Asserted, Inhibit, force-reset, force-read, read1, read2, read3, read4, read5, read6, read7, read8, read9, read10, read11, Start, Rest, First, PcPath, FlagPath, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
+from Rattle.dragster.crate.proofs.ResetStart use Networks, Asserted, Inhibit, force-reset, force-read, read1, read2, read3, read4, read5, read6, read7, read8, read9, read10, read11, Start, Rest, First, BytePath, Cells, PcPath, FlagPath, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
 from Prim.Native.Nat use suc, zero
 from Rattle.dragster.crate.proofs.ClockPad use Phi2Pad, phi2
 from std.Path use ap, subst, sym, fun_ext, ◌∙◌
@@ -517,13 +517,13 @@ from-pins rom raw h r = release-reset rom (prior raw) (prefix raw) h r
 -- selected I latch against the same Step used by the game proof.
 mask-step : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (bit : Bool) →
   (bus rom keys).value d c.pc ≡ cond bit 0x78 0x58 →
-  ((step Machine (bus rom keys) c d).0.irq_off ≡ bit) × ((step Machine (bus rom keys) c d).0.pc ≡ ahead c.pc 1)
+  (step Machine (bus rom keys) c d).0 ≡ record c { pc = ahead c.pc 1; irq_off = bit }
 mask-step rom keys c d true op =
   let eq = fetched Machine (bus rom keys) c d (OneByte Sei) (ap decode op) in
-  (ap (λ z. z.0.irq_off) eq, ap (λ z. z.0.pc) eq)
+  ap (λ z. z.0) eq
 mask-step rom keys c d false op =
   let eq = fetched Machine (bus rom keys) c d (OneByte Cli) (ap decode op) in
-  (ap (λ z. z.0.irq_off) eq, ap (λ z. z.0.pc) eq)
+  ap (λ z. z.0) eq
 
 abbrev pub Mask : List ℕ → Inputs → Cpu → Machine → Wire → (ℕ → Wire) → Type 0
 Mask rom keys c d prior cpu =
@@ -540,7 +540,12 @@ Mask rom keys c d prior cpu =
     Latch (cpu 9) q s → Buffers s → Direction q s → Driver s →
     (s 1237 ≡ true → DataPins s (get_or rom (offset s) 0)) →
     (pads s ≡ (c.pc + 1) % 8192) × (s 1156 ≡ true) ×
-    (pad-byte s ≡ get_or rom ((c.pc + 1) % 2048) 0 % 256)))
+    (pad-byte s ≡ get_or rom ((c.pc + 1) % 2048) 0 % 256)) ×
+   (BytePath (cpu 3) (cpu 5) (cpu 9) (cpu 11) (cpu 15) (cpu 17) →
+    Cells (cpu 5) (cpu 9) (cpu 11) → Cells (cpu 11) (cpu 15) (cpu 17) →
+    let actual = registers (cpu 17) in let expected = (step Machine (bus rom keys) c d).0 in
+    (actual.a ≡ expected.a) × (actual.x ≡ expected.x) ×
+    (actual.y ≡ expected.y) × (actual.s ≡ expected.s)))
 
 -- The instruction at the reset vector is fetched from the selected
 -- cartridge. The address range follows from Flow at instruction zero.
@@ -575,13 +580,14 @@ first-read rom keys d raw beam clk cable bound h r fall rdy f =
     let flag = a.6 (running cpu 15) (running cpu 17) laws
       (high.0.0,high.0.1,high.1 ∙ phases.0) (low.0.0,low.0.1,low.1 ∙ phases.2) bit (opcode ∙ code) in
     let model = mask-step rom keys c d bit (read ∙ code) in
-    (flag.0,flag.1,flag.2,flag.3,flag.3 ∙ sym model.0,
+    let next = ap (λ z. z.pc) model in
+    (flag.0,flag.1,flag.2,flag.3,flag.3 ∙ sym (ap (λ z. z.irq_off) model),
      λ path first second parity.
        let storage = pc-low rom (startup cpu) (connect rom (startup cpu) (from-pins rom raw h r)) in
        let even : pc-storage (running cpu 5) % 2 ≡ 0 = omega only (storage,reset,parity) in
        let body = flag.4 path first second even in
-       (omega only (body.0,body.1,hi,model.1),body.4,body.5,
-        λ latch buffers direction driver socket.
+       (omega only (body.0,body.1,hi,next),body.4,body.5,
+        (λ latch buffers direction driver socket.
           let q = running cpu 11 in let s = running cpu 15 in
           let addr = body.8 latch buffers in
           let pins : pads s ≡ (c.pc + 1) % 8192 = omega only (addr,body.2,storage,reset,lo,hi) in
@@ -589,7 +595,13 @@ first-read rom keys d raw beam clk cable bound h r fall rdy f =
           let low : s 402 ≡ false = direction.1 ∙ grind_qf only (gate,body.6,body.7) in
           let page : pads s % 2048 ≡ (c.pc + 1) % 2048 = omega only pins in
           (pins,read-pin s driver low,cartridge rom s socket (omega only (lo,hi,pins)) ∙
-            ap (λ n. get_or rom n 0 % 256) page))))
+            ap (λ n. get_or rom n 0 % 256) page)),
+        λ controls left right.
+          let bits = body.9 controls left right in
+          (grind_qf only (bits.0, bits.1, bits.2, bits.3, bits.4, bits.5, bits.6, bits.7) ∙ sym (ap (λ z. z.a) model),
+           grind_qf only (bits.8, bits.9, bits.10, bits.11, bits.12, bits.13, bits.14, bits.15) ∙ sym (ap (λ z. z.x) model),
+           grind_qf only (bits.16, bits.17, bits.18, bits.19, bits.20, bits.21, bits.22, bits.23) ∙ sym (ap (λ z. z.y) model),
+           grind_qf only (bits.24, bits.25, bits.26, bits.27, bits.28, bits.29, bits.30, bits.31) ∙ sym (ap (λ z. z.s) model)))))
 
 -- The origin is computed from the TIA divider and counter, not
 -- selected from a replay. Shift both histories by exactly that amount.

@@ -1418,7 +1418,7 @@ retain(22, 1011, 943)
 nor(22, 1214, False, [1011])
 nor(22, 879, True, [1214, 248])
 pc_seed = [(i,n) for i,ns in [
-    (18,[710,1380]), (19,[710,943,971,236,646,1708,1357,690,1567,440,824]),
+    (18,[710,1380]), (19,[710,943,971,236,646,1708,1357,690,1567,440,824,310,1620,541]),
     (20,[943,717,1350]), (21,[971,67,862,17]), (22,[248,1350,926])
 ] for n in ns]
 for i, n in pc_seed:
@@ -1951,6 +1951,136 @@ for i in range(18, 25):
     if given[i]:
         print("  ((" + ") ×\n   (".join(given[i]) + "))" + (" ×" if i < 24 and any(given[i+1:]) else ""))
 pc_proof = proof
+# AXYS storage. A/X/Y feed back on PHI2 and float on PHI1 when
+# deselected. S samples its complement on PHI2 and refreshes on PHI1.
+def cell_laws():
+    nodes = {key.strip(): val for key, val in names.items()}
+    laws, lines, cells = [], [], []
+
+    def law(term):
+        laws.append(term)
+        return f"h.{len(laws)-1}"
+
+    for reg, write_gate in zip("axys", (534, 1186, 325, 874)):
+        for j in range(8):
+            n = nodes[f"{reg}{j}"]
+            cells.append(n)
+            feedback = 654 if reg == "s" else 943
+            assert sorted(g for g, _ in inc(n)) == sorted([feedback, write_gate])
+            [out] = [m for g, m in inc(n) if g == feedback]
+            [inv] = [g for g, m in inc(out) if m == 558]
+            if reg != "s":
+                assert inc(inv) == [(n, 558)]
+                first = law(gate("p", inv)[0])
+                second = law(gate("p", out)[0])
+                sample = law(f"{channel('v', n, out)} ≡ true → v {n} ≡ p {out}")
+                hold = law(f"q 943 ≡ false → q {write_gate} ≡ false → q {n} ≡ v {n}")
+                lines += [
+                    f"  let x : p {inv} ≡ not (p {n}) = {first} in",
+                    f"  let y : p {out} ≡ not (p {inv}) = {second} in",
+                    f"  let z : v {n} ≡ p {out} = {sample} hi in",
+                    f"  let bit{n} : q {n} ≡ p {n} = {hold} low off{write_gate} ∙ z ∙ grind_qf only (x,y) in",
+                ]
+            else:
+                [(clk, src)] = inc(inv)
+                assert clk == 943 and (n, 558) in inc(src)
+                hold = law(f"v 654 ≡ false → v 874 ≡ false → v {n} ≡ p {n}")
+                first = law(gate("v", src)[0])
+                sample = law(passgate("v", inv, 943))
+                keep = law(f"q 943 ≡ false → q {inv} ≡ v {inv}")
+                second = law(gate("q", out)[0])
+                refresh = law("q 874 ≡ false → " + passgate("q", n, 654))
+                lines += [
+                    f"  let x : v {n} ≡ p {n} = {hold} quiet idle in",
+                    f"  let y : v {src} ≡ not (v {n}) = {first} in",
+                    f"  let z : q {inv} ≡ v {src} = {keep} low ∙ {sample} hi in",
+                    f"  let u : q {out} ≡ not (q {inv}) = {second} in",
+                    f"  let bit{n} : q {n} ≡ p {n} = {refresh} off874 refresh ∙ grind_qf only (x,y,z,u) in",
+                ]
+    print("""
+abbrev pub Cells : Wire → Wire → Wire → Type 0
+Cells p v q =""")
+    print("  (" + ") ×\n  (".join(laws) + ")")
+    print("""
+abbrev pub SameBytes : Wire → Wire → Type 0
+SameBytes p q =""")
+    print("  " + " ×\n  ".join(f"(q {n} ≡ p {n})" for n in cells))
+    print("""
+preserve : (p v q : Wire) → Cells p v q → v 943 ≡ true → q 943 ≡ false →
+  q 534 ≡ false → q 1186 ≡ false → q 325 ≡ false →
+  v 654 ≡ false → v 874 ≡ false → q 654 ≡ true → q 874 ≡ false → SameBytes p q
+preserve p v q h hi low off534 off1186 off325 quiet idle refresh off874 =""")
+    print("\n".join(lines))
+    print("  (" + ",".join(f"bit{n}" for n in cells) + ")")
+    return cells
+
+
+cells = cell_laws()
+given = [[] for _ in range(25)]
+proof = []
+phase_base = 20
+# Reset left the BRK decode in the IR before the first opcode load.
+for j in (0, 3, 7):
+    _, _, _, reg, bit = lanes[j]
+    [inv] = [m for g, m in inc(reg) if g == 943]
+    retain(20, reg, 879)
+    nor(20, bit, False, [reg])
+    nor(20, inv, True, [bit])
+    eq = declare(21, f"{channel('w21', reg, inv)} ≡ true → w21 {reg} ≡ w20 {inv}")
+    know(21, reg, True, f"{eq} e21x943 ∙ {use(20, inv)}")
+    nor(21, bit, False, [reg])
+    nor(21, inv, True, [bit])
+for inv, bit in [(194, 328), (1320, 1328)]:
+    nor(23, inv, True, [bit])
+
+for j in (21, 23):
+    i = j + 1
+    # Each PLA term has an active pull-down for BRK timing or SEI/CLI.
+    for decode in (1455, 844, 616, 1358):
+        inputs = [g for g, m in inc(decode) if m == 558]
+        for n in inputs:
+            if n in (917, 1109):
+                continue
+            witness = next(g for g, m in inc(n) if m == 558 and facts.get((j, g)))
+            nor(j, n, False, [witness])
+        if decode == 1358:
+            nor(j, 712, False, [971 if j == 21 else 1112])
+            nor(j, 383, True, [712])
+            nor(j, 917, False, [383])
+            terms = [g for g, m in inc(1464) if m == 558]
+            for n in terms:
+                if (j, n) not in facts:
+                    witness = next(g for g, m in inc(n) if m == 558 and facts.get((j, g)))
+                    nor(j, n, False, [witness])
+            nor(j, 1464, True, terms)
+            nor(j, 1109, False, [1464])
+        nor(j, decode, True, inputs)
+    nor(j, 396, False, [1358])
+    for n in (1505, 459, 460, 796, 521):
+        transfer(j, n, 943)
+        retain(i, n, 943)
+    for n, inv, source_node, select in [(830,1047,1505,534), (625,662,459,1186),
+                                         (692,441,460,325), (6,282,521,874)]:
+        nor(i, n, False, [source_node])
+        nor(i, inv, True, [n])
+        discharge(i, select, inv)
+    for n in (654, 874):
+        discharge(j, n, 943)
+    for n in (43, 1247):
+        discharge(i, n, 710)
+    nor(i, 35, True, [796, 43])
+    nor(i, 71, False, [35])
+    eq = declare(i, f"w{i} 654 ≡ not ({channel(f'w{i}',654,558)})")
+    proof.append(f"  let sel : w{i} 654 ≡ not ((w{i} 943 || w{i} 71) || w{i} 1247) = {eq} in")
+    know(i, 654, True, f"grind_qf only (sel,e{i}x943,e{i}x71,e{i}x1247)")
+
+print("""
+abbrev pub BytePath : Wire → Wire → Wire → Wire → Wire → Wire → Type 0
+BytePath w19 w20 w21 w22 w23 w24 =""")
+for i in range(20, 25):
+    print("  ((" + ") ×\n   (".join(given[i]) + "))" + (" ×" if i < 24 else ""))
+byte_proof = proof
+
 proof = flag_proof
 
 print("""
@@ -1963,7 +2093,8 @@ Flag a b t u q s p =
    pc-storage t % 2 ≡ 0 →
    (word q ≡ word t + 1) × (word p ≡ word q) ×
    (pc-storage q ≡ pc-storage t + 1) × (pc-storage p ≡ pc-storage q) × AddressBus q × AddressBus p ×
-   (q 710 ≡ true) × (q 1131 ≡ true) × (Latch u q s → Buffers s → pads s ≡ pc-storage q))
+   (q 710 ≡ true) × (q 1131 ≡ true) × (Latch u q s → Buffers s → pads s ≡ pc-storage q) ×
+   (BytePath b t u q s p → Cells t u q → Cells q s p → SameBytes t p))
 
 abbrev Seed : Wire → Wire → Wire → Wire → Wire → Type 0
 Seed w18 w19 w20 w21 w22 =""")
@@ -1989,7 +2120,12 @@ print(f"""  let write : w24 1553 ≡ w24 845 = {write} e24x710 in
     let plus = ap {{B = ℕ}} (λ x. cond x 0 1) begin in
     let stop = ap {{B = ℕ}} (λ x. cond x 0 1) a.0 in
     (omega only (a.2,plus),omega only (b.2,stop),omega only (a.1,plus),omega only (b.1,stop),a.3,b.3,
-     e22x710,e22x1131,λ latch drive. entry-address w21 w22 w23 a.3 latch drive e22x710 e23x943 e23x710 e22x639 e22x821))
+     e22x710,e22x1131,(λ latch drive. entry-address w21 w22 w23 a.3 latch drive e22x710 e23x943 e23x710 e22x639 e22x821),
+     λ h left right.
+{chr(10).join('    '+line for line in byte_proof)}
+      let fst = preserve w20 w21 w22 left e21x943 e22x943 e22x534 e22x1186 e22x325 e21x654 e21x874 e22x654 e22x874 in
+      let snd = preserve w22 w23 w24 right e23x943 e24x943 e24x534 e24x1186 e24x325 e23x654 e23x874 e24x654 e24x874 in
+      ({','.join(f'snd.{j} ∙ fst.{j}' for j in range(len(cells)))})))
 """)
 print("""
 abbrev pub First : List ℕ → (ℕ → Wire) → Type 0
