@@ -31,7 +31,7 @@ from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty, schedule
 from Rattle.dragster.specs.Ntsc use Board
 from Rattle.dragster.crate.proofs.Bridge use fixed, wired as wiring
 from Rattle.dragster.crate.proofs.Pads use Coupled
-from Rattle.dragster.crate.proofs.Graphics use End0, End1, Position1, end0, end1, Sweep0, Sweep1, Gap0, Gap1, releaseGap0, releaseGap1, disabled0, disabled1, Glyph, Selector0, Selector1, reduceSelector0, reduceSelector1, Trace, Wire, Band0, Band1, band0, band1, Pixels, serial-digits
+from Rattle.dragster.crate.proofs.Graphics use Keep0, Enable0, End0, End1, Position1, end0, end1, Sweep0, Sweep1, Gap0, Gap1, releaseGap0, releaseGap1, disabled0, disabled1, Glyph, Selector0, Selector1, reduceSelector0, reduceSelector1, Trace, Wire, Band0, Band1, band0, band1, Pixels, serial-digits
 from Rattle.dragster.crate.proofs.Positioning use Setup, Row, starts, clocks, carrier
 
 from Rattle.dragster.crate.proofs.Luma use Circuit, Polarity, output, Visible, dark, digit, bit
@@ -455,3 +455,63 @@ pub selected : (D : Type 0) (dev : Bus D) (ram : D → ℕ → ℕ) (timing : D 
 unfolding lane
 selected D dev ram timing sync rom cpu state n wait racer font panel shown =
   (lane D dev ram timing sync rom cpu state n wait racer font panel shown, λ clean over. refl)
+
+-- Between x=99 and x=106, P0 is still in the gap already needed
+-- at x=107. P1 has just reached its terminal count at x=98.
+abbrev pub Between : Setup → (ℕ → ℕ → Wire) → Type 0
+Between s w = (y i : ℕ) → y < 8 → i < 8 →
+  let v = light w 198 y i 0 in
+  let hi = gap s 636 y (17 + 2 * i) in
+  Selector0 v × Keep0 hi × Enable0 v × (v 1400 ≡ hi 1400) ×
+  Selector1 v × Gap1 (gap s 652 y) (1 + 2 * i) v
+
+pub quiet : (s : Setup) (w : ℕ → ℕ → Wire) →
+  ((y : ℕ) → y < 8 → Row s y (w y)) → (before : ℕ → Latches) →
+  Strip Selector0 444 Drive0 before 83 (historyAt w 166) (highAt w 165) →
+  Strip Selector1 389 Drive1 before 91 (historyAt w 182) (highAt w 181) →
+  Cell true s 636 214 (light w 214) → Between s w →
+  (y i : ℕ) → y < 8 → i < 8 →
+  let v = light w 198 y i 0 in (v 1790 ≡ false) × (v 2115 ≡ false)
+quiet s w rows before left right next gates y i row col =
+  let line = rows y row in
+  let first = starts s y (w y) line in
+  let a = historyAt w 166 in
+  let b = historyAt w 182 in
+  let sweep0 : Sweep0 (λ j. a y j 7) (highAt w 165 y) =
+    ((left y row).0, λ j lt.
+      let pair = (levels s y (w y) line 83 j omega omega lt).0 in
+      let eq = last w 166 omega y j lt in
+      (ap (λ (v : Wire). v 90) (sym eq) ∙ ap (λ t. w y t 90) omega ∙ pair.0, pair.1)) in
+  let sweep1 : Sweep1 (λ j. b y j 7) (highAt w 181 y) =
+    ((right y row).0, λ j lt.
+      let pair = (levels s y (w y) line 91 j omega omega lt).1 in
+      let eq = last w 182 omega y j lt in
+      (ap (λ (v : Wire). v 1219) (sym eq) ∙ ap (λ t. w y t 1219) omega ∙ pair.0, pair.1)) in
+  let at0 : a y 7 7 ≡ gap s 636 y 0 =
+    sym (last w 166 omega y 7 omega) ∙
+    ap (λ f. f (166 + 2 * 7 + 0)) line.10 ∙ ap s.beam omega in
+  let at1 : b y 7 7 ≡ gap s 652 y 0 =
+    sym (last w 182 omega y 7 omega) ∙
+    ap (λ f. f (182 + 2 * 7 + 0)) line.10 ∙ ap s.beam omega in
+  let done0 = subst End0 at0 (end0 (λ j. a y j 7) (highAt w 165 y) sweep0 first.0.1) in
+  let done1 = subst End1 at1 (end1 (λ j. b y j 7) (highAt w 181 y) sweep1 first.1.1) in
+  let h = gates y i row col in
+  let prefix = (next y 0 row omega).0.1 in
+  let v = light w 198 y i 0 in
+  let g0 = releaseGap0 (gap s 636 y) (17 + 2 * i) v
+    (prefix.0, λ k le. prefix.1 k (omega only (col, le)), h.1, h.2, h.3) done0 in
+  let g1 = releaseGap1 (gap s 652 y) (1 + 2 * i) v h.5 done1 in
+  let clk = levels s y (w y) line 99 i omega omega col in
+  let low : w y (198 + 2 * i) ≡ v = ap (w y) omega in
+  let hi0 : w y (197 + 2 * i) ≡ gap s 636 y (17 + 2 * i) =
+    ap (λ f. f (197 + 2 * i)) line.10 ∙ ap s.beam omega in
+  let hi1 : w y (197 + 2 * i) ≡ gap s 652 y (1 + 2 * i) =
+    ap (λ f. f (197 + 2 * i)) line.10 ∙ ap s.beam omega in
+  let off0 = disabled0 (gap s 636 y) (17 + 2 * i) v g0
+    (sym (ap (λ z. z 90) hi0) ∙ clk.0.1) (sym (ap (λ z. z 90) low) ∙ clk.0.0) in
+  let off1 = disabled1 (gap s 652 y) (1 + 2 * i) v g1
+    (sym (ap (λ z. z 1219) hi1) ∙ clk.1.1) (sym (ap (λ z. z 1219) low) ∙ clk.1.0) in
+  let p = reduceSelector0 v h.0 in
+  let q = reduceSelector1 v h.4 in
+  (grind_qf only (off0, p.15, p.16, p.17, p.18),
+   grind_qf only (off1, q.15, q.16, q.17, q.18))

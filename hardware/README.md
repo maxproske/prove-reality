@@ -306,9 +306,12 @@ premises include the data hold while ENABL conducts, isolation after
 the strobe, undelayed mode, and latch settling. [Point.render](Point.antt)
 uses that bit on the **next** row. The last write comes too late to
 make a fourth dark row. [Luma.dot](Luma.antt) follows the ball signal
-through priority, palette and blanking. The players and competing
-objects must be inactive here, and the ball and background colour
-settings remain inputs.
+through priority, palette and blanking. [Glass.quiet](Glass.antt)
+derives both inactive player outputs at the separator. P0 uses the
+prefix of the gap already required at x = 107. P1 uses the terminal
+count at x = 98. Both use the actual row clocks and serializer starts.
+Selectors, dynamic retention, absence of new triggers, other inactive
+objects and the ball and background colours remain inputs.
 
 The mask covers all eight rows and columns 99 through 106. Its only
 dark pixels on rows 1 through 7 are at x = 102 and 103 on rows 5, 6
@@ -420,6 +423,7 @@ In separate generated copies the checker rejected these changes.
 | Require one more instruction of separation after setup | `Install.ordered` |
 | Change a RESP delay to 27 ticks | `Alignment.timed` |
 | Shift the P1 gap by one half-clock | Previous row's terminal count |
+| Shift the separator gap by one half-clock or use the tenths launch for the ones column | `Glass.quiet` |
 | Remove the indexed dummy read from the expected log | `Contact.recorded` |
 | Change NUSIZ0 data from 6 to 7 | `Install.row` |
 | Use lane 0's setup for lane 1 | `Readout.finish` |
