@@ -1276,3 +1276,18 @@ cone("BallMaster", [1410, 1073, 2380, 440, 177])
 cone("BallSlave", [2303, 2043])
 cone("BallMix", [595])
 print(f"-- {len(used)-start} additional transistor records for ball storage and output")
+# Ball position decoder and width selection. The dynamic master (601)
+# and slave (2150) are evaluated only on their conducting phases.
+start = len(used)
+cone("BallDivider", [690, 245, 1187, 1351, 2460, 296, 197, 1120, 359, 195, 1960, 995, 1000, 540])
+cone("BallDecode", [652, 1953, 1760, 2342])
+cone("BallSize", [493, 2157, 1638, 720, 1764])
+cone("BallCopy", [1018])
+assert names[1833] == "CTRLPF"
+assert device(1342, 2223, 1833) != device(1342, 1189, 350)
+assert device(1476, 889, 1833) != device(1476, 1624, 350)
+assert device(1624, G, 1522) != device(1522, G, 1476)
+net("size1476", sorted({i for n in [1476, 1624, 1522] for i, _, _ in inc(n)}))
+for n, clock, src in [(601, 1000, 2342), (2150, 540, 1018)]:
+    assert inc(n) == [(device(n, src, clock), clock, src)]
+print(f"-- {len(used)-start} additional transistor records for the ball divider, decode and width")
