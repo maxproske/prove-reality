@@ -63,6 +63,9 @@ from Rattle.dragster.crate.proofs.Tia use Wire, Stable, Captured, behavior, clea
     wired, inter, wired-cpu, wired-trace, wired-initial, state, realizes, capture, event, stop
 from Rattle.dragster.specs.Ntsc use stall, on_read, on_write, tia, base
 from Rattle.dragster.types use ntsc-Beam as Beam
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.crate.proofs.Pla use opcode, agrees, Settled, branch-switches
 
 abbrev pub devices : List (ℕ × ℕ × ℕ)
 devices = [""")
@@ -461,3 +464,172 @@ wsync p v up down a addr byte c write rw cs pins chip reg high low hi lo keep ou
   (w.0, w.1, grind_qf only (chip, reg), pulse,
    grind_qf only (pulse, b, q, en, inv, outside, edge.2))
 """)
+
+# External data pads -> predecode -> instruction register on the first
+# low phase after a released SYNC read. Follow the pass gates backwards.
+def pass_to(n, gate):
+    [other] = [m for _, g, m in inc(n) if g == gate]
+    return other
+
+def inverter(n):
+    [gate] = [g for _, g, m in inc(n) if m == 558]
+    return gate
+
+bits = []
+fetch_ids = set()
+def include(n, sign, count):
+    assert pulls[n] == sign and len(inc(n)) == count
+    fetch_ids.update(i for i, _, _ in inc(n))
+
+for bit in range(8):
+    db, pd, mask, ir = [names[k] for k in (f"db{bit}", f"pd{bit}", f"pd{bit}.clearIR", f"ir{bit}")]
+    source_db = pass_to(pd, 943)
+    reg = inverter(ir)
+    link = pass_to(reg, 879)
+    inv = pass_to(link, 710)
+    assert inverter(source_db) == db and inverter(inv) == mask
+    assert sorted((g,m) for _,g,m in inc(mask)) == sorted([(1077,558),(pd,558)])
+    assert pass_to(reg, 943) == names[f"notir{bit}"]
+    for n, sign, count in [(pd,"-",1),(source_db,"+",2),(mask,"+",2),(inv,"+",2),(link,"-",2),(reg,"-",2)]:
+        include(n, sign, count)
+    bits.append((db, source_db, pd, mask, inv, link, reg))
+for n, sign, count in [(539,"-",12),(445,"+",1),(1011,"-",1),(1214,"+",1),
+                       (827,"+",3),(1472,"-",1),(1077,"+",1),(380,"-",2)]:
+    include(n, sign, count)
+assert names["sync"] == 539 and names["clearIR"] == 1077
+print("""
+abbrev pub fetch-devices : List (ℕ × ℕ × ℕ)
+fetch-devices = [""")
+for i in sorted(fetch_ids):
+    print("  " + str(edges[i][1:]) + ("," if i != max(fetch_ids) else "") + f"  -- t{i}")
+print("""  ]
+
+abbrev path : Wire → ℕ → ℕ → Bool
+path w x y = rail w x y false fetch-devices
+
+-- Settled pulled nodes, conducting pass channels, and isolated PD retention.
+abbrev Lane : Wire → Wire → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+Lane v q src pd mask inv link reg =
+  (v src ≡ not (path v src 558)) × (path v pd src ≡ true → v pd ≡ v src) ×
+  (q pd ≡ v pd) × (q mask ≡ not (path q mask 558)) ×
+  (q inv ≡ not (path q inv 558)) × (path q link inv ≡ true → q link ≡ q inv) ×
+  (path q reg link ≡ true → q reg ≡ q link)
+
+abbrev pub Load : Wire → Wire → Type 0
+Load v q =
+  (path v 539 558 ≡ true → v 539 ≡ false) × (v 445 ≡ not (path v 445 558)) ×
+  (path v 1011 862 ≡ true → v 1011 ≡ v 862) × (q 1011 ≡ v 1011) ×
+  (q 1214 ≡ not (path q 1214 558)) × (q 827 ≡ not (path q 827 558)) ×
+  (path q 1077 380 ≡ true → path q 380 558 ≡ true → q 1077 ≡ false) ×""")
+print("  " + " ×\n  ".join("Lane v q " + " ".join(map(str,row[1:])) for row in bits))
+args = " ".join(f"(not (v {d}))" for d,*_ in bits)
+regs = " ".join(f"(q {row[-1]})" for row in bits)
+print(f"""
+abbrev pub pad-byte : Wire → ℕ
+pad-byte v = opcode {args}
+
+-- v is the high phase of the final read, q the subsequent low phase.
+-- SYNC is high. Interrupt and reset inhibition are inactive.
+pub fetched : (b : ℕ → Wire) (w : ℕ → ℕ → Wire) (n : ℕ) (a : Beam)
+  (p v u : ℕ → Wire) (q : Wire) (c : Cpu) → ReadTrace b w n a p v u →
+  let x = v (stall a) in
+  Core q → q 558 ≡ false → q 1171 ≡ false → q 197 ≡ x 197 →
+  x 539 ≡ true → q 1350 ≡ false → q 926 ≡ false → Load x q → Settled q c →
+  (q 879 ≡ true) × (opcode {regs} ≡ pad-byte x) ×
+  agrees (decode (pad-byte x)) (q 971) (q 1567) c (q 1239, q 660, q 1544)
+fetched b w n a p v u q c h core gnd low keep sync irq rst l s =
+  let i = stall a in
+  let x = v i in
+  let r = linked b w n a i (p i) x (u i) h.0 (h.2 i omega) omega in
+  let high : x 943 ≡ true = (clocks x r.1 r.5).1 ∙ r.7 in
+  let phi : q 710 ≡ true = grind_qf only ((clocks q core gnd).0, low) in
+  let free = (finish-read b w n a p v u 0 h).0 in""")
+facts([198,248],s="r.1",v="x")
+print("  let saved : x 197 ≡ false = grind_qf only (free, e198, e248) in")
+facts([198,248,879],s="core",v="q")
+print("""  let go : q 248 ≡ false = grind_qf only (keep, saved, e198, e248) in
+  let pin : ((((x 445 || x 445) || x 445) || x 445) || x 445) ≡ true → x 539 ≡ false = l.0 in
+  let pull : x 445 ≡ true → x 539 ≡ false = λ on. pin (grind_qf only on) in
+  let inv : x 445 ≡ not (x 862) = l.1 in
+  let out : x 862 ≡ true = grind_qf only (pull, sync, inv) in
+  let pipe : q 1011 ≡ true = l.3 ∙ l.2 high ∙ out in
+  let no : q 1214 ≡ not (q 1011) = l.4 in
+  let fetch : q 879 ≡ true = grind_qf only (pipe, no, e879, go) in
+  let allow : q 827 ≡ not (q 1350 || q 926) = l.5 in
+  let active : q 827 ≡ true = grind_qf only (allow, irq, rst) in
+  let clear : q 1077 ≡ false = l.6 fetch active in""")
+for i, (db, src, pd, mask, inv, link, reg) in enumerate(bits):
+    nor = " || ".join(f"q {g}" for _,g,_ in inc(mask))
+    print(f"""  let lane = l.{i+7} in
+  let src : x {src} ≡ not (x {db}) = lane.0 in
+  let pd : q {pd} ≡ not (x {db}) = lane.2 ∙ lane.1 high ∙ src in
+  let gate : q {mask} ≡ not ({nor}) = lane.3 in
+  let inv : q {inv} ≡ not (q {mask}) = lane.4 in
+  let bit{i} : q {reg} ≡ not (x {db}) =
+    lane.6 fetch ∙ lane.5 phi ∙ grind_qf only (inv, gate, pd, clear) in""")
+print(f"""  let same : opcode {regs} ≡ pad-byte x =
+    grind only (bit0, bit1, bit2, bit3, bit4, bit5, bit6, bit7) in
+  (fetch, same, subst (λ byte. agrees (decode byte) (q 971) (q 1567) c (q 1239, q 660, q 1544))
+    same (branch-switches q c s))""")
+
+# Each external address bit has complementary drivers. A13-A15 are
+# internal to the 6507. Keep parallel pad transistors in the check.
+print("""
+abbrev Buffer : Wire → List (ℕ × ℕ × ℕ) → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+Buffer v es pos neg down up pad =
+  let low = λ (n : ℕ). rail v n 558 false es in
+  let high = λ (n : ℕ). rail v n 657 false es in
+  (v pos ≡ not (low pos)) × (v neg ≡ not (low neg)) ×
+  (v down ≡ not (low down)) × (v up ≡ not (low up)) ×
+  (low pad ≡ true → v pad ≡ false) × (high pad ≡ true → v pad ≡ true)
+""")
+buffers, pads, latches = [], [], []
+for i in range(13):
+    pad = names[f"ab{i}"]
+    [down] = {g for _,g,m in inc(pad) if m == 558}
+    [up] = {g for _,g,m in inc(pad) if m == 657}
+    pos = inverter(down)
+    neg = inverter(up)
+    latch = inverter(pos)
+    assert inverter(neg) == pos and pass_to(down,943) == latch
+    assert sorted((g,m) for _,g,m in inc(up)) == sorted([(pos,657),(neg,558)])
+    assert len(inc(pos)) == len(inc(neg)) == 1 and len(inc(down)) == 3
+    assert (neg,657) in [(g,m) for _,g,m in inc(down)]
+    assert all(m in (558,657) for _,g,m in inc(pad))
+    nodes = (pos, neg, down, up, pad)
+    assert [pulls[n] for n in nodes] == ["+","+","-","-","-"]
+    ids = sorted({j for n in nodes for j,_,_ in inc(n)})
+    print(f"abbrev ab{i} : List (ℕ × ℕ × ℕ)\nab{i} = [")
+    for j in ids:
+        print("  " + str(edges[j][1:]) + ("," if j != ids[-1] else "") + f"  -- t{j}")
+    print("  ]")
+    buffers.append(f"Buffer v ab{i} " + " ".join(map(str,nodes)))
+    pads.append(pad)
+    latches.append(latch)
+    def drivers(rail):
+        return fold([f"(v {g})" for _,g,m in inc(pad) if rail == m])
+    print(f"""
+pin{i} : (v : Wire) → {buffers[-1]} →
+  (v {pad} ≡ not (v {latch})) × (v {down} ≡ rail v {down} 657 false ab{i}) ×
+  (v {up} ≡ rail v {up} 657 false ab{i})
+pin{i} v h =
+  let a : v {pos} ≡ not (v {latch}) = h.0 in
+  let b : v {neg} ≡ not (v {pos}) = h.1 in
+  let d : v {down} ≡ not (v {pos}) = h.2 in
+  let u : v {up} ≡ not (v {neg}) = h.3 in
+  let lo : {drivers(558)} ≡ true → v {pad} ≡ false = h.4 in
+  let hi : {drivers(657)} ≡ true → v {pad} ≡ true = h.5 in
+  let down : v {down} ≡ v {neg} = grind_qf only (b, d) in
+  let up : v {up} ≡ v {pos} = grind_qf only (b, u) in
+  (grind_qf only (lo, hi, d, up, a), down, up)
+""")
+print("abbrev pub Buffers : Wire → Type 0\nBuffers v =\n  " + " ×\n  ".join(buffers))
+for label, wires in [("pads",pads),("latches",latches)]:
+    print(f"\nabbrev pub {label} : Wire → ℕ\n{label} v =")
+    print("  " + " +\n  ".join(f"cond (v {node}) {1<<i} 0" if label=="pads" else f"cond (not (v {node})) {1<<i} 0" for i,node in enumerate(wires)))
+print("""
+pub address : (v : Wire) → Buffers v → pads v ≡ latches v
+address v h =""")
+for i in range(13):
+    print(f"  let b{i} = (pin{i} v h.{i}).0 in")
+print("  grind only (" + ", ".join(f"b{i}" for i in range(13)) + ")")

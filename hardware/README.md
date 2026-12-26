@@ -19,6 +19,7 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 |---|---:|---|
 | [Pla](PLA.md) | 60 | Branch selection and flag logic on 6502 rev D |
 | [Ready](READY.md) | 65 | CPU read stalls and write progress |
+| [Fetch](Fetch.antt) | 294 additional | Address drivers, SYNC, predecode and instruction register |
 | [Tia](TIA.md) | 272 | Horizontal divider, blanking decodes, PH0 and WSYNC |
 | [Graphics](GRAPHICS.md) | 430 | Player latches, delay, reflection and serial output |
 | [Luma](Luma.antt) | 118 additional | Player priority, palette selection and three luminance controls |
@@ -28,6 +29,28 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 | [Blank](Blank.antt) | 19 additional | Blanking latch and ordinary player clock |
 | [Divider](Divider.antt) | 72 additional | Both player clock dividers |
 | [Pads](PADS.md) | 83 | Address and data drivers, player clock outputs |
+
+[Fetch.instruction](Fetch.antt) uses the cartridge proof at an arbitrary
+instruction boundary. Given the program counter on the internal address
+latches, the address drivers select the cartridge. On a released SYNC
+read, the instruction register and branch decoder agree with the opcode
+used by the timed board. The cartridge response, clock connections,
+retention and CPU control state remain premises. The proof does not
+derive the next program counter.
+
+[Timer](Timer.antt) implements the loaded TIM64T timer with a byte,
+a six-bit divider and an underflow flag. Its ticks, reads and writes
+agree with the timed board, including delayed reads. The invariant
+bounds the time to underflow by 16,384 clocks. The board acknowledges
+INTIM at release. Earlier acknowledgements have the same effect if
+the held samples end by the first underflow byte (`holds`).
+
+[Startup](Startup.antt) assumes the first INTIM poll at tick 3,669,
+then one every seven ticks. In the board's 1024-clock mode, for
+initial due times from 0 through 262,144, the first zero occurs by
+tick 262,746. Initial due time 84 attains the bound. The replay's
+1,024 gives tick 176,730. These are digital timer results under the
+board's restoration rule. The physical RIOT implementation is open.
 
 [Glass.outputs](Glass.antt) starts with the same program and game premises
 as Monitor. For an eligible lane it locates the strip and uses the actual
@@ -48,7 +71,8 @@ any digit bits. To test the proof, change only gate 992 to 743 on
 device 775 in the generated Graphics file. The PassLight reduction fails.
 
 `Glass.Cell` takes all four samples from the same beam as the player
-counters. Each digit starts at its own clock (83, 91, 107 or 115).
+counters. `historyAt` samples GRP transfers one colour clock after
+their CPU ticks and holds the stored bits for future writes. Each digit starts at its own clock (83, 91, 107 or 115).
 For every one of its 64 pixels, the three luminance controls three
 half-clocks later encode the corresponding bit of the ROM glyph.
 The proof uses the inactive player's selector and disable signal.

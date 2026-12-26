@@ -8,7 +8,7 @@ It does not prove stability of the address bus or a complete CPU transition.
 ## CPU result
 
 The extractor checks source hashes and follows both channel terminals.
-ANTT checks the resulting 65 triples. A high gate conducts. Each modeled
+The RDY network has 65 triples. A high gate conducts. Each modeled
 output is low exactly when a conducting path to ground exists within two
 channels. Pulled nodes otherwise rise. `driven` checks the corresponding
 VCC paths for direct drivers. The Python extraction, pull markings, scope
@@ -62,3 +62,20 @@ and address tests, captured input retention and a write outside clear.
 The proof does not derive CLK2 from CPU outputs, all inter-sample
 events, analog propagation or setup times, nor the equivalence of
 revision D to a specific 6507. TIA timing assumptions are in TIA.md.
+
+
+## Instruction fetch
+
+`address` checks the complementary drivers of all 13 external
+address bits (210 devices). `fetched` uses 84 additional devices.
+With SYNC asserted and reset and interrupt inhibition inactive,
+the final released read supplies the eight data bits to predecode.
+The following low phase transfers the inverted bits into the
+instruction register and `Pla.branch-switches` checks the decoder.
+
+`Fetch.instruction` uses `Console.replay` to transport the bound on
+instruction addresses to the timed bus. The 13-bit latch value must
+match the low bits of the model PC. `Socket` supplies the cartridge
+byte selected by A0 through A10 when A12 is high. The theorem assumes
+retention across isolated phases and the PLA flag mapping. It leaves
+the remaining instruction cycles open.

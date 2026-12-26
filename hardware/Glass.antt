@@ -1,7 +1,7 @@
 -- The numbered output nodes, given the sampled switch constraints.
 -- The 151-instruction trace, its entry point and the GRP log are outputs.
 from Prim.Native.Nat use suc
-from RattleGenerated.Prelude use ◌*◌, List, Bool, false, true, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use ◌*◌, List, Bool, cond, eqb, ltb, ◌-◌, false, true, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌
 from std.Path use subst, sym, ap, ◌∙◌
 from Rattle.cpu.types use Cpu
 from Rattle.cpu.specs.Step use Bus, pins13, run
@@ -9,7 +9,7 @@ from Rattle.dragster.types use frame-Car as Car, ntsc-Beam as Beam
 from Rattle.dragster.specs.Frame use byte, car
 from Rattle.dragster.specs.Bound use Bound, Panel, Lift, TOP, Wired, vector
 from Rattle.dragster.specs.Rules use Fastest
-from Rattle.dragster.specs.Video use Font, Program, layout, Sequence
+from Rattle.dragster.specs.Video use Font, Program, layout, Sequence, delta
 from Rattle.dragster.specs.Scope use Kernel, Stages, icon
 from Rattle.dragster.crate.proofs.Console use Wiring, console-bound
 from Rattle.dragster.crate.proofs.Monitor use Shown, monitor, timed
@@ -37,21 +37,37 @@ abbrev inactive : Bool → Wire → Type 0
 inactive false v = Selector1 v × (v 1895 ≡ true)
 inactive true v = Selector0 v × (v 394 ≡ true)
 
-abbrev pub Cell : Bool → Trace → Trace → Type 0
-Cell second h r = (y i : ℕ) → y < 8 → i < 8 →
+abbrev pub Cell : Bool → Trace → Type 0
+Cell second r = (y i : ℕ) → y < 8 → i < 8 →
   let t = r y i in
-  (t 0 ≡ h y i 7) × inactive second (t 0) ×
+  inactive second (t 0) ×
   Path (t 0) (t 1) (t 2) (t 3) × (t 3 10 ≡ false)
 
-visible : (second : Bool) (h r : Trace) → Cell second h r → Visible second h r
-visible false h r cell y i row col =
+visible : (second : Bool) (h r : Trace) → Cell second r →
+  ((y i : ℕ) → i < 8 → r y i 0 ≡ h y i 7) → Visible second h r
+visible false h r cell same y i row col =
   let c = cell y i row col in
-  let e = reduceSelector1 (r y i 0) c.1.0 in
-  (ap (λ (v : Wire). v 1790) c.0, grind_qf only (c.1.1, e.15, e.16, e.17, e.18), c.2, c.3)
-visible true h r cell y i row col =
+  let e = reduceSelector1 (r y i 0) c.0.0 in
+  (ap (λ (v : Wire). v 1790) (same y i col), grind_qf only (c.0.1, e.15, e.16, e.17, e.18), c.1, c.2)
+visible true h r cell same y i row col =
   let c = cell y i row col in
-  let e = reduceSelector0 (r y i 0) c.1.0 in
-  (ap (λ (v : Wire). v 2115) c.0, grind_qf only (c.1.1, e.15, e.16, e.17, e.18), c.2, c.3)
+  let e = reduceSelector0 (r y i 0) c.0.0 in
+  (ap (λ (v : Wire). v 2115) (same y i col), grind_qf only (c.0.1, e.15, e.16, e.17, e.18), c.1, c.2)
+
+-- At a pixel, clamp future bus events to the sampled low. A GRP
+-- transfer occurs one colour clock after the corresponding CPU tick.
+abbrev pub historyAt : (ℕ → ℕ → Wire) → ℕ → Trace
+historyAt w x y i j =
+  let pixel = x + 2 * i in
+  let event = 2 * (3 * delta (j - 1) + 1) in
+  w y (cond (eqb j 0) 0 (cond (ltb event pixel) event pixel))
+
+last : (w : ℕ → ℕ → Wire) (x : ℕ) → x ≤ 230 →
+  (y i : ℕ) → i < 8 → light w x y i 0 ≡ historyAt w x y i 7
+last w x left y i small =
+  let e : x + 2 * i + 0 ≡ cond (ltb 290 (x + 2 * i)) 290 (x + 2 * i) =
+    grind only (left, small) in
+  ap (w y) e
 
 abbrev pub Signal : List ℕ → Cpu → Board → ℕ → Car → Type 0
 Signal rom cpu state n racer = racer.out ≡ 0 → 0x61 ≤ racer.far →
@@ -65,8 +81,10 @@ Signal rom cpu state n racer = racer.out ≡ 0 → 0x61 ≤ racer.far →
     let hist = (run (Observed Board) (tap Board bus) 151 entry.0 (empty entry.1)).1.history in
     (high low : ℕ → Wire) → Coupled high low hist →
     let log = collect beam addr low hist in
-    (before : ℕ → Latches) (lag : ℕ) → lag ≤ 2 →
-    (a b c d : Trace) (setup : Setup) (w : ℕ → ℕ → Wire) →
+    (before : ℕ → Latches) (setup : Setup) (w : ℕ → ℕ → Wire) →
+    let lag : ℕ = 1 in
+    let a = historyAt w 166 in let b = historyAt w 182 in
+    let c = historyAt w 214 in let d = historyAt w 230 in
     ((y : ℕ) → y < 8 → Row setup y (w y)) →
     Band0 face log before lag 0 a (highAt w 165) → Band1 face log before lag 8 b (highAt w 181) →
     Band1 face log before lag 24 c (highAt w 213) → Band0 face log before lag 32 d (highAt w 229) →
@@ -74,7 +92,7 @@ Signal rom cpu state n racer = racer.out ≡ 0 → 0x61 ≤ racer.far →
       (readout (Pixels c 2115)) (readout (Pixels d 1790)) ×
     (let p = light w 166 in let q = light w 182 in
      let r = light w 214 in let s = light w 230 in
-     Cell false a p → Cell true b q → Cell true c r → Cell false d s →
+     Cell false p → Cell true q → Cell true r → Cell false s →
       Glyph rom face.tens (dark p) × Glyph rom face.ones (dark q) ×
      Glyph rom face.tenths (dark r) × Glyph rom face.hundredths (dark s) ×
      Result racer (readout (dark p)) (readout (dark q)) (readout (dark r)) (readout (dark s)))))
@@ -92,13 +110,16 @@ lane rom cpu state n wait racer font panel shown clean over =
   let safe = subst (λ w. Panel w racer) (panel clean over).0 panel in
   let claim = clock origin (icon racer.gear) 0 racer safe clean over in
   let hist = (run (Observed Board) (tap Board bus) 151 entry.0 (empty entry.1)).1.history in
-  (hit.0, hit.1, (hit.2.0, λ addr live high low coupled before lag delay a b c d setup w rows s t u v.
+  (hit.0, hit.1, (hit.2.0, λ addr live high low coupled before setup w rows s t u v.
+    let lag : ℕ = 1 in
+    let a = historyAt w 166 in let b = historyAt w 182 in
+    let c = historyAt w 214 in let d = historyAt w 230 in
     let log = collect beam addr low hist in
     let events = subst (λ xs. Sequence face xs rom) (sym (replay beam addr high low hist coupled))
       (hit.2.1 addr live).1 in
     let first = λ (y : ℕ) (ok : y < 8). starts setup y (w y) (rows y ok) in
     let digits = serial-digits face rom log font events claim.0.0 claim.0.1 claim.0.2 claim.0.3
-      before 83 lag omega omega delay a b c d
+      before 83 lag omega omega omega a b c d
       (λ y i. highAt w 165 y (suc i)) (λ y i. highAt w 181 y (suc i))
       (λ y i. highAt w 213 y (suc i)) (λ y i. highAt w 229 y (suc i))
       (band0 face log before lag 0 a (highAt w 165) s (λ y ok. (first y ok).0.1))
@@ -111,10 +132,10 @@ lane rom cpu state n wait racer font panel shown clean over =
     let p = light w 166 in let q = light w 182 in
     let r = light w 214 in let z = light w 230 in
     (internal, λ ca cb cc cd.
-      let pa = visible false a p ca in
-      let pb = visible true b q cb in
-      let pc = visible true c r cc in
-      let pd = visible false d z cd in
+      let pa = visible false a p ca (last w 166 omega) in
+      let pb = visible true b q cb (last w 182 omega) in
+      let pc = visible true c r cc (last w 214 omega) in
+      let pd = visible false d z cd (last w 230 omega) in
       ((λ y i low col. bit false a p pa y i low col ∙ digits.0.1 y i low col),
        (λ y i low col. bit true b q pb y i low col ∙ digits.1.1 y i low col),
        (λ y i low col. bit true c r pc y i low col ∙ digits.2.1 y i low col),

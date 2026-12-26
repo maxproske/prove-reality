@@ -1,0 +1,125 @@
+-- A local implementation of Board's TIM64T clock. The three registers
+-- hold the visible byte, ticks before the next borrow, and bypass mode.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+  Bool, cond, eqb, false, leb, not, refl, true, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌,
+  ◌≤◌, ◌≡◌, ◌&&◌, ◌||◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.types use ntsc-Beam as Beam
+from Rattle.dragster.specs.Ntsc use
+  Board, base, stall, sample_time, counter, on_read, on_write, board_value, board_read, board_write
+from Rattle.dragster.specs.Riot use io, reads_intim, writes_tim64t
+from Rattle.dragster.crate.proofs.Riot use exclusive
+
+abbrev pub Timer : Type 0
+Timer = ℕ × ℕ × Bool
+
+abbrev pub tick : Bool → Timer → Timer
+tick read s =
+  let fast = s.2 && (not read || eqb s.0 255) in
+  let borrow = eqb s.1 0 in
+  (cond (fast || borrow) (cond (eqb s.0 0) 255 (s.0 - 1)) s.0,
+   cond borrow 63 (s.1 - 1), fast || (borrow && eqb s.0 0))
+
+abbrev pub at : Beam → ℕ → Timer
+at b t = (counter b t, cond (leb b.due t) (63 - (t - b.due) % 64) ((b.due - t - 1) % 64), leb b.due t)
+
+same : (x y : Timer) → x.0 ≡ y.0 → x.1 ≡ y.1 → x.2 ≡ y.2 → x ≡ y
+same x y a b c =
+  ap (λ z. (z, x.1, x.2)) a ∙ ap (λ z. (y.0, z, x.2)) b ∙ ap (λ z. (y.0, y.1, z)) c
+
+abbrev pub Valid : Beam → ℕ → Type 0
+Valid b t = (b.loaded ≡ true) × (b.due ≤ t + 16384)
+
+pub clock : (b : Beam) (t : ℕ) → Valid b t →
+  tick false (at b t) ≡ at b (t + 1)
+clock b t loaded =
+  same (tick false (at b t)) (at b (t + 1))
+    (grind_qf only (loaded.0, loaded.1)) (grind_qf) (grind_qf only (loaded.0, loaded.1))
+
+sample : (b : Beam) (a : ℕ) → Valid b (sample_time b) →
+  let t = sample_time b in let n = on_read b a in
+  Valid n n.now × (tick (reads_intim a) (at b t) ≡ at n n.now)
+sample b a loaded =
+  let t = sample_time b in
+  let n = on_read b a in
+  let v : Valid n t = (loaded.0, grind_qf only (loaded.0, loaded.1)) in
+  let count : counter n t ≡ counter b t = grind_qf only loaded.0 in
+  let phase : (at n t).1 ≡ (at b t).1 = grind_qf only loaded.0 in
+  let fast : (at n t).2 ≡ ((at b t).2 && (not (reads_intim a) || eqb (counter b t) 255)) =
+    grind_qf only loaded.0 in
+  let x = tick (reads_intim a) (at b t) in
+  let y = tick false (at n t) in
+  ((v.0, omega only v.1), same x y
+    (grind_qf only (count, phase, fast)) (grind_qf only phase) (grind_qf only (count, phase, fast))
+    ∙ clock n t v)
+
+abbrev pub idle : Timer → ℕ → Timer
+idle x zero = x
+idle x (suc n) = tick false (idle x n)
+
+delay : (b : Beam) (t n : ℕ) → Valid b t →
+  idle (at b t) n ≡ at b (t + n)
+delay b t zero loaded = ap (at b) (omega)
+delay b t (suc n) loaded =
+  ap (tick false) (delay b t n loaded) ∙ clock b (t + n) (loaded.0, omega only loaded.1) ∙ ap (at b) (omega)
+
+-- Only the last cycle of the held read acknowledges INTIM.
+pub read : (d : Board) (a : ℕ) → Valid d.beam (base d.beam) →
+  let b = d.beam in
+  let s = idle (at b (base b)) (stall b) in
+  let next = (board_read d a).beam in
+  (reads_intim a ≡ true → board_value d a ≡ s.0) ×
+  Valid next next.now × (tick (reads_intim a) s ≡ at next next.now)
+read d a loaded =
+  let b = d.beam in
+  let wait = delay b (base b) (stall b) loaded in
+  let r = sample b a (loaded.0, omega only loaded.1) in
+  (λ hit. let e = exclusive a (grind_qf only hit) in
+     let v : board_value d a ≡ counter b (sample_time b) = grind_qf only (hit, e.0, e.1) in
+     v ∙ ap (λ (x : Timer). x.0) (sym wait),
+   r.0, ap (tick (reads_intim a)) wait ∙ r.1)
+
+pub load : (d : Board) (a v : ℕ) → writes_tim64t a ≡ true → v < 256 →
+  let b = (board_write d a v).beam in
+  Valid b b.now × (tick false (v, 0, false) ≡ at b b.now)
+load d a v hit byte =
+  let b = (board_write d a v).beam in
+  let e = exclusive a (grind_qf only hit) in
+  let mode : b.loaded ≡ true = grind_qf only (hit, e.1) in
+  ((mode, grind_qf only (hit, byte, e.1)), same (tick false (v, 0, false)) (at b b.now)
+    (grind_qf only (hit, byte, e.1)) (grind_qf only (hit, e.1)) (grind_qf only (hit, e.1)))
+
+pub write : (d : Board) (a v : ℕ) → Valid d.beam (base d.beam) → writes_tim64t a ≡ false →
+  let b = (board_write d a v).beam in
+  Valid b b.now × (tick false (at d.beam (base d.beam)) ≡ at b b.now)
+write d a v h ordinary =
+  let b = (board_write d a v).beam in
+  let t = base d.beam in
+  let mode : b.loaded ≡ d.beam.loaded = grind_qf only ordinary in
+  let due : b.due ≡ d.beam.due = grind_qf only ordinary in
+  let now : b.now ≡ t + 1 = grind_qf in
+  ((mode ∙ h.0, omega only (h.1, due, now)), clock d.beam t h ∙
+   same (at d.beam (t + 1)) (at b b.now)
+    (grind_qf only (mode, due, now)) (grind_qf only (due, now)) (grind_qf only (due, now)))
+
+-- Even if INTIM acknowledges every held cycle, the first $FF cannot
+-- change the mode. Only a later post-underflow sample can diverge.
+abbrev pub repeated : Timer → ℕ → Timer
+repeated x zero = x
+repeated x (suc n) = tick true (repeated x n)
+
+pub holds : (b : Beam) (t n : ℕ) → Valid b t →
+  (0 < n → t + n ≤ b.due + 1) → repeated (at b t) n ≡ idle (at b t) n
+holds b t zero loaded safe = refl
+holds b t (suc n) loaded safe =
+  let bound = safe (omega) in
+  let limit : t + n ≤ b.due = omega only bound in
+  let prev = holds b t n loaded (λ pos. omega only limit) in
+  let s = idle (at b t) n in
+  let ok : s.2 ≡ true → s.0 ≡ 255 =
+    let h = delay b t n loaded in
+    grind only (limit, h) in
+  let steady : tick true s ≡ tick false s =
+    same (tick true s) (tick false s) (grind_qf only ok) refl (grind_qf only ok) in
+  ap (tick true) prev ∙ steady

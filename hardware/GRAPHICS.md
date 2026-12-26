@@ -15,8 +15,8 @@ does not change the executable's verdict.
 * `decode` derives GRP0 and GRP1 strobes and the hold and copy phases from
   captured rails. `step-ok` derives `Scan.latch` for one arbitrary column.
   A GRP0 write loads P0 and copies P1 into delayed P1. GRP1 exchanges the
-  roles. `sample-ok` composes all seven events, including idle events for
-  writes whose transfer time has not arrived.
+  roles. `sample-ok` composes all seven events, using the address rails only
+  for writes already due. Each later event preserves four column bits.
 * `select0/1` handle all eight columns, either VDEL value and blanking.
   `count0/1` prove the three-bit down-count on an active edge. `reflect0/1`
   check both settings of the reflection switches. `ordered0/1` start with
@@ -73,6 +73,7 @@ between the idle history and the next launch remain premises.
 
 This depends on retention of the slave into each low phase, retention
 of the master when reset is inactive and transfer back to the high
-phase. Separate graphics histories still need a continuous derivation.
+phase. The transfer lag, storage between writes and
+the association of CPU pad events with the beam are assumed.
 The local witnesses for `serial-digits` do not establish that stronger
 premise.

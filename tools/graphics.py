@@ -383,18 +383,40 @@ step-ok u v i s w t lag prev h =
 """)
 print(
     """
--- The last store and the pixel low are distinct events. Only the four
--- storage nodes of this column need to survive to the sampling instant.
-abbrev Last : Wire → Wire → ℕ → Store → ℕ → ℕ → Type 0
-Last u v i w t lag = (z : Wire) × Step u z i w t lag ×
-  (v (cell0 i).7 ≡ z (cell0 i).7) × (v (cell0 i).10 ≡ z (cell0 i).10) ×
-  (v (cell1 i).7 ≡ z (cell1 i).7) × (v (cell1 i).10 ≡ z (cell1 i).10)
+-- A future store cannot drive its address on the current bus. Keep
+-- the four column bits unchanged until the write becomes due.
+abbrev Held : Wire → Wire → ℕ → Type 0
+Held u v i =
+  (v (cell0 i).7 ≡ u (cell0 i).7) × (v (cell0 i).10 ≡ u (cell0 i).10) ×
+  (v (cell1 i).7 ≡ u (cell1 i).7) × (v (cell1 i).10 ≡ u (cell1 i).10)
+
+abbrev Event : Wire → Wire → ℕ → Store → ℕ → ℕ → Type 0
+Event u v i w t lag =
+  let due = leb (3 * w.tick + lag) t in
+  (due ≡ true → Step u v i w t lag) × (due ≡ false → Held u v i)
+
+choose : (b : Bool) (A : Type 0) → (b ≡ true → A) → (b ≡ false → A) → A
+choose true A a b = a refl
+choose false A a b = b refl
+
+event-ok : (u v : Wire) (i : ℕ) (s : Latches) (w : Store) (t lag : ℕ) →
+  Shows u i s → Event u v i w t lag → Shows v i (latch s w t lag)
+event-ok u v i s w t lag prev h =
+  choose (leb (3 * w.tick + lag) t) (Shows v i (latch s w t lag))
+    (λ on. step-ok u v i s w t lag prev (h.0 on))
+    (λ off.
+      let held = h.1 off in
+      let same : latch s w t lag ≡ s = grind only off in
+      (held.0 ∙ prev.0 ∙ ap (λ (z : Latches). bit z.p i) (sym same),
+       held.1 ∙ prev.1 ∙ ap (λ (z : Latches). bit z.delayed0 i) (sym same),
+       held.2 ∙ prev.2 ∙ ap (λ (z : Latches). bit z.q i) (sym same),
+       held.3 ∙ prev.3 ∙ ap (λ (z : Latches). bit z.delayed1 i) (sym same)))
 
 abbrev pub Run : (ℕ → Wire) → ℕ → Latches → (ℕ → Store) → ℕ → ℕ → Type 0
 Run h i s f t lag =
   Shows (h 0) i s ×
   """
-    + product([f"Step (h {j}) (h {j + 1}) i (f {j}) t lag" for j in range(6)] + ["Last (h 6) (h 7) i (f 6) t lag"])
+    + product([f"Event (h {j}) (h {j + 1}) i (f {j}) t lag" for j in range(7)])
     + """
 
 pub sample-ok : (h : ℕ → Wire) (i : ℕ) (s : Latches) (f : ℕ → Store) (t lag : ℕ) →
@@ -403,12 +425,11 @@ sample-ok h i s f t lag r =
   let s0 = s in
   let b0 = r.0 in"""
 )
-for j in range(6):
-    print(f"  let b{j + 1} = step-ok (h {j}) (h {j + 1}) i s{j} (f {j}) t lag b{j} r.{j + 1} in")
-    print(f"  let s{j + 1} = latch s{j} (f {j}) t lag in")
-print("""  let e = r.7 in
-  let b7 = step-ok (h 6) e.0 i s6 (f 6) t lag b6 e.1 in
-  (e.2 ∙ b7.0, e.3 ∙ b7.1, e.4 ∙ b7.2, e.5 ∙ b7.3)
+for j in range(7):
+    print(f"  let b{j + 1} = event-ok (h {j}) (h {j + 1}) i s{j} (f {j}) t lag b{j} r.{j + 1} in")
+    if j < 6:
+        print(f"  let s{j + 1} = latch s{j} (f {j}) t lag in")
+print("""  b7
 
 abbrev pub asNat : Bool → ℕ
 asNat b = cond b 1 0
@@ -641,6 +662,23 @@ for j, pair in enumerate(["a b", "b a"]):
     )
 print(
     """
+event : (u v : Wire) (i : ℕ) (w : Store) (t lag : ℕ) →
+  Step u v i w t lag → Event u v i w t lag
+event u v i w t lag h =
+  let due = leb (3 * w.tick + lag) t in
+  let p = eqb w.port 27 in
+  let a = due && p in
+  let b = due && not p in
+  let l = cell0 i in
+  let r = cell1 i in
+  let d = decode v due p h.1 h.2 in
+  let x = transfer v l a b (bit w.value i) (u l.7) (u l.10)
+          grind_qf (drive0 i v a b d) h.5 (normalize0 i v h.3) in
+  let y = transfer v r b a (bit w.value i) (u r.7) (u r.10)
+          grind_qf (drive1 i v a b d) h.6 (normalize1 i v h.4) in
+  (λ on. h, λ off. (grind_qf only (off, x.0), grind_qf only (off, x.1),
+                    grind_qf only (off, y.0), grind_qf only (off, y.1)))
+
 pub realized : (u : Wire) (i : ℕ) (w : Store) (t lag : ℕ) → i < 8 →
   (eqb w.port 27 || eqb w.port 28) ≡ true →
   let v = instanceWire u i w t lag in
@@ -698,7 +736,8 @@ history-ok i f t lag small ok =
   let h = history i f t lag in""")
 for j in range(7):
     print(f"  let a{j} = realized (h {j}) i (f {j}) t lag small (ok {j} omega) in")
-print("""  ((empty-start i small, a0.0, a1.0, a2.0, a3.0, a4.0, a5.0, (h 7, a6.0, refl, refl, refl, refl)), a6.1, a6.2)
+    print(f"  let e{j} = event (h {j}) (h {j+1}) i (f {j}) t lag a{j}.0 in")
+print("""  ((empty-start i small, e0, e1, e2, e3, e4, e5, e6), a6.1, a6.2)
 
 abbrev pub trace : Face → List Store → ℕ → ℕ → ℕ → Trace
 trace face log x lag offset y i =
