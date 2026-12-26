@@ -22,7 +22,7 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 | [Fetch](Fetch.antt) | 450 additional | Address drivers and hold, SYNC, predecode and instruction register |
 | [Tia](TIA.md) | 272 | Horizontal divider, blanking decodes, PH0 and WSYNC |
 | [Graphics](GRAPHICS.md) | 430 | Player latches, delay, reflection and serial output |
-| [Luma](Luma.antt) | 118 additional | Player priority, palette selection and three luminance controls |
+| [Luma](Luma.antt) | 127 additional | Player priority, palette selection and three luminance controls |
 | [Positioning](Positioning.antt) | 272 additional | Player resets, counters, copy modes and enables |
 | [Graphics](GRAPHICS.md) | 12 additional | Eight-pixel enable retention |
 | [Motion](Motion.antt) | 173 additional | Motion writes, counter, comparators and extra player pulses |
@@ -283,6 +283,11 @@ players' clock levels at all digit pixels and the preceding high phases.
 The last serializer count now supplies terminal reset within the strip.
 Only the P1 gap before row zero needs an initial counter value.
 The selector, inactive stop signals and absence of fresh triggers remain premises.
+The priority circuit derives nodes 46 and 785 from the inactive
+playfield at 2508. In the digit cells it derives 595 from the
+playfield and the inactive ball at 2043, then 735 from 595.
+These four node values are no longer inputs. Both captures matched
+the expanded priority circuit at all 640 sampled positions.
 The field still assumes the specified colour bits, quiet competing
 objects and inactive blanking input. Latch retention is assumed.
 [Capture.separator](Capture.antt) reads the internal byte when node 682
