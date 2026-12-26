@@ -83,12 +83,16 @@ After [building](#running-it), run the independent lower bounds and replay the [
 
 - **The 6507 spec is the real chip.** Tested, not proved: all 1,510,000 [SingleStepTests](https://github.com/SingleStepTests/65x02) vectors for the 151 documented opcodes pass. An undocumented opcode stops the model, and the proof shows the game never reaches one.
 - **The wiring.** 13 address pins and no interrupts. A12 high reads the 2048-byte ROM, and writes there do nothing. A12 low, A9 low and A7 high is the 128 bytes of RAM, which gives back the byte last written and which nothing else changes. The processor starts at the reset vector, with anything in RAM, registers and flags.
-- **Nothing about the rest.** Video chip, timer and ports can return anything, writes to them do nothing the processor can see, and time is counted in instructions. So no timing is assumed, including the line that halts the processor until the end of a scan line.
-- **What the screen draws.** The proof is about bytes in RAM at the top of the main loop: the clock, the distance and the disqualified flag. That the picture shows the time from those clock bytes, a word in its place for a disqualified car and blanks for `$AA` is something I read off the code, not something proved.
+- **The peripherals.** [Console](proofs/Console.antt) transfers the bound to stateful devices with that wiring, including devices that track elapsed time during CPU stalls. They can return arbitrary bytes. The universal RAM bound needs no frame-rate assumption.
+- **The display.** [Picture](proofs/Picture.antt) proves the player copies decode to blanks or at least 5.57 given the clock kernel's write sequence and the stated TIA geometry. Proving those conditions for every reachable picture, and taking digital output through the television, is unfinished.
 - **The code that reads your ROM file** and prints the answer (`src/main.rt`, `src/check.rt`, `tools/lowest.sh`, about 250 lines). It is proved safe, not correct. What you trust is that it hands your file's 2048 bytes to `lowest` and prints "proved" only when that returns true.
 - **Rattle.** It's an unaudited research preview, and I ran it with a third-party build of the compiler, not one I built from source.
 
-Also, the 5.57 run is a run on the model, where the timer and the video chip always read 0. It has not been played back on a real console.
+## How long is 5.57?
+
+A clean finish needs at least [332 picture intervals](proofs/Elapsed.antt) from countdown expiry. Translating this into seconds needs a lower bound on the duration of those intervals.
+
+Run `tools/timing.sh ROM BINARY` for a second witness with [NTSC bus timing](RIOT.md). It reaches the line **5.540539 seconds after countdown expiry** and **5.507008 seconds after first nonzero speed** at nominal frequency. Both splits describe the same 5.57 finish. The original `lowest.sh` uses zero timer and video reads. Neither run has been measured on a physical console here.
 
 ## What if RAM fails?
 
