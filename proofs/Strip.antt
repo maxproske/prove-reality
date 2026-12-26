@@ -1,4 +1,4 @@
-from Rattle.dragster.crate.proofs.Observe use Probe, probe, empty, emit, schedule
+from Rattle.dragster.crate.proofs.Observe use History, Probe, probe, empty, emit, schedule
 from RattleGenerated.Prelude use [], length, ◌∷◌, ◌++◌, ◌||◌, ◌⊎◌
 from Rattle.dragster.types use video-Store as Store
 from Rattle.dragster.specs.Video use Sequence, strobe
@@ -13,7 +13,7 @@ from std.Path use ap, sym, subst, ◌∙◌
 from Rattle.cpu.specs.Step use Bus, jump, run, step
 from Rattle.cpu.types use Cpu
 from Rattle.cpu.specs.Ops use load_a
-from Rattle.dragster.specs.Video use Program, Face, row, image
+from Rattle.dragster.specs.Video use Program, Loop, Face, row, image
 from Rattle.dragster.crate.proofs.Burst use Stable, Memory, Pointers, store, send, chain, effect
 from Rattle.dragster.crate.proofs.Stable use draw
 from Rattle.dragster.crate.proofs.Return use finish, down, tail
@@ -97,6 +97,23 @@ seven f rom y m s start before =
     showe : (y : ℕ) → 7 * y + 1 + 1 + 1 + 1 + 1 + 1 + 1 ≡ 7 * (y + 1)
     showe y = omega
 
+-- ENABL is written after the digit burst. Histories and this projection
+-- are newest first. The last three enabled rows use the preceding stores.
+abbrev pub balls : History → List ℕ
+balls [] = []
+balls (None ∷ xs) = balls xs
+balls (Some (a, v) ∷ xs) = cond (eqb a 31) (v ∷ balls xs) (balls xs)
+
+abbrev enable : ℕ → ℕ
+enable x = cond (eqb (x / 4) 0) 2 0
+
+lookup : (m : Memory) → Loop m → (x : ℕ) → x ≤ 10 → m (0xF56A + x) ≡ enable x
+lookup m table x small = grind only (small, table.11, table.12, table.13, table.14, table.15, table.16, table.17, table.18, table.19, table.20, table.21)
+
+abbrev pub pattern : ℕ → ℕ → List ℕ → List ℕ
+pattern zero x xs = enable x ∷ xs
+pattern (suc n) x xs = pattern n (x - 1) (enable x ∷ xs)
+
 abbrev pub Ready : Face → List ℕ → ℕ → Cpu → Probe → Type 0
 Ready f rom y c s =
   (c.pc ≡ 0xF1DE) × (c.y + y ≡ 7) × (c.x + y ≤ 10) × (7 ≤ c.x + y)
@@ -116,6 +133,7 @@ begin : (f : Face) (rom : List ℕ) (w : Memory) →
   (y : ℕ) (c : Cpu) (s : Probe) → Setup f rom s.console.ram → Ready f rom y c s →
   (d : Cpu) × (z : Probe) ×
     (run Probe (probe rom w) 13 c s ≡ (d, z, Some 48)) × part f rom y d z × (z.console ≡ s.console)
+      × (d.x ≡ c.x) × (balls z.history ≡ balls s.history)
 begin f rom w y c s setup ready =
   let ram = s.console.ram in
   let h = draw (stable rom w) c s rom ram f refl ready.0 (omega only ready.1) setup.0 setup.1 in
@@ -124,13 +142,14 @@ begin f rom w y c s setup ready =
   let ended = seven f rom (7 - c.y) w s (omega only (ready.1, ready.4))
     (subst (λ k. Prefix f rom (7 * k) (schedule f.origin s.history).log) (omega only ready.1) ready.5) in
   (d, z, h, (refl, ready.1, ready.2, ready.3, ended.0 ∙ ap (λ t. t + 48) ready.4,
-    subst (λ k. Prefix f rom (7 * (k + 1)) (schedule f.origin z.history).log) (omega only ready.1) ended.1, ready.6), refl)
+    subst (λ k. Prefix f rom (7 * (k + 1)) (schedule f.origin z.history).log) (omega only ready.1) ended.1, ready.6), refl, refl, refl)
 
 -- 48 + 15 + 3 = 66 active clocks, followed by ten held clocks.
 next : (f : Face) (rom : List ℕ) (w : Memory) →
   (y : ℕ) (c : Cpu) (s : Probe) → Setup f rom s.console.ram → part f rom y c s → y < 7 →
   (d : Cpu) × (z : Probe) ×
     (run Probe (probe rom w) 6 c s ≡ (d, z, Some 18)) × Ready f rom (y + 1) d z × (z.console ≡ s.console)
+      × (d.x ≡ c.x - 1) × (balls z.history ≡ enable c.x ∷ balls s.history)
 next f rom w y c s setup state more =
   let m = image rom s.console.ram in
   let bus = probe rom w in
@@ -148,7 +167,9 @@ next f rom w y c s setup state more =
     chain {D = Probe} {bus = bus} {c = d} {b = b} {n = 0} w refl in
   let eq = join {D = Probe} {bus = bus} 5 1 {c = c} {a = s} a last in
   (e, u, eq, (refl, omega only (state.1, more), omega only (state.2, state.3, more),
-    omega only (state.2, state.3, more), omega only state.4, state.5, state.6), refl)
+    omega only (state.2, state.3, more), omega only state.4, state.5, state.6), refl,
+    grind only (state.2, state.3, more), ap (λ k. k ∷ balls s.history)
+      (lookup m (setup.0 s.console.ram).1 c.x (omega only state.2)))
 
 abbrev count : ℕ → ℕ
 count zero = 18
@@ -165,6 +186,7 @@ rows : (f : Face) (rom : List ℕ) (w : Memory) →
   (n y : ℕ) (c : Cpu) (s : Probe) → Setup f rom s.console.ram → Ready f rom y c s → n + y ≡ 7 →
   (d : Cpu) × (z : Probe) ×
     (run Probe (probe rom w) (count n) c s ≡ (d, z, Some (cycles n))) × Complete f rom d z
+      × (balls z.history ≡ pattern n c.x (balls s.history))
 rows f rom w zero y c s setup start last =
   let bus = probe rom w in
   let a = begin f rom w y c s setup start in
@@ -177,19 +199,23 @@ rows f rom w zero y c s setup start last =
   let p = finish (stable rom w) a.0 a.1 st.0 (omega only st.2) (ok.0 a.1.console.ram).1 in
   let end = p.1 (grind only (st.1, last)) in
   (d, z, join {D = Probe} {bus = bus} 13 5 {c = c} {a = s} a.2 end, (refl, omega only (st.4, last),
-    subst (λ k. Prefix f rom k (schedule f.origin a.1.history).log) (omega only last) st.5, st.6, refl))
+    subst (λ k. Prefix f rom k (schedule f.origin a.1.history).log) (omega only last) st.5, st.6, refl),
+    let h = lookup m (ok.0 a.1.console.ram).1 a.0.x (omega only st.2) in
+    ap (λ k. k ∷ balls a.1.history) (h ∙ ap enable a.5) ∙ ap (λ xs. enable c.x ∷ xs) a.6)
 rows f rom w (suc n) y c s setup start left =
   let bus = probe rom w in
   let a = begin f rom w y c s setup start in
   let b = next f rom w y a.0 a.1 (subst (λ d. Setup f rom d.ram) (sym a.4) setup) a.3 (omega only left) in
   let rest = rows f rom w n (y + 1) b.0 b.1 (subst (λ d. Setup f rom d.ram) (sym (b.4 ∙ a.4)) setup) b.3 (omega only left) in
   let after = join {D = Probe} {bus = bus} 6 (count n) {c = a.0} {a = a.1} b.2 rest.2 in
-  (rest.0, rest.1, join {D = Probe} {bus = bus} 13 (count n + 6) {c = c} {a = s} a.2 after, rest.3)
+  (rest.0, rest.1, join {D = Probe} {bus = bus} 13 (count n + 6) {c = c} {a = s} a.2 after, rest.3,
+    rest.4 ∙ grind_qf only (b.5, b.6, a.5, a.6))
 
 pub strip : (f : Face) (rom : List ℕ) (w : Memory) (b : Atari) → Setup f rom b.ram →
   (c : Cpu) → c.pc ≡ 0xF1DE → c.y ≡ 7 → 7 ≤ c.x → c.x ≤ 10 →
   (d : Cpu) × (z : Probe) ×
     (run Probe (probe rom w) 151 c (empty b) ≡ (d, z, Some 523)) × Complete f rom d z
+      × (balls z.history ≡ pattern 7 c.x [])
 strip f rom w b setup c pc cy lo hi =
   rows f rom w 7 0 c (empty b) setup
     (pc, omega, omega, omega, refl, (refl, λ i low. absurd (omega only low)), refl) refl

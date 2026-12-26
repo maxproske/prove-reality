@@ -2,9 +2,8 @@
 
 The projection in [specs/Riot.antt](specs/Riot.antt) answers two questions
 about a bus access and gives the counter byte after a TIM64T load. It is
-separate from the arbitrary input stream in Atari and the zero returned by
-the replay tool. [proofs/Riot.antt](proofs/Riot.antt) checks the results
-below without changing the cartridge theorem.
+used by the timed board. The original untimed replay can still return zero.
+[Riot](proofs/Riot.antt) checks the arithmetic below.
 
 A12 low and A7 high select RIOT. A9 selects I/O over RAM. Within I/O,
 INTIM reads ignore A1 and A3 upwards, and TIM64T writes ignore A3 and
@@ -25,12 +24,45 @@ but excludes intervening timer writes and reads of INTIM after underflow.
 
 Both loops read $0284 with LDA absolute and branch back with BNE on
 the same page. Given a first read at s ≤ 64n and seven clocks between
-reads, poll proves the computed sample lies inside that interval and
-returns zero. earlier proves every preceding sample is positive. This
-does not establish reachability, the initial read time, or the seven-clock
-spacing from CPU execution. Include clocks while RDY stalls the CPU.
-Exclude writes coincident with a previous underflow. IRQ status, port
-values, other dividers and power-on state are outside this projection.
+reads, `poll` proves the computed sample lies inside that interval and
+returns zero. `earlier` proves every preceding sample is positive. This
+arithmetic lemma alone assumes the poll spacing. [Period](proofs/Period.antt)
+derives the two-instruction loop on the CPU bus. [BeamPoll](proofs/BeamPoll.antt)
+and [BeamTail](proofs/BeamTail.antt) account for late polls and RDY holds.
+
+## Minimum time between pictures
+
+Use the opcode fetch at $F2C5 after the $F2C3 WSYNC hold as the reference.
+The address may already be present on the pins while RDY is low.
+[BeamStart.frame-time](proofs/BeamStart.antt) proves a lower bound of 262
+lines to another such fetch. It counts at least 21 lines through the
+first poll, 209 through the draw, 28 through the second poll and four
+more to the next reference. The draw checker verifies lower bounds on
+individual paths, including the absence of writes to RSYNC mirrors.
+No fixed duration per picture is supplied by the caller.
+
+[Intervals](proofs/Intervals.antt) finds these references in the CPU run.
+[Pace.elapsed](proofs/Pace.antt) measures from one $F016 loop boundary
+to another with a nonblank, nondisqualified finish in either lane.
+[Elapsed](proofs/Elapsed.antt) gives two starting conditions.
+
+| Starting boundary | Complete gaps guaranteed | Minimum CPU ticks |
+|---|---:|---:|
+| Countdown still positive | 332 | 6,610,784 |
+| First boundary after such a picture, possibly one turn already taken | 331 | 6,590,872 |
+
+Both exceed 5.51 seconds at nominal frequency. These are conservative
+bounds between loop boundaries, not times of individual RAM writes.
+The timed board samples Reset, left and fire once per VSYNC and has a
+100,000,000-tick limit. The unrestricted game bound has neither restriction.
+
+The board assumes a normal TIM64T reload. On that model [Ntsc](proofs/Ntsc.antt)
+proves that after a load at phase 3 modulo 4, stalls, INTIM reads and
+ordinary writes preserve the divider phase modulo 4. A later load at
+that phase cannot coincide with underflow or a 256-tick wrap. The two
+normal slots are release+3 and release+11. This local argument requires
+the indicated slots, no intervening RSYNC or other reload and a running
+clock. It does not specify what a physical chip does on a collision.
 
 ## Evidence and conventions
 
@@ -83,24 +115,53 @@ result is for one input sequence and one timing model.
 
 The model uses the 76-cycle line and read stalls described in the
 [programmer's guide](https://www.atariage.com/2600/programming/2600_101/docs/stella.html).
-Startup timer phase, RSYNC, post-underflow INTIM reads and the unused bits
+After a TIM64T load, an INTIM read past underflow restores divided
+counting with the original prescaler phase, following the [6532 timing
+description in Altirra §10.7](https://www.atari800xl.eu/docs/reference/altirra-hardware-reference-manual.pdf#page=278).
+Startup timer phase, the initial late read, RSYNC and the unused bits
 of TIA reads follow the normalized [Gopher2600](https://github.com/JetSetIlly/Gopher2600/tree/b0ed48a385d1148fb77b982c275ddb648f63a86e)
 run. Only the ports, divider and read addresses needed by this run are
 modeled. Oscillator tolerance and analog video are outside this model.
 
 ## From writes to digits
 
-[Video](specs/Video.antt) records the 56 GRP0/GRP1 writes in the eight
-rows of P1's clock through the gear copy, before three clearing writes.
-It checks every register, value and tick against the glyphs in the supplied
-ROM, plus four bit positions that identify each digit and blank uniquely.
-The four samples are sufficient on this alphabet only.
+In the timed replay, [Video](specs/Video.antt) checks two sets of 56
+GRP0/GRP1 writes against the cartridge. [Picture](proofs/Picture.antt)
+decodes 5.51 while P1 is still running short of the line and 5.57 after
+the finish. [Ntsc.bands](proofs/Ntsc.antt) puts every earlier write before
+the crossing and every final write after the stop. The final writes
+(ticks 10,278,958 through 10,279,528) are all more than 5.51 seconds
+after first speed and less than 5.51 seconds after first movement.
 
-[Scan](proofs/Scan.antt) proves that starting with arbitrary graphics
-latches, these writes yield a blank, 5, 5, 7. The model assumes delayed
-graphics on both players, normal unreflected copies at offsets 0, 8, 24
-and 32, the first starting 81–84 colour clocks into the line, and 0–2
-clocks of transfer delay. The decimal separator is a separate ball.
-Positioning, priority, colour and sync still need a chip-level proof.
-The register model follows the [TIA documentation](https://www.atariage.com/2600/archives/schematics_tia/)
+The separate `screen` check supplies the premises for
+[Monitor.monitor](proofs/Monitor.antt). Start from the reset vector on
+any device satisfying [Wiring](proofs/Console.antt). For a picture that
+reaches $F226, a lane over the line without disqualification has a score
+loop entry after WSYNC. The proof derives this entry and the glyph
+pointers from the game state. It follows 151 instructions to $F200.
+The eight rows use 523 active CPU clocks and 70 held clocks. Each row
+writes graphics at offsets 10, 18, 26, 34, 37, 45 and 48. On the timed
+board `Monitor.timed` derives the initial phase from the strobe and
+checks 593 elapsed clocks, subject to the board limit.
+
+[Scan](proofs/Scan.antt) checks each glyph bit with arbitrary incoming
+graphics latches. Four samples distinguish the ten digits and blank in
+this font. [Position](proofs/Position.antt) checks reset and setup stores
+including NUSIZ0/1 = 6/1, HMP0/1 = $60/$E0, RESP on access 28 and HMOVE
+on access 3 after their respective holds.
+
+The decimal point is a ball. The same observed history contains eight
+ENABL writes. For a numeric finish they are 0, 0, 0, 0, 2, 2, 2, 2 in
+execution order. For a blank clock only the last write is 2. Each comes
+after the digits on that row. With the ball initially off and correctly
+placed, that gives a dot on the last three numeric rows and none on a
+blank clock. The enable sequence is proved. Ball placement and initial
+state are assumptions.
+
+The interpretation still assumes delayed, unreflected player copies at
+offsets 0, 8, 24 and 32, the first starting 81–84 colour clocks into
+the line, and a transfer delay of 0–2 clocks. Deriving that geometry
+and configuration throughout the strip, resolving priority, contrast,
+sync and physical video, and excluding other visible artifacts remain
+open. The register model follows the [TIA schematics](https://www.atariage.com/2600/archives/schematics_tia/)
 and [Stella's graphics writes](https://github.com/stella-emu/stella/blob/a1f17ecb22f23cf973169839adb21d852655d58a/src/emucore/tia/TIA.cxx#L938).
