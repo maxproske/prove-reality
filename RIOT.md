@@ -51,8 +51,13 @@ to another with a nonblank, nondisqualified finish in either lane.
 | Countdown still positive | 332 | 6,610,784 |
 | First boundary after such a picture, possibly one turn already taken | 331 | 6,590,872 |
 
-Both exceed 5.51 seconds at nominal frequency. These are conservative
-bounds between loop boundaries, not times of individual RAM writes.
+The 331-gap bound is 5.523778 seconds at nominal frequency. The proof
+allows the clock to run up to 0.25% fast. At that limit the bound is
+5.5100034 seconds, just over 3 microseconds clear. This is a sensitivity
+calculation. It makes no claim about crystal tolerances on actual boards.
+
+These bounds apply between loop boundaries. The time of the crossing
+write within the last picture is a separate question.
 The timed board samples Reset, left and fire once per VSYNC and has a
 100,000,000-tick limit. The unrestricted game bound has neither restriction.
 
