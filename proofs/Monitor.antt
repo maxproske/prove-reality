@@ -24,8 +24,9 @@ from Rattle.dragster.crate.proofs.Strip use Setup, strip
 from Rattle.dragster.crate.proofs.Observe use Observed, Probe, tap, empty, unchanged, schedule
 from Rattle.dragster.specs.Video use Sequence
 from Rattle.dragster.types use ntsc-Beam as Beam
-from Rattle.dragster.specs.Ntsc use sample_time
-from Rattle.dragster.crate.proofs.RasterTime use play, Start, synchronized
+from Rattle.dragster.specs.Ntsc use Board, sample_time
+from Rattle.dragster.crate.proofs.Bridge use fixed
+from Rattle.dragster.crate.proofs.RasterTime use play, Start, synchronized, pending
 
 setup : (f : Face) (rom : List ℕ) (m : ℕ) (c : Cpu) (d : Atari) → Program rom → Readable f →
   AtRow f m 7 c d → Setup f rom d.ram
@@ -131,3 +132,25 @@ monitor D rom dev ram wire bound lift fastest checks font program d c reset wire
   let rows = console-rows D rom dev ram wire lift fastest checks d c reset wired k n top end in
   (lane D rom dev ram s.0 s.1 n wait (car (ram s.1) 0) wire font program panels.0 rows.0 end,
    lane D rom dev ram s.0 s.1 n wait (car (ram s.1) 1) wire font program panels.1 rows.1 end)
+
+-- Instantiate the universal result with the beam at the actual row
+-- entry. The immediately preceding WSYNC supplies the phase.
+pub timed : (rom : List ℕ) (c : Cpu) (d : Board) (n : ℕ) (a : Car) →
+  Shown Board rom (fixed rom) (λ b. b.ram) c d n a → a.out ≡ 0 → 0x61 ≤ a.far →
+  (i : ℕ) × (i ≤ n) × (let dev = pins13 Board (fixed rom) in
+    let r = run Board dev i c d in
+    let origin = sample_time r.1.beam in
+    let hist = (run (Observed Board) (tap Board dev) 151 r.0 (empty r.1)).1.history in
+    (r.0.pc ≡ 0xF1DE) × ((addr : ℕ → ℕ) → origin + 593 < 100000000 →
+      let out = play r.1.beam addr hist in
+      let f = layout origin (icon a.gear) 0 a in
+      (out.0.now ≡ origin + 593) × Sequence f out.1 rom ×
+      ((before : ℕ → Latches) (x lag : ℕ) → 81 ≤ x → x ≤ 84 → lag ≤ 2 →
+        let at = Raster f out.1 before x lag in
+        Result a (readout (at 0 (λ s. s.delayed0))) (readout (at 8 (λ s. s.delayed1)))
+          (readout (at 24 (λ s. s.delayed1))) (readout (at 32 (λ s. s.delayed0))))))
+timed rom c d n a shown clean over =
+  let s = shown clean over (λ b. sample_time b.beam) in
+  let r = run Board (pins13 Board (fixed rom)) s.0 c d in
+  let hold : r.1.beam.hold ≡ true = ap (λ b. b.beam.hold) s.2.0.2 in
+  (s.0, s.1, (s.2.1, λ addr. s.2.3.2 r.1.beam addr (pending r.1.beam hold)))

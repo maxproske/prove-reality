@@ -1,5 +1,4 @@
 -- Elapsed pictures, independent of how long the console takes to draw one.
-from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, cond, eqb, false, inl, inr, leb, refl, true, ℕ,
     ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
@@ -11,7 +10,7 @@ from Rattle.dragster.specs.Frame use
     selected, shifted, shuffled, steered, stick, stopped, stops, ticked, woken, zeroed
 from Rattle.dragster.crate.proofs.Car use drove, steered-shape, turn-rest
 from Rattle.dragster.crate.proofs.Clock use Ticks, ticks-next, ticks-read
-from Rattle.dragster.crate.proofs.Kept use Kept, Slow, kept-frame, kept-safe, phase, selected-shape
+from Rattle.dragster.crate.proofs.Kept use Kept, kept-safe, phase, selected-shape
 from Rattle.dragster.crate.proofs.Race use Fair
 from Rattle.dragster.crate.proofs.Pick use either, skipped, taken, zero-not
 
@@ -192,22 +191,6 @@ next n g i short kept old =
       ]
   ]
 
--- inputs 0 is the picture in which the countdown can expire.
-abbrev pub pictures : ℕ → Game → (ℕ → Input) → Game
-pictures zero g inputs = g
-pictures (suc n) g inputs = frame (pictures n g inputs) (inputs n)
-
-prefix : Slow → (n : ℕ) (g : Game) (inputs : ℕ → Input) → Kept g → 0 < g.wait → n ≤ 332 →
-  Kept (pictures n g inputs) × Young n (pictures n g inputs)
-prefix slow zero g inputs kept waiting short = (kept, λ go. absurd (omega only (waiting, go)))
-prefix slow (suc n) g inputs kept waiting short =
-  let prev = prefix slow n g inputs kept waiting (omega only short) in
-  let h = pictures n g inputs in
-  let eq : n + 1 ≡ suc n = omega in
-  (kept-frame slow h (inputs n) prev.0,
-   subst (λ k. Young k (frame h (inputs n))) eq
-     (next n h (inputs n) (omega only short) prev.0 prev.1))
-
 -- A finish with a time, excluding a blank Select screen.
 abbrev pub Finish : Car → Type 0
 Finish c = (c.out ≡ 0) × (0x61 ≤ c.far) × ((c.high ≢ 0xAA) ⊎ (c.mid ≢ 0xAA))
@@ -248,25 +231,15 @@ enough n h kept young finish =
       omega only big
   ]
 
--- gaps + 1 pictures include both endpoints. Starting with any positive
--- countdown is enough, even if a later Reset starts another countdown.
-pub finish-gaps : Slow → (g : Game) (inputs : ℕ → Input) (gaps : ℕ) → Kept g → 0 < g.wait →
-  Finished (pictures (suc gaps) g inputs) → 332 ≤ gaps
-finish-gaps slow g inputs gaps kept waiting finish =
-  elim (either (leb 332 gaps)) [
-    inl enough ↦ grind_qf only enough
-  | inr early ↦
-      let short : suc gaps ≤ 332 = grind_qf only early in
-      let h = pictures (suc gaps) g inputs in
-      let ok = prefix slow (suc gaps) g inputs kept waiting short in
-      omega only (enough (suc gaps) h ok.0 ok.1 finish)
-  ]
+-- Before expiry the visible bytes can be anything. At the first TOP
+-- after expiry the active car has already had an opportunity to tick.
+pub waiting : (g : Game) → 0 < g.wait → Young 0 g
+waiting g pos clear = absurd (omega only (pos, clear))
 
--- Conditional real time at 105000000/88 ticks per second. The timing
--- hypothesis is aggregate: 261 lines per gap at 76 ticks per line,
--- allowing 11000 ticks total for endpoint offsets or other shortfall.
-pub past-551 : Slow → (g : Game) (inputs : ℕ → Input) (gaps ticks : ℕ) → Kept g → 0 < g.wait →
-  Finished (pictures (suc gaps) g inputs) → gaps * 261 * 76 ≤ ticks + 11000 →
-  551 * 105000000 < ticks * 88 * 100
-past-551 slow g inputs gaps ticks kept waiting finish timing =
-  omega only (finish-gaps slow g inputs gaps kept waiting finish, timing)
+pub expired : (g : Game) (i : Input) → Kept g → 0 < g.wait → Young 1 (frame g i)
+expired g i kept pos = next 0 g i omega kept (waiting g pos)
+
+-- Even the 331 complete gaps remaining from that TOP exceed 5.51.
+pub nominal : (gaps ticks : ℕ) → 331 ≤ gaps → gaps * (262 * 76) ≤ ticks →
+  551 * 105000000 < ticks * 8800
+nominal gaps ticks count paid = omega only (count, paid)
