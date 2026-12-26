@@ -1097,12 +1097,12 @@ Parked{j} hi lo =
 initial{j} : (hi lo : Wire) → Parked{j} hi lo → Position{j} lo 0
 initial{j} hi lo h = restart{j} h.0 h.1 h.2 lo h.4
 
-abbrev pub Sweep{j} : (ℕ → Wire) → (ℕ → Wire) → Type 0
-Sweep{j} lo hi =
+abbrev pub Drive{j} : (ℕ → Wire) → (ℕ → Wire) → Type 0
+Drive{j} lo hi =
   Parked{j} (hi 0) (lo 0) ×
   ((i : ℕ) → i < 8 →
-    Count{j} (lo i) × (lo i {clk} ≡ false) × (lo i {ref} ≡ false) ×
-    Launch{j} (hi i) × Enable{j} (hi i) × Keep{j} (hi i) × (hi i {clk} ≡ true) ×
+    Count{j} (lo i) × (lo i {ref} ≡ false) ×
+    Launch{j} (hi i) × Enable{j} (hi i) × Keep{j} (hi i) ×
     Enable{j} (lo i) × (lo i {keep} ≡ hi i {keep})) ×
   ((i : ℕ) → suc i < 8 →
     (lo i {blank} ≡ false → Edge{j} (lo i) (hi (suc i))) ×
@@ -1111,31 +1111,35 @@ Sweep{j} lo hi =
     (hi (suc i) {master} ≡ lo i {master}) ×
     {same})
 
+abbrev pub Sweep{j} : (ℕ → Wire) → (ℕ → Wire) → Type 0
+Sweep{j} lo hi = Drive{j} lo hi ×
+  ((i : ℕ) → i < 8 → (lo i {clk} ≡ false) × (hi i {clk} ≡ true))
+
 lit{j} : (lo hi : ℕ → Wire) → Sweep{j} lo hi → (i : ℕ) → i < 8 →
   hi i {master} ≡ true → lo i {blank} ≡ false
 lit{j} lo hi s i small on =
-  let h = s.1 i small in
-  let l = reduceLaunch{j} (hi i) h.3 in
-  let a = reduceEnable{j} (hi i) h.4 in
-  let k = reduceKeep{j} (hi i) h.5 in
-  let b = reduceEnable{j} (lo i) h.7 in
-  let stored : hi i {keep} ≡ true = grind_qf only (a, k.0, l.5, h.6, on) in
-  grind_qf only (b, stored, h.8)
+  let h = s.0.1 i small in
+  let l = reduceLaunch{j} (hi i) h.2 in
+  let a = reduceEnable{j} (hi i) h.3 in
+  let k = reduceKeep{j} (hi i) h.4 in
+  let b = reduceEnable{j} (lo i) h.5 in
+  let stored : hi i {keep} ≡ true = grind_qf only (a, k.0, l.5, (s.1 i small).1, on) in
+  grind_qf only (b, stored, h.6)
 
 sustain{j} : (lo hi : ℕ → Wire) → Sweep{j} lo hi → hi 0 {master} ≡ true →
   (i : ℕ) → i < 8 → Position{j} (lo i) i × (hi i {master} ≡ true)
-sustain{j} lo hi s start zero small = (initial{j} (hi 0) (lo 0) s.0, start)
+sustain{j} lo hi s start zero small = (initial{j} (hi 0) (lo 0) s.0.0, start)
 sustain{j} lo hi s start (suc i) small =
   let prev = sustain{j} lo hi s start i omega in
   let p = prev.0 in
-  let h = s.2 i small in
+  let h = s.0.2 i small in
   let e = h.0 (lit{j} lo hi s i omega prev.1) in
   let r = advance{j} i (lo i) (hi (suc i)) small p (count{j} (lo i) (hi (suc i)) e) in
   let k = reduceKeep{j} (lo i) h.2 in
   let more : lo i {terminal} ≡ false = grind only (k.1, p.0, p.1, p.2, small) in
   let l = reduceLaunch{j} (lo i) h.1 in
   let hold : lo i {reset} ≡ false = grind_qf only (more, l.3, l.4) in
-  let prior = reduceLaunch{j} (hi i) (s.1 i omega).3 in
+  let prior = reduceLaunch{j} (hi i) (s.0.1 i omega).2 in
   ((sym h.5 ∙ r.0, sym h.6 ∙ r.1, sym h.7 ∙ r.2),
    grind_qf only (prior.5, prev.1, h.3 hold, hold, l.6, h.4))
 
@@ -1156,8 +1160,8 @@ band{j} face log before lag offset h hi samples start y row =
   let lo : ℕ → Wire = λ i. h y i 7 in
   let active : (i : ℕ) → i < 8 → lo i {blank} ≡ false =
     λ i ok. lit{j} lo (hi y) s i ok (sustain{j} lo (hi y) s (start y row) i ok).1 in
-  ((initial{j} (hi y 0) (lo 0) s.0, λ i ok. let t = s.1 i ok in (t.0, t.1, t.2),
-    λ i ok. let e = s.2 i ok in (e.0 (active i omega), e.5, e.6, e.7)),
+  ((initial{j} (hi y 0) (lo 0) s.0.0, λ i ok. let t = s.0.1 i ok in (t.0, (s.1 i ok).0, t.1),
+    λ i ok. let e = s.0.2 i ok in (e.0 (active i omega), e.5, e.6, e.7)),
    λ i ok. let t = (samples y row).1 i ok in (t.0, t.1, active i ok, t.2))
 """)
 
@@ -1196,8 +1200,7 @@ Quiet{j} w n v =
   ((k : ℕ) → k ≤ n →
     Launch{j} (w k) × (w k {clk} ≡ false → w k {trigger} ≡ false) ×
     (0 < k → w k {arm} ≡ false → w k {other} ≡ w (k - 1) {other})) ×
-  Keep{j} (w n) × (w n {clk} ≡ true) ×
-  Enable{j} v × (v {clk} ≡ false) × (v {keep} ≡ w n {keep})
+  Keep{j} (w n) × Enable{j} v × (v {keep} ≡ w n {keep})
 
 quiet{j} : (w : ℕ → Wire) (n : ℕ) (v : Wire) → Quiet{j} w n v →
   (k : ℕ) → k ≤ n → w k {other} ≡ true
@@ -1212,10 +1215,11 @@ quiet{j} w n v h (suc k) bound =
   let off : w (suc k) {arm} ≡ false = grind_qf only (l.1, l.2, a.1) in
   a.2 omega off ∙ ap (λ i. w i {other}) i ∙ quiet{j} w n v h k omega
 
-pub disabled{j} : (w : ℕ → Wire) (n : ℕ) (v : Wire) → Quiet{j} w n v → v {blank} ≡ true
-disabled{j} w n v h =
+pub disabled{j} : (w : ℕ → Wire) (n : ℕ) (v : Wire) → Quiet{j} w n v →
+  w n {clk} ≡ true → v {clk} ≡ false → v {blank} ≡ true
+disabled{j} w n v h high low =
   let held = quiet{j} w n v h n omega in
   let k = reduceKeep{j} (w n) h.2 in
-  let e = reduceEnable{j} v h.4 in
-  grind_qf only (held, k.0, h.3, e, h.5, h.6)
+  let e = reduceEnable{j} v h.3 in
+  grind_qf only (held, k.0, high, e, low, h.4)
 """)
