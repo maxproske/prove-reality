@@ -1,10 +1,13 @@
 -- One sample per transfer of the player polynomial counter.
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-  Bool, cond, ltb, ◌<◌, ◌≤◌, ◌%◌, false, true, not, refl, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌&&◌, ◌||◌, ◌≡◌
+  Bool, ◌<◌, ◌≤◌, ◌%◌, false, true, not, refl, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌&&◌, ◌||◌, ◌≡◌
+from Rattle.dragster.crate.proofs.Pads use Edge, Address, strobes, Write, byte, Bus, column
+from Rattle.dragster.crate.proofs.Tia use writing
+from Rattle.dragster.crate.proofs.Motion use Line, total, totals
 from std.Path use ap, ◌∙◌
 from Rattle.dragster.crate.proofs.Graphics use
-  Feedback0, Feedback1, Transfer0, Transfer1, Shift0, Shift1,
+  Size0, Size1, reduceSize0, reduceSize1, bit, Resp, reduceResp, Feedback0, Feedback1, Transfer0, Transfer1, Shift0, Shift1,
   reduceFeedback0, reduceFeedback1, reduceShift0, reduceShift1,
   Wire, Decode0, Decode1, Launch0, Launch1, Enable0, Enable1,
   reduceDecode0, reduceDecode1, reduceLaunch0, reduceLaunch1, reduceEnable0, reduceEnable1
@@ -58,15 +61,10 @@ fire0 q = terminal q || (q.0 && q.1 && q.2 && not q.3 && q.4 && q.5)
 abbrev fire1 : Bits → Bool
 fire1 q = terminal q || (not q.0 && not q.1 && q.2 && q.3 && q.4 && not q.5)
 
--- Model of the 15 comparator slots, with bit 3 inverted.
-abbrev extras : ℕ → ℕ → ℕ
-extras h zero = 0
-extras h (suc k) = extras h k + cond (ltb k ((h / 16 + 8) % 16)) 1 0
-
 -- n full ordinary lines plus one motion line. RESP at access 28,
 -- four clocks to the first (suppressed) start. Decode the preceding state.
 abbrev travel : ℕ → ℕ → ℕ → ℕ
-travel n h x = 160 * n + 152 + extras h 15 + (x - 70) - (3 * 28 + 1 - 70 + 4)
+travel n h x = 160 * n + 152 + h + (x - 70) - (3 * 28 + 1 - 70 + 4)
 
 abbrev index : ℕ → ℕ → ℕ → ℕ
 index n h x = travel n h x / 4 - 1
@@ -74,28 +72,66 @@ index n h x = travel n h x / 4 - 1
 abbrev At : (Bits → Bool) → (ℕ → Bits) → ℕ → ℕ → ℕ → Type 0
 At fire q n h x = (travel n h x % 4 ≡ 0) × (fire (q (index n h x)) ≡ true)
 
-pub placement : (q r : ℕ → Bits) (n m : ℕ) →
+pub placement : (q r : ℕ → Bits) (n m left right : ℕ) → left ≡ 14 → right ≡ 6 →
   Running q (40 * suc n + 15) → Running r (40 * suc m + 3) →
-  At fire0 q n 0x60 83 × At fire1 r m 0xE0 91 × At fire1 r m 0xE0 107 ×
-  At fire0 q n 0x60 115 × At fire0 q n 0x60 147
-placement q r n m h k =
-  let a : index n 0x60 83 ≡ 40 * n + 39 = omega in
-  let b : index m 0xE0 91 ≡ 40 * m + 39 = omega in
-  let c : index m 0xE0 107 ≡ 40 * suc m + 3 = omega in
-  let d : index n 0x60 115 ≡ 40 * suc n + 7 = omega in
-  let e : index n 0x60 147 ≡ 40 * suc n + 15 = omega in
+  At fire0 q n left 83 × At fire1 r m right 91 × At fire1 r m right 107 ×
+  At fire0 q n left 115 × At fire0 q n left 147
+placement q r n m left right l r0 h k =
+  let a : index n left 83 ≡ 40 * n + 39 = omega in
+  let b : index m right 91 ≡ 40 * m + 39 = omega in
+  let c : index m right 107 ≡ 40 * suc m + 3 = omega in
+  let d : index n left 115 ≡ 40 * suc n + 7 = omega in
+  let e : index n left 147 ≡ 40 * suc n + 15 = omega in
   ((omega, ap fire0 (ap q a ∙ walk q h (40 * n) (repeat q h n omega) 39 omega)),
    (omega, ap fire1 (ap r b ∙ walk r k (40 * m) (repeat r k m omega) 39 omega)),
    (omega, ap fire1 (ap r c ∙ walk r k (40 * suc m) (repeat r k (suc m) omega) 3 omega)),
    (omega, ap fire0 (ap q d ∙ walk q h (40 * suc n) (repeat q h (suc n) omega) 7 omega)),
    (omega, ap fire0 (ap q e ∙ walk q h (40 * suc n) (repeat q h (suc n) omega) 15 omega)))
 
+abbrev pub Mode0 : Wire → Type 0
+Mode0 a = (p : Wire) × (v : Wire) × Write p v 4 6 × Resp v × Size0 a ×
+  (v 990 ≡ true → (a 1430 ≡ v 2538) × (a 154 ≡ v 361) × (a 1233 ≡ v 1360))
+
+mode0 : (a : Wire) → Mode0 a → (a 941 ≡ false) × (a 2171 ≡ false) × (a 1759 ≡ false) × (a 1999 ≡ true)
+mode0 a h =
+  let p = h.0 in
+  let v = h.1 in
+  let w = h.2 in
+  let strobe : v 990 ≡ true = grind only (((strobes p v w.0).2 h.3).2, w.4, w.5) in
+  let held = h.5 strobe in
+  let value : Bus v ≡ 6 = byte p v w.0 w.1 w.2 w.3 ∙ w.6 in
+  let d0 : v 2538 ≡ bit 6 7 = (column 7 v omega).0 ∙ ap (λ n. bit n 7) value in
+  let d1 : v 361 ≡ bit 6 6 = (column 6 v omega).0 ∙ ap (λ n. bit n 6) value in
+  let d2 : v 1360 ≡ bit 6 5 = (column 5 v omega).0 ∙ ap (λ n. bit n 5) value in
+  let r = reduceSize0 a h.4 in
+  (grind_qf only (r.0, held.1, d1), grind_qf only (r.1, r.2, r.3, held.2, held.0, d2, d0),
+   grind_qf only (r.2, held.2, d2), grind_qf only (r.3, held.0, d0))
+
+abbrev pub Mode1 : Wire → Type 0
+Mode1 a = (p : Wire) × (v : Wire) × Write p v 5 1 × Resp v × Size1 a ×
+  (v 51 ≡ true → (a 1479 ≡ v 2538) × (a 841 ≡ v 361) × (a 1050 ≡ v 1360))
+
+mode1 : (a : Wire) → Mode1 a → (a 1411 ≡ true) × (a 2135 ≡ false) × (a 569 ≡ true) × (a 1359 ≡ false)
+mode1 a h =
+  let p = h.0 in
+  let v = h.1 in
+  let w = h.2 in
+  let strobe : v 51 ≡ true = grind only (((strobes p v w.0).2 h.3).3, w.4, w.5) in
+  let held = h.5 strobe in
+  let value : Bus v ≡ 1 = byte p v w.0 w.1 w.2 w.3 ∙ w.6 in
+  let d0 : v 2538 ≡ bit 1 7 = (column 7 v omega).0 ∙ ap (λ n. bit n 7) value in
+  let d1 : v 361 ≡ bit 1 6 = (column 6 v omega).0 ∙ ap (λ n. bit n 6) value in
+  let d2 : v 1360 ≡ bit 1 5 = (column 5 v omega).0 ∙ ap (λ n. bit n 5) value in
+  let r = reduceSize1 a h.4 in
+  (grind_qf only (r.0, held.1, d1), grind_qf only (r.1, r.2, r.3, held.2, held.0, d2, d0),
+   grind_qf only (r.2, held.2, d2), grind_qf only (r.3, held.0, d0))
+
 -- Decode, transfer, master and slave. a, b, c are sampled 3.5, 1 and
 -- 0.5 clocks before the low phase of the first pixel respectively.
 abbrev pub Start0 : Bits → Wire → Wire → Wire → Type 0
 Start0 q a b c =
   (q ≡ (a 1696, a 2290, a 2017, a 227, a 2604, a 1890)) ×
-  Decode0 a × (a 941 ≡ false) × (a 2171 ≡ false) × (a 1759 ≡ false) × (a 1999 ≡ true) ×
+  Decode0 a × Mode0 a ×
   (a 868 ≡ true) × (b 1125 ≡ a 2217) × (b 1480 ≡ true) × (b 2498 ≡ b 581) ×
   Launch0 b × (b 90 ≡ false) × (b 2539 ≡ false) × (c 1126 ≡ b 1126) ×
   (c 90 ≡ true) × Enable0 c
@@ -103,7 +139,7 @@ Start0 q a b c =
 abbrev pub Start1 : Bits → Wire → Wire → Wire → Type 0
 Start1 q a b c =
   (q ≡ (a 823, a 2513, a 1061, a 1674, a 583, a 1973)) ×
-  Decode1 a × (a 1411 ≡ true) × (a 2135 ≡ false) × (a 569 ≡ true) × (a 1359 ≡ false) ×
+  Decode1 a × Mode1 a ×
   (a 739 ≡ true) × (b 2432 ≡ a 1781) × (b 1243 ≡ true) × (b 2249 ≡ b 39) ×
   Launch1 b × (b 1219 ≡ false) × (b 2309 ≡ false) × (c 1250 ≡ b 1250) ×
   (c 1219 ≡ true) × Enable1 c
@@ -111,22 +147,24 @@ Start1 q a b c =
 pub enable0 : (q : Bits) (a b c : Wire) → Start0 q a b c → fire0 q ≡ true → c 394 ≡ false
 enable0 q a b c h hit =
   let d = reduceDecode0 a h.1 in
+  let m = mode0 a h.2 in
   let f = ap fire0 h.0 in
-  let low : a 2217 ≡ false = grind_qf only (f, hit, h.2, h.3, h.4, h.5,
+  let low : a 2217 ≡ false = grind_qf only (f, hit, m.0, m.1, m.2, m.3,
     d.0, d.1, d.2, d.3, d.4, d.5, d.6, d.7, d.8, d.9, d.10, d.11, d.12) in
-  let l = reduceLaunch0 b h.10 in
-  let e = reduceEnable0 c h.15 in
-  grind_qf only (low, h.7, h.9, l.0, l.1, l.2, l.3, l.4, l.5, l.6, h.11, h.12, h.13, h.14, e)
+  let l = reduceLaunch0 b h.7 in
+  let e = reduceEnable0 c h.12 in
+  grind_qf only (low, h.4, h.6, l.0, l.1, l.2, l.3, l.4, l.5, l.6, h.8, h.9, h.10, h.11, e)
 
 pub enable1 : (q : Bits) (a b c : Wire) → Start1 q a b c → fire1 q ≡ true → c 1895 ≡ false
 enable1 q a b c h hit =
   let d = reduceDecode1 a h.1 in
+  let m = mode1 a h.2 in
   let f = ap fire1 h.0 in
-  let low : a 1781 ≡ false = grind_qf only (f, hit, h.2, h.3, h.4, h.5,
+  let low : a 1781 ≡ false = grind_qf only (f, hit, m.0, m.1, m.2, m.3,
     d.0, d.1, d.2, d.3, d.4, d.5, d.6, d.7, d.8, d.9, d.10, d.11, d.12) in
-  let l = reduceLaunch1 b h.10 in
-  let e = reduceEnable1 c h.15 in
-  grind_qf only (low, h.7, h.9, l.0, l.1, l.2, l.3, l.4, l.5, l.6, h.11, h.12, h.13, h.14, e)
+  let l = reduceLaunch1 b h.7 in
+  let e = reduceEnable1 c h.12 in
+  grind_qf only (low, h.4, h.6, l.0, l.1, l.2, l.3, l.4, l.5, l.6, h.8, h.9, h.10, h.11, e)
 
 abbrev pub state0 : Wire → Bits
 state0 a = (a 1696, a 2290, a 2017, a 227, a 2604, a 1890)
@@ -176,34 +214,71 @@ tick1 a b h =
   let p5 : (state1 b).5 ≡ (step (state1 a)).5 = grind_qf only (z, t.10, t.11, s.5, s.14) in
   grind only (p0, p1, p2, p3, p4, p5)
 
+abbrev pub Reset0 : Wire → Wire → Wire → Wire → Type 0
+Reset0 p a b first =
+  Edge p a × (writing p ≡ true) × (Address p ≡ 16) × Resp a × (a 185 ≡ false) ×
+  Feedback0 a × Transfer0 a b × Shift0 b × (a 868 ≡ true) × (b 1480 ≡ true) ×
+  (state0 first ≡ state0 b)
+
+pub reset0 : (p a b first : Wire) → Reset0 p a b first → state0 first ≡ clear
+reset0 p a b first h =
+  let r = reduceResp a h.3 in
+  let port : a 1307 ≡ true = grind only (((strobes p a h.0).2 h.3).0, h.1, h.2) in
+  let latch : a 1569 ≡ true = grind_qf only (port, r.2, r.3, h.4) in
+  let f = reduceFeedback0 a h.5 in
+  let t = h.6 in
+  let s = reduceShift0 b h.7 in
+  let z : b 1329 ≡ true = grind_qf only (latch, f.3, t.12, t.13, s.6, s.7, s.8) in
+  h.10 ∙ grind only (z, s.9, s.10, s.11, s.12, s.13, s.14)
+
+abbrev pub Reset1 : Wire → Wire → Wire → Wire → Type 0
+Reset1 p a b first =
+  Edge p a × (writing p ≡ true) × (Address p ≡ 17) × Resp a × (a 2262 ≡ false) ×
+  Feedback1 a × Transfer1 a b × Shift1 b × (a 739 ≡ true) × (b 1243 ≡ true) ×
+  (state1 first ≡ state1 b)
+
+pub reset1 : (p a b first : Wire) → Reset1 p a b first → state1 first ≡ clear
+reset1 p a b first h =
+  let r = reduceResp a h.3 in
+  let port : a 1335 ≡ true = grind only (((strobes p a h.0).2 h.3).1, h.1, h.2) in
+  let latch : a 827 ≡ true = grind_qf only (port, r.4, r.5, h.4) in
+  let f = reduceFeedback1 a h.5 in
+  let t = h.6 in
+  let s = reduceShift1 b h.7 in
+  let z : b 2524 ≡ true = grind_qf only (latch, f.3, t.12, t.13, s.6, s.7, s.8) in
+  h.10 ∙ grind only (z, s.9, s.10, s.11, s.12, s.13, s.14)
+
 -- Two interleaved phase streams per player, and one shared row of half-clocks.
 abbrev pub Chain : (Wire → Bits) → (Wire → Wire → Type 0) → (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
-Chain state cycle a b end = (state (a 0) ≡ clear) ×
+Chain state cycle a b end =
   ((i : ℕ) → i < end → cycle (a i) (b i) × (state (a (suc i)) ≡ state (b i)))
 
 abbrev pub Samples : (Bits → Wire → Wire → Wire → Type 0) → (Wire → Bits) →
   (ℕ → Wire) → (ℕ → Wire) → ℕ → ℕ → ℕ → Type 0
 Samples start state a w n h x =
-  let v = a (index n h x) in start (state v) v (w (2 * x - 2)) (w (2 * x - 1))
+  let v = a (index n h x) in start (state v) (w (2 * x - 7)) (w (2 * x - 2)) (w (2 * x - 1))
 
-pub starts : (a b c d w : ℕ → Wire) (n m : ℕ) →
+pub starts : (a b c d w phi psi : ℕ → Wire) (n m : ℕ) (p q r u0 u1 u2 : Wire) →
+  Line phi psi → Reset0 p q r (a 0) → Reset1 u0 u1 u2 (c 0) →
   Chain state0 Cycle0 a b (40 * suc n + 15) → Chain state1 Cycle1 c d (40 * suc m + 3) →
-  Samples Start0 state0 a w n 0x60 83 → Samples Start1 state1 c w m 0xE0 91 →
-  Samples Start1 state1 c w m 0xE0 107 → Samples Start0 state0 a w n 0x60 115 →
-  Samples Start0 state0 a w n 0x60 147 →
+  Samples Start0 state0 a w n (total phi 2407 15) 83 → Samples Start1 state1 c w m (total phi 1944 15) 91 →
+  Samples Start1 state1 c w m (total phi 1944 15) 107 → Samples Start0 state0 a w n (total phi 2407 15) 115 →
+  Samples Start0 state0 a w n (total phi 2407 15) 147 →
   (w 165 394 ≡ false) × (w 181 1895 ≡ false) × (w 213 1895 ≡ false) ×
   (w 229 394 ≡ false) × (w 293 394 ≡ false)
-starts a b c d w n m h k u v x y z =
+starts a b c d w phi psi n m p0 p1 p2 u0 u1 u2 motion init0 init1 h k u v x y z =
+  let extra = totals phi psi motion in
   let p = placement (λ i. state0 (a i)) (λ i. state1 (c i)) n m
-    (h.0, λ i lt. (h.1 i lt).1 ∙ tick0 (a i) (b i) (h.1 i lt).0)
-    (k.0, λ i lt. (k.1 i lt).1 ∙ tick1 (c i) (d i) (k.1 i lt).0) in
-  let v0 = a (index n 0x60 83) in
-  let v1 = c (index m 0xE0 91) in
-  let v2 = c (index m 0xE0 107) in
-  let v3 = a (index n 0x60 115) in
-  let v4 = a (index n 0x60 147) in
-  (enable0 (state0 v0) v0 (w 164) (w 165) u p.0.1,
-   enable1 (state1 v1) v1 (w 180) (w 181) v p.1.1,
-   enable1 (state1 v2) v2 (w 212) (w 213) x p.2.1,
-   enable0 (state0 v3) v3 (w 228) (w 229) y p.3.1,
-   enable0 (state0 v4) v4 (w 292) (w 293) z p.4.1)
+    (total phi 2407 15) (total phi 1944 15) extra.0 extra.1
+    (reset0 p0 p1 p2 (a 0) init0, λ i lt. (h i lt).1 ∙ tick0 (a i) (b i) (h i lt).0)
+    (reset1 u0 u1 u2 (c 0) init1, λ i lt. (k i lt).1 ∙ tick1 (c i) (d i) (k i lt).0) in
+  let v0 = a (index n (total phi 2407 15) 83) in
+  let v1 = c (index m (total phi 1944 15) 91) in
+  let v2 = c (index m (total phi 1944 15) 107) in
+  let v3 = a (index n (total phi 2407 15) 115) in
+  let v4 = a (index n (total phi 2407 15) 147) in
+  (enable0 (state0 v0) (w 159) (w 164) (w 165) u p.0.1,
+   enable1 (state1 v1) (w 175) (w 180) (w 181) v p.1.1,
+   enable1 (state1 v2) (w 207) (w 212) (w 213) x p.2.1,
+   enable0 (state0 v3) (w 223) (w 228) (w 229) y p.3.1,
+   enable0 (state0 v4) (w 287) (w 292) (w 293) z p.4.1)

@@ -938,3 +938,21 @@ for j, phi, psi, feedback, mask, inv, q in [
 Transfer{j} a b =
   {product(links)}""")
 print(f"-- {len(used)-start} additional transistor records for counter feedback and shift")
+
+start = len(used)
+cone("Resp", [1307, 1335, 2153, 1569, 879, 827, 990, 51])
+print(f"-- {len(used)-start} additional transistor records for reset and size strobes")
+start = len(used)
+cone("Size0", [941, 2171, 1759, 1999])
+cone("Size1", [1411, 2135, 569, 1359])
+print(f"-- {len(used)-start} additional transistor records for player modes")
+
+start = len(used)
+cone("MotionCount", [1324, 614, 1911, 1657])
+cone("Compare0", [807, 266, 1547, 803, 2242, 63, 1358, 1136, 1588])
+cone("Compare1", [1948, 1990, 98, 2007, 481, 2398, 1887, 1038, 287])
+cone("MotionLatch0", [77, 2393, 819, 1774])
+cone("MotionLatch1", [1334, 2449, 1148, 66])
+cone("MotionGate0", [1502, 2407, 2233])
+cone("MotionGate1", [505, 1944, 1326])
+print(f"-- {len(used)-start} additional transistor records for horizontal motion")

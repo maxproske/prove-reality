@@ -55,7 +55,7 @@ from Rattle.dragster.crate.proofs.Graphics use cell0, cell1, Bank, bank0, bank1,
 from Rattle.dragster.types use ntsc-Beam as Beam, video-Store as Store
 from Rattle.dragster.specs.Ntsc use on_write
 from Rattle.dragster.crate.proofs.Tia use Stable, writing, state, possible, Retain, capture
-from Rattle.dragster.crate.proofs.Graphics use Wire, Net, high, Controls, reduceControls, Rails, asNat
+from Rattle.dragster.crate.proofs.Graphics use Wire, Net, high, Controls, reduceControls, Rails, asNat, Resp, reduceResp
 from Rattle.dragster.crate.proofs.Observe use History, emit, port, schedule
 from Rattle.dragster.crate.proofs.RasterTime use play, Start, synchronized
 
@@ -122,7 +122,11 @@ Match p v =
   (v 902 ≡ (writing p && eqb (Address p) 28))
 
 pub strobes : (p v : Wire) → Edge p v → Match p v ×
-  (port (Address p) ≡ true → Rails v (writing p) (eqb (Address p) 27))
+  (port (Address p) ≡ true → Rails v (writing p) (eqb (Address p) 27)) ×
+  (Resp v → (v 1307 ≡ (writing p && eqb (Address p) 16)) ×
+            (v 1335 ≡ (writing p && eqb (Address p) 17)) ×
+            (v 990 ≡ (writing p && eqb (Address p) 4)) ×
+            (v 51 ≡ (writing p && eqb (Address p) 5)))
 strobes p v h =
   let c = capture p h.0 h.2 in
   let s = h.1 in
@@ -147,8 +151,6 @@ for j, (store, inv, pos, main) in enumerate(
     if j < 5:
         print(f"  let b{j} : v {rails[j]} ≡ not (v {inv if j == 1 else pos}) = h.5.{j}.0 in")
     for n in [main, rails[j]] if j < 5 else [main]:
-        if n in (2454, 465):
-            continue
         neg = "not " if n in (2099, 1917, 658, 1765, 2130) else ""
         name = "a" if n == main else "b"
         print(
@@ -159,7 +161,13 @@ print("""  ( ( grind only (clk, wr, d.0, w2659, w2099, w2304, w2130, w1765, w191
   , λ ok.
     ( grind_qf only (clk,wr), grind only (ok,w2659), grind only (ok,w2130),
       grind only (ok,w1765), grind only (ok,w30), grind only (ok,w2099),
-      grind only (ok,w658), grind only (ok,w1917), grind only (ok,w2554), grind only (ok,w2304) ) )
+      grind only (ok,w658), grind only (ok,w1917), grind only (ok,w2554), grind only (ok,w2304) )
+  , λ reset.
+    let r = reduceResp v reset in
+    (grind only (clk, wr, r.0, w2659, w2130, w2454, w2304, w2554, w30),
+     grind only (clk, wr, r.1, w2659, w2130, w2454, w2304, w2554, w1917),
+     grind only (clk, wr, r.6, w2659, w465, w2454, w658, w2554, w30),
+     grind only (clk, wr, r.7, w2659, w465, w2454, w658, w2554, w1917)) )
 """)
 
 
