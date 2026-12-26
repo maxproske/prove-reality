@@ -2,12 +2,13 @@
 -- motion latches on phase 693. Slot zero starts the sequence.
 from Prim.Native.Nat use zero, suc
 from RattleGenerated.Prelude use
-  Bool, cond, eqb, ltb, true, false, not, refl, ℕ, ◌≡◌, ◌+◌, ◌%◌, ◌/◌, ◌<◌, ◌≤◌, ◌&&◌, ◌||◌
+  ◌*◌, Bool, cond, eqb, ltb, true, false, not, refl, ℕ, ◌≡◌, ◌+◌, ◌%◌, ◌/◌, ◌<◌, ◌≤◌, ◌&&◌, ◌||◌
 from Rattle.dragster.crate.proofs.Pads use Write, byte, Bus, column, strobes, Address, Edge, PlayerClocks, clocks
 from Rattle.dragster.crate.proofs.Tia use writing
+from Rattle.dragster.crate.proofs.Blank use Row, waveform
 from std.Path use ap, ◌∙◌
 from Rattle.dragster.crate.proofs.Graphics use
-  bit, MotionPorts, Request, SampleMove, StartMove, reduceRequest, reduceSampleMove, reduceStartMove,
+  asNat, bit, MotionPorts, Request, SampleMove, StartMove, reduceRequest, reduceSampleMove, reduceStartMove,
   Carry, Increment, NextCount, reduceCarry, reduceIncrement, reduceNextCount,
   Wire, MotionCount, Compare0, Compare1, MotionLatch0, MotionLatch1, MotionGate0, MotionGate1,
   reduceMotionCount, reduceCompare0, reduceCompare1, reduceMotionLatch0, reduceMotionLatch1,
@@ -71,43 +72,80 @@ Slot i a b c =
   (b 1901 ≡ b 77) × (b 993 ≡ b 819) × (c 1774 ≡ b 1774) ×
   MotionLatch1 b × (b 939 ≡ a 287) × (b 721 ≡ a 420) × (b 2265 ≡ a 66) ×
   (b 1327 ≡ b 1334) × (b 2051 ≡ b 1148) × (c 66 ≡ b 66) ×
-  (c 2057 ≡ true) × MotionGate0 c × MotionGate1 c × PlayerClocks c × (c 2286 ≡ false)
+  (c 2057 ≡ true) × MotionGate0 c × MotionGate1 c × PlayerClocks c
 
-abbrev pub Line : (ℕ → Wire) → (ℕ → Wire) → Type 0
-Line a b = Count (a 0) 0 × ((i : ℕ) → i < 15 → Slot i (a i) (b i) (a (suc i)))
+abbrev pub Counter : Wire → Wire → Wire → Type 0
+Counter a b c = MotionCount a × Carry a × Increment a × NextCount b × Shift a b c ×
+  (a 2057 ≡ true) × (b 693 ≡ true)
 
--- The counter is idle at zero until HMOVE. Once nonzero it carries
--- into the next stage whenever all less significant bits are high.
-increment : (i : ℕ) (a b c : Wire) → Slot i a b c → Count a i →
-  (i ≡ 0 → a 420 ≡ true) → i < 15 → Count c (suc i)
-increment i a b c h v start small =
+abbrev value : Wire → ℕ
+value a = asNat (a 1931) + 2 * asNat (a 1204) + 4 * asNat (a 461) + 8 * asNat (a 2022)
+
+bounded : (a : Wire) → value a ≤ 15
+bounded a = grind
+
+abbrev next : ℕ → Bool → ℕ
+next i fire = cond (fire || not (eqb i 0)) ((i + 1) % 16) 0
+
+-- The counter parks at zero and rolls over after fifteen.
+step : (a b c : Wire) → Counter a b c → value c ≡ next (value a) (a 420)
+step a b c h =
   let d = reduceMotionCount a h.0 in
   let f = reduceCarry a h.1 in
   let p = reduceIncrement a h.2 in
   let q = reduceNextCount b h.3 in
   let t = h.4 in
-  let idle : a 2026 ≡ eqb i 0 = grind only
-    (d.0, d.1, d.2, d.3, f.0, f.1, f.2, f.3, f.4, v.0, v.1, v.2, v.3, small) in
-  let go : a 319 ≡ true = grind only (idle, start, f.5, f.6) in
+  let go : a 319 ≡ (a 420 || a 1931 || a 1204 || a 461 || a 2022) =
+    grind_qf only (d.0, d.1, d.2, d.3, f.0, f.1, f.2, f.3, f.4, f.5, f.6) in
   let k0 : a 1388 ≡ a 1931 = grind_qf only (go, d.0, f.7, f.8) in
   let k1 : a 699 ≡ (a 1931 && a 1204) = grind_qf only (k0, d.1, f.9, f.10) in
   let k2 : a 1138 ≡ (a 1931 && a 1204 && a 461) = grind_qf only (k1, d.2, f.11, f.12) in
-  let x : c 1931 ≡ not (a 1931) = grind_qf only (go, k0, p.0, t.0, t.1, q.0, t.8) in
+  let x : c 1931 ≡ (a 319 && not (a 1931)) = grind_qf only (go, d.0, f.0, k0, p.0, t.0, t.1, q.0, t.8) in
   let y : c 1204 ≡ cond (a 1931) (not (a 1204)) (a 1204) =
     grind_qf only (d.1, f.1, k0, k1, p.1, t.2, t.3, q.1, t.9) in
   let z : c 461 ≡ cond (a 1931 && a 1204) (not (a 461)) (a 461) =
     grind_qf only (d.2, f.2, k1, k2, p.2, t.4, t.5, q.2, t.10) in
   let w : c 2022 ≡ cond (a 1931 && a 1204 && a 461) (not (a 2022)) (a 2022) =
     grind_qf only (d.3, f.3, f.13, k2, p.3, p.4, t.6, t.7, q.3, t.11) in
-  (grind only (x, v.0, small), grind only (y, v.0, v.1, small),
-   grind only (z, v.0, v.1, v.2, small), grind only (w, v.0, v.1, v.2, v.3, small))
+  grind only (go, x, y, z, w)
+
+abbrev pub Quiet : (ℕ → Wire) → (ℕ → Wire) → Type 0
+Quiet a b = (i : ℕ) → i < 15 → Counter (a i) (b i) (a (suc i)) × (a i 420 ≡ false)
+
+settles : (a b : ℕ → Wire) → Quiet a b → (i : ℕ) → i ≤ 15 →
+  value (a i) ≤ i → value (a i) ≡ 0
+settles a b h zero small bound = omega
+settles a b h (suc i) small bound =
+  let e = h i omega in
+  let t = step (a i) (b i) (a (suc i)) e.0 in
+  let prev = settles a b h i omega in
+  let size = bounded (a i) in
+  grind only (t, e.1, prev, size, bound, small)
+
+abbrev pub Primed : Wire → Type 0
+Primed v = (a : ℕ → Wire) × (b : ℕ → Wire) × Quiet a b × (a 15 ≡ v)
+
+pub ready : (v : Wire) → Primed v → value v ≡ 0
+ready v h =
+  let full = bounded (h.0 15) in
+  grind only (h.3, settles h.0 h.1 h.2 15 omega full)
+
+abbrev pub Line : (ℕ → Wire) → (ℕ → Wire) → Type 0
+Line a b = Primed (a 0) × ((i : ℕ) → i < 15 → Slot i (a i) (b i) (a (suc i)))
+
+progress : (a b : ℕ → Wire) → Line a b → (i : ℕ) → i ≤ 15 → value (a i) ≡ i
+progress a b h zero bound = ready (a 0) h.0
+progress a b h (suc i) bound =
+  let e = h.1 i omega in
+  let prev = progress a b h i omega in
+  let t = step (a i) (b i) (a (suc i)) (e.0, e.1, e.2, e.3, e.4, e.6, e.7) in
+  let pulse = fired (a 0) (h.1 0 omega).5 in
+  grind only (prev, t, pulse, bound)
 
 pub counted : (a b : ℕ → Wire) → Line a b → (i : ℕ) → i ≤ 15 → Count (a i) i
-counted a b h zero bound = h.0
-counted a b h (suc i) bound =
-  let pulse = fired (a 0) (h.1 0 omega).5 in
-  increment i (a i) (b i) (a (suc i)) (h.1 i omega) (counted a b h i omega)
-    (λ eq. ap (λ k. a k 420) eq ∙ pulse) omega
+counted a b h i bound =
+  let t = progress a b h i bound in
+  (grind only t, grind only t, grind only t, grind only t)
 
 compare : (i : ℕ) (a b c : Wire) → i < 15 → Slot i a b c →
   Count a i → (a 1588 ≡ eqb i 14) × (a 287 ≡ eqb i 6)
@@ -146,23 +184,23 @@ armed : (a b : ℕ → Wire) → Line a b → (i : ℕ) → i < 15 → Armed (a 
 armed a b h zero small =
   let e = h.1 0 small in
   let pulse = fired (a 0) e.5 in
-  transfer 0 (a 0) (b 0) (a 1) small e h.0 (grind_qf only pulse) (grind_qf only pulse)
+  transfer 0 (a 0) (b 0) (a 1) small e (counted a b h 0 omega) (grind_qf only pulse) (grind_qf only pulse)
 armed a b h (suc i) small =
   let e = h.1 (suc i) small in
   let prev = armed a b h i omega in
   transfer (suc i) (a (suc i)) (b (suc i)) (a (suc (suc i))) small e (counted a b h (suc i) omega)
     (grind only (e.5, prev.0)) (grind only (e.5, prev.1))
 
-pub pulses : (a b : ℕ → Wire) → Line a b → (i : ℕ) → i < 15 →
+pub pulses : (a b : ℕ → Wire) → Line a b → (i : ℕ) → i < 15 → a (suc i) 2286 ≡ false →
   (a (suc i) 90 ≡ ltb i 14) × (a (suc i) 1219 ≡ ltb i 6)
-pulses a b h i small =
+pulses a b h i small off =
   let e = h.1 i small in
   let r = armed a b h i small in
   let p = reduceMotionGate0 (a (suc i)) e.35 in
   let q = reduceMotionGate1 (a (suc i)) e.36 in
   let clock = clocks (a (suc i)) e.37 in
-  (grind_qf only (e.34, e.38, r.0, p.0, p.1, p.2, clock.0),
-   grind_qf only (e.34, e.38, r.1, q.0, q.1, q.2, clock.1))
+  (grind_qf only (e.34, off, r.0, p.0, p.1, p.2, clock.0),
+   grind_qf only (e.34, off, r.1, q.0, q.1, q.2, clock.1))
 
 abbrev pub total : (ℕ → Wire) → ℕ → ℕ → ℕ
 total a node zero = 0
@@ -181,8 +219,17 @@ sum a node f h (suc j) bound =
   ap (λ t. t + cond (a (suc j) node) 1 0) prev ∙
     ap (λ t. tally f j + cond t 1 0) (h j omega)
 
-pub totals : (a b : ℕ → Wire) → Line a b →
-  (total a 90 15 ≡ 14) × (total a 1219 15 ≡ 6)
-totals a b h =
-  (sum a 90 (λ i. ltb i 14) (λ i lt. (pulses a b h i lt).0) 15 omega,
-   sum a 1219 (λ i. ltb i 6) (λ i lt. (pulses a b h i lt).1) 15 omega)
+-- Measured in half-clocks from the horizontal terminal.
+abbrev pub phi : (ℕ → Wire) → ℕ → Wire
+phi w i = w (28 + 8 * i)
+
+abbrev pub psi : (ℕ → Wire) → ℕ → Wire
+psi w i = w (32 + 8 * i)
+
+pub totals : (w : ℕ → Wire) → Row true w → Line (phi w) (psi w) →
+  (total (phi w) 90 15 ≡ 14) × (total (phi w) 1219 15 ≡ 6)
+totals w blank h =
+  let off : (i : ℕ) → i < 15 → phi w (suc i) 2286 ≡ false =
+    λ i lt. grind only (waveform true w blank (28 + 8 * suc i) (omega only lt)) in
+  (sum (phi w) 90 (λ i. ltb i 14) (λ i lt. (pulses (phi w) (psi w) h i lt (off i lt)).0) 15 omega,
+   sum (phi w) 1219 (λ i. ltb i 6) (λ i lt. (pulses (phi w) (psi w) h i lt (off i lt)).1) 15 omega)

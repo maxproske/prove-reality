@@ -1,0 +1,132 @@
+-- A row starts at the horizontal terminal. Each group spans four colour
+-- clocks. The sample on phase 2057 latches the selected release decode.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, ℕ, false, true, cond, eqb, leb, not, refl, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌,
+  ◌≤◌, ◌<◌, ◌&&◌, ◌||◌
+from Rattle.dragster.crate.proofs.Graphics use
+  Wire, BlankLatch, reduceBlankLatch, NormalGate, reduceNormalGate, asNat
+from Rattle.dragster.crate.proofs.Tia use Divider, Select, Scan, decode
+from Rattle.dragster.crate.proofs.Pads use Normal, normal
+
+abbrev low : (ℕ → Wire) → ℕ → Wire
+low w t = w (t + 1)
+
+abbrev sample : (ℕ → Wire) → ℕ → Wire
+sample w i = low w (8 * i + 4)
+
+abbrev pub Group : Bool → ℕ → Wire → Type 0
+Group late i a =
+  BlankLatch a × Select a ×
+  (a 420 ≡ (late && eqb i 3)) × (a 2057 ≡ true) ×
+  (a 501 ≡ a 2379) × (a 205 ≡ a 2628)
+
+abbrev pub Row : Bool → (ℕ → Wire) → Type 0
+Row late w =
+  (Scan (low w) × ((i : ℕ) → i < 57 → Group late i (sample w i))) ×
+  ((i : ℕ) → suc i < 57 →
+    let a = sample w i in
+    let b = sample w (suc i) in
+    (low w (8 * suc i) 693 ≡ true) × (b 1981 ≡ a 786) ×
+    (b 420 ≡ false → b 1412 ≡ a 1412)) ×
+  ((t : ℕ) → t < 456 →
+    let v = w t in
+    Divider v × NormalGate v × Normal v × (v 2461 ≡ eqb (t % 2) 0) ×
+    (v 2379 ≡ sample w (t / 8) 2379))
+
+abbrev release : Bool → ℕ
+release late = cond late 19 17
+
+abbrev Levels : Bool → ℕ → Wire → Type 0
+Levels late i a =
+  (a 1412 ≡ (late && leb 3 i)) × (a 2379 ≡ leb (release late) i)
+
+levels : (late : Bool) (w : ℕ → Wire) → Row late w →
+  (i : ℕ) → i < 57 → Levels late i (sample w i)
+levels late w h zero ok =
+  let g = h.0.1 0 ok in
+  let d = decode (low w) h.0.0 0 ok g.1 in
+  let r = reduceBlankLatch (sample w 0) g.0 in
+  (grind_qf only (r.1, d.0), grind only (r.0, d.0))
+levels late w h (suc i) ok =
+  let prev = levels late w h i omega in
+  let a = sample w i in
+  let b = sample w (suc i) in
+  let g = h.0.1 i omega in
+  let d = decode (low w) h.0.0 i omega g.1 in
+  let k = h.0.1 (suc i) ok in
+  let e = decode (low w) h.0.0 (suc i) ok k.1 in
+  let hold = h.1 i ok in
+  let r = reduceBlankLatch a g.0 in
+  let s = reduceBlankLatch b k.0 in
+  let mode : b 1412 ≡ (late && leb 3 (suc i)) =
+    grind only (prev.0, hold.2, e.0, k.2, s.1, s.2) in
+  let sel : a 2628 ≡ eqb (suc i) (release late) =
+    grind only (r.2, r.3, r.4, d.1, d.2, g.2, prev.0) in
+  let drive : b 2379 ≡ (a 2379 || a 2628) =
+    grind only (s.0, e.0, hold.1, r.5, g.4, g.5) in
+  (mode, grind only (drive, prev.1, sel))
+
+-- Every sampled half-clock, including the low gaps between pulses.
+pub waveform : (late : Bool) (w : ℕ → Wire) → Row late w →
+  (t : ℕ) → t < 456 → w t 2286 ≡ (leb (4 * release late) (t / 2) && eqb (t % 2) 1)
+waveform late w h t ok =
+  let e = h.2 t ok in
+  let v = w t in
+  let l = levels late w h (t / 8) omega in
+  let g = reduceNormalGate v e.1 in
+  let x : v 1942 ≡ not (v 2461) = e.0.0 in
+  let y : v 1132 ≡ not (v 1942) = e.0.2 in
+  let clk : v 2286 ≡ (v 2379 && not (v 2461)) =
+    grind_qf only (x, y, g.0, normal v e.2) in
+  grind only (clk, e.3, e.4, l.1)
+
+abbrev pub pulses : (ℕ → Wire) → ℕ → ℕ
+pulses w zero = 0
+pulses w (suc i) = pulses w i + asNat (w (2 * i + 1) 2286)
+
+pub width : (late : Bool) (w : ℕ → Wire) → Row late w →
+  (i : ℕ) → i ≤ 228 → pulses w i ≡ i - 4 * release late
+width late w h zero ok = omega
+width late w h (suc i) ok =
+  let prev = width late w h i omega in
+  let tick = waveform late w h (2 * i + 1) omega in
+  grind only (prev, tick, ok)
+
+-- The first scan starts with RESP0. RESP1 follows two lines later.
+-- Each horizontal terminal is two colour clocks from the kernel origin.
+abbrev pub aligned : (ℕ → Wire) → ℕ → Wire
+aligned w t = w (t + 4)
+
+abbrev pub Sequence : (ℕ → ℕ → Wire) → ℕ → Type 0
+Sequence scan end = (i : ℕ) → i ≤ end → Row (eqb i 3) (aligned (scan i))
+
+abbrev sum : (ℕ → ℕ → Wire) → ℕ → ℕ
+sum scan zero = 0
+sum scan (suc i) = sum scan i + pulses (aligned (scan i)) 228
+
+add-line : (i a b : ℕ) → a ≡ 160 * i - cond (leb 4 i) 8 0 →
+  b ≡ 228 - 4 * release (eqb i 3) →
+  a + b ≡ 160 * suc i - cond (leb 4 (suc i)) 8 0
+add-line i a b prev count = grind only (prev, count)
+
+budget : (scan : ℕ → ℕ → Wire) (end : ℕ) → Sequence scan end →
+  (i : ℕ) → i ≤ end → sum scan i ≡ 160 * i - cond (leb 4 i) 8 0
+budget scan end rows zero ok = refl
+budget scan end rows (suc i) ok =
+  let prev = budget scan end rows i omega in
+  let count = width (eqb i 3) (aligned (scan i)) (rows i omega) 228 omega in
+  add-line i (sum scan i) (pulses (aligned (scan i)) 228) prev count
+
+-- Exclude the pulses preceding the RESP write at colour clock 85.
+abbrev pub distance : (ℕ → ℕ → Wire) → ℕ → ℕ → ℕ
+distance scan first n =
+  sum scan (suc n) - sum scan first - pulses (aligned (scan first)) 83
+
+pub travelled : (scan : ℕ → ℕ → Wire) (n : ℕ) → 3 ≤ n → Sequence scan (suc n) →
+  (first : ℕ) → first ≤ 2 → distance scan first n ≡ 160 * (n - first) + 137
+travelled scan n enough rows first small =
+  let before = budget scan (suc n) rows first omega in
+  let after = budget scan (suc n) rows (suc n) omega in
+  let skip = width (eqb first 3) (aligned (scan first)) (rows first omega) 83 omega in
+  grind only (before, after, skip, enough, small)

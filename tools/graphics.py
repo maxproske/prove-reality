@@ -962,6 +962,70 @@ cone("Keep0", [1400, 179])
 cone("Keep1", [434, 2282])
 print(f"-- {len(used)-start} additional transistor records for enable retention")
 
+
+# w 0 is the release high, w n the next launch high. A low destination
+# retains the slave even when the preceding half-clock was also low.
+for j, (clk, blank, stop, ref, carry, mux, stages) in enumerate(players):
+    reset = [1884, 650][j]
+    retain = product([
+        f"(u {clk} ≡ false → u {carry[2*k+1]} ≡ true → u {m} ≡ not (u {q})) × "
+        f"(v {clk} ≡ true → v {m} ≡ u {m}) × (v {clk} ≡ false → v {q} ≡ u {q})"
+        for k, (q, _, m, *_) in enumerate(stages)
+    ])
+    same = product([f"lo {q} ≡ w n {q}" for q, *_ in stages])
+    print(f"""
+abbrev pub Release{j} : Wire → Wire → Type 0
+Release{j} last hi =
+  Edge{j} last hi × Launch{j} last × Keep{j} last × (last {reset} ≡ true)
+
+pub released{j} : (last hi : Wire) → Release{j} last hi → Position{j} hi 0
+released{j} last hi r =
+  let l = reduceLaunch{j} last r.1 in
+  let k = reduceKeep{j} last r.2 in
+  let c = count{j} last hi r.0 in
+  (grind_qf only (l.3, l.4, k.1, r.3, c.0),
+   grind_qf only (l.3, l.4, k.1, r.3, c.1),
+   grind_qf only (l.3, l.4, k.1, r.3, c.2))
+
+abbrev pub Idle{j} : Wire → Wire → Type 0
+Idle{j} u v =
+  Count{j} u × Count{j} v × (u {blank} ≡ true) ×
+  {retain}
+
+pub idle{j} : (u v : Wire) → Idle{j} u v → Position{j} u 0 → Position{j} v 0
+idle{j} u v e p =
+  let a = reduceCount{j} u e.0 in
+  let b = reduceCount{j} v e.1 in""")
+    for k, (q, _, m, *_) in enumerate(stages):
+        i = 6 + 6*k
+        print(f"""  let gate{k} : u {carry[2*k+1]} ≡ true =
+        grind_qf only (e.2, {findings("a", range(2*k+2))}) in
+  let stored{k} : u {m} ≡ false =
+        grind_qf only (p.{k}, a.{i}, gate{k}, e.{3+k}.0) in
+  let bit{k} : v {q} ≡ true =
+        grind_qf only (p.{k}, stored{k}, e.{3+k}.1, e.{3+k}.2, {findings("b", range(i,i+6))}) in""")
+    print(f"""  (bit0, bit1, bit2)
+
+pub parked{j} : (last : Wire) (w : ℕ → Wire) → Release{j} last (w 0) →
+  (n : ℕ) → ((i : ℕ) → i < n → Idle{j} (w i) (w (suc i))) → Position{j} (w n) 0
+parked{j} last w r zero steps = released{j} last (w 0) r
+parked{j} last w r (suc n) steps =
+  idle{j} (w n) (w (suc n)) (steps n omega)
+    (parked{j} last w r n (λ i small. steps i omega))
+
+abbrev pub Restart{j} : Wire → (ℕ → Wire) → ℕ → Wire → Type 0
+Restart{j} last w n lo =
+  Release{j} last (w 0) ×
+  ((i : ℕ) → i < n → Idle{j} (w i) (w (suc i))) ×
+  {same}
+
+pub restart{j} : (last : Wire) (w : ℕ → Wire) (n : ℕ) (lo : Wire) →
+  Restart{j} last w n lo → Position{j} lo 0
+restart{j} last w n lo s =
+  let p = parked{j} last w s.0 n s.1 in
+  (s.2 ∙ p.0, s.3 ∙ p.1, s.4 ∙ p.2)
+""")
+
 # The master may reset on the last low phase. The slave still holds that pixel.
 for j, (clk, blank, stop, ref, carry, mux, stages) in enumerate(players):
     master, other, keep, reset, terminal = [
@@ -969,9 +1033,16 @@ for j, (clk, blank, stop, ref, carry, mux, stages) in enumerate(players):
     ][j]
     same = product([f"hi (suc i) {n} ≡ lo (suc i) {n}" for n, *_ in stages])
     print(f"""
+abbrev pub Parked{j} : Wire → Wire → Type 0
+Parked{j} hi lo =
+  (last : Wire) × (w : ℕ → Wire) × (n : ℕ) × (w n ≡ hi) × Restart{j} last w n lo
+
+initial{j} : (hi lo : Wire) → Parked{j} hi lo → Position{j} lo 0
+initial{j} hi lo h = restart{j} h.0 h.1 h.2 lo h.4
+
 abbrev pub Sweep{j} : (ℕ → Wire) → (ℕ → Wire) → Type 0
 Sweep{j} lo hi =
-  Position{j} (lo 0) 0 ×
+  Parked{j} (hi 0) (lo 0) ×
   ((i : ℕ) → i < 8 →
     Count{j} (lo i) × (lo i {clk} ≡ false) × (lo i {ref} ≡ false) ×
     Launch{j} (hi i) × Enable{j} (hi i) × Keep{j} (hi i) × (hi i {clk} ≡ true) ×
@@ -996,7 +1067,7 @@ lit{j} lo hi s i small on =
 
 sustain{j} : (lo hi : ℕ → Wire) → Sweep{j} lo hi → hi 0 {master} ≡ true →
   (i : ℕ) → i < 8 → Position{j} (lo i) i × (hi i {master} ≡ true)
-sustain{j} lo hi s start zero small = (s.0, start)
+sustain{j} lo hi s start zero small = (initial{j} (hi 0) (lo 0) s.0, start)
 sustain{j} lo hi s start (suc i) small =
   let prev = sustain{j} lo hi s start i omega in
   let p = prev.0 in
@@ -1028,7 +1099,7 @@ band{j} face log before lag offset h hi samples start y row =
   let lo : ℕ → Wire = λ i. h y i 7 in
   let active : (i : ℕ) → i < 8 → lo i {blank} ≡ false =
     λ i ok. lit{j} lo (hi y) s i ok (sustain{j} lo (hi y) s (start y row) i ok).1 in
-  ((s.0, λ i ok. let t = s.1 i ok in (t.0, t.1, t.2),
+  ((initial{j} (hi y 0) (lo 0) s.0, λ i ok. let t = s.1 i ok in (t.0, t.1, t.2),
     λ i ok. let e = s.2 i ok in (e.0 (active i omega), e.5, e.6, e.7)),
    λ i ok. let t = (samples y row).1 i ok in (t.0, t.1, active i ok, t.2))
 """)
@@ -1045,3 +1116,13 @@ cone("Carry", [1075, 935, 2375, 1857, 2026, 1727, 319, 527, 1388, 1748, 699, 737
 cone("Increment", [1984, 202, 348, 1237, 111])
 cone("NextCount", [1783, 54, 2185, 1466])
 print(f"-- {len(used)-start} additional transistor records for the motion counter")
+
+start = len(used)
+cone("BlankLatch", [2379, 1412, 1205, 1387, 2628, 786])
+cone("NormalGate", [2467, 1469])
+print(f"-- {len(used)-start} additional transistor records for horizontal blanking")
+
+start = len(used)
+cone("Divider0", [1384, 13, 69, 2523, 749, 1273, 642, 685, 373, 750, 620, 2355, 868, 1480])
+cone("Divider1", [2563, 1613, 1266, 1581, 1949, 537, 1406, 1028, 1637, 1920, 1568, 1362, 739, 1243])
+print(f"-- {len(used)-start} additional transistor records for player dividers")

@@ -19,13 +19,15 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 |---|---:|---|
 | [Pla](PLA.md) | 60 | Branch selection and flag logic on 6502 rev D |
 | [Ready](READY.md) | 65 | CPU read stalls and write progress |
-| [Tia](TIA.md) | 259 | Horizontal divider, PH0 and WSYNC |
+| [Tia](TIA.md) | 272 | Horizontal divider, blanking decodes, PH0 and WSYNC |
 | [Graphics](GRAPHICS.md) | 430 | Player latches, delay, reflection and serial output |
 | [Luma](Luma.antt) | 118 additional | Player priority, palette selection and three luminance controls |
 | [Positioning](Positioning.antt) | 272 additional | Player resets, counters, copy modes and enables |
 | [Graphics](GRAPHICS.md) | 12 additional | Eight-pixel enable retention |
 | [Motion](Motion.antt) | 173 additional | Motion writes, counter, comparators and extra player pulses |
-| [Pads](PADS.md) | 80 | Address and data drivers, player clock outputs |
+| [Blank](Blank.antt) | 19 additional | Blanking latch and ordinary player clock |
+| [Divider](Divider.antt) | 72 additional | Both player clock dividers |
+| [Pads](PADS.md) | 83 | Address and data drivers, player clock outputs |
 
 [Glass.outputs](Glass.antt) starts with the same program and game premises
 as Monitor. For an eligible lane it locates the strip and uses the actual
@@ -59,30 +61,34 @@ to $04 and $05 supply the three retained NUSIZ bits for each decode.
 The two-phase switch equations imply the shift and feedback on each
 transfer. Forty transfers bring the cleared state back to zero.
 
-`Motion.totals` starts with a zero counter and sampled writes of $60 to
-HMP0, $E0 to HMP1 and a strobe on HMOVE. It derives the start request
-and four-bit count through all 15 slots. The upper bit compares with
-opposite polarity. The matching slot still produces a pulse. The
-player clock drivers at 90 and 1219 are high on 14 and 6 samples
-respectively. These are counts at the selected phases. Establishing
-the entire waveform requires a separate timing proof.
+`Divider.afterResp0/1` derive the player phases from the same RESP
+writes. Each rising edge takes the two divider bits from (a,b) to
+(b,NOT a). The counter samples and transfers two edges apart.
 
-With RESP at access 28, a four-clock start delay, 160 ordinary clocks
-and one 152-clock HMOVE line, the copy decodes and latches give
-active-low enables just before clocks 83, 91, 107, 115 and 147 in the
-kernel coordinates. The last copy is the gear.
+`Blank.waveform` determines node 2286 at all 456 half-clocks of a
+scanline. The horizontal counter selects groups 16 and 18. The
+blanking latch releases at group 17 normally and 19 on the motion
+line, giving 160 and 152 ordinary pulses respectively. The proof
+counts the partial lines at RESP and at each copy as well.
 
-All eight rows use the same two counter streams and motion line. For
-each digit the launch latch starts the serializer. On the first seven
-low phases its three-bit down-counter prevents a reset. On the last
-low phase the output holds the pixel even if the launch latch releases.
-The initial serializer count of seven remains a premise.
+`Motion.totals` allows any four-bit state before 15 quiet transfers.
+It proves the counter settles to zero. Given writes of $60 to HMP0,
+$E0 to HMP1 and a strobe on HMOVE, the driven player clocks at 90
+and 1219 are high on 14 and 6 of the 15 selected samples. The
+ordinary clock is low at those samples by `Blank.waveform`.
 
-The proof assumes the phase schedule, transfer and retention, no
-second motion request, the ordinary player clock low in each extra
-slot, the stretch setting and correspondence of pad samples to CPU
-writes. The motion counter starts at zero. The origin of this state
-and the absence of extra pulses between samples are open.
+The shared timeline starts on the RESP0 line. RESP1 follows two
+lines later and HMOVE on the next line. With RESP at access 28
+and a four-clock start delay, the enables precede clocks 83, 91,
+107, 115 and 147. The last copy is the gear. The serializer derives
+its starting count of seven from a prior release and retention
+through the idle interval.
+
+The proof assumes the input clock, settled switch equations, storage
+and transfer timing, the HMOVE request schedule, player configuration
+and pad correspondence. The player edge streams still need to be
+identified with every actual rise on the beam timeline. In particular,
+counting selected extra pulses does not rule out intervening ones.
 The proof does not exclude other starts. In generated Graphics, changing
 gate 1444 to 1445 on device 654 breaks the Feedback0 reduction. Changing
 gate 1657 to 614 on device 850 breaks Compare0.

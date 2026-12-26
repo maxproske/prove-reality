@@ -25,6 +25,9 @@ an aligned state and applies to every line index under the assumptions below.
   the starting state recurs. `every-line` proves this for arbitrary line
   indices. At CLK0 low the clear condition is high on color clocks 0–3
   and low on 4–227. At CLK0 high the clear condition is disabled.
+* `decode` uses another 13 devices for the two blanking decodes.
+  At the sampled phase of each group, node 232 selects group 0,
+  node 1274 selects group 16 and node 755 selects group 18.
 * `ph0-line` independently checks PH0 (node 1123) through its divider and
   synchronizer. Each `Cycles4` proof fixes all 24 half-clock pin levels
   to four repetitions of 001110. `Train` composes 19 such groups, with

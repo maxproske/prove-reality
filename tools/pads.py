@@ -98,6 +98,13 @@ for n in rails + [90, 1219]:
     assert pu[n] == 0 and sorted(m for i, g, m in inc(n)) == [vcc, gnd]
     net(f"out{n}", [i for i, g, m in inc(n)])
 
+net("normalNet", [i for i, g, m in inc(2286)])
+print("""abbrev pub Normal : Wire → Type 0
+Normal v = Driven v normalNet 2286
+
+pub normal : (v : Wire) → Normal v → v 2286 ≡ not (v 2467 || v 1132)
+normal v h = h.0""")
+
 pins = [1824, 1088, 52, 1144, 2259, 1156]
 print(f"""abbrev pub Address : Wire → ℕ
 Address v = {pack(pins)}

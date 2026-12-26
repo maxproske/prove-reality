@@ -1149,3 +1149,92 @@ counter-driver v s =
   let out : v 232 ≡ (v 2403 || false) = grind_qf only (a, b) in
   out
 """)
+
+# Pull-down networks selecting the normal and delayed HBLANK release.
+# The extra channel ends at an undriven leaf.
+assert incident(1768) == [(3213, 2057, 755)] and not pu[1768]
+assert pu[1274] == pu[755] == 1
+devices = set()
+val = dict.fromkeys(logic + div)
+for n in (1274, 755):
+    explore(n)
+assert len(devices) == 13
+print("""
+abbrev blank-net : List (ℕ × ℕ × ℕ)
+blank-net = [""")
+for i in sorted(devices):
+    print("  " + str(ts[i]) + ("," if i != max(devices) else "") + f"  -- {i}")
+print("""  ]
+
+abbrev blank-sense : Wire → ℕ → Bool
+blank-sense v n = not (scan v (λ m. scan v (λ i. false) n m false blank-net) n n false blank-net)
+
+abbrev pub Select : Wire → Type 0
+Select v = (v 1274 ≡ blank-sense v 1274) × (v 755 ≡ blank-sense v 755)
+
+abbrev early : Six → Bool
+early x = not (not x.2 || not x.1 || not x.3 || x.0 || x.5 || x.4)
+
+abbrev late : Six → Bool
+late x = not (not x.1 || not x.3 || not x.4 || x.0 || not x.5 || x.2)
+
+selects : (v : Wire) → Logic v → Select v →
+  (v 232 ≡ v 406) × (v 1274 ≡ early (count v)) × (v 755 ≡ late (count v))
+selects v s h =""")
+at = {g:f"(v {g})" for g,_,_ in ts}
+for j,n in enumerate(logic):
+    if n in (1267,232,2009,2124,2638,1478,861):
+        print(f"  let e{n} : v {n} ≡ not {expr(n,at)} = s.{j} in")
+for j,n in enumerate([1274,755]):
+    print(f"  let e{n} : v {n} ≡ not {expr(n,at)} = h.{j} in")
+print("""  (grind_qf only (e1267, e232), grind_qf only (e1274, e2124, e2638, e1478),
+   grind_qf only (e755, e2638, e1478, e861, e2009))
+
+abbrev Hits : Six → ℕ → Type 0
+Hits x n = (terminal x ≡ eqb n 0) × (early (masked x) ≡ eqb n 16) × (late (masked x) ≡ eqb n 18)
+
+abbrev Decode : Six → ℕ → ℕ → Type 0
+Decode x n zero = Hits x n
+Decode x n (suc k) = Hits x n × Decode (masked x) (suc n) k
+
+lookup : (n k i : ℕ) → Decode (orbit n) n k → i < suc k → Hits (orbit (n + i)) (n + i)
+lookup n zero zero d ok = subst (λ j. Hits (orbit j) j) (omega) d
+lookup n (suc k) zero d ok = subst (λ j. Hits (orbit j) j) (omega) d.0
+lookup n zero (suc i) d ok = absurd (omega only ok)
+lookup n (suc k) (suc i) d ok =
+  subst (λ j. Hits (orbit j) j) (omega) (lookup (suc n) k i d.1 (omega only ok))
+""")
+for i in reversed(range(57)):
+    print(f"hit{i} : Decode {six(states[i-1])} {i} {56-i}")
+    print(f"hit{i} = " + ("(refl, refl, refl)" if i==56 else f"((refl, refl, refl), hit{i+1})"))
+print("""
+abbrev pub Scan : (ℕ → Wire) → Type 0
+Scan w = At (w 0) zero-six true × ((i : ℕ) → i < 57 →
+  Four (w (8 * i)) (w (8 * i + 1)) (w (8 * i + 2)) (w (8 * i + 3))
+    (w (8 * i + 4)) (w (8 * i + 5)) (w (8 * i + 6)) (w (8 * i + 7)) (w (8 * suc i)))
+
+walk : (w : ℕ → Wire) → Scan w → (i : ℕ) → i < 57 →
+  At (w (8 * i)) (masked (orbit i)) (terminal (orbit i))
+walk w tr zero ok = tr.0
+walk w tr (suc i) ok =
+  let a = walk w tr i omega in
+  let e = four (w (8 * i)) (w (8 * i + 1)) (w (8 * i + 2)) (w (8 * i + 3))
+    (w (8 * i + 4)) (w (8 * i + 5)) (w (8 * i + 6)) (w (8 * i + 7)) (w (8 * suc i)) (tr.1 i omega) a.0 in
+  (e.0, e.1 ∙ ap shift a.1 ∙ sym (mask-ok (masked (orbit i))), e.2 ∙ ap terminal a.1)
+
+pub decode : (w : ℕ → Wire) → Scan w → (i : ℕ) → i < 57 →
+  let v = w (8 * i + 4) in Select v →
+  (v 232 ≡ eqb i 0) × (v 1274 ≡ eqb i 16) × (v 755 ≡ eqb i 18)
+decode w tr i ok h =
+  let p = w (8 * i) in
+  let v = w (8 * i + 4) in
+  let f = tr.1 i ok in
+  let a = walk w tr i ok in
+  let hb : HoldB p v =
+    (f.10.0 ∙ f.9.0, f.10.1 ∙ f.9.1, f.10.2 ∙ f.9.2, f.10.3 ∙ f.9.3,
+     f.10.4 ∙ f.9.4, f.10.5 ∙ f.9.5, f.10.6 ∙ f.9.6) in
+  let x = retain-word p v f.4 f.5 hb ∙ a.1 in
+  let d = selects v f.5 h in
+  let r : Hits (orbit i) i = subst (λ j. Hits (orbit j) j) (omega) (lookup 0 56 i hit0 ok) in
+  (d.0 ∙ hb.6 ∙ a.2 ∙ r.0, d.1 ∙ ap early x ∙ r.1, d.2 ∙ ap late x ∙ r.2)
+""")

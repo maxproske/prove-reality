@@ -63,6 +63,11 @@ its value. At count zero, `lit0/1` use the slave latch to obtain the
 last pixel without requiring another master transfer. The twelve
 extra devices cover the two slave feedback paths and terminal NORs.
 
+For these bands, `restart0/1` derive count seven from an asserted
+reset at the previous terminal count, the release edge and an arbitrary
+number of inactive half-clocks. The reset and the correspondence
+between the idle history and the next launch remain premises.
+
 This depends on retention of the slave into each low phase, retention
 of the master when reset is inactive and transfer back to the high
 phase. Separate graphics histories still need a continuous derivation.

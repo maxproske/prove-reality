@@ -1,6 +1,6 @@
 # TIA write pads and the observed score log
 
-The optional `Pads` module adds 80 Sim2600 transistor records to the
+The optional `Pads` module adds 83 Sim2600 transistor records to the
 horizontal and graphics proofs. The log in `collect` selects stores by
 the two physical strobe levels and packs the eight internal bus wires into
 each value. It gets each timestamp from the existing NTSC replay.
@@ -15,7 +15,8 @@ each value. It gets each timestamp from the existing NTSC replay.
 * Given the additional switch equations, `strobes` also decodes both
   RESP, NUSIZ and HMP addresses and HMOVE. `clocks` checks the final
   player drivers against their pull-down controls. The motion proof
-  uses these levels to count samples on the driven nodes.
+  uses these levels to count samples on the driven nodes. `normal`
+  checks the driver of node 2286 before motion pulses are combined.
 * `byte` follows each DB pin through its input inverter, storage switch,
   feedback and output drivers. The checker reduces the concrete undirected
   channel lists to ground paths and checks both supply drivers. `column`
