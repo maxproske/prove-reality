@@ -1,7 +1,7 @@
 -- The numbered output nodes, given the sampled switch constraints.
 -- The 151-instruction trace, its entry point and the GRP log are outputs.
 from Prim.Native.Nat use suc
-from RattleGenerated.Prelude use ◌*◌, List, Bool, cond, eqb, ltb, ◌-◌, true, refl, false, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use ◌*◌, List, Bool, cond, eqb, ltb, ◌-◌, ◌/◌, ◌%◌, true, refl, false, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌
 from std.Path use subst, sym, ap, ◌∙◌
 from Rattle.cpu.types use Cpu
 from Rattle.cpu.specs.Step use Bus, pins13, run
@@ -71,6 +71,20 @@ last w x left y i small =
     grind only (left, small) in
   ap (w y) e
 
+-- Index by elapsed CPU ticks, including the holds inserted by WSYNC.
+abbrev pad : (ℕ → ℕ → Wire) → ℕ → ℕ → Wire
+pad w phase i = w (i / 76) (6 * (i % 76 + 1) + phase)
+
+pub store-time : (w : ℕ → ℕ → Wire) (y j : ℕ) → j < 7 →
+  pad w 2 (76 * y + delta j - 1) ≡ w y (2 * (3 * delta j + 1))
+store-time w y j small =
+  let d = delta j in
+  let low : 1 ≤ d = grind only small in
+  let hi : d ≤ 48 = grind only small in
+  let a : (76 * y + d - 1) / 76 ≡ y = omega in
+  let b : 6 * ((76 * y + d - 1) % 76 + 1) + 2 ≡ 2 * (3 * d + 1) = omega in
+  ap (λ k. w k (6 * ((76 * y + d - 1) % 76 + 1) + 2)) a ∙ ap (w y) b
+
 abbrev pub Signal : (D : Type 0) → Bus D → (D → Beam) → List ℕ → Cpu → D → ℕ → Car → Type 0
 Signal D dev timing rom cpu state n racer = racer.out ≡ 0 → 0x61 ≤ racer.far →
   let bus = pins13 D dev in
@@ -81,9 +95,9 @@ Signal D dev timing rom cpu state n racer = racer.out ≡ 0 → 0x61 ≤ racer.f
     (entry.0.pc ≡ 0xF1DE) ×
     ((addr : ℕ → ℕ) → origin + 593 < 100000000 →
     let hist = (run (Observed D) (tap D bus) 151 entry.0 (empty entry.1)).1.history in
-    (high low : ℕ → Wire) → Coupled high low hist →
-    let log = collect beam addr low hist in
-    (before : ℕ → Latches) (setup : Setup) (w : ℕ → ℕ → Wire) →
+    (w : ℕ → ℕ → Wire) → Coupled (pad w 1) (pad w 2) hist →
+    let log = collect beam addr (pad w 2) hist in
+    (before : ℕ → Latches) (setup : Setup) →
     let lag : ℕ = 1 in
     let a = historyAt w 166 in let b = historyAt w 182 in
     let c = historyAt w 214 in let d = historyAt w 230 in
@@ -119,12 +133,12 @@ lane D dev ram timing sync rom cpu state n wait racer font panel shown clean ove
   let prev = hit.2.0 in
   let hold : beam.hold ≡ true =
     ap (λ z. (timing z).hold) prev.2 ∙ sync prev.0 prev.1 in
-  (hit.0, hit.1, (hit.2.1, λ addr live high low coupled before setup w rows s t u v.
+  (hit.0, hit.1, (hit.2.1, λ addr live w coupled before setup rows s t u v.
     let lag : ℕ = 1 in
     let a = historyAt w 166 in let b = historyAt w 182 in
     let c = historyAt w 214 in let d = historyAt w 230 in
-    let log = collect beam addr low hist in
-    let events = subst (λ xs. Sequence face xs rom) (sym (replay beam addr high low hist coupled))
+    let log = collect beam addr (pad w 2) hist in
+    let events = subst (λ xs. Sequence face xs rom) (sym (replay beam addr (pad w 1) (pad w 2) hist coupled))
       (hit.2.3.3 beam addr (pending beam hold) live).1 in
     let first = λ (y : ℕ) (ok : y < 8). starts setup y (w y) (rows y ok) in
     let digits = serial-digits face rom log font events claim.0.0 claim.0.1 claim.0.2 claim.0.3

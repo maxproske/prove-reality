@@ -74,8 +74,8 @@ The following low phase transfers the inverted bits into the
 instruction register and `Pla.branch-switches` checks the decoder.
 
 `Fetch.instruction` uses `Console.replay` to transport the bound on
-instruction addresses to the timed bus. The 13-bit latch value must
-match the low bits of the model PC. `Socket` supplies the cartridge
+instruction addresses to the timed bus. The 13 PC storage bits at the
+first low phase must match the low bits of the model PC. `Socket` supplies the cartridge
 byte selected by A0 through A10 when A12 is high. The theorem assumes
 retention across isolated phases and the PLA flag mapping. It leaves
 the remaining instruction cycles open.
@@ -88,8 +88,15 @@ phase when hold is high, IR2 is set and IR3 is clear. Those bits cover
 all four zero-page store opcodes observed writing WSYNC ($84, $85, $86,
 $95). Physical retention of isolated latches, recirculation from the
 low-phase drivers, the IR bits at held samples and local settled gate
-equations are premises. The theorem does not derive the initial address
-from the PC or assert a glitch-free bus between samples.
+equations are premises. The theorem leaves the bus between samples open.
+
+`Ready.origin` uses 52 additional devices to connect the 13 PC storage
+bits through ADL and ADH to the initial address latches. It assumes
+the PC bus selects and low-byte load are enabled. When node 821 disables
+the high-byte load, the previous cycle must have loaded the page and
+the upper five PC bits must be unchanged. Under those conditions the
+retained page agrees with PC storage. Deriving the selects, the PC
+increment and the branch carry from the CPU sequencer remains open.
 
 The read witness covers `ReadTrace` alone. In the local Perfect6502
 replay the first SYNC record at $F000 has S=$BD, X=$C0 and Z set.

@@ -750,3 +750,92 @@ stable-address b w n a p v u h drive keep (suc i) le =
     preserved (v i) (p (suc i)) (v (suc i)) (keep i omega) hi hold lo (c.1 ∙ after.7) off ∙
     sym (address (v i) (drive i omega)) ∙ stable-address b w n a p v u h drive keep i omega
 """)
+
+# The SYNC low phase loads both PC storage and the address latch from
+# ADL/ADH. On a same-page branch ABH can keep the preceding page.
+channels = []
+for i,cell in enumerate(latches):
+    load, select = (639,414) if i < 8 else (821,48)
+    mid = pass_to(cell,load)
+    inv = pass_to(mid,710)
+    bus = inverter(inv)
+    pc = pass_to(bus,select)
+    down = pass_to(cell,943)
+    pos = inverter(down)
+    assert bus == names[("adl" if i<8 else "adh")+str(i%8)]
+    assert pc == names[("pcl" if i<8 else "pch")+str(i%8)]
+    assert len(inc(inv)) == len(inc(mid)) == 2 and pulls[inv]=="+" and pulls[mid]=="-"
+    ids = {j for n in (inv,mid) for j,_,_ in inc(n)}
+    ids.update(j for j,g,_ in inc(pc) if g==select)
+    assert len(ids)==4
+    print(f"abbrev route{i} : List (ℕ × ℕ × ℕ)\nroute{i} = [")
+    for j in sorted(ids):
+        print("  " + str(edges[j][1:]) + ("," if j != max(ids) else "") + f"  -- t{j}")
+    print("  ]")
+    channels.append((pc,bus,inv,mid,cell,pos,down))
+
+print("""
+abbrev Feed : Wire → Wire → List (ℕ × ℕ × ℕ) → List (ℕ × ℕ × ℕ) →
+  ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+Feed p v route driver pc bus inv mid cell pos down =
+  (rail p pc bus false route ≡ true → p pc ≡ p bus) ×
+  (p inv ≡ not (rail p inv 558 false route)) ×
+  (rail p inv mid false route ≡ true → p mid ≡ p inv) ×
+  (rail p mid cell false route ≡ true → p cell ≡ p mid) ×
+  (p pos ≡ not (rail p pos 558 false driver)) ×
+  (p down ≡ not (rail p down 558 false driver)) ×
+  (rail v down cell false driver ≡ true → v 710 ≡ false → v cell ≡ p down)
+
+abbrev pub Origin : Wire → Wire → Wire → Wire → Type 0
+Origin r s p v =
+  (p 414 ≡ true) × (p 48 ≡ true) × (p 639 ≡ true) ×
+  (p 821 ≡ false → Cycle r s × (r 48 ≡ true) × (r 821 ≡ true) ×""")
+def feed(i, pair):
+    return f"Feed {pair} route{i} ab{i} " + " ".join(map(str,channels[i]))
+for i in range(8,13):
+    pc,bus,inv,mid,cell,pos,down = channels[i]
+    print(f"    ({feed(i,'r s')} × (r {pc} ≡ p {pc}) ×")
+    print(f"      (rail p {mid} {cell} false route{i} ≡ false → rail p {down} {cell} false ab{i} ≡ false → p {cell} ≡ s {cell}))" + (" ×" if i<12 else ") ×"))
+print("  " + " ×\n  ".join(feed(i,"p v") for i in range(13)))
+print("\nabbrev pub pc-storage : Wire → ℕ\npc-storage p =")
+print("  " + " +\n  ".join(f"cond (p {ch[0]}) {1<<i} 0" for i,ch in enumerate(channels)))
+print("""
+phase-pair : (p v : Wire) → Cycle p v →
+  (p 710 ≡ true) × (p 943 ≡ false) × (v 943 ≡ true) × (v 710 ≡ false)
+phase-pair p v c =
+  let l = clocks p c.0 c.4 in
+  let h = clocks v c.1 c.5 in
+  (grind_qf only (l.0, c.6), l.1 ∙ c.6, h.1 ∙ c.7, grind_qf only (h.0, c.7))
+
+pub origin : (b : ℕ → Wire) (w : ℕ → ℕ → Wire) (n : ℕ) (a : Beam)
+  (p v u : ℕ → Wire) (r s : Wire) → ReadTrace b w n a p v u →
+  Origin r s (p 0) (v 0) → latches (v 0) ≡ pc-storage (p 0)
+origin b w n a ps vs u r s h g =
+  let p = ps 0 in
+  let v = vs 0 in
+  let c = phase-pair p v (linked b w n a 0 p v (u 0) h.0 (h.2 0 omega) omega) in""")
+for i,(pc,bus,inv,mid,cell,pos,down) in enumerate(channels):
+    print(f"""  let e = g.{4+i} in
+  let a : p {inv} ≡ not (p {bus}) = e.1 in
+  let x : p {mid} ≡ not (p {pc}) = e.2 c.0 ∙ a ∙ ap not (sym (e.0 g.{int(i>=8)})) in""")
+    if i<8:
+        print(f"  let z : p {cell} ≡ not (p {pc}) = e.3 g.2 ∙ x in")
+    else:
+        print(f"""  let z : p {cell} ≡ not (p {pc}) = choose (p 821)
+    (λ on. e.3 on ∙ x)
+    (λ off.
+      let t = g.3 off in
+      let f = phase-pair r s t.0 in
+      let j = t.{i-5} in
+      let k = j.0 in
+      let old : r {inv} ≡ not (r {bus}) = k.1 in
+      let load : r {cell} ≡ not (r {pc}) = k.3 t.2 ∙ k.2 f.0 ∙ old ∙ ap not (sym (k.0 t.1)) in
+      let y : r {pos} ≡ not (r {cell}) = k.4 in
+      let d : r {down} ≡ not (r {pos}) = k.5 in
+      let back : r {down} ≡ r {cell} = grind_qf only (d, y) in
+      j.2 off c.1 ∙ k.6 f.2 f.3 ∙ back ∙ load ∙ ap not j.1) in""")
+    print(f"""  let y : p {pos} ≡ not (p {cell}) = e.4 in
+  let d : p {down} ≡ not (p {pos}) = e.5 in
+  let back : p {down} ≡ p {cell} = grind_qf only (d, y) in
+  let b{i} : v {cell} ≡ not (p {pc}) = e.6 c.2 c.3 ∙ back ∙ z in""")
+print("  grind only (" + ", ".join(f"b{i}" for i in range(13)) + ")")

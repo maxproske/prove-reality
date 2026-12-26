@@ -4,6 +4,10 @@ The optional `Pads` module adds 83 Sim2600 transistor records to the
 horizontal and graphics proofs. The log in `collect` selects stores by
 the two physical strobe levels and packs the eight internal bus wires into
 each value. It gets each timestamp from the existing NTSC replay.
+The index for each pad pair is the elapsed tick count before that
+access, computed by `Observe.schedule` with origin zero. In Glass
+the quotient and remainder modulo 76 select a row and a CPU cycle
+within that row. The phases are one half-clock apart.
 
 ## Checked statements
 

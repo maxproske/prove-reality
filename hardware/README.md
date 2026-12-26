@@ -19,7 +19,7 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 |---|---:|---|
 | [Pla](PLA.md) | 60 | Branch selection and flag logic on 6502 rev D |
 | [Ready](READY.md) | 65 | CPU read stalls and write progress |
-| [Fetch](Fetch.antt) | 346 additional | Address drivers and hold, SYNC, predecode and instruction register |
+| [Fetch](Fetch.antt) | 398 additional | Address drivers and hold, SYNC, predecode and instruction register |
 | [Tia](TIA.md) | 272 | Horizontal divider, blanking decodes, PH0 and WSYNC |
 | [Graphics](GRAPHICS.md) | 430 | Player latches, delay, reflection and serial output |
 | [Luma](Luma.antt) | 118 additional | Player priority, palette selection and three luminance controls |
@@ -31,8 +31,8 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 | [Pads](PADS.md) | 83 | Address and data drivers, player clock outputs |
 
 [Fetch.instruction](Fetch.antt) uses the cartridge proof at an arbitrary
-instruction boundary. Given the low PC bits on the address
-latches at the initial read, the drivers select the cartridge after
+instruction boundary. Given the low 13 PC bits in processor
+storage and the routing conditions in `Ready.Origin`, the drivers select the cartridge after
 any modeled stall. Held cycles require the two instruction bits
 specified in [Ready](READY.md). On a released SYNC
 read, the instruction register and branch decoder agree with the opcode
@@ -62,8 +62,12 @@ board. The preceding WSYNC supplies the score strip's initial phase.
 For a generic device the 151 instructions are timed by replay from
 that phase. This requires room below the replay cap
 (`origin + 593 < 100000000`). The generic theorem does not track
-the device's clock after entry or identify each pad snapshot with
-a particular half-clock of the beam.
+the device's clock after entry. The high and low pad samples now
+come from the same beam as the pixels. The replay counts elapsed
+ticks including WSYNC holds. For a store at tick `76*y + delta j`,
+`store-time` identifies the low sample with the GRP transfer time
+on row `y`. Agreement of the physical pads with the bus remains a
+premise.
 
 Under the pad coupling, retention, player configuration, timing and
 position hypotheses, four readouts on internal
