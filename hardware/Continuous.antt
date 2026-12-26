@@ -16,7 +16,8 @@ from Rattle.dragster.crate.proofs.StripTime use Clock, release
 from Rattle.dragster.crate.proofs.Tape use run-same
 from Rattle.dragster.crate.proofs.Bound use Fine, join
 
-from Rattle.dragster.crate.proofs.Glass use Image, Signal, latest
+from Rattle.dragster.crate.proofs.Glass use Image, Signal, latest, light
+from Rattle.dragster.crate.proofs.Graphics use Wire
 from Rattle.dragster.specs.Bound use Bound, Lift, TOP, Wired, vector
 from Rattle.dragster.specs.Rules use Fastest
 from Rattle.dragster.specs.Video use Font, Program
@@ -98,6 +99,11 @@ forward rom inputs n c d =
     (λ x a. refl, λ x a. refl, λ x a v. refl) n c p in
   subst (λ z. t ≤ z.beam.now) (sym same.1) (run (Later t) follow n c p).1.1
 
+-- Index both lanes on one absolute half-clock axis, including samples
+-- that cross the line boundary. Pad and pixel reads share this slice.
+abbrev pub slice : (ℕ → Wire) → ℕ → ℕ → ℕ → Wire
+slice beam o y t = beam (6 * o + 456 * y + t)
+
 -- Offsets are half colour clocks from the entry release. Include the
 -- third output latch phase, even on the last column of the last row.
 abbrev pub Lane : List ℕ → Inputs → Cpu → Machine → ℕ → Car → Type 0
@@ -109,9 +115,13 @@ Lane rom inputs c d n racer = racer.out ≡ 0 → 0x61 ≤ racer.far →
     let end = run Machine b n c d in
     (entry.0.pc ≡ 0xF1DE) × (stop.0.pc ≡ 0xF200) ×
     (stop.1.beam.now ≡ o + 593) × (stop.1.beam.now ≤ end.1.beam.now) ×
-    ((y x i : ℕ) → y < 8 → x ≤ 115 → i < 8 →
-      6 * o + 456 * y + 2 * x + 2 * i + 3 < 6 * end.1.beam.now) ×
-    Image Machine b rom entry.0 entry.1 o racer)
+    ((beam : ℕ → Wire) →
+      let w = slice beam o in
+      ((y x i t : ℕ) → y < 8 → x ≤ 115 → i < 8 → t ≤ 3 →
+        let k = 6 * o + 456 * y + 2 * x + 2 * i + t in
+        (k < 6 * stop.1.beam.now) × (k < 6 * end.1.beam.now) ×
+        (light w (2 * x) y i t ≡ beam k)) ×
+      Image Machine b rom entry.0 entry.1 o racer w))
 
 lane : (rom : List ℕ) (inputs : Inputs) (c : Cpu) (d : Machine) (n : ℕ) (a : Car) →
   Signal Machine (device rom inputs) (λ z. z.beam) rom c d n a → Lane rom inputs c d n a
@@ -132,14 +142,18 @@ lane rom inputs c d n a signal clean over =
     subst (λ z. stop.1.beam.now ≤ z.beam.now) (sym second.1)
       (forward rom inputs rest stop.0 stop.1) in
   (i, h.1, (h.2.2, ap (λ z. z.pc) first.0 ∙ h.2.3, stamp, later,
-    λ y x j row right col. omega only (stamp, later, row, right, col), h.2.5))
+    λ beam. (λ y x j t row right col phase.
+       (omega only (stamp, row, right, col, phase),
+        omega only (stamp, later, row, right, col, phase), ap beam omega),
+      h.2.5 (slice beam o))))
 
--- No graphics trace, strip origin, game state, stall count, clock law
--- or timer deadline is supplied by the observer.
+-- No graphics trace, strip origin, game state, stall count or clock law
+-- is required. Device state at CPU reset is arbitrary, including the
+-- timer and horizontal phase. The normalized instance is power ram.
 pub display : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   Stages rom × Kernel rom → Font rom → Program rom →
-  (inputs : Inputs) (ram : ℕ → ℕ) (c : Cpu) → c.pc ≡ vector rom → Wired c →
-  (k n : ℕ) → let b = bus rom inputs in let d = power ram in
+  (inputs : Inputs) (d : Machine) (c : Cpu) → c.pc ≡ vector rom → Wired c →
+  (k n : ℕ) → let b = bus rom inputs in
   let pc = λ (i : ℕ). (run Machine b i c d).0.pc in
   k ≤ n → pc k ≡ TOP → pc n ≡ 0xF226 →
   (j : ℕ) × (m : ℕ) × (j ≤ m) × (m ≤ n) × (pc j ≡ TOP) × (pc m ≡ 0xF226) ×
@@ -149,8 +163,7 @@ pub display : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
    ((run Machine b m c d).1 ≡ (run Machine b (m - j) s.0 s.1).1) ×
    Lane rom inputs s.0 s.1 (m - j) (car s.1.ram 0) ×
    Lane rom inputs s.0 s.1 (m - j) (car s.1.ram 1))
-display rom bound lift fastest checks font program inputs ram c reset start k n le top end =
-  let d = power ram in
+display rom bound lift fastest checks font program inputs d c reset start k n le top end =
   let dev = device rom inputs in
   let b = bus rom inputs in
   let wire = wiring rom inputs in
