@@ -59,6 +59,11 @@ RAM and beam phase are arbitrary.
   and inverter equations from the running cable. The same source at
   offset 66 clocks the running beam. No horizontal latch hold is
   imposed across the two startup RSYNC writes.
+* `Broadcast.released` derives eleven reset RDY samples and the first
+  opcode RDY sample from the TIA latch and pad equations. `ResetBus`
+  assumes a clear latch at source sample zero, no WSYNC strobe through
+  sample 75 and a connected RDY pin from sample 3 through 75. Deriving
+  the absence of strobes from the actual reset bus is still open.
 * [ResetStart](../tools/reset-start.py) uses the RES waveform, RDY high
   at sampling edges, ground, switching and charge retention to derive
   the forced BRK sequence. [ResetVector](../tools/reset-vector.py)

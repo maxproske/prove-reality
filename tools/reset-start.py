@@ -160,6 +160,7 @@ def use(i, n):
 
 
 first_phase = False
+ready_samples = []
 
 
 def declare(i, term):
@@ -168,6 +169,12 @@ def declare(i, term):
         high = (i % 2 == 0) if i <= 2 or i >= 20 else (i % 2 == 1)
         assert term == f"w{i} 1171 ≡ {literal(high)}"
         return f"h.1.{i}"
+    if term == f"w{i} 89 ≡ true":
+        if first_phase:
+            assert i == 21
+            return "rdy"
+        ready_samples.append(i)
+        return f"h.2.{len(ready_samples) - 1}"
     j = len(given[i])
     given[i].append(term)
     return f"h.{i - 17}.{j}" if first_phase else f"h.0.{i}.{j}"
@@ -415,9 +422,11 @@ def finish(target):
         w = f"cpu {i}" if i < 20 else f"prior {i - 20}"
         high = (i % 2 == 0) if i <= 2 or i >= 20 else (i % 2 == 1)
         print(f"  ({w} 1171 ≡ {literal(high)})" + (" ×" if i != 23 else ""))
+    print("\nabbrev pub Released : (ℕ → Wire) → Type 0\nReleased cpu =")
+    print("  " + " ×\n  ".join(f"(cpu {i} 89 ≡ true)" for i in ready_samples))
     print("""
 abbrev pub Start : (ℕ → Wire) → (ℕ → Wire) → Type 0
-Start prior cpu = Switches prior cpu × Phases prior cpu""")
+Start prior cpu = Switches prior cpu × Phases prior cpu × Released cpu""")
     print("\nabbrev pub T5 : (ℕ → Wire) → Type 0\nT5 cpu =")
     print("  (cpu 15 943 ≡ true) × (ir (cpu 15) ≡ 0) ×")
     print(
@@ -1515,11 +1524,11 @@ for i in range(17, 23):
     print("  ((" + ") ×\n   (".join(extra[i]) + "))" + (" ×" if i < 22 else ""))
 print("""
 entry : (cpu : ℕ → Wire) → T5 cpu → Cycle (cpu 20) (cpu 21) →
-  FallingClock (cpu 22) → Entry (suffix cpu) →""")
+  FallingClock (cpu 22) → cpu 21 89 ≡ true → Entry (suffix cpu) →""")
 print(
     "  " + " ×\n  ".join(f"(cpu {i} {n} ≡ {literal(post[i, n])})" for i, n in targets)
 )
-print("entry cpu a cycle next h =")
+print("entry cpu a cycle next rdy h =")
 for i in range(17, 23):
     print(f"  let w{i} = cpu {i} in")
 for j, (i, n) in enumerate(first_inputs, 54):
@@ -1534,16 +1543,16 @@ First rom cpu =
   (u 1237 ≡ true → DataPins u (get_or rom (offset u) 0))
 
 pub fetch : (rom : List ℕ) (prior cpu : ℕ → Wire) → Start prior cpu →
-  Rest rom (suffix cpu) → FallingClock (cpu 22) → First rom (suffix cpu) →
+  Rest rom (suffix cpu) → FallingClock (cpu 22) → cpu 21 89 ≡ true → First rom (suffix cpu) →
   (pads (cpu 21) ≡ vector rom % 8192) × (cpu 21 1156 ≡ true) ×
   (cpu 21 539 ≡ true) × (cpu 22 879 ≡ true) × (ir (cpu 22) ≡ pad-byte (cpu 21)) ×
   (4096 ≤ vector rom % 8192 → ir (cpu 22) ≡ get_or rom (vector rom % 2048) 0 % 256)
-fetch rom prior cpu start rest next f =
+fetch rom prior cpu start rest next rdy f =
   let r = cpu 15 in let p = cpu 16 in let v = cpu 17 in let q = cpu 18 in
   let s = cpu 19 in let t = cpu 20 in let u = cpu 21 in let w = cpu 22 in
   let h = ready rom prior cpu start rest in
   let a = cold prior cpu start in
-  let e = entry cpu a rest.2 next f.0 in
+  let e = entry cpu a rest.2 next rdy f.0 in
   let low : p 710 ≡ true = grind_qf only ((clocks p h.0.0 h.0.4).0,h.0.6) in
   let hi = (clocks v h.0.1 h.0.5).1 ∙ h.0.7 in
   let d = decode r p v q h.4 h.3 low hi in
