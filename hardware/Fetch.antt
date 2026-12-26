@@ -2,14 +2,16 @@
 -- and compare the actual instruction latches and PLA with the cartridge.
 from RattleGenerated.Prelude use List, ℕ, true, ◌<◌, false, ◌%◌, ◌≡◌, ◌≤◌
 from Prim.Native.Nat use suc
-from std.Path use ap, subst, ◌∙◌
+from std.Path use ap, sym, subst, ◌∙◌
 from native.List use get_or
 from Rattle.cpu.types use Cpu
 from Rattle.cpu.specs.Decode use decode
-from Rattle.cpu.specs.Step use pins13, run
+from Rattle.cpu.specs.Step use Bus, pins13, run
 from Rattle.dragster.specs.Ntsc use Board, stall
 from Rattle.dragster.specs.Bound use Bound, Wired, Code, vector
-from Rattle.dragster.crate.proofs.Console use replay
+from Rattle.dragster.crate.proofs.Console use Wiring, replay
+from Rattle.dragster.types use ntsc-Beam as Beam
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, device, wiring
 from Rattle.dragster.crate.proofs.Bridge use fixed, wired
 from Rattle.dragster.crate.proofs.Tia use Wire
 from Rattle.dragster.crate.proofs.Pla use agrees, Settled, opcode
@@ -21,6 +23,76 @@ ir v = opcode (v 310) (v 119) (v 1300) (v 1620) (v 927) (v 1609) (v 1675) (v 541
 abbrev pub Socket : List ℕ → Wire → ℕ → Type 0
 Socket rom v addr = 4096 ≤ addr → pad-byte v ≡ get_or rom (addr % 2048) 0 % 256
 
+-- The interface is evaluated at the actual driven address, without
+-- assuming that address is in ROM or that it matches the program counter.
+abbrev pub Coupled : (D : Type 0) → Bus D → D → Wire → Type 0
+Coupled D dev d x = pad-byte x ≡ dev.value d (pads x)
+
+abbrev pub Checks : (D : Type 0) → List ℕ → Bus D → (D → Beam) → (D → Wire → Type 0) →
+  Cpu → D → ℕ → Type 0
+Checks D rom dev time response c d k =
+  let bus = pins13 D dev in
+  let s = run D bus k c d in
+  let a = time s.1 in
+  (b : ℕ → Wire) (w : ℕ → ℕ → Wire) (n : ℕ) (p v u : ℕ → Wire) (q : Wire) →
+  ReadTrace b w n a p v u →
+  let x = v (stall a) in
+  let addr = pads x in
+  ((j : ℕ) → j ≤ stall a → Buffers (v j)) →
+  ((j : ℕ) → j < stall a → Wait (v j) (p (suc j)) (v (suc j))) →
+  (r s0 : Wire) → Origin r s0 (p 0) (v 0) → pc-storage (p 0) ≡ s.0.pc % 8192 → response s.1 x →
+  Core q → q 558 ≡ false → q 1171 ≡ false → q 197 ≡ x 197 →
+  x 539 ≡ true → q 1350 ≡ false → q 926 ≡ false → Load x q → Settled q s.0 →
+  let byte = bus.value s.1 s.0.pc in
+  (4096 ≤ addr) × (q 879 ≡ true) × (ir q ≡ byte) ×
+  agrees (decode byte) (q 971) (q 1567) s.0 (q 1239, q 660, q 1544) ×
+  (byte ≡ get_or rom (addr % 2048) 0 % 256) ×
+  ((j : ℕ) → j ≤ stall a → pads (v j) ≡ s.0.pc % 8192)
+
+check : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) (time : D → Beam) →
+  Wiring D rom dev ram → Bound rom → (c : Cpu) (d : D) →
+  c.pc ≡ vector rom → Wired c → (k : ℕ) →
+  (response : D → Wire → Type 0) →
+  ((z : D) (x : Wire) → response z x → 4096 ≤ pads x → pads x < 8192 →
+    dev.value z (pads x) ≡ get_or rom (pads x % 2048) 0 % 256 → Coupled D dev z x) →
+  Checks D rom dev time response c d k
+check D rom dev ram time wire bound c d reset start k response link
+    b w n p v u q h buffers holds r s0 source pc cart core ground low keep sync irq rst load settled =
+  let bus = pins13 D dev in
+  let s = run D bus k c d in
+  let a = time s.1 in
+  let x = v (stall a) in
+  let addr = pads x in
+  let initial = address (v 0) (buffers 0 omega) ∙ origin b w n a p v u r s0 h source ∙ pc in
+  let held = λ (j : ℕ) (small : j ≤ stall a).
+    stable-address b w n a p v u h buffers holds j small ∙ initial in
+  let driven = held (stall a) omega in
+  let same = replay D rom dev ram wire k c d in
+  let ok = bound same.0 (ram d) c reset start k in
+  let pos : Code s.0.pc = subst Code (ap (λ (r : Cpu). r.pc) same.1.0) ok.1.0 in
+  let select : 4096 ≤ addr = omega only (pos.0, pos.1, driven) in
+  let small : addr < 8192 = omega only driven in
+  let read : dev.value s.1 addr ≡ get_or rom (addr % 2048) 0 % 256 =
+    wire.reads s.1 addr small ∙ grind only (select, small) in
+  let byte : pad-byte x ≡ bus.value s.1 s.0.pc =
+    link s.1 x cart select small read ∙ ap (dev.value s.1) driven in
+  let f = fetched b w n a p v u q s.0 h core ground low keep sync irq rst load settled in
+  (select, f.0, f.1 ∙ byte,
+   subst (λ z. agrees (decode z) (q 971) (q 1567) s.0 (q 1239, q 660, q 1544)) byte f.2,
+   sym (ap (dev.value s.1) driven) ∙ read, held)
+
+pub on-bus : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) (time : D → Beam) →
+  Wiring D rom dev ram → Bound rom → (c : Cpu) (d : D) →
+  c.pc ≡ vector rom → Wired c → (k : ℕ) → Checks D rom dev time (Coupled D dev) c d k
+on-bus D rom dev ram time wire bound c d reset start k =
+  check D rom dev ram time wire bound c d reset start k (Coupled D dev) (λ z x pins select small read. pins)
+
+pub continuous : (rom : List ℕ) (inputs : Inputs) → Bound rom → (c : Cpu) (d : Machine) →
+  c.pc ≡ vector rom → Wired c → (k : ℕ) →
+  let dev = device rom inputs in Checks Machine rom dev (λ z. z.beam) (Coupled Machine dev) c d k
+continuous rom inputs = on-bus Machine rom (device rom inputs) (λ z. z.ram) (λ z. z.beam) (wiring rom inputs)
+
+-- Keep the board theorem with its original conditional cartridge premise.
 pub instruction : (rom : List ℕ) → Bound rom → (c : Cpu) (d : Board) →
   c.pc ≡ vector rom → Wired c → (k : ℕ) →
   let bus = pins13 Board (fixed rom) in
@@ -39,19 +111,7 @@ pub instruction : (rom : List ℕ) → Bound rom → (c : Cpu) (d : Board) →
   (4096 ≤ addr) × (q 879 ≡ true) × (ir q ≡ byte) ×
   agrees (decode byte) (q 971) (q 1567) s.0 (q 1239, q 660, q 1544)
 instruction rom bound c d reset start k b w n p v u q h buffers holds r s0 source pc cart core ground low keep sync irq rst load settled =
-  let bus = pins13 Board (fixed rom) in
-  let s = run Board bus k c d in
-  let a = s.1.beam in
-  let x = v (stall a) in
-  let addr = pads x in
-  let held = stable-address b w n a p v u h buffers holds (stall a) omega in
-  let driven = held ∙ address (v 0) (buffers 0 omega) ∙ origin b w n a p v u r s0 h source ∙ pc in
-  let same = replay Board rom (fixed rom) (λ m. m.ram) (wired rom) k c d in
-  let ok = bound same.0 d.ram c reset start k in
-  let pos : Code s.0.pc = subst Code (ap (λ (r : Cpu). r.pc) same.1.0) ok.1.0 in
-  let select : 4096 ≤ addr = omega only (pos.0, pos.1, driven) in
-  let byte : pad-byte (v (stall a)) ≡ bus.value s.1 s.0.pc =
-    cart select ∙ grind only (select, driven) in
-  let f = fetched b w n a p v u q s.0 h core ground low keep sync irq rst load settled in
-  (select, f.0, f.1 ∙ byte,
-   subst (λ z. agrees (decode z) (q 971) (q 1567) s.0 (q 1239, q 660, q 1544)) byte f.2)
+  let result = check Board rom (fixed rom) (λ m. m.ram) (λ z. z.beam) (wired rom) bound c d reset start k
+    (λ z x. Socket rom x (pads x)) (λ z x socket select small read. socket select ∙ sym read)
+    b w n p v u q h buffers holds r s0 source pc cart core ground low keep sync irq rst load settled in
+  (result.0, result.1, result.2, result.3)
