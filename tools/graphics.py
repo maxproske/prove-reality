@@ -1332,3 +1332,13 @@ start = len(used)
 cone("DisplayGate", [802, 2083, 732, 1135, 1804, 1191, 239])
 cone("DisplayPass", [1404])
 print(f"-- {len(used)-start} additional transistor records for the blanking input")
+
+# The three luminance outputs and blank use individual pull-downs.
+start = len(used)
+cone("VideoInverters", [1579, 2577, 1835, 629])
+for label, driver, pad in [("L0", 949, 2390), ("L1", 1425, 2367),
+                           ("L2", 1139, 1526), ("BL", 2372, 107)]:
+    assert names[pad] == label and names[driver] == label + "_low"
+    net(f"out{label}", [i for i, _, _ in inc(driver)])
+    net(f"pin{label}", [i for i, _, _ in inc(pad)])
+print(f"-- {len(used)-start} additional transistor records for luminance and blank pins")

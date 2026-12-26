@@ -38,6 +38,7 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 | [Ctrl](Ctrl.antt) | 12 additional | CTRLPF address decode and width storage |
 | [Sync](Sync.antt) | 33 additional | Horizontal sync decode, storage and pad pull-down |
 | [Luma](Luma.antt) | 15 additional | Horizontal and vertical blanking input gates |
+| [Ports](Ports.antt) | 16 additional | L0, L1, L2 and BL drivers and pad pull-downs |
 
 ## What the top-level proof requires
 
@@ -53,7 +54,15 @@ out the $AA/$AA branch of the panel invariant. The result includes
 `Recorded` for this car, a positive stop flag, its four BCD digit
 indices (including leading-zero suppression), and the eight ENABL
 values. The arithmetic uses hundredths. A separate implication in the same
-result derives the decimal mask on the three digital luminance pins.
+result derives the decimal mask on the three digital luminance controls.
+
+[Ports.Shown](Ports.antt) accepts nonblank evidence at the control
+nodes or at the open-drain outputs with their switch equations.
+With `Ports.Output`, the number decoded from the four pin masks
+equals the same recorded car's time divided by 100 and is at least
+557. The separator has a separate pixel-by-pixel correspondence.
+For both the digits and separator, ink means all three luminance
+pull-downs conduct and the blank pull-down is off.
 
 The caller still identifies a TOP and an endpoint. For each lane, the
 theorem constructs the earlier positioning beam by offsetting the
@@ -86,6 +95,7 @@ In particular the following physical conditions remain inputs.
 | Competing objects, palette, gaps, blanking and output switch conditions | `Cell` |
 | Decimal storage, phases, counter seeds, isolation, decoder gates and player gaps | `Network`, `Raster`, `Channels`, `Store`, `Decoder`, `Between` |
 | Sync transfer phases, latch settling and retention, inactive vertical sync, driver switches | `Sync.Continuous` |
+| Settled inverter and output driver equations at each sampled pin | `Ports.Output`, `Ports.Pixel` |
 
 No theorem yet connects every legitimate TV observation to these
 antecedents. In particular this is not a composite-video decoder.
@@ -285,7 +295,12 @@ inactive at 2431, the two phases of 404, the gates and retention at
 239 and 1404, `Luma.unblank` derives the low field input at 1404.
 `Luma.output` then derives low blank control 10 using the switch
 equations and retention of 1232. `possible-circuit` constructs
-local assignments for all pairs of player bits, including blank control.
+local assignments for all pairs of player bits, including blank control
+and all four pin drivers. [Ports.match-pixel](Ports.antt) checks the
+paths through 949, 1425, 1139 and 2372 to ground at pads 2390, 2367,
+1526 and 107. The two captures matched all 2,560 sampled paths.
+No load impedance, released voltage, colour encoding, RF modulation
+or receiver behavior follows from these driver equations.
 To test the proof, change only gate 992 to 743 on
 device 775 in the generated Graphics file. The PassLight reduction fails.
 
@@ -451,6 +466,8 @@ In separate generated copies the checker rejected these changes.
 | Replace gate 1232 with 1233 on transistor 2257 | `reduceBlankOutput` |
 | Advance the late release by one half-clock | `Blank.unblank` |
 | Invert vertical blank or retain 238 instead of 239 | `Luma.unblank` |
+| Invert the L0 pull-down or wire pad 2390 to the L1 driver | `Ports.match-pixel` |
+| Use the hundredths blank proof for the tenths column | `Ports.nonblank` |
 | Replace gate 1765 with 1766 on transistor 648 | `reduceBallPort` |
 | Move P0's residue 15 to 14 | The 40-state decode table |
 | Require one more instruction of separation after setup | `Install.ordered` |
