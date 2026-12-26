@@ -1291,3 +1291,22 @@ net("size1476", sorted({i for n in [1476, 1624, 1522] for i, _, _ in inc(n)}))
 for n, clock, src in [(601, 1000, 2342), (2150, 540, 1018)]:
     assert inc(n) == [(device(n, src, clock), clock, src)]
 print(f"-- {len(used)-start} additional transistor records for the ball divider, decode and width")
+
+# The six-stage ball position counter and the extra reset stage.
+start = len(used)
+cone("BallInputs", [2098, 1354, 351, 23, 711, 55, 625, 631])
+inverters = [1528, 1584, 944, 697, 1986, 73, 1018]
+state = [2047, 140, 649, 204, 896, 1101]
+cone("BallShift", inverters[:-1] + [2189] + state)
+links = []
+for n in inverters:
+    store = gate(n, G)
+    [(i, phase, src)] = inc(store)
+    assert phase == 1000 and not pu[store]
+    [dest] = [m for _, g, m in inc(n) if g == 540]
+    assert len(inc(dest)) == 1 and not pu[dest]
+    links.extend([f"b {store} ≡ a {src}", f"b {dest} ≡ b {n}"])
+print(f"""abbrev pub BallTransfer : Wire → Wire → Type 0
+BallTransfer a b =
+  {product(links)}""")
+print(f"-- {len(used)-start} additional transistor records for the ball counter")

@@ -31,6 +31,9 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 | [Pads](PADS.md) | 89 | Address and data drivers, player clock outputs, player and light latch clocks |
 | [Graphics](GRAPHICS.md) | 15 additional | Blank control latches |
 | [Graphics](GRAPHICS.md) | 8 additional | ENABL address decode |
+| [Ball](Ball.antt) | 36 additional | ENABL storage, delayed selection and output latches |
+| [DotWidth](DotWidth.antt) | 69 additional | Ball divider, decode, transfer and size |
+| [BallCount](BallCount.antt) | 42 additional | Counter feedback and shift |
 
 ## What the top-level proof requires
 
@@ -45,7 +48,8 @@ each decoded mask and its ROM glyph index. A nonblank readout rules
 out the $AA/$AA branch of the panel invariant. The result includes
 `Recorded` for this car, a positive stop flag, its four BCD digit
 indices (including leading-zero suppression), and the eight ENABL
-values. The decimal position is still implicit in the arithmetic.
+values. The arithmetic uses hundredths. A separate implication in the same
+result derives the decimal mask on the three digital luminance pins.
 
 The caller still identifies a TOP and an endpoint. For each lane, the
 theorem constructs the earlier positioning beam by offsetting the
@@ -285,8 +289,34 @@ gives the eight CPU writes in newest-first order. The last write is
 after the digits. For a nonblank finish `Readout.digital` proves the
 list is `[2, 2, 2, 2, 0, 0, 0, 0]` in the tapped CPU history. Only
 the additional conclusion about internal data at node 682 requires
-`SettledBall`. This does not derive ball position, width, delay or
-the visible decimal point.
+`SettledBall`.
+
+[DotStore.writes](DotStore.antt) proves the writes occur at ticks
+`76*y + 55`, on samples 331 and 332 of the very same beam as the
+digits. [Ball.held](Ball.antt) carries bit 1 from the store through
+336 further half-clocks using a delayed feedback sample. The circuit
+premises include the data hold while ENABL conducts, isolation after
+the strobe, undelayed mode, and latch settling. [Point.render](Point.antt)
+uses that bit on the **next** row. The last write comes too late to
+make a fourth dark row. [Luma.dot](Luma.antt) follows the ball signal
+through priority, palette and blanking. The players and competing
+objects must be inactive here, and the ball and background colour
+settings remain inputs.
+
+The mask covers all eight rows and columns 99 through 106. Its only
+dark pixels on rows 1 through 7 are at x = 102 and 103 on rows 5, 6
+and 7. Row zero is determined by the initial inverter at node 1683.
+Both local captures start high there, giving a clear top row. This
+initial state is not yet derived from the preceding clear.
+
+`Readout.digital` retains a local width proof and also accepts a
+continuous [BallCount.Stream](BallCount.antt). The latter replaces
+three sampled counter positions on each row with one initial six-bit
+state, then uses the player polynomial recurrence for 289 transfers.
+Seven complete rows use 40 steps each. The last uses nine through
+half-clock 208, inside the strip. This still needs reset inhibition,
+correct transfer phases, dynamic storage and held CTRLPF bits.
+No identification of composite sync or television decoding follows.
 
 An independent capture check compared all 64 output bits per glyph
 with the cartridge and the four-bit readout. At the same TOP, lane
@@ -375,6 +405,9 @@ In separate generated copies the checker rejected these changes.
 | Advance the setup beam one half-clock | `Readout.same` |
 | Decode tenths from the seconds byte | `Readout.digital` |
 | Require three enabled writes instead of four | `Readout.digital` |
+| Read ENABL bit 2 instead of bit 1 | `Ball.held` |
+| Move feedback from node 1683 to 1682 | `Ball.transfer` |
+| Enable the decimal one row early | `Point.live` |
 | Demand 558 instead of 557 | `Readout.digital` |
 | Treat zero in the ones column as the blank code | `Readout.digital` |
 | Replace the RESP0 sample at 170 with the transfer at 172 | `Readout.strobes` |
