@@ -50,17 +50,30 @@ The four 8-bit registers and the six status bits are read from storage
 nodes. The tick count starts at zero. The initial RIOT model state,
 RAM and beam phase are arbitrary.
 
-* `Pins` begins at the final stack high phase of forced BRK. It
-  requires the reset sequencer, specific decoder inputs, the other
-  switch, precharge and retention equations, and eight cartridge
-  data bits when A12 is high. [ResetVector](../tools/reset-vector.py)
-  obtains the two addresses, read direction and 16-bit PC.
-* [FreeClock](FreeClock.antt) carries PH0 without requiring a normal
-  horizontal count through the startup RSYNC writes. It uses a CPU
-  divider trace, alternating colour clock and retained divider pulses.
-  [StartupBus](StartupBus.antt) uses this clock. `Writes` still
-  requires CPU address, data and direction matching instruction-final
-  TIA writes. It also requires switch equations and board connections.
+* [FreeClock](FreeClock.antt) starts from the TIA divider equations,
+  alternating clock, retained pulses and a reference pulse at sample 70.
+  It works back eleven cycles to the first CPU phase. `Broadcast.drive`
+  and `vectors` use the PH0 connection to derive the 24 reset samples
+  and the six clock levels in the vector cycles. The same source at
+  offset 66 clocks the running beam. No horizontal latch hold is
+  imposed across the two startup RSYNC writes.
+* [ResetStart](../tools/reset-start.py) uses the RES waveform, RDY high
+  at sampling edges, ground, switching and charge retention to derive
+  the forced BRK sequence. [ResetVector](../tools/reset-vector.py)
+  derives the read addresses, direction and initial PC using the
+  cartridge response. With the additional `First` switch and data
+  equations, `Broadcast.first-read` proves that the latched opcode is
+  the byte at that PC. Cartridge selection follows from `Bound` at
+  instruction zero. Execution of the opcode is still modeled by Step.
+* [StartupBus](StartupBus.antt) requires actual address, data and
+  direction on instruction-final TIA writes. [Horizontal](Horizontal.antt)
+  derives both startup RSYNC pulses at instruction indices 16 and 272.
+  [StartupLock](StartupLock.antt) establishes the counter reset.
+* [RasterLock](RasterLock.antt) derives the initial counter state
+  for each strip. It needs normal scanning after the second reset and
+  pin agreement for any subsequent RSYNC access, including intermediate
+  stack and read-modify-write accesses. Its history records all writes.
+  A conflicting reset would interrupt that scan.
 * [IoSelect](IoSelect.antt) decodes 13 address pads and supplies
   the cartridge interface. Its `read` and `write` lemmas check against
   the behavioral RAM and timer. Other peripheral responses remain
@@ -73,7 +86,10 @@ RAM and beam phase are arbitrary.
   network and ball timing. [Missile](Missile.antt) uses initial
   enable-cell states, no further selects and circuit samples to
   exclude the two missiles from the priority decision.
-* CPU drive during the strip, clock alignment, row and latch
+* [FieldWrite](FieldWrite.antt) traces the three zero stores to PF0,
+  PF1 and PF2. [PfStore](PfStore.antt) and [Playfield](Playfield.antt)
+  use storage and column transfer equations to exclude playfield ink.
+* CPU drive during the strip, row and latch
   equations, register retention, colour contrast, priority, output
   gates and vertical anchor are still conditional. In particular the
   proof does not inductively derive every instruction from CPU
@@ -151,8 +167,13 @@ In particular the following physical conditions remain inputs.
 | Sync transfer phases, latch settling and retention, inactive vertical sync, driver switches | `Sync.Continuous` |
 | Settled inverter and output driver equations at each sampled pin | `Ports.Output`, `Ports.Pixel` |
 
-No theorem yet connects every legitimate TV observation to these
-antecedents. In particular this is not a composite-video decoder.
+[Composite](Composite.antt) models a scalar signal from the output
+pins. [Filter](Filter.antt) weights the preceding sample by 2/128 and
+the current sample by 125/128 to 127/128, with up to three counts of
+additive error after rounding. [ReceiverLock](ReceiverLock.antt)
+searches 456 samples for a horizontal edge given an anchor in the
+first row. Deriving that vertical location, the analog waveform and
+the response of a physical television remains open.
 
 The cartridge checker `screen` supplies `Bound`, `Lift`, `Fastest 167`,
 `Stages`, `Kernel`, `Font` and `Program` for accepted bytes. Its
@@ -170,9 +191,9 @@ advances the tick timer during WSYNC waits and acknowledges INTIM at
 release. Other peripheral reads may return any byte as a function
 of time and address. There is no replay length or input tape bound.
 The proof constructs the wiring, WSYNC and clock laws for this device.
-The CPU still executes [Step](../cpu/specs/Step.antt). A physical reset
-sequence, RIOT switches and a 6507 execution producing these accesses
-have not been derived.
+The CPU still executes [Step](../cpu/specs/Step.antt). The reset
+proof reaches the initial PC. The RIOT switches and the subsequent
+6507 execution producing all these accesses remain open.
 
 Given a TOP and a subsequent draw endpoint, the theorem picks the
 latest TOP and its first subsequent $F226. It retains equality of the
@@ -609,9 +630,8 @@ In generated Graphics, changing
 gate 1444 to 1445 on device 654 breaks the Feedback0 reduction. Changing
 gate 1657 to 614 on device 850 breaks Compare0.
 
-The local switch properties are separate from the
-[continuous replay](replay/README.md). The proof does not generate a
-complete CPU trace from transistor switches, derive the phase schedule
+The [continuous replay](replay/README.md) is a separate experiment.
+The proof does not generate a complete CPU trace from transistor switches, derive the phase schedule
 from the CPU trace, or establish hue, composite sync or analog
 output. The CPU source is a 6502 reconstruction with a 6507 wiring model.
 
@@ -624,8 +644,9 @@ writes from bus pins, clock and linkage conditions. The former
 proof. [EntryFetch.Joint](EntryFetch.antt) uses one CPU history and
 one TIA history from the STA through the $B1 fetch. It obtains the
 first read trace and initial PC controls from the same WSYNC
-transition. Instruction requests, storage, bus responses, switching
-and the second read trace still require evidence.
+transition. `EntryFetch.following` carries the clock through the
+second read. Instruction requests, storage, bus responses and
+switching still require evidence.
 
 Two separate simulations from reset used the same controller history
 and software RIOT. Across 333 timed pictures and both lanes, all
