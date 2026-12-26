@@ -17,9 +17,9 @@ from Rattle.cpu.specs.Decode use decode
 from Rattle.dragster.types use lift-Cell as Cell, Kept, Lost, lift-State as State, lift-Next as Next, Stuck, One, Two
 from Rattle.dragster.specs.Atari use Atari
 from Rattle.dragster.specs.Bound use machine
-from Rattle.dragster.specs.Abstract use a_step, Agrees
+from Rattle.dragster.specs.Abstract use a_step, Agrees, Fits
 from Rattle.dragster.specs.BeamTime use
-    address_cost, bus_cost, origin, next_tick, rounded, sync_at, DrawSegment, DrawTime, opcode_cost,
+    address_cost, bus_cost, origin, next_tick, rounded, sync_at, DrawSegment, DrawTime, Arrival, opcode_cost,
     Link, Links, Label, Labels, Certificate
 from Rattle.dragster.crate.proofs.Sound use Meets, Steps, step-sound
 from Rattle.dragster.crate.proofs.Walk use under-meets
@@ -139,49 +139,46 @@ budget rom world c b d k t lo hi fine room align =
   let lower = subst (λ v. opcode_cost v (not (eqb (c.pc + 2) dest)) ≤ k) same paid in
   round-le (sync_at rom c.pc) _ t (omega only (lower, room)) align
 
-elapsed : (rom : List ℕ) (n : ℕ) (c : Cpu) (mem : ℕ → ℕ) (tick finish : ℕ) →
-  DrawSegment rom n c mem tick finish → tick ≤ finish
-elapsed rom zero c mem tick finish seg = omega only seg.1
-elapsed rom (suc n) c mem tick finish seg =
-  let r = step Atari (machine rom seg.2) c (record { ram = mem; heard = 0 }) in
-  omega only (seg.4, elapsed rom n r.0 r.1.ram seg.1 finish seg.6)
-
 follow : (rom : List ℕ) (ram : ℕ → ℕ) (seen : List State) (ds : List ℕ) →
   Labels rom seen ds → (n : ℕ) (c : Cpu) (b : Atari) (tick finish : ℕ) →
-  Located ram seen ds c b tick → DrawSegment rom n c b.ram tick finish → 209 * 76 + 8 ≤ finish
-follow rom ram seen ds closed zero c b tick finish here seg =
+  (last : Cpu) (flag : Bool) →
+  Located ram seen ds c b tick → DrawSegment rom n c b.ram tick finish last flag → Arrival finish last flag
+follow rom ram seen ds closed zero c b tick finish last flag here seg =
   let label = closed here.0 here.1 here.2 in
-  omega only (label.0 (sym here.3.0.0 ∙ seg.0), here.4, seg.1)
-follow rom ram seen ds closed (suc n) c b tick finish here seg =
+  let pc = here.3.0.0 in
+  elim seg.0 [
+    inr skip ↦ absurd (label.1 (sym pc ∙ skip))
+  | inl at ↦
+      let end = label.0 (sym pc ∙ at) in
+      let a : c.a ≡ 33 = subst (λ v. Fits v c.a) end.1 here.3.0.1 in
+      (omega only (end.0, here.4, seg.1), sym (ap (λ x. x.pc) seg.2) ∙ at, sym (ap (λ x. x.a) seg.2) ∙ a, seg.3)
+  ]
+follow rom ram seen ds closed (suc n) c b tick finish last flag here path =
   let label = closed here.0 here.1 here.2 in
   let d = get_or ds here.0 0 in
   let pc = here.1.pc in
   let equal = here.3.0.0 in
-  let cases : (pc ≡ 0xF223) ⊎ ((pc < 0xF223) ⊎ (0xF223 < pc)) = omega in
-  elim cases [
-    inl at ↦ omega only (label.0 at, here.4, elapsed rom (suc n) c b.ram tick finish seg)
-  | inr apart ↦
-      let edges = label.1 (λ at. absurd (omega only (at, apart))) in
-      let start : Atari = record b { heard = 0 } in
-      let r = step Atari (machine rom seg.2) c start in
-      let there = advance rom ram seen ds pc d (a_step rom here.1) r edges.2
-            (step-sound rom seg.2 ram here.1 c start here.3.0 here.3.1) in
-      let le = budget rom seg.2 c start d seg.0 seg.1 (omega only (equal, edges.0))
-            (omega only (equal, edges.1)) seg.3 (omega only (here.4, seg.4)) seg.5 in
-      let limit = subst (λ a. next_tick rom a r.0.pc d ≤ seg.1) equal le in
-      follow rom ram seen ds closed n r.0 r.1 seg.1 finish
-        (there.0, there.1, there.2, there.3, omega only (there.4, limit)) seg.6
-  ]
+  let edges = label.2 (λ at. path.0 (equal ∙ at)) in
+  let seg = path.1 here.1 here.3.0 (omega only (equal, edges.0)) (omega only (equal, edges.1)) edges.2 in
+  let start : Atari = record b { heard = 0 } in
+  let r = step Atari (machine rom seg.2) c start in
+  let there = advance rom ram seen ds pc d (a_step rom here.1) r edges.3
+        (step-sound rom seg.2 ram here.1 c start here.3.0 here.3.1) in
+  let le = budget rom seg.2 c start d seg.0 seg.1 (omega only (equal, edges.0))
+        (omega only (equal, edges.1)) seg.3 (omega only (here.4, seg.4)) seg.5 in
+  let limit = subst (λ a. next_tick rom a r.0.pc d ≤ seg.1) equal le in
+  follow rom ram seen ds closed n r.0 r.1 seg.1 finish last flag
+    (there.0, there.1, there.2, there.3, omega only (there.4, limit)) seg.6
 
 -- No countdown, display, controller, game-mode or RAM assumptions.
 pub draw-time : (rom : List ℕ) → Certificate rom → DrawTime rom
-draw-time rom cert n c mem start a stack x y ticks seg =
+draw-time rom cert n c mem start a stack x y ticks last flag seg =
   let b : Atari = record { ram = mem; heard = 0 } in
   let entry : Meets b.ram origin c b =
         ( (start, a, tt, tt, stack, tt, tt, tt, tt, tt, omega only a, x, y, omega only stack)
         , (length-replicate 128 Kept, λ j lt.
             subst (λ cell. Agrees cell (b.ram j) (b.ram j)) (sym (get_or-replicate Kept Lost 128 lt)) refl) ) in
-  follow rom b.ram cert.0 cert.1 cert.3 n c b 0 ticks
+  follow rom b.ram cert.0 cert.1 cert.3 n c b 0 ticks last flag
     (locate b.ram cert.0 cert.1 origin c b 0 cert.2 entry) seg
 
 pub beamtime-labels-loop-k-preserved {𝓁} : beamtime-labels-loop-k-preserved-goal {𝓁}

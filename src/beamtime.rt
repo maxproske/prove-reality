@@ -105,17 +105,109 @@ fn link(seen: &[State], ds: &[u16], t: &State, j: usize, limit: u32) -> bool
     under(t, &seen[j])
 }
 
+ghost { from Rattle.dragster.specs.BeamTime use away, offset_ok, store_ok, push_ok, quiet, checked_op, quiet_at };
+
+#[total]
+fn away(a: u16) -> bool
+    ensures { result ≡ away a }
+{
+    a % 256 != 3 && a % 256 != 67
+}
+
+#[total]
+fn offset_ok(v: u8, i: Option<u8>) -> bool
+    ensures { result ≡ offset_ok v i }
+{
+    match i {
+        None => false,
+        Some(k) => away(v as u16 + k as u16),
+    }
+}
+
+#[total]
+fn store_ok(m: Mode, v: u8, x: Option<u8>, y: Option<u8>) -> bool
+    ensures { result ≡ store_ok m v x y }
+{
+    match m {
+        Mode::Zp => away(v as u16),
+        Mode::ZpX => offset_ok(v, x),
+        Mode::AbsY => offset_ok(v, y),
+        Mode::ZpY => false,
+        Mode::Abs => false,
+        Mode::AbsX => false,
+        Mode::IndX => false,
+        Mode::IndY => false,
+    }
+}
+
+#[total]
+fn push_ok(s: Option<u8>) -> bool
+    ensures { result ≡ push_ok s }
+{
+    match s {
+        None => false,
+        Some(k) => away(k as u16) && away(k as u16 + 255),
+    }
+}
+
+#[total]
+fn quiet(i: Instr, v: u8, s: &State) -> bool
+    ensures { result ≡ quiet i v s.now.x s.now.y s.now.s }
+{
+    match i {
+        Instr::ReadImm(_) => true,
+        Instr::ReadMem(_, _) => true,
+        Instr::Store(_, m) => store_ok(m, v, s.x, s.y),
+        Instr::ModifyMem(_, m) => store_ok(m, v, s.x, s.y),
+        Instr::ModifyA(_) => true,
+        Instr::OneByte(_) => true,
+        Instr::Branch(_) => true,
+        Instr::Pha => false,
+        Instr::Php => false,
+        Instr::Pla => true,
+        Instr::Plp => true,
+        Instr::Jmp => true,
+        Instr::JmpInd => true,
+        Instr::Jsr => push_ok(s.s),
+        Instr::Rts => true,
+        Instr::Rti => true,
+        Instr::Brk => false,
+    }
+}
+
+#[total]
+fn checked_op(op: u8, v: u8, s: &State) -> bool
+    ensures { result ≡ checked_op op v s.now }
+{
+    match decode(op) {
+        None => false,
+        Some(i) => quiet(i, v, s),
+    }
+}
+
+#[total]
+fn quiet_at(rom: &[u8], s: &State) -> bool
+    ensures { result ≡ quiet_at rom.now s.now }
+{
+    let k = (s.pc % 2048) as usize;
+    checked_op(read(rom, k), read(rom, k + 1), s)
+}
+
 #[total]
 fn check(rom: &[u8], seen: &[State], ds: &[u16], i: usize, s: &State, a: usize, b: usize) -> bool
     ensures { result ≡ true → Label rom.now seen.now ds.now i s.now }
 {
     let d = label(ds, i);
     if s.pc == 0xF223 {
-        return d >= 209 * 76 + 8;
+        return match s.a {
+            None => false,
+            Some(a) => a == 33 && d >= 209 * 76 + 8,
+        };
     }
-    if s.pc < 0xF000 || s.pc > 0xF7FD {
+    if s.pc == 0xF2C5 || s.pc < 0xF000 || s.pc > 0xF7FD {
         return false;
     }
+    if !quiet_at(rom, s) { return false; }
     match a_step(rom, *s) {
         Next::Stuck => false,
         Next::One(t) => link(seen, ds, &t, a, tick(rom, s.pc, t.pc, d)),

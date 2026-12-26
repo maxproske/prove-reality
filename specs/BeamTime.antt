@@ -2,7 +2,7 @@
 -- against a_step, and does not trust the search or the proposed labels.
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, Option, None, Some, cond, eqb, false, not, true, ℕ,
+    Bool, List, Option, None, Some, cond, eqb, false, not, true, ℕ, ◌⊎◌,
     ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌&&◌, ◌||◌
 from native.List use get_elem?, get_or
 from Rattle.cpu.types use
@@ -11,7 +11,7 @@ from Rattle.cpu.types use
 from Rattle.cpu.specs.Step use step
 from Rattle.cpu.specs.Decode use decode
 from Rattle.dragster.types use lift-State as State, lift-Next as Next, Stuck, One, Two
-from Rattle.dragster.specs.Abstract use Under, a_step, blank
+from Rattle.dragster.specs.Abstract use Under, a_step, blank, Holds
 from Rattle.dragster.specs.Atari use Atari
 from Rattle.dragster.specs.Bound use machine
 
@@ -72,11 +72,62 @@ Links rom seen ds pc d Stuck = ⊥
 Links rom seen ds pc d (One t) = Link seen ds t (next_tick rom pc t.pc d)
 Links rom seen ds pc d (Two t u) = Link seen ds t (next_tick rom pc t.pc d) × Link seen ds u (next_tick rom pc u.pc d)
 
+-- A write to an RSYNC mirror could shorten a line. Check the low byte
+-- of the effective address, conservatively ignoring the ROM select.
+abbrev pub away : ℕ → Bool
+away a = not (eqb (a % 256) 3) && not (eqb (a % 256) 67)
+
+abbrev pub offset_ok : ℕ → Option ℕ → Bool
+offset_ok v None = false
+offset_ok v (Some i) = away (v + i)
+
+abbrev pub store_ok : Mode → ℕ → Option ℕ → Option ℕ → Bool
+store_ok Zp v x y = away v
+store_ok ZpX v x y = offset_ok v x
+store_ok AbsY v x y = offset_ok v y
+store_ok ZpY v x y = false
+store_ok Abs v x y = false
+store_ok AbsX v x y = false
+store_ok IndX v x y = false
+store_ok IndY v x y = false
+
+abbrev pub push_ok : Option ℕ → Bool
+push_ok None = false
+push_ok (Some s) = away s && away (s + 255)
+
+abbrev pub quiet : Instr → ℕ → Option ℕ → Option ℕ → Option ℕ → Bool
+quiet (ReadImm op) v x y s = true
+quiet (ReadMem op m) v x y s = true
+quiet (Store reg m) v x y s = store_ok m v x y
+quiet (ModifyMem op m) v x y s = store_ok m v x y
+quiet (ModifyA op) v x y s = true
+quiet (OneByte op) v x y s = true
+quiet (Branch test) v x y s = true
+quiet Pha v x y s = false
+quiet Php v x y s = false
+quiet Pla v x y s = true
+quiet Plp v x y s = true
+quiet Jmp v x y s = true
+quiet JmpInd v x y s = true
+quiet Jsr v x y s = push_ok s
+quiet Rts v x y s = true
+quiet Rti v x y s = true
+quiet Brk v x y s = false
+
+abbrev pub checked_op : ℕ → ℕ → State → Bool
+checked_op op v s = elim (decode op) [
+  None ↦ false | Some i ↦ quiet i v s.x s.y s.s
+]
+
+abbrev pub quiet_at : List ℕ → State → Bool
+quiet_at rom s = checked_op (get_or rom (s.pc % 2048) 0 % 256) (get_or rom (s.pc % 2048 + 1) 0 % 256) s
+
 abbrev pub Label : List ℕ → List State → List ℕ → ℕ → State → Type 0
 Label rom seen ds i s =
   let d = get_or ds i 0 in
-  (s.pc ≡ 0xF223 → 209 * 76 + 8 ≤ d)
-  × (s.pc ≢ 0xF223 → (0xF000 ≤ s.pc) × (s.pc ≤ 0xF7FD) × Links rom seen ds s.pc d (a_step rom s))
+  (s.pc ≡ 0xF223 → (209 * 76 + 8 ≤ d) × (s.a ≡ Some 33))
+  × (s.pc ≢ 0xF2C5)
+  × (s.pc ≢ 0xF223 → (0xF000 ≤ s.pc) × (s.pc ≤ 0xF7FD) × (quiet_at rom s ≡ true) × Links rom seen ds s.pc d (a_step rom s))
 
 abbrev pub Labels : List ℕ → List State → List ℕ → Type 0
 Labels rom seen ds = (i : ℕ) (s : State) → get_elem? seen i ≡ Some s → Label rom seen ds i s
@@ -89,20 +140,29 @@ Certificate rom = (seen : List State) × (ds : List ℕ) × Link seen ds origin 
 abbrev pub sync_at : List ℕ → ℕ → Bool
 sync_at rom pc = strobe (get_or rom (pc % 2048) 0 % 256) (get_or rom (pc % 2048 + 1) 0 % 256)
 
--- A new stream of peripheral bytes is allowed for every instruction.
--- Carry just the registers and RAM across steps, so a stateful bus can
--- instantiate the relation by replaying one instruction at a time.
-abbrev pub DrawSegment : List ℕ → ℕ → Cpu → (ℕ → ℕ) → ℕ → ℕ → Type 0
-DrawSegment rom zero c mem tick finish = (c.pc ≡ 0xF223) × (tick ≡ finish)
-DrawSegment rom (suc n) c mem tick finish =
+-- A successful path stopping at the timer store or the next frame.
+-- A fresh world is allowed for each instruction. The checker supplies
+-- the PC range and absence of RSYNC writes up to the first timer store.
+-- The flag at the endpoint lets the bus propagate its phase invariant.
+abbrev pub Stop : Cpu → Type 0
+Stop c = (c.pc ≡ 0xF223) ⊎ (c.pc ≡ 0xF2C5)
+
+abbrev pub DrawSegment : List ℕ → ℕ → Cpu → (ℕ → ℕ) → ℕ → ℕ → Cpu → Bool → Type 0
+DrawSegment rom zero c mem tick finish last flag =
+  Stop c × (tick ≡ finish) × (c ≡ last) × (flag ≡ true)
+DrawSegment rom (suc n) c mem tick finish last flag =
   let r = λ (world : ℕ → ℕ). step Atari (machine rom world) c (record { ram = mem; heard = 0 }) in
+  (c.pc ≢ 0xF223) × ((s : State) → Holds s c → 0xF000 ≤ c.pc → c.pc ≤ 0xF7FD → quiet_at rom s ≡ true →
   (k : ℕ) × (t : ℕ) × (world : ℕ → ℕ) × ((r world).2 ≡ Some k) × (tick + k ≤ t)
     × (sync_at rom c.pc ≡ true → t % 76 ≡ 0)
-    × DrawSegment rom n (r world).0 (r world).1.ram t finish
+    × DrawSegment rom n (r world).0 (r world).1.ram t finish last flag)
 
--- From release of the $F04B WSYNC to fetch of the $F223 timer store.
+abbrev pub Arrival : ℕ → Cpu → Bool → Type 0
+Arrival ticks last flag = (209 * 76 + 8 ≤ ticks) × (last.pc ≡ 0xF223) × (last.a ≡ 33) × (flag ≡ true)
+
 abbrev pub DrawTime : List ℕ → Type 0
 DrawTime rom =
   (n : ℕ) (c : Cpu) (mem : ℕ → ℕ) →
   c.pc ≡ 0xF04D → c.a ≡ 0 → c.s ≡ 255 → c.x < 256 → c.y < 256 →
-  (ticks : ℕ) → DrawSegment rom n c mem 0 ticks → 209 * 76 + 8 ≤ ticks
+  (ticks : ℕ) (last : Cpu) (flag : Bool) →
+  DrawSegment rom n c mem 0 ticks last flag → Arrival ticks last flag

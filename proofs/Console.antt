@@ -1,3 +1,4 @@
+from Rattle.dragster.crate.proofs.Tape use step-same
 from Rattle.dragster.crate.proofs.Observe use Observed, Probe, tap, probe, empty, unchanged, update
 -- A stateful console can be replayed by Atari's stream of external bytes.
 from Prim.Native.Nat use suc, zero
@@ -415,3 +416,21 @@ console-bound D rom dev ram wire bound d c reset wired n =
   let ok = bound same.0 (ram d) c reset wired n in
   ((ok.0.0, sym same.1.2 ∙ ok.0.1), λ top.
     subst Screens same.1.1 (ok.2 (ap (λ cpu. cpu.pc) same.1.0 ∙ top)))
+
+-- Single-instruction replay for elapsed-time bounds.
+pub replay-step : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) → Wiring D rom dev ram →
+  (c : Cpu) (d : D) →
+  let r = step D (pins13 D dev) c d in
+  (w : ℕ → ℕ) ×
+    (let s = step Atari (machine rom w) c (record { ram = ram d; heard = 0 }) in
+      (s.0 ≡ r.0) × (s.1.ram ≡ ram r.1) × (s.2 ≡ r.2))
+replay-step D rom dev ram wire c d =
+  let s = one-ok c D rom dev ram wire 0 (empty d) 0 in
+  let same = s.3 s.2 (λ i lo hi. refl) in
+  let m = step-same Probe Atari (probe 0 rom s.2) (machine rom s.2) (λ a. a.console)
+    (λ s a. refl, λ s a. refl, λ s a v. refl) c (empty (project ram d 0)) in
+  let r = step-same (Observed D) D (tap D 0 (pins13 D dev)) (pins13 D dev) (λ a. a.console)
+    (λ s a. refl, λ s a. refl, λ s a v. refl) c (empty d) in
+  (s.2, (m.0 ∙ ap (λ p. p.0.0) same ∙ sym r.0,
+     ap (λ b. b.ram) m.1 ∙ ap (λ p. p.1.console.ram) same ∙ ap ram (sym r.1),
+     m.2 ∙ ap (λ p. p.0.1) same ∙ sym r.2))
