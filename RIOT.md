@@ -132,6 +132,9 @@ the finish. [Ntsc.bands](proofs/Ntsc.antt) puts every earlier write before
 the crossing and every final write after the stop. The final writes
 (ticks 10,278,958 through 10,279,528) are all more than 5.51 seconds
 after first speed and less than 5.51 seconds after first movement.
+[Picture.windows](proofs/Picture.antt) checks both inequalities again
+at every sample of the final 40 by 8 window for every allowed placement.
+The whole earlier window falls before 5.51 seconds from countdown expiry.
 
 The separate `screen` check supplies the premises for
 [Monitor.monitor](proofs/Monitor.antt). Start from the reset vector on
