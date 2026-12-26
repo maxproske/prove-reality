@@ -1327,3 +1327,8 @@ cone("SyncDriver", [2550, 2325, 1652])
 net("syncOut", [i for i, _, _ in inc(1003)])
 net("syncPad", [i for i, _, _ in inc(1782)])
 print(f"-- {len(used)-start} additional transistor records for horizontal sync")
+
+start = len(used)
+cone("DisplayGate", [802, 2083, 732, 1135, 1804, 1191, 239])
+cone("DisplayPass", [1404])
+print(f"-- {len(used)-start} additional transistor records for the blanking input")

@@ -37,6 +37,7 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 | [BallClock](BallClock.antt) | 5 additional | Ball divider clocks |
 | [Ctrl](Ctrl.antt) | 12 additional | CTRLPF address decode and width storage |
 | [Sync](Sync.antt) | 33 additional | Horizontal sync decode, storage and pad pull-down |
+| [Luma](Luma.antt) | 15 additional | Horizontal and vertical blanking input gates |
 
 ## What the top-level proof requires
 
@@ -278,8 +279,12 @@ latches. With the score palette and no competing objects, the three
 active-low controls encode luminance 0 for ink and 6 for background.
 `Positioning.carrier` derives node 1132 from the horizontal divider.
 The drivers for 404 and 207 determine the phases of both latch pairs.
-`Luma.output` derives low blank control 10 from the field input at 1404,
-the switch equations and retention of 1232. `possible-circuit` constructs
+`Blank.unblank` and `Positioning.active` supply the horizontal release
+on node 2379 for each digit and separator sample. With vertical blank
+inactive at 2431, the two phases of 404, the gates and retention at
+239 and 1404, `Luma.unblank` derives the low field input at 1404.
+`Luma.output` then derives low blank control 10 using the switch
+equations and retention of 1232. `possible-circuit` constructs
 local assignments for all pairs of player bits, including blank control.
 To test the proof, change only gate 992 to 743 on
 device 775 in the generated Graphics file. The PassLight reduction fails.
@@ -303,7 +308,7 @@ playfield and the inactive ball at 2043, then 735 from 595.
 These four node values are no longer inputs. Both captures matched
 the expanded priority circuit at all 640 sampled positions.
 The field still assumes the specified colour bits, quiet competing
-objects and inactive blanking input. Latch retention is assumed.
+objects and inactive vertical blank. Latch retention is assumed.
 [Capture.separator](Capture.antt) reads the internal byte when node 682
 selects ENABL. Under the ball decoder equations and pad coupling this
 gives the eight CPU writes in newest-first order. The last write is
@@ -444,6 +449,8 @@ In separate generated copies the checker rejected these changes.
 | Skip the timer ticks during WSYNC | Timer agreement after a read |
 | Move the absolute beam slice forward one half-clock | The sampled wire no longer has the required time in `Continuous.Lane` |
 | Replace gate 1232 with 1233 on transistor 2257 | `reduceBlankOutput` |
+| Advance the late release by one half-clock | `Blank.unblank` |
+| Invert vertical blank or retain 238 instead of 239 | `Luma.unblank` |
 | Replace gate 1765 with 1766 on transistor 648 | `reduceBallPort` |
 | Move P0's residue 15 to 14 | The 40-state decode table |
 | Require one more instruction of separation after setup | `Install.ordered` |
