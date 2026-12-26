@@ -1,0 +1,93 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Ntsc ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    None, Option, Some, [], bit_xor, cond, eqb, false, inl, inr, length, ltb, max, refl, true, ℕ, ◌++◌, ◌∷◌, ◌%◌, ◌*◌,
+    ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌,
+    ◌⊎◌
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-set-ne, get_or-set_same, length-append, lengths
+from std.Path use ap, fun_ext, subst, sym, ◌∙◌
+from Rattle.cpu.specs.Step use pins13, run, step
+from Rattle.dragster.specs.Atari use written
+from Rattle.dragster.specs.Ntsc use Board, board, initial, reset_cpu, Finish, stall, on_read, on_write, counter, base
+from Rattle.dragster.types use ntsc-Beam as Beam
+from Rattle.cpu.types use Cpu
+from Rattle.dragster.specs.Riot use writes_tim64t, intim64
+from RattleGenerated.Prelude use ◌-◌
+from Rattle.dragster.crate.proofs.Tape use more
+from Rattle.dragster.crate.needs use ntsc-sprint-returns-goal, ntsc-go-loop-i-preserved-goal, ntsc-impl-Bus-for-Board-write-returns-goal
+
+-- A write to the list of RAM is the write that specs/Atari.antt makes to its function.
+pub ntsc-impl-Bus-for-Board-write-returns {𝓁} : ntsc-impl-Bus-for-Board-write-returns-goal {𝓁}
+ntsc-impl-Bus-for-Board-write-returns known =
+  elim known.after-if-addr-eq0.branch [
+    inl way ↦
+      let ram : (λ (k : ℕ). get_or known.after-if-addr-eq0.self-ram k 0)
+          ≡ written (λ k. get_or known.fields_of-self.ram k 0) (known.args.addr % 128) known.args.val =
+        fun_ext (λ k. grind (elements, lengths, get_or-set_same, get_or-set-ne, way.deref_mut.ensures.before,
+          way.deref_mut.ensures.after, way.end-value, way.self-ram-is, way.element-value.is, known.invariant_of-self)) in
+      grind (ram, known.end-self, known.on_write-beam.ensures, known.fields_of-self.is, way.watch-marks.ensures, way.self-marks-is, way.if-addr-eq0.is, way.if-addr-eq1.is,
+        way.if-addr-eq0-then-addr-eq1.is)
+  | inr way ↦ grind (known.end-self, known.on_write-beam.ensures, known.fields_of-self.is, way.self-ram-is, way.self-marks-is, way.not-then-addr-eq0.branch)
+  ]
+
+pub ntsc-go-loop-i-preserved {𝓁} : ntsc-go-loop-i-preserved-goal {𝓁}
+ntsc-go-loop-i-preserved known =
+  let had = known.loop-i.invariant in
+  let stepped : step Board (pins13 Board board) known.loop-i.cpu known.loop-i.pins
+      ≡ (known.borrow-step_6507-2.new, known.borrow-step_6507.new, Some known.in-Some.field-0) =
+    grind (known.step_6507.ensures.value, known.in-Some.is) in
+  let next = more Board (pins13 Board board) known.loop-i.i known.args.cpu.old known.args.pins.old known.loop-i.cpu
+    known.loop-i.pins had.1.0 had.1.1 known.borrow-step_6507-2.new known.borrow-step_6507.new known.in-Some.field-0
+    stepped in
+  let on : suc known.loop-i.i ≡ known.i.result = omega only known.i.is in
+  ( omega only (known.loop-i-test.is, known.i.is)
+  , ( next.0
+    , subst (λ m. run Board (pins13 Board board) m known.args.cpu.old known.args.pins.old
+        ≡ (known.borrow-step_6507-2.new, known.borrow-step_6507.new, Some next.0)) on next.1 ) )
+
+pub ntsc-sprint-returns {𝓁} : ntsc-sprint-returns-goal {𝓁}
+ntsc-sprint-returns known accepted =
+  elim known.after-if-go.branch [
+    inl way ↦
+      let went = known.go.ensures.value way.if-go.is in
+      ( grind (known.len.ensures.value, known.if-len-ne2048.is)
+      , grind (elements, get_elem?-eq-get_or, known.element-value.is, known.deref.ensures.value, known.if-deref-ne0.is)
+      , grind (elements, get_elem?-eq-get_or, known.element-value-2.is, known.deref-else-deref-ne0.ensures.value, known.if-deref-ne240.is)
+      , ( known.borrow-go.new, known.borrow-go-2.new, went.0
+      , subst (λ ram. run Board (pins13 Board board) 2576007 reset_cpu
+          (record (initial known.args.rom known.args.keys) { ram = λ k. get_or ram k 0 })
+          ≡ (known.borrow-go.new, known.borrow-go-2.new, Some went.0))
+          known.vec!from_zero-ram.ensures.elements went.1
+      , subst (Finish known.borrow-go.new) (sym way.fields_of-pins.is) (way.finish.ensures.value way.if-finish.is) ) )
+  | inr way ↦ absurd (grind (way.value-is, accepted))
+  ]
+
+-- No clamped replay can return to the accepted time range.
+pub live-read : (b : Beam) (a : ℕ) → (on_read b a).now < 100000000 →
+  (b.now < 100000000) × ((on_read b a).now ≡ b.now + stall b + 1)
+live-read b a live = (grind, grind)
+
+pub live-write : (b : Beam) (a v : ℕ) → (on_write b a v).now < 100000000 →
+  (b.now < 100000000) × ((on_write b a v).now ≡ b.now + 1)
+live-write b a v live = (grind, grind)
+
+-- A pending WSYNC advances to the first boundary, then clocks the read.
+pub release : (b : Beam) (a : ℕ) → b.hold ≡ true →
+  (stall b < 76) × ((b.phase + stall b) % 76 ≡ 0) × ((on_read b a).phase ≡ 1)
+release b a held = (grind, grind, grind)
+
+-- The timer sampled t clocks after a TIM64T write, absent a reload or
+-- post-underflow read. t=1 is the next bus cycle.
+pub countdown : (b : Beam) (a n t : ℕ) → writes_tim64t a ≡ true → n < 256 → 0 < t →
+  counter (on_write b a n) (base b + t) ≡ intim64 n t
+countdown b a n t timer byte pos = grind
+
+-- At the nominal NTSC rate of 105000000/88 Hz, crossing falls on
+-- opposite sides of 551/100 seconds for the two start conventions.
+pub split : (c : Cpu) (d : Board) → Finish c d →
+  ((d.marks.cross - d.marks.launch) * 8800 < 551 * 105000000)
+  × (551 * 105000000 < (d.marks.cross - d.marks.go) * 8800)
+split c d won = (omega only (won.3, won.4, won.6), omega only (won.3, won.6))

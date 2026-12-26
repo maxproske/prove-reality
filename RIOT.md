@@ -53,3 +53,37 @@ arithmetic against a clock-by-clock counter, compare decode with masks
 on all 13-bit addresses, and check the four ROM patterns. Omit the path
 to skip ROM inspection. The script checks a transcription of the formulas.
 Bazel checks the AnTT proofs themselves.
+
+## A timed run
+
+Run `tools/timing.sh ROM BINARY` with the same 2048-byte NTSC dump and
+binary as `tools/lowest.sh`. The script supplies just the ROM and switch
+levels. The checked [sprint](src/ntsc.rt) computes the device reads,
+including INTIM, and checks [Sprint](specs/Ntsc.antt) on the result of
+2,576,007 instructions. An input row changes on a write asserting VSYNC.
+Time starts at the first opcode fetch after reset. The CPU starts at
+$F000 with S=$FD, I set and A, X, Y and RAM zero.
+
+The [proof](proofs/Ntsc.antt) relates counter samples to the timer formula
+above, checks WSYNC alignment and proves the strict comparisons to 5.51
+at a nominal 105,000,000/88 CPU clocks per second. There is no assumed
+number of lines per picture. Both writes of a read-modify-write count.
+
+| P1 event | Final write | Clock | Seconds to crossing |
+|---|---|---:|---:|
+| Countdown expires | $8D = 0 after 1 | 3,659,871 | 5.540539 |
+| First nonzero speed | $C0 = 1 | 3,699,879 | 5.507008 |
+| First distance increment | $C2 = 2 | 3,739,590 | 5.473727 |
+| Crosses line | $BA = $61 | 10,270,741 | 0 |
+| Stops | $D2 = 1 | 10,270,817 | — |
+
+At the next $F016 the clock bytes are $05 $57 $78, with disqualification
+clear. Starting at first speed omits the start of the game clock. The
+result is for one input sequence and one timing model.
+
+The model uses the 76-cycle line and read stalls described in the
+[programmer's guide](https://www.atariage.com/2600/programming/2600_101/docs/stella.html).
+Startup timer phase, RSYNC, post-underflow INTIM reads and the unused bits
+of TIA reads follow the normalized [Gopher2600](https://github.com/JetSetIlly/Gopher2600/tree/b0ed48a385d1148fb77b982c275ddb648f63a86e)
+run. Only the ports, divider and read addresses needed by this run are
+modeled. Oscillator tolerance and analog video are outside this model.

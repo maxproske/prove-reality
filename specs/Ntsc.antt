@@ -1,0 +1,135 @@
+-- NTSC bus timing for a finite Dragster replay. One tick is three colour clocks.
+-- The controller supplies a simultaneous reset, left and fire level per VSYNC.
+from RattleGenerated.Prelude use
+    Bool, List, cond, eqb, false, leb, ltb, not, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌||◌
+from native.List use get_or
+from Rattle.cpu.specs.Step use Bus
+from Rattle.dragster.specs.Atari use in_ram, in_rom, written
+pub from Rattle.dragster.specs.Riot use io, reads_intim, writes_tim64t
+from Rattle.dragster.types use ntsc-Beam as Beam, ntsc-Marks as Marks
+from RattleGenerated.Prelude use Some, length, ◌≡◌, ◌≤◌, ◌<◌
+from Rattle.cpu.specs.Step use pins13, run
+from Rattle.cpu.types use Cpu
+from native.List use replicate
+
+-- WSYNC holds the next read, never a write. A write across the line
+-- boundary releases a pending hold. A strobe on the boundary adds no wait.
+abbrev pub stall : Beam → ℕ
+stall b = cond b.hold ((76 - b.phase % 76) % 76) 0
+
+-- Keep the cap sticky. A replay reaching it cannot be certified.
+abbrev pub base : Beam → ℕ
+base b = cond (ltb b.now 100000000) b.now 100000000
+
+abbrev pub sample_time : Beam → ℕ
+sample_time b = base b + stall b
+
+-- due is the first underflow clock. At power-on use the Gopher2600
+-- normalised zero counter with a 1024-clock divider. TIM64T selects 64.
+abbrev pub counter : Beam → ℕ → ℕ
+counter b t = cond (ltb t b.due)
+  (cond b.loaded ((b.due - t - 1) / 64) ((b.due - t - 1) / 1024) % 256)
+  (255 - ((t - b.due) % 256))
+
+abbrev pub on_read : Beam → ℕ → Beam
+on_read b a =
+  let t = sample_time b in
+  let v = counter b t in
+  let restore = reads_intim a && (leb b.due t && not (eqb v 255)) in
+  record b {
+    now = t + 1; phase = (b.phase + stall b + 1) % 76; hold = false;
+    due = cond restore (t + 1 + cond b.loaded (64 * v) (1024 * v)) b.due;
+  }
+
+abbrev pub tia : ℕ → Bool
+tia a = not (in_rom a) && eqb (a / 128 % 2) 0
+
+abbrev pub on_write : Beam → ℕ → ℕ → Beam
+on_write b a v =
+  let next = (b.phase + 1) % 76 in
+  let load = writes_tim64t a in
+  let sync = tia a && (eqb (a % 64) 0 && eqb (v / 2 % 2) 1) in
+  record {
+    now = base b + 1;
+    phase = cond (tia a && eqb (a % 64) 3) 75 next;
+    hold = (tia a && eqb (a % 64) 2) || (b.hold && not (eqb next 0));
+    due = cond load (base b + 1 + 64 * v) b.due;
+    loaded = b.loaded || load;
+    pass = cond sync ((b.pass + 1) % 65536) b.pass;
+  }
+
+pub record Board : Type 0 where
+  pub rom : List ℕ
+  pub keys : List ℕ
+  pub ram : ℕ → ℕ
+  pub beam : Beam
+  pub marks : Marks
+
+abbrev pub peripheral : Beam → ℕ → ℕ → ℕ
+peripheral b k a =
+  cond (reads_intim a) (counter b (sample_time b))
+    (cond (eqb a 640) (cond (eqb (k / 2 % 2) 1) 191 255)
+      (cond (eqb a 642) (255 - k % 2)
+        (cond (eqb a 12) (cond (eqb (k / 4 % 2) 1) 12 140)
+          (cond (eqb a 13) 140 (a % 64)))))
+
+-- Writes include both cycles of a read-modify-write instruction.
+abbrev pub watch : Marks → ℕ → ℕ → ℕ → Marks
+watch m a v t =
+  cond (eqb a 13 && eqb v 1)
+    (record { armed = true; go = 0; launch = 0; moved = 0; cross = 0; stopped = 0 })
+    (cond (eqb a 13 && (eqb v 0 && m.armed)) (record m { armed = false; go = t })
+      (cond (eqb m.go 0 || eqb v 0) m (record m {
+        launch = cond (eqb a 64 && eqb m.launch 0) t m.launch;
+        moved = cond (eqb a 66 && eqb m.moved 0) t m.moved;
+        cross = cond (eqb a 58 && (leb 97 v && eqb m.cross 0)) t m.cross;
+        stopped = cond (eqb a 82 && eqb m.stopped 0) t m.stopped;
+      })))
+
+abbrev pub board_value : Board → ℕ → ℕ
+board_value d a =
+  cond (in_rom a) (get_or d.rom (a % 2048) 0 % 256)
+    (cond (in_ram a) (d.ram (a % 128) % 256)
+      (peripheral d.beam (get_or d.keys d.beam.pass 0) a))
+
+abbrev pub board_read : Board → ℕ → Board
+board_read d a = record d { beam = on_read d.beam a }
+
+abbrev pub board_write : Board → ℕ → ℕ → Board
+board_write d a v =
+  let b = on_write d.beam a v in
+  let next = record d { beam = b } in
+  cond (in_ram a) (record next {
+    ram = written d.ram (a % 128) v;
+    marks = watch d.marks (a % 128) v b.now;
+  }) next
+
+abbrev pub board : Bus Board
+board = record { value = board_value; after_read = board_read; after_write = board_write }
+
+
+abbrev pub reset_cpu : Cpu
+reset_cpu = record { pc = 0xF000; a = 0; x = 0; y = 0; s = 253;
+  carry = false; zero = false; irq_off = true; decimal = false; overflow = false; negative = false }
+
+abbrev pub initial : List ℕ → List ℕ → Board
+initial rom keys = record {
+  rom = rom; keys = keys; ram = λ k. get_or (replicate 128 0) k 0;
+  beam = record { now = 0; phase = 0; hold = false; due = 1024; loaded = false; pass = 0 };
+  marks = record { armed = false; go = 0; launch = 0; moved = 0; cross = 0; stopped = 0 };
+}
+
+abbrev pub Finish : Cpu → Board → Type 0
+Finish c d =
+  (c.pc ≡ 0xF016) × (d.beam.now ≡ 10270945) × (d.beam.pass ≡ 507)
+  × (d.marks.go ≡ 3659871) × (d.marks.launch ≡ 3699879) × (d.marks.moved ≡ 3739590)
+  × (d.marks.cross ≡ 10270741) × (d.marks.stopped ≡ 10270817)
+  × (d.ram 84 ≡ 0) × (d.ram 82 ≡ 1) × (d.ram 58 ≡ 97)
+  × (d.ram 51 ≡ 5) × (d.ram 53 ≡ 87) × (d.ram 55 ≡ 120)
+
+abbrev pub Sprint : List ℕ → List ℕ → Type 0
+Sprint rom keys =
+  (length rom ≡ 2048) × (get_or rom 2044 0 ≡ 0) × (get_or rom 2045 0 ≡ 240)
+  × ((c : Cpu) × (d : Board) × (cycles : ℕ) ×
+    (run Board (pins13 Board board) 2576007 reset_cpu (initial rom keys) ≡ (c, d, Some cycles))
+    × Finish c d)
