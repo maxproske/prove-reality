@@ -1,0 +1,207 @@
+//! Minimum elapsed time from the opcode fetch after the first WSYNC
+//! to the opcode fetch at $F223. An independent verifier checks the
+//! labels against every possible successor of each abstract state.
+use crate::lift::{a_step, search, under, Cell, Next, State};
+use cpu::{decode, Instr, Mode};
+ghost { from native.List use get_or };
+ghost { from Rattle.dragster.specs.BeamTime use address_cost, bus_cost, opcode_cost, strobe, next_tick };
+ghost { from Rattle.dragster.specs.BeamTime use Link, Label, Labels, origin, Certificate, DrawTime };
+
+#[total]
+fn address(w: bool, m: Mode) -> u8
+    ensures value { result ≡ address_cost w m }
+    ensures bound { result ≤ 4 }
+{
+    match m {
+        Mode::Zp => 1,
+        Mode::ZpX => 2,
+        Mode::ZpY => 2,
+        Mode::Abs => 2,
+        Mode::AbsX => if w { 3 } else { 2 },
+        Mode::AbsY => if w { 3 } else { 2 },
+        Mode::IndX => 4,
+        Mode::IndY => if w { 4 } else { 3 },
+    }
+}
+
+#[total]
+fn fee(i: Instr, take: bool) -> u8
+    ensures value { result ≡ bus_cost i take }
+    ensures bound { result ≤ 8 }
+{
+    match i {
+        Instr::ReadImm(_) => 2,
+        Instr::ReadMem(_, m) => 2 + address(false, m),
+        Instr::Store(_, m) => 2 + address(true, m),
+        Instr::ModifyMem(_, m) => 4 + address(true, m),
+        Instr::ModifyA(_) => 2,
+        Instr::OneByte(_) => 2,
+        Instr::Branch(_) => if take { 3 } else { 2 },
+        Instr::Pha => 3,
+        Instr::Php => 3,
+        Instr::Pla => 4,
+        Instr::Plp => 4,
+        Instr::Jmp => 3,
+        Instr::JmpInd => 5,
+        Instr::Jsr => 6,
+        Instr::Rts => 6,
+        Instr::Rti => 6,
+        Instr::Brk => 7,
+    }
+}
+
+#[total]
+fn cost(op: u8, take: bool) -> u8
+    ensures value { result ≡ opcode_cost op take }
+    ensures bound { result ≤ 8 }
+{
+    match decode(op) {
+        None => 0,
+        Some(i) => fee(i, take),
+    }
+}
+
+#[total]
+fn read(rom: &[u8], k: usize) -> u8
+    ensures { result ≡ get_or rom.now k 0 % 256 }
+{
+    if k < rom.len() { rom[k] } else { 0 }
+}
+
+#[total]
+fn strobe(op: u8, v: u8) -> bool
+    ensures { result ≡ strobe op v }
+{
+    (op == 0x85 || op == 0x86 || op == 0x84) && v == 2
+}
+
+#[total]
+fn tick(rom: &[u8], pc: u16, dest: u16, t: u16) -> u32
+    ensures { result ≡ next_tick rom.now pc dest t }
+{
+    let k = (pc % 2048) as usize;
+    let op = read(rom, k);
+    let v = read(rom, k + 1);
+    let u = t as u32 + cost(op, pc as u32 + 2 != dest as u32) as u32;
+    if strobe(op, v) {
+        (u + 75) / 76 * 76
+    } else { u }
+}
+
+#[total]
+fn label(ds: &[u16], i: usize) -> u16
+    ensures { result ≡ get_or ds.now i 0 }
+{
+    if i < ds.len() { ds[i] } else { 0 }
+}
+
+#[total]
+fn link(seen: &[State], ds: &[u16], t: &State, j: usize, limit: u32) -> bool
+    ensures { result ≡ true → Link seen.now ds.now t.now limit }
+{
+    if j >= seen.len() || label(ds, j) as u32 > limit {
+        return false;
+    }
+    under(t, &seen[j])
+}
+
+#[total]
+fn check(rom: &[u8], seen: &[State], ds: &[u16], i: usize, s: &State, a: usize, b: usize) -> bool
+    ensures { result ≡ true → Label rom.now seen.now ds.now i s.now }
+{
+    let d = label(ds, i);
+    if s.pc == 0xF223 {
+        return d >= 209 * 76 + 8;
+    }
+    if s.pc < 0xF000 || s.pc > 0xF7FD {
+        return false;
+    }
+    match a_step(rom, *s) {
+        Next::Stuck => false,
+        Next::One(t) => link(seen, ds, &t, a, tick(rom, s.pc, t.pc, d)),
+        Next::Two(t, u) => link(seen, ds, &t, a, tick(rom, s.pc, t.pc, d))
+            && link(seen, ds, &u, b, tick(rom, s.pc, u.pc, d)),
+    }
+}
+
+#[total]
+fn labels(rom: &[u8], seen: &[State], ds: &[u16], first: &[usize], second: &[usize]) -> bool
+    ensures { result ≡ true → Labels rom.now seen.now ds.now }
+{
+    let mut k = 0;
+    while k < seen.len() {
+        let a = if k < first.len() { first[k] } else { 0 };
+        let b = if k < second.len() { second[k] } else { 0 };
+        if !check(rom, seen, ds, k, &seen[k], a, b) {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+#[total]
+fn origin() -> State
+    ensures { result ≡ origin }
+{
+    State {
+        pc: 0xF04D, a: Some(0), x: None, y: None, s: Some(255),
+        carry: None, zero: None, decimal: None, overflow: None, negative: None,
+        ram: [Cell::Kept; 128],
+    }
+}
+
+// Untrusted proposal. Repeatedly relax edges in discovery order.
+#[total]
+fn relax(rom: &[u8], seen: &[State], ds: &mut [u16], k: usize, j: usize) -> bool {
+    if k < seen.len() && j < seen.len() && k < ds.len() && j < ds.len() {
+        let d = tick(rom, seen[k].pc, seen[j].pc, ds[k]);
+        if d < ds[j] as u32 {
+            ds[j] = d as u16;
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
+fn propose(rom: &[u8], seen: &[State], first: &[usize], second: &[usize]) -> Vec<u16> {
+    let mut ds: Vec<u16> = vec![0; 60000];
+    for k in 1..60000 {
+        if k < ds.len() { ds[k] = 65535; }
+    }
+    for pass in 0..64 {
+        let mut change = false;
+        for k in 0..60000 {
+            if k < seen.len() && seen[k].pc != 0xF223 {
+                if k < first.len() && relax(rom, seen, &mut ds, k, first[k]) { change = true; }
+                if k < second.len() && relax(rom, seen, &mut ds, k, second[k]) { change = true; }
+            }
+        }
+        if !change { return ds; }
+    }
+    ds
+}
+
+#[total]
+fn certified(rom: &[u8], seen: &[State], ds: &[u16], first: &[usize], second: &[usize]) -> bool
+    ensures { result ≡ true → Certificate rom.now }
+{
+    let start = origin();
+    if !link(seen, ds, &start, 0, 0) { return false; }
+    labels(rom, seen, ds, first, second)
+}
+
+#[total]
+pub fn minimum(rom: &[u8]) -> bool
+    ensures { result ≡ true → DrawTime rom.now }
+{
+    if rom.len() != 2048 { return false; }
+    let start = origin();
+    let mut seen: Vec<State> = Vec::new();
+    let mut first: Vec<usize> = Vec::new();
+    let mut second: Vec<usize> = Vec::new();
+    search(rom, start, start, 0xF223, 60000, false, &mut seen, &mut first, &mut second);
+    let ds = propose(rom, &seen, &first, &second);
+    certified(rom, &seen, &ds, &first, &second)
+}

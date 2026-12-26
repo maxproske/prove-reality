@@ -1,0 +1,108 @@
+-- A lower label per abstract state. The checker validates every edge
+-- against a_step, and does not trust the search or the proposed labels.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Option, None, Some, cond, eqb, false, not, true, ℕ,
+    ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌&&◌, ◌||◌
+from native.List use get_elem?, get_or
+from Rattle.cpu.types use
+    Cpu, Instr, ReadImm, ReadMem, Store, ModifyMem, ModifyA, OneByte, Branch, Pha, Php, Pla, Plp, Jmp, JmpInd, Jsr,
+    Rts, Rti, Brk, Mode, Zp, ZpX, ZpY, Abs, AbsX, AbsY, IndX, IndY
+from Rattle.cpu.specs.Step use step
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.types use lift-State as State, lift-Next as Next, Stuck, One, Two
+from Rattle.dragster.specs.Abstract use Under, a_step, blank
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Bound use machine
+
+abbrev pub address_cost : Bool → Mode → ℕ
+address_cost w Zp = 1
+address_cost w ZpX = 2
+address_cost w ZpY = 2
+address_cost w Abs = 2
+address_cost w AbsX = cond w 3 2
+address_cost w AbsY = cond w 3 2
+address_cost w IndX = 4
+address_cost w IndY = cond w 4 3
+
+abbrev pub bus_cost : Instr → Bool → ℕ
+bus_cost (ReadImm op) take = 2
+bus_cost (ReadMem op m) take = 2 + address_cost false m
+bus_cost (Store reg m) take = 2 + address_cost true m
+bus_cost (ModifyMem op m) take = 4 + address_cost true m
+bus_cost (ModifyA op) take = 2
+bus_cost (OneByte op) take = 2
+bus_cost (Branch test) take = cond take 3 2
+bus_cost Pha take = 3
+bus_cost Php take = 3
+bus_cost Pla take = 4
+bus_cost Plp take = 4
+bus_cost Jmp take = 3
+bus_cost JmpInd take = 5
+bus_cost Jsr take = 6
+bus_cost Rts take = 6
+bus_cost Rti take = 6
+bus_cost Brk take = 7
+
+abbrev pub opcode_cost : ℕ → Bool → ℕ
+opcode_cost op take = elim (decode op) [ None ↦ 0 | Some instr ↦ bus_cost instr take ]
+
+abbrev pub strobe : ℕ → ℕ → Bool
+strobe op v = (eqb op 0x85 || eqb op 0x86 || eqb op 0x84) && eqb v 2
+
+abbrev pub rounded : ℕ → ℕ
+rounded t = (t + 75) / 76 * 76
+
+abbrev pub next_tick : List ℕ → ℕ → ℕ → ℕ → ℕ
+next_tick rom pc dest t =
+  let op = get_or rom (pc % 2048) 0 % 256 in
+  let v = get_or rom (pc % 2048 + 1) 0 % 256 in
+  let u = t + opcode_cost op (not (eqb (pc + 2) dest)) in
+  cond (strobe op v) (rounded u) u
+
+abbrev pub origin : State
+origin = record (blank 0xF04D) { a = Some 0; s = Some 255 }
+
+abbrev pub Link : List State → List ℕ → State → ℕ → Type 0
+Link seen ds t bound =
+  (j : ℕ) × (u : State) × (get_elem? seen j ≡ Some u) × Under t u × (get_or ds j 0 ≤ bound)
+
+abbrev pub Links : List ℕ → List State → List ℕ → ℕ → ℕ → Next → Type 0
+Links rom seen ds pc d Stuck = ⊥
+Links rom seen ds pc d (One t) = Link seen ds t (next_tick rom pc t.pc d)
+Links rom seen ds pc d (Two t u) = Link seen ds t (next_tick rom pc t.pc d) × Link seen ds u (next_tick rom pc u.pc d)
+
+abbrev pub Label : List ℕ → List State → List ℕ → ℕ → State → Type 0
+Label rom seen ds i s =
+  let d = get_or ds i 0 in
+  (s.pc ≡ 0xF223 → 209 * 76 + 8 ≤ d)
+  × (s.pc ≢ 0xF223 → (0xF000 ≤ s.pc) × (s.pc ≤ 0xF7FD) × Links rom seen ds s.pc d (a_step rom s))
+
+abbrev pub Labels : List ℕ → List State → List ℕ → Type 0
+Labels rom seen ds = (i : ℕ) (s : State) → get_elem? seen i ≡ Some s → Label rom seen ds i s
+
+abbrev pub Certificate : List ℕ → Type 0
+Certificate rom = (seen : List State) × (ds : List ℕ) × Link seen ds origin 0 × Labels rom seen ds
+
+-- Count from an aligned opcode fetch. Absolute ticks may increase by
+-- more than the CPU cycles. Only direct STA/STX/STY $02 force alignment.
+abbrev pub sync_at : List ℕ → ℕ → Bool
+sync_at rom pc = strobe (get_or rom (pc % 2048) 0 % 256) (get_or rom (pc % 2048 + 1) 0 % 256)
+
+-- A new stream of peripheral bytes is allowed for every instruction.
+-- Carry just the registers and RAM across steps, so a stateful bus can
+-- instantiate the relation by replaying one instruction at a time.
+abbrev pub DrawSegment : List ℕ → ℕ → Cpu → (ℕ → ℕ) → ℕ → ℕ → Type 0
+DrawSegment rom zero c mem tick finish = (c.pc ≡ 0xF223) × (tick ≡ finish)
+DrawSegment rom (suc n) c mem tick finish =
+  let r = λ (world : ℕ → ℕ). step Atari (machine rom world) c (record { ram = mem; heard = 0 }) in
+  (k : ℕ) × (t : ℕ) × (world : ℕ → ℕ) × ((r world).2 ≡ Some k) × (tick + k ≤ t)
+    × (sync_at rom c.pc ≡ true → t % 76 ≡ 0)
+    × DrawSegment rom n (r world).0 (r world).1.ram t finish
+
+-- From release of the $F04B WSYNC to fetch of the $F223 timer store.
+abbrev pub DrawTime : List ℕ → Type 0
+DrawTime rom =
+  (n : ℕ) (c : Cpu) (mem : ℕ → ℕ) →
+  c.pc ≡ 0xF04D → c.a ≡ 0 → c.s ≡ 255 → c.x < 256 → c.y < 256 →
+  (ticks : ℕ) → DrawSegment rom n c mem 0 ticks → 209 * 76 + 8 ≤ ticks
