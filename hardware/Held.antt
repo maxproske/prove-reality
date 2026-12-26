@@ -1,0 +1,196 @@
+-- From the last iteration of the colour loop to the first game-logic
+-- instruction. The checked abstract states keep all three palette bytes.
+from RattleGenerated.Prelude use
+  List, Some, true, false, cond, eqb, refl, inl, inr, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌≡◌, ◌≢◌,
+  ◌<◌, ◌≤◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or
+from Rattle.cpu.types use Cpu, Dex, Ldx, OneByte, Branch, Bpl, ReadImm
+from Rattle.cpu.specs.Step use Bus, run, ahead
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.types use Draw, Kept
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Bound use At, TOP, DRAWN, ran, Lift, Wired, vector
+from Rattle.dragster.specs.Rules use Fastest
+from Rattle.dragster.specs.Abstract use Agrees, Good, top_state
+from Rattle.dragster.specs.Palette use PaletteSafe
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring
+from Rattle.dragster.crate.proofs.Bound use join, Fine, power, slow
+from Rattle.dragster.crate.proofs.Console use replay, replay-all
+from Rattle.dragster.crate.proofs.Draws use top-meets
+from Rattle.dragster.crate.proofs.Walk use under-meets, Placed, walk-in
+from Rattle.dragster.crate.proofs.Palette use Fixed, Code, byte as byte-bound, store, advance, Held, frame, Values, equivalent, Visible
+from Rattle.dragster.crate.proofs.Colour use Contrast
+
+abbrev Entry : Cpu → Machine → ℕ → ℕ → Type 0
+Entry c d pc x = (c.pc ≡ pc) × (c.x ≡ x) × (c.s ≡ 255) × (c.y < 256) ×
+  (c.decimal ≡ false) × (d.ram 15 % 256 ≤ 1)
+
+abbrev Loop : Bus Machine → Cpu → Machine → ℕ → ℕ → ℕ → Type 0
+Loop b c d root i x =
+  let r = run Machine b (((root + 1) + i) + 0) c d in Entry r.0 r.1 0xF018 x
+
+turn : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Code rom →
+  let b = bus rom keys in
+  ((i : ℕ) → Fine (run Machine b i c d).2) →
+  (root n k x : ℕ) → k ≡ n + 6 → x ≤ 6 → Loop b c d root n x →
+  let r = λ (i j : ℕ). run Machine b (((root + 1) + i) + j) c d in
+  let z = r k 0 in
+  Entry z.0 z.1 (cond (eqb x 0) 0xF024 0xF018) ((x + 255) % 256) ×
+  (z.1.ram ≡ (r n 4).1.ram) × (z.0.a < 256) ×
+  ((i : ℕ) → 6 + x < i → z.1.ram i ≡ (r n 0).1.ram i)
+turn rom keys c d code fine root n k x room small h =
+  let b = bus rom keys in
+  let rd = (wiring rom keys).reads in
+  let j = (root + 1) + n in
+  let r = λ (i : ℕ). run Machine b (j + i) c d in
+  let q = store rom keys c d code fine j x
+    (get_or rom ((0xF6CA + x) % 2048) 0 % 256) small h.0 h.1 refl in
+  let a = (r 4).0 in let m = (r 4).1.ram in
+  let y = (x + 255) % 256 in
+  let l = advance b c d (j + 4) (j + 5) omega (fine (j + 4)) 0xF021 (OneByte Dex)
+    (λ t s. (t.pc ≡ 0xF022) × (t.x ≡ y) × (t.negative ≡ eqb x 0) ×
+      (s.ram ≡ m) × Fixed t a × (t.a ≡ a.a))
+    (λ s. ap decode (rd s (0xF021 % 8192) omega ∙ code.14)) q.1
+    (grind only q.1, omega only q.2, grind only (q.2,small), refl, (refl,refl,refl), refl) in
+  let load = b.after_read (r 5).1 (r 5).0.pc in
+  let distance = ap (λ z. b.value load (ahead z 1)) l.0 ∙ code.16 in
+  let dest = cond (eqb x 0) 0xF024 0xF018 in
+  let z = advance b c d (j + 5) (((root + 1) + k) + 0) (omega only room) (fine (j + 5))
+    0xF022 (Branch Bpl)
+    (λ t s. (t.pc ≡ dest) × (t.x ≡ y) × (s.ram ≡ m) × Fixed t a × (t.a ≡ a.a))
+    (λ s. ap decode (rd s (0xF022 % 8192) omega ∙ code.15)) l.0
+    (grind only (l.0,l.2,distance), grind only (l.0,l.1,l.2,distance),
+     grind only (l.0,l.2,l.3,distance),
+     (grind only (l.0,l.2,l.4.0,distance),grind only (l.0,l.2,l.4.1,distance),
+      grind only (l.0,l.2,l.4.2,distance)), grind only (l.0,l.2,l.5,distance)) in
+  let later = λ (i : ℕ) (hi : 6 + x < i). ap (λ f. f i) z.2 ∙ q.7 i hi in
+  ((z.0,z.1,z.3.0 ∙ q.5.0 ∙ h.2,omega only (z.3.1,q.5.1,h.3),z.3.2 ∙ q.5.2 ∙ h.4,
+    omega only (later 15 (omega only small),h.5)),z.2,
+   omega only (z.4,q.6,q.0,byte-bound (get_or rom ((0xF6CA + x) % 2048) 0 % 256)
+     ((r 0).1.ram 4 % 256) ((r 0).1.ram 5 % 256) omega omega),later)
+
+abbrev cut : ℕ → ℕ
+cut root = ((root + 1) + 42) + 0
+
+abbrev Ready : Cpu → Machine → Type 0
+Ready c d = Entry c d 0xF024 255 × (c.a < 256)
+
+build : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Code rom →
+  let b = bus rom keys in
+  ((i : ℕ) → Fine (run Machine b i c d).2) → (root : ℕ) →
+  let s = run Machine b root c d in
+  At s.0 (record { ram = s.1.ram; heard = 0 }) →
+  let e = run Machine b (cut root) c d in
+  Ready e.0 e.1 × Held rom keys c d root (λ _ i. e.1.ram i % 256)
+build rom keys c d code fine root at =
+  let b = bus rom keys in
+  let j = root + 1 in
+  let s = run Machine b root c d in
+  let load = b.after_read s.1 s.0.pc in
+  let arg = ap (λ z. b.value load (ahead z 1)) at.0 ∙ code.13 in
+  let a = advance b c d root ((j + 0) + 0) omega (fine root) 0xF016 (ReadImm Ldx)
+    (λ t z. Entry t z 0xF018 6)
+    (λ z. ap decode ((wiring rom keys).reads z (0xF016 % 8192) omega ∙ code.12)) at.0
+    (grind only at.0,arg,at.1,at.5,at.2,at.6) in
+  let next = turn rom keys c d code fine root in
+  let u = next 0 6 6 refl omega a in
+  let v = next 6 12 5 refl omega u.0 in
+  let w = next 12 18 4 refl omega v.0 in
+  let x = next 18 24 3 refl omega w.0 in
+  let y = next 24 30 2 refl omega x.0 in
+  let z = next 30 36 1 refl omega y.0 in
+  let last = next 36 42 0 refl omega z.0 in
+  let p = ap (λ r. r 6) last.1 in
+  let f = last.3 12 omega ∙ z.3 12 omega ∙ y.3 12 omega ∙ x.3 12 omega ∙
+    w.3 12 omega ∙ v.3 12 omega ∙ ap (λ r. r 12) u.1 in
+  let bg = last.3 9 omega ∙ z.3 9 omega ∙ y.3 9 omega ∙ ap (λ r. r 9) x.1 in
+  ((last.0,last.2),(ap (λ i. i % 256) p,ap (λ i. i % 256) f,ap (λ i. i % 256) bg))
+
+abbrev Saved : (ℕ → ℕ) → (ℕ → ℕ) → Type 0
+Saved p q = (p 6 ≡ q 6) × (p 9 ≡ q 9) × (p 12 ≡ q 12)
+
+-- Before the first DRAWN, every visited state still carries the
+-- abstract value Kept on all three bytes.
+saved : (rom : List ℕ) (world : ℕ → ℕ) (c : Cpu) (d : Machine) (i : ℕ) → PaletteSafe rom →
+  Ready c d →
+  let b : Atari = record { ram = d.ram; heard = 0 } in
+  ((j : ℕ) → j ≤ i → (ran rom world j c b).0.pc ≢ DRAWN) →
+  Saved (ran rom world i c b).1.ram d.ram
+saved rom world c d i safe ready earlier =
+  let h = ready.0 in let v = d.ram 15 % 256 in
+  let b : Atari = record { ram = d.ram; heard = 0 } in
+  let cases : (v ≡ 0) ⊎ (v ≡ 1) = omega only h.5 in
+  let place : Placed d.ram safe.0 DRAWN TOP c b = elim cases [
+    inl z ↦
+      let m = top-meets 0xF024 c b 0 h.0 h.2 h.4 ready.1 (omega only h.1) h.3 z in
+      let a = under-meets d.ram (top_state 0xF024 0) safe.1.0 c b safe.1.2 m in
+      (0,safe.1.0,safe.1.1,inr (λ eq. absurd (omega only (eq,a.0.0,h.0))),a)
+  | inr o ↦
+      let m = top-meets 0xF024 c b 1 h.0 h.2 h.4 ready.1 (omega only h.1) h.3 o in
+      let a = under-meets d.ram (top_state 0xF024 1) safe.2.1 c b safe.2.3 m in
+      (safe.2.0,safe.2.1,safe.2.2,inr (λ eq. absurd (omega only (eq,a.0.0,h.0))),a) ] in
+  elim (walk-in rom world d.ram safe.0 DRAWN TOP (Good Draw) safe.3 i c b place) [
+    inl inside ↦
+      let keep = safe.4 inside.0 inside.1 inside.2 in
+      let ram = (ran rom world i c b).1.ram in
+      let kept = inside.5.1.1 in
+      (subst (λ cell. Agrees cell (d.ram 6) (ram 6)) keep.0 (kept 6 omega),
+       subst (λ cell. Agrees cell (d.ram 9) (ram 9)) keep.1 (kept 9 omega),
+       subst (λ cell. Agrees cell (d.ram 12) (ram 12)) keep.2 (kept 12 omega))
+  | inr out ↦ absurd (earlier out.0 out.1 (out.2.3.0.0 ∙ out.2.2)) ]
+
+-- Transfer the invariant along exactly the console execution from
+-- the post-loop cut to an arbitrary read before DRAWN.
+preserved : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → PaletteSafe rom →
+  let b = bus rom keys in
+  ((i : ℕ) → Fine (run Machine b i c d).2) →
+  (root end i : ℕ) →
+  let r = λ (j : ℕ). run Machine b j c d in
+  let e = r (cut root) in
+  Ready e.0 e.1 →
+  ((j : ℕ) → root ≤ j → (r j).0.pc ≡ DRAWN → end ≤ j) →
+  cut root ≤ i → i < end → Saved (r i).1.ram e.1.ram
+preserved rom keys c d safe fine root end i ready first lo hi =
+  let b = bus rom keys in
+  let k = cut root in
+  let e = run Machine b k c d in
+  let n = i - k in
+  let along = replay-all Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) n e.0 e.1 in
+  let p = saved rom along.0 e.0 e.1 n safe ready (λ j le eq.
+    let sum = join Machine b k j (k + j) c d refl (fine k) in
+    let pc = ap (λ t. t.pc) (sum.0 ∙ sym (along.1 j le).0) ∙ eq in
+    absurd (omega only (first (k + j) omega pc, le, lo, hi))) in
+  let sum = join Machine b k n i c d (omega only lo) (fine k) in
+  subst (λ ram. Saved ram e.1.ram) ((along.1 n omega).1 ∙ sym (ap (λ z. z.ram) sum.1)) p
+
+pub values : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Code rom → PaletteSafe rom → Lift rom → Fastest 167 → c.pc ≡ vector rom → Wired c →
+  let b = bus rom keys in
+  ((i : ℕ) → Fine (run Machine b i c d).2) →
+  (root end u : ℕ) →
+  let r = λ (j : ℕ). run Machine b j c d in
+  let s = r root in
+  let shade = λ (i k : ℕ). (r (root + (u + i))).1.ram k % 256 in
+  s.0.pc ≡ TOP → ((i : ℕ) → root ≤ i → (r i).0.pc ≡ DRAWN → end ≤ i) →
+  root + (u + 300) < end →
+  Values shade (s.1.ram 4 % 256) (s.1.ram 5 % 256)
+values rom keys c d code safe lift fastest reset wired fine root end u top first hi =
+  let b = bus rom keys in
+  let s = run Machine b root c d in
+  let reached = replay Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) root c d in
+  let here = (power (slow fastest) rom lift reached.0 d.ram c reset wired root).2
+    (ap (λ cpu. cpu.pc) reached.1.0 ∙ top) in
+  let at : At s.0 (record { ram = s.1.ram; heard = 0 }) =
+    subst (λ cpu. At cpu (record { ram = s.1.ram; heard = 0 })) reached.1.0
+      (subst (λ ram. At (ran rom reached.0 root c (record { ram = d.ram; heard = 0 })).0
+        (record { ram = ram; heard = 0 })) reached.1.1 here.0) in
+  let init = build rom keys c d code fine root at in
+  let keep = λ (i : ℕ) (a : 192 ≤ i) (z : i ≤ 300).
+    preserved rom keys c d safe fine root end (root + (u + i)) init.0 first
+      (omega only a) (omega only (hi,z)) in
+  let shade = λ (i k : ℕ). (run Machine b (root + (u + i)) c d).1.ram k % 256 in
+  frame rom keys c d code fine root shade top
+    (ap (λ n. n % 256) (keep 192 omega omega).0 ∙ init.1.0,
+     ap (λ n. n % 256) (keep 300 omega omega).2 ∙ init.1.1,
+     ap (λ n. n % 256) (keep 288 omega omega).1 ∙ init.1.2)

@@ -1,15 +1,17 @@
 -- Index CPU samples from the high phase preceding the two vector reads.
 -- A reset-vector pair consumes two CPU cycles. The entry PC sample is
 -- at 14, corresponding to +5 on the running beam.
-from Rattle.dragster.crate.proofs.ResetStart use Start, Rest, pins as release-reset
+from Rattle.dragster.crate.proofs.ResetStart use Start, Rest, First, fetch, Switches, Phases, VectorLaws, vector-cycles, pins as release-reset
 from Prim.Native.Nat use suc
-from std.Path use subst
+from std.Path use subst, sym, ◌∙◌
 from Rattle.dragster.specs.Position use DelayCode, Initialized
-from Rattle.dragster.crate.proofs.PhaseLock use Origin, setup as align
-from Rattle.dragster.crate.proofs.StartupLock use anchor as epoch, first-after, entry as early, origin as restart, Reset as Local
+from Rattle.dragster.crate.proofs.PhaseLock use Origin
+from Rattle.dragster.crate.proofs.RasterLock use Pins as SyncPins, contacts, setup as align
+from Rattle.dragster.crate.proofs.Fetch use ir
+from Rattle.dragster.crate.proofs.StartupLock use anchor as epoch, origin as restart, Reset as Local
 from Rattle.dragster.crate.proofs.Horizontal use Decode, pulses
 from Rattle.dragster.crate.proofs.BoardSync use line, middle
-from Rattle.dragster.crate.proofs.Tia use Trace, CpuTrace
+from Rattle.dragster.crate.proofs.Tia use Trace, CpuTrace, At, zero-six
 from Rattle.dragster.crate.proofs.FieldWrite use stores
 from Rattle.dragster.crate.proofs.PfStore use Stores, retained
 from Rattle.dragster.crate.proofs.Playfield use Retained as Saved, Digits, Dot, Columns, Strip as Background
@@ -22,15 +24,21 @@ from Rattle.dragster.specs.Rules use Fastest
 from Rattle.dragster.specs.Scope use Hardware, Kernel, Stages
 from Rattle.dragster.specs.Video use Font, Program, tens_index
 from Rattle.dragster.specs.Frame use car
-from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, slice
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, slice, device, wiring
+from Rattle.dragster.crate.proofs.Console use console-bound
+from Rattle.dragster.specs.Palette use PaletteSafe
+from Rattle.dragster.crate.proofs.Palette use Visible as Active, Lit, Values, equivalent
+from Rattle.dragster.crate.proofs.Held use values
+from Rattle.dragster.crate.proofs.Colour use Stores as Paint
 from Rattle.dragster.crate.proofs.ResetVector use Reset, boot, word, Sequence, Strobes, Precharge, Latch, Data, Sum, Paths, Control
 from Rattle.dragster.crate.proofs.Missile use Retained, Four, Point
-from Rattle.dragster.crate.proofs.Ready use Cycle, Buffers, Select
+from Rattle.dragster.crate.proofs.Ready use Cycle, Buffers, Select, pads
 from Rattle.dragster.crate.proofs.IoSelect use DataPins, offset, cartridge
 from native.List use get_or
-from Rattle.dragster.crate.proofs.Readout use Lane, finish, Storage, Source, Plain, origin, distance, filtered-evidence, room, release-phase
+from Rattle.dragster.crate.proofs.Readout use Lane, finish, Storage, Source, Plain, origin, distance, filtered-evidence
 from Rattle.dragster.crate.proofs.ClockRun use Cable
-from Rattle.dragster.crate.proofs.StartupBus use Writes, contact
+from Rattle.dragster.crate.proofs.StartupBus use Writes, Drives, contact
+from Rattle.dragster.crate.proofs.FreeClock use Clock, Edges, oscillator, later, running as run-clock, wave
 from Rattle.dragster.crate.proofs.StripSelect use Samples
 from Rattle.dragster.crate.proofs.StripBoard use Gaps
 from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty
@@ -39,7 +47,7 @@ from Rattle.dragster.crate.proofs.Contact use tick
 from Rattle.dragster.crate.proofs.Glass use Strip, highAt, historyAt, light, pad, Between
 from Rattle.dragster.crate.proofs.Graphics use Wire, Glyph, asNat, Selector0, Selector1, Drive0, Drive1
 from Rattle.dragster.crate.proofs.Scan use Latches
-from Rattle.dragster.crate.proofs.Positioning use Raster as Field, CircuitRow, scan, Retained0, Retained1
+from Rattle.dragster.crate.proofs.Positioning use CircuitRow, scan, Retained0, Retained1
 from Rattle.dragster.crate.proofs.Ports use Output, Pixel
 from Rattle.dragster.crate.proofs.Filter use output, Bounds, beam as channel
 from Rattle.dragster.crate.proofs.ReceiverLock use Stream, Locked, Anchor, raster
@@ -102,17 +110,21 @@ Screen rom keys c d j n x lane beam cpu gain noise =
   let setup = origin beam first lines in
   let w = slice beam o in
   let hist = (run (Observed Machine) (tap Machine b) 151 entry.0 (empty entry.1)).1.history in
-  Samples beam cpu o hist →
+  let shade = λ (i k : ℕ). (run Machine b (j + (h.0.0.0 + i)) c d).1.ram k % 256 in
+  let flip = s.1.ram 4 % 256 in let mask-byte = s.1.ram 5 % 256 in
+  Values shade flip mask-byte ×
+  ((Active flip mask-byte → Lit shade) × (Lit shade → Active flip mask-byte)) ×
+  (Samples beam cpu o hist →
   Storage setup (beam (t 225 + 5)) (beam (t 267 + 5)) →
-  ((y : ℕ) → y < 8 → CircuitRow (Retained0 (beam (t 293 + 5))) (Retained1 (beam (t 295 + 5)))
+  (At (setup.beam 5) zero-six true → (y : ℕ) → y < 8 → CircuitRow (Retained0 (beam (t 293 + 5))) (Retained1 (beam (t 295 + 5)))
     setup y (scan setup (suc (lines + y)))) →
   (before : ℕ → Latches) →
   Strip Selector0 444 Drive0 before 85 (historyAt w 170) (highAt w 169) →
   Strip Selector1 389 Drive1 before 93 (historyAt w 186) (highAt w 185) →
   Strip Selector1 389 Drive1 before 109 (historyAt w 218) (highAt w 217) →
   Strip Selector0 444 Drive0 before 117 (historyAt w 234) (highAt w 233) →
-  let shade = λ (i k : ℕ). (run Machine b (j + (h.0.0.0 + i)) c d).1.ram k % 256 in
-  Source beam o t shade → Retained (w 0) →
+  Paint beam t (6 * o + 456 * 7 + 250) →
+  Active (s.1.ram 4 % 256) (s.1.ram 5 % 256) → Retained (w 0) →
   Stores beam t (6 * o) →
   ((y k : ℕ) → y < 8 → 170 ≤ k → k ≤ 248 →
     let group = (k - 5) / 8 in
@@ -132,47 +144,56 @@ Screen rom keys c d j n x lane beam cpu gain noise =
    Pixel (light w 202) → Dot w → Between setup w → Raster w → Channels w →
    Store beam (t 191) (6 * o + 456 * 7 + 216) → ((y : ℕ) → y < 8 → Decoder (w y)) →
    (y i : ℕ) → y < 8 → i < 8 →
-    mask z 202 y i ≡ asNat ((eqb i 3 || eqb i 4) && level false y))
+    mask z 202 y i ≡ asNat ((eqb i 3 || eqb i 4) && level false y)))
 
 pub screen : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ)
   (lane : Lane rom keys c d j n x) (beam cpu : ℕ → Wire) (gain noise : Stream) →
   Bound rom → c.pc ≡ vector rom → Wired c → DelayCode rom →
-  Initialized rom → Origin beam (epoch rom keys c d) → beam (6 * epoch rom keys c d - 1) 826 ≡ true →
+  Lift rom → Fastest 167 → PaletteSafe rom →
+  (run Machine (bus rom keys) j c d).0.pc ≡ TOP →
+  ((i : ℕ) → j ≤ i → (run Machine (bus rom keys) i c d).0.pc ≡ 0xF226 → j + n ≤ i) →
+  Initialized rom → Origin beam (epoch rom keys c d) → SyncPins rom keys c d beam →
   Writes rom keys c d beam cpu → Cable beam cpu → Bounds gain noise →
   Screen rom keys c d j n x lane beam cpu gain noise
-screen rom keys c d j n x lane beam cpu gain noise bound reset init code initial clock pulse board cable bounds
-    clean over samples storage config before l m r u src off pf columns plain drivers lock anchor pos shown =
+screen rom keys c d j n x lane beam cpu gain noise bound reset init code lift fastest safe root earliest initial clock physical board cable bounds
+    clean over =
   let h = lane.0 in
   let b = bus rom keys in
   let s = run Machine b j c d in
-  let o = release (run Machine b (h.0.3 clean over).0 s.0 s.1).1.beam in
-  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
-  let setup = origin beam first (distance first o) in
-  let signal = output (λ k. mix (beam k)) gain noise in
-  let gap = (room rom keys c d bound reset init code j n x h clean over).1
-    (release-phase rom keys c d code j n x h clean over) in
-  let row = config 0 omega in
-  let base = epoch rom keys c d in
-  let earlier = early rom keys c d bound reset init initial j n x h clean over in
-  let le = first-after beam base first (distance first o) o
-    (subst (λ k. Field setup (suc k)) (omega) row.9) pulse gap.1 earlier in
-  let start = align beam base first clock le row.9.0 in
-  let seen = filtered-evidence setup beam o anchor gain noise drivers lock bounds pos shown in
-  let get = stores rom keys c d bound reset init code j n x h clean over beam (contact rom keys c d beam cpu board cable) in
-  let a = get 187 13 omega omega omega in
-  let b0 = get 188 14 omega omega omega in
-  let z = get 189 15 omega omega omega in
-  let t = λ (i : ℕ). tick rom keys c d (j + (h.0.0.0 + i)) in
-  let bank = retained beam t (6 * o) a.0 b0.0 z.0 pf a.1 b0.1 z.1 in
-  let background : Background (slice beam o) =
-    (subst (λ k. Saved (λ i. beam (k + i))) (omega) bank, columns) in
-  let proof = lane.1 clean over beam (inl (contact rom keys c d beam cpu board cable))
-    (inr (cpu,(start,cable,samples))) storage config before l m r u (inr (src,inr (off,inr (background,plain)))) seen in
-  let acquired = proof.17 drivers lock signal anchor pos (channel beam (6 * o) gain noise bounds) in
-  let picture = proof.18 drivers lock (raster signal anchor) acquired.4 in
-  (proof.3,proof.4,picture.1,picture.2,acquired.0,picture.0,proof.0 cpu (start,cable,samples),
-    picture.3,picture.4,picture.5,picture.6,(lane.2 clean over).1,
-    λ carry point network gap. picture.7 (lane.4 clean over).0 carry point (proof.15 (inr (src,inr (off,inr (background,network)))) gap))
+  let shade = λ (i k : ℕ). (run Machine b (j + (h.0.0.0 + i)) c d).1.ram k % 256 in
+  let fine = λ (m : ℕ). (console-bound Machine rom (device rom keys) (λ z. z.ram)
+    (wiring rom keys) bound d c reset init m).0 in
+  let last : j + (h.0.0.0 + 300) < j + n =
+    omega only (h.0.4 clean over,(h.0.3 clean over).1) in
+  let exact = values rom keys c d code.66 safe lift fastest reset init fine
+    j (j + n) h.0.0.0 root earliest last in
+  let match-colours = equivalent shade (s.1.ram 4 % 256) (s.1.ram 5 % 256) exact in
+  (exact,match-colours,
+   λ samples storage config before l m r u paint active off pf columns plain drivers lock anchor pos shown.
+    let o = release (run Machine b (h.0.3 clean over).0 s.0 s.1).1.beam in
+    let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+    let setup = origin beam first (distance first o) in
+    let signal = output (λ k. mix (beam k)) gain noise in
+    let phase = align rom keys c d bound reset init initial j n x h clean over beam clock
+      (contacts rom keys c d beam board.0 physical) in
+    let start = phase.0 in
+    let seen = filtered-evidence setup beam o anchor gain noise drivers lock bounds pos shown in
+    let get = stores rom keys c d bound reset init code j n x h clean over beam (contact rom keys c d beam cpu board cable) in
+    let a = get 187 13 omega omega omega in
+    let b0 = get 188 14 omega omega omega in
+    let z = get 189 15 omega omega omega in
+    let t = λ (i : ℕ). tick rom keys c d (j + (h.0.0.0 + i)) in
+    let src : Source beam o t shade = (paint, match-colours.0 active) in
+    let bank = retained beam t (6 * o) a.0 b0.0 z.0 pf a.1 b0.1 z.1 in
+    let background : Background (slice beam o) =
+      (subst (λ k. Saved (λ i. beam (k + i))) (omega) bank, columns) in
+    let proof = lane.1 clean over beam (inl (contact rom keys c d beam cpu board cable))
+      (inr (cpu,(start,cable,samples))) storage (config phase.1) before l m r u (inr (src,inr (off,inr (background,plain)))) seen in
+    let acquired = proof.17 drivers lock signal anchor pos (channel beam (6 * o) gain noise bounds) in
+    let picture = proof.18 drivers lock (raster signal anchor) acquired.4 in
+    (proof.3,proof.4,picture.1,picture.2,acquired.0,picture.0,proof.0 cpu (start,cable,samples),
+      picture.3,picture.4,picture.5,picture.6,(lane.2 clean over).1,
+      λ carry point network gap. picture.7 (lane.4 clean over).0 carry point (proof.15 (inr (src,inr (off,inr (background,network)))) gap)))
 
 abbrev pub Pins : List ℕ → (ℕ → Wire) → Type 0
 Pins rom cpu =
@@ -205,23 +226,92 @@ prefix raw i = cond (ltb i 15)
   (raw (cond (eqb i 0) 12 (cond (eqb i 1) 15 (cond (eqb i 2) 17 (9 + 3 * i)))))
   (startup (vector-phase raw) (i - 15))
 
+-- Source half-clock 3 is raw CPU sample zero. Carry PH0 through
+-- RES release and the vector reads to the same divider used for play.
+abbrev pub Link : (ℕ → Wire) → (ℕ → Wire) → Type 0
+Link source raw = (i : ℕ) → i ≤ 72 → raw i 1171 ≡ source (3 + i) 1123
+
+pub drive : (source raw : ℕ → Wire) → Clock source → Link source raw →
+  Phases (prior raw) (prefix raw)
+drive source raw clk wire =
+  (wire 12 omega ∙ (wave source 2 clk).0,
+   wire 15 omega ∙ (wave source 2 clk).3,
+   wire 17 omega ∙ (wave source 2 clk).5,
+   wire 18 omega ∙ (wave source 3 clk).0,
+   wire 21 omega ∙ (wave source 3 clk).3,
+   wire 24 omega ∙ (wave source 4 clk).0,
+   wire 27 omega ∙ (wave source 4 clk).3,
+   wire 30 omega ∙ (wave source 5 clk).0,
+   wire 33 omega ∙ (wave source 5 clk).3,
+   wire 36 omega ∙ (wave source 6 clk).0,
+   wire 39 omega ∙ (wave source 6 clk).3,
+   wire 42 omega ∙ (wave source 7 clk).0,
+   wire 45 omega ∙ (wave source 7 clk).3,
+   wire 48 omega ∙ (wave source 8 clk).0,
+   wire 51 omega ∙ (wave source 8 clk).3,
+   wire 54 omega ∙ (wave source 9 clk).0,
+   wire 56 omega ∙ (wave source 9 clk).2,
+   wire 60 omega ∙ (wave source 10 clk).0,
+   wire 62 omega ∙ (wave source 10 clk).2,
+   wire 66 omega ∙ (wave source 11 clk).0,
+   wire 0 omega ∙ (wave source 0 clk).0,
+   wire 3 omega ∙ (wave source 0 clk).3,
+   wire 6 omega ∙ (wave source 1 clk).0,
+   wire 9 omega ∙ (wave source 1 clk).3)
+
+pub vectors : (rom : List ℕ) (source raw : ℕ → Wire) →
+  Clock source → Link source raw → VectorLaws rom (startup (vector-phase raw)) →
+  Rest rom (startup (vector-phase raw))
+vectors rom source raw clk wire laws =
+  vector-cycles rom (startup (vector-phase raw)) laws
+    (wire 56 omega ∙ (wave source 9 clk).2)
+    (wire 60 omega ∙ (wave source 10 clk).0)
+    (wire 62 omega ∙ (wave source 10 clk).2)
+    (wire 66 omega ∙ (wave source 11 clk).0)
+    (wire 68 omega ∙ (wave source 11 clk).2)
+    (wire 72 omega ∙ (wave source 12 clk).0)
+
 pub from-pins : (rom : List ℕ) (raw : ℕ → Wire) →
   Start (prior raw) (prefix raw) → Rest rom (startup (vector-phase raw)) →
   Pins rom (startup (vector-phase raw))
 from-pins rom raw h r = release-reset rom (prior raw) (prefix raw) h r
+
+-- The instruction at the reset vector is fetched from the selected
+-- cartridge. The address range follows from Flow at instruction zero.
+pub first-read : (rom : List ℕ) (raw : ℕ → Wire) → Bound rom →
+  Start (prior raw) (prefix raw) →
+  let cpu = vector-phase raw in
+  Rest rom (startup cpu) → First rom (startup cpu) →
+  let c = registers (running cpu 5) in
+  let v = running cpu 9 in let w = running cpu 11 in
+  (pads v ≡ c.pc % 8192) × (v 1156 ≡ true) × (v 539 ≡ true) ×
+  (w 879 ≡ true) × (ir w ≡ get_or rom (c.pc % 2048) 0 % 256)
+first-read rom raw bound h r f =
+  let cpu = vector-phase raw in
+  let c = registers (running cpu 5) in
+  let reset = boot rom (startup cpu) (connect rom (startup cpu) (from-pins rom raw h r)) in
+  let p = (bound (λ _. 0) (λ _. 0) c reset (wired (running cpu 5)) 0).1.0 in
+  let lo : 0xF000 ≤ c.pc = p.0 in
+  let hi : c.pc ≤ 0xF7FD = p.1 in
+  let selected : 4096 ≤ vector rom % 8192 = omega only (lo,hi,reset) in
+  let a = fetch rom (prior raw) (prefix raw) h r f in
+  (subst (λ pc. pads (running cpu 9) ≡ pc % 8192) (sym reset) a.0,a.1,a.2,a.3,
+   subst (λ pc. ir (running cpu 11) ≡ get_or rom (pc % 2048) 0 % 256) (sym reset) (a.5 selected))
 
 -- Both lanes share a reset, beam, CPU, controller inputs and receiver.
 -- The timer, phase and RAM at CPU entry are arbitrary. Only the tick
 -- number is normalised, so the first low CPU sample is running cpu 5.
 pub television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
-  (keys : Inputs) (initial : Machine) (raw beam : ℕ → Wire) (gain noise : Stream) →
+  (keys : Inputs) (initial : Machine) (raw source : ℕ → Wire) (gain noise : Stream) →
   let cpu = vector-phase raw in
-  Start (prior raw) (prefix raw) → Rest rom (startup cpu) →
+  let beam = later source in
+  Edges source → source 70 1849 ≡ true → Link source raw →
+  Switches (prior raw) (prefix raw) → VectorLaws rom (startup cpu) →
   let c = registers (running cpu 5) in
   let d = record initial { beam = record initial.beam { now = 0 } } in
-  Writes rom keys c d beam (running cpu) →
-  Decode rom keys c d beam →
+  Drives rom keys c d beam (running cpu) →
+  Decode rom keys c d beam → SyncPins rom keys c d beam →
   let base = epoch rom keys c d in
   let lines = line beam (6 * base + 5) in let phases = middle beam (6 * base + 5) in
   Trace lines phases → CpuTrace lines phases → Local beam (6 * base - 1) →
@@ -230,6 +320,10 @@ pub television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   let pc = λ (i : ℕ). (run Machine b i c d).0.pc in
   k ≤ n → pc k ≡ TOP → pc n ≡ 0xF226 →
   (c.pc ≡ vector rom) × Wired c ×
+  (First rom (startup cpu) →
+   let v = running cpu 9 in let w = running cpu 11 in
+   (pads v ≡ c.pc % 8192) × (v 1156 ≡ true) × (v 539 ≡ true) ×
+   (w 879 ≡ true) × (ir w ≡ get_or rom (c.pc % 2048) 0 % 256)) ×
   (j : ℕ) × (m : ℕ) × (j ≤ m) × (m ≤ n) × (pc j ≡ TOP) × (pc m ≡ 0xF226) ×
   ((i : ℕ) → i ≤ n → pc i ≡ TOP → i ≤ j) ×
   ((i : ℕ) → j ≤ i → pc i ≡ 0xF226 → m ≤ i) ×
@@ -238,20 +332,29 @@ pub television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
    (left : Lane rom keys c d j (m - j) 0) × (right : Lane rom keys c d j (m - j) 1) ×
    Screen rom keys c d j (m - j) 0 left beam (running cpu) gain noise ×
    Screen rom keys c d j (m - j) 1 right beam (running cpu) gain noise)
-television rom bound lift fastest checks font program hw keys initial raw beam gain noise held tail
-    board decoder trace clocks local cable limits k n le top end =
+television rom bound lift fastest checks font program hw keys initial raw source gain noise edges pulse wire switches laws
+    drives decoder physical trace clocks local cable limits k n le top end =
   let cpu = vector-phase raw in
+  let beam = later source in
+  let clk = oscillator source edges pulse in
+  let held : Start (prior raw) (prefix raw) = (switches,drive source raw clk wire) in
+  let tail = vectors rom source raw clk wire laws in
   let reset = from-pins rom raw held tail in
   let c = registers (running cpu 5) in
   let d = record initial { beam = record initial.beam { now = 0 } } in
+  let board : Writes rom keys c d beam (running cpu) = (run-clock source clk,drives) in
   let start = boot rom (startup cpu) (connect rom (startup cpu) reset) in
   let pins = wired (running cpu 5) in
   let sync = pulses rom keys c d start pins hw.1.2 beam
     (contact rom keys c d beam (running cpu) board cable) board.0 decoder in
   let lock = restart beam (epoch rom keys c d) omega board.0 trace clocks local sync.1 in
   let h = finish rom bound lift fastest checks font program hw keys d c start pins k n le top end in
+  let earliest = λ (i : ℕ) (lo : h.0 ≤ i) (hit : (run Machine (bus rom keys) i c d).0.pc ≡ 0xF226).
+    let found : h.0 + (h.1 - h.0) ≤ i = omega only (h.2,h.7 i lo hit) in found in
   let show = screen rom keys c d h.0 (h.1 - h.0) in
-  (start, pins, h.0, h.1, h.2, h.3, h.4, h.5, h.6, h.7,
+  (start, pins, first-read rom raw bound held tail, h.0, h.1, h.2, h.3, h.4, h.5, h.6, h.7,
    (h.8.0,h.8.1,h.8.2,
-    show 0 h.8.1 beam (running cpu) gain noise bound start pins hw.1.1 hw.1.2 lock sync.1 board cable limits,
-    show 1 h.8.2 beam (running cpu) gain noise bound start pins hw.1.1 hw.1.2 lock sync.1 board cable limits))
+    show 0 h.8.1 beam (running cpu) gain noise bound start pins hw.1.1
+      lift fastest hw.1.3 h.4 earliest hw.1.2 lock physical board cable limits,
+    show 1 h.8.2 beam (running cpu) gain noise bound start pins hw.1.1
+      lift fastest hw.1.3 h.4 earliest hw.1.2 lock physical board cable limits))
