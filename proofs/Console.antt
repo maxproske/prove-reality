@@ -1,0 +1,356 @@
+-- A stateful console can be replayed by Atari's stream of external bytes.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, cond, eqb, false, leb, not, refl, true, ℕ,
+    ◌%◌, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌||◌
+from std.Path use ap, subst, sym, ◌∙◌
+from native.List use get_or
+from Rattle.cpu.types use
+    Cpu, Instr, ReadImm, ReadMem, Store, ModifyMem, ModifyA, OneByte, Branch, Pha, Php, Pla, Plp, Jmp, JmpInd, Jsr,
+    Rts, Rti, Brk, Mode, Zp, ZpX, ZpY, Abs, AbsX, AbsY, IndX, IndY
+from Rattle.cpu.specs.Step use
+    Bus, Found, After, pins13, run, step, find, exec, indexed, absolute, zero_page_indexed, word, high, low, stack, ahead, bytes, jump, target
+from Rattle.cpu.specs.Decode use decode
+from Rattle.cpu.specs.Ops use alu, changed, implied, load_a, modify, register, status, taken, with_status
+from Rattle.dragster.specs.Atari use Atari, atari, in_rom, in_ram, written
+from Rattle.dragster.specs.Bound use Bound, Safe, TOP, Wired, machine, ran, vector
+from Rattle.dragster.specs.Frame use car
+
+-- D includes RAM and all private device state. Every access (even a dummy
+-- read) can advance that state. Time spent stalled can be accounted for in D.
+pub record Wiring (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) : Type 0 where
+  pub reads : (d : D) (a : ℕ) → a < 8192 →
+    dev.value d a ≡ cond (in_rom a) (get_or rom (a % 2048) 0 % 256)
+      (cond (in_ram a) (ram d (a % 128) % 256) (dev.value d a % 256))
+  pub keeps : (d : D) (a : ℕ) → a < 8192 → ram (dev.after_read d a) ≡ ram d
+  pub writes : (d : D) (a v : ℕ) → a < 8192 →
+    ram (dev.after_write d a v) ≡ cond (in_ram a) (written (ram d) (a % 128) v) (ram d)
+
+abbrev World : Type 0
+World = ℕ → ℕ
+
+abbrev project : {D : Type 0} → (D → ℕ → ℕ) → D → ℕ → Atari
+project ram d h = record { ram = ram d; heard = h }
+
+-- A fragment owns just [h,k). This lets us concatenate fragments even
+-- when the second sequence of addresses depends on the first one's data.
+abbrev Agrees : ℕ → ℕ → World → World → Type 0
+Agrees h k w t = (i : ℕ) → h ≤ i → i < k → w i ≡ t i
+
+abbrev Program : Type 0 → Type 1
+Program X = (B : Type 0) → Bus B → B → X × B
+
+abbrev Valid : {X : Type 0} → Program X → Type 1
+Valid p = (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) → Wiring D rom dev ram →
+  (d : D) (h : ℕ) → (k : ℕ) × (h ≤ k) × (t : World) × ((w : World) → Agrees h k w t →
+    let r = p D (pins13 D dev) d in
+    p Atari (machine rom w) (project ram d h) ≡ (r.0, project ram r.1 k))
+
+record Action (X : Type 0) : Type 1 where
+  prog : Program X
+  valid : Valid prog
+
+abbrev pure : {X : Type 0} → X → Action X
+pure x = record { prog = λ B bus b. (x, b); valid = λ D rom dev ram wire d h. (h, omega, λ i. 0, λ w same. refl) }
+
+abbrev chain : {X Y : Type 0} → Program X → (X → Program Y) → Program Y
+chain p q B bus b = let r = p B bus b in q r.0 B bus r.1
+
+chain-valid : {X Y : Type 0} (p : Program X) (q : X → Program Y) → Valid p → ((x : X) → Valid (q x)) → Valid (chain p q)
+chain-valid p q first next D rom dev ram wire d h =
+  let r = p D (pins13 D dev) d in
+  let s = first D rom dev ram wire d h in
+  let u = next r.0 D rom dev ram wire r.1 s.0 in
+  (u.0, omega only (s.1, u.1), λ i. cond (leb s.0 i) (u.2 i) (s.2 i), λ w same.
+    let left : Agrees h s.0 w s.2 = λ i lo hi.
+          same i lo (omega only (hi, u.1)) ∙ (grind_qf only hi) in
+    let right : Agrees s.0 u.0 w u.2 = λ i lo hi.
+          same i (omega only (lo, s.1)) hi ∙ (grind_qf only lo) in
+    ap (λ z. q z.0 Atari (machine rom w) z.1) (s.3 w left) ∙ u.3 w right)
+
+abbrev bind : {X Y : Type 0} → Action X → (X → Action Y) → Action Y
+bind p q = record {
+  prog = chain p.prog (λ x. (q x).prog);
+  valid = chain-valid p.prog (λ x. (q x).prog) p.valid (λ x. (q x).valid);
+  }
+
+-- On an external read the reads law says v = v % 256. Only these
+-- reads consume a slot. RAM and ROM still advance the concrete device.
+abbrev end-read : Bool → Bool → ℕ → ℕ
+end-read r m h = cond (r || m) h (h + 1)
+
+read-le : (r m : Bool) (h : ℕ) → h ≤ end-read r m h
+read-le true m h = omega
+read-le false true h = omega
+read-le false false h = omega
+
+read-byte : (r m : Bool) (h x y v : ℕ) (w : World) →
+  Agrees h (end-read r m h) w (λ i. v) →
+  cond r x (cond m y (w h % 256)) ≡ cond r x (cond m y (v % 256))
+read-byte true m h x y v w same = refl
+read-byte false true h x y v w same = refl
+read-byte false false h x y v w same = ap (λ n. n % 256) (same h omega omega)
+
+read-state : (s : Bool) (b : Atari) →
+  cond s b (record b { heard = b.heard + 1 }) ≡ record b { heard = cond s b.heard (b.heard + 1) }
+read-state true b = refl
+read-state false b = refl
+
+abbrev fetch : ℕ → Program ℕ
+fetch a B bus b = (bus.value b a, bus.after_read b a)
+
+fetch-valid : (addr : ℕ) → Valid (fetch addr)
+fetch-valid addr D rom dev ram wire d h =
+  let a = addr % 8192 in
+  let small : a < 8192 = omega in
+  let k = end-read (in_rom a) (in_ram a) h in
+  let b = project ram d h in
+  (k, read-le (in_rom a) (in_ram a) h, λ i. dev.value d a, λ w same.
+    let v = read-byte (in_rom a) (in_ram a) h (get_or rom (a % 2048) 0 % 256)
+          (ram d (a % 128) % 256) (dev.value d a) w same ∙ sym (wire.reads d a small) in
+    let state : (atari rom w).after_read b a ≡ project ram (dev.after_read d a) k =
+          read-state (in_rom a || in_ram a) b ∙
+          ap (λ mem. record { ram = mem; heard = k }) (sym (wire.keeps d a small)) in
+    ap (λ n. (n, (atari rom w).after_read b a)) v ∙ ap (λ t. (dev.value d a, t)) state)
+
+abbrev rd : ℕ → Action ℕ
+rd a = record { prog = fetch a; valid = fetch-valid a }
+
+write-state : (s : Bool) (b : Atari) (mem : ℕ → ℕ) →
+  cond s (record b { ram = mem }) b ≡ record b { ram = cond s mem b.ram }
+write-state true b mem = refl
+write-state false b mem = refl
+
+abbrev store : ℕ → ℕ → Program ℕ
+store a v B bus b = (v, bus.after_write b a v)
+
+store-valid : (addr v : ℕ) → Valid (store addr v)
+store-valid addr v D rom dev ram wire d h =
+  let a = addr % 8192 in
+  (h, omega, λ i. 0, λ w same.
+    ap (λ t. (v, t)) (write-state (in_ram a) (project ram d h) (written (ram d) (a % 128) v) ∙
+      ap (λ mem. record { ram = mem; heard = h }) (sym (wire.writes d a v omega))))
+
+abbrev wr : ℕ → ℕ → Action ℕ
+wr a v = record { prog = store a v; valid = store-valid a v }
+
+-- Addressing modes return an address and the number of operand cycles.
+abbrev Address : Type 0
+Address = ℕ × ℕ
+
+abbrev index-p : Bool → ℕ → ℕ → Program Address
+index-p writes base index B bus b =
+  let f = indexed bus writes base index b in ((f.addr, f.cycles), f.bus)
+
+abbrev index-case : Bool → ℕ → ℕ → Program Address
+index-case cross base addr B bus b =
+  let f : Found B = cond cross
+        (record { addr = addr; bus = bus.after_read b (word (low addr) (high base)); cycles = 1 })
+        (record { addr = addr; bus = b; cycles = 0 }) in
+  ((f.addr, f.cycles), f.bus)
+
+index-ok : (cross : Bool) (base addr : ℕ) → Valid (index-case cross base addr)
+index-ok true base addr = (bind (rd (word (low addr) (high base))) (λ _. pure (addr, 1))).valid
+index-ok false base addr = (pure (addr, 0)).valid
+
+abbrev offset : Bool → ℕ → ℕ → Action Address
+offset writes base index =
+  let addr = (base + index) % 65536 in
+  record { prog = index-p writes base index;
+    valid = index-ok (writes || not (eqb (high addr) (high base))) base addr; }
+
+abbrev abs-addr : Cpu → Action ℕ
+abs-addr c = bind (rd (ahead c.pc 1)) (λ l. bind (rd (ahead c.pc 2)) (λ h. pure (word l h)))
+
+abbrev zp-index : Cpu → ℕ → Action ℕ
+zp-index c index = bind (rd (ahead c.pc 1)) (λ a. bind (rd a) (λ _. pure ((a + index) % 256)))
+
+abbrev plus-cycles : ℕ → Action Address → Action Address
+plus-cycles n p = bind p (λ f. pure (f.0, n + f.1))
+
+abbrev find-p : Bool → Mode → Cpu → Program Address
+find-p writes mode c B bus b =
+  let f = find bus writes mode c b in ((f.addr, f.cycles), f.bus)
+
+find-ok : (writes : Bool) (mode : Mode) (c : Cpu) → Valid (find-p writes mode c)
+find-ok writes Zp c = (bind (rd (ahead c.pc 1)) (λ a. pure (a, 1))).valid
+find-ok writes ZpX c = (bind (zp-index c c.x) (λ a. pure (a, 2))).valid
+find-ok writes ZpY c = (bind (zp-index c c.y) (λ a. pure (a, 2))).valid
+find-ok writes Abs c = (bind (abs-addr c) (λ a. pure (a, 2))).valid
+find-ok writes AbsX c = (bind (abs-addr c) (λ a. plus-cycles 2 (offset writes a c.x))).valid
+find-ok writes AbsY c = (bind (abs-addr c) (λ a. plus-cycles 2 (offset writes a c.y))).valid
+find-ok writes IndX c =
+  (bind (zp-index c c.x) (λ a. bind (rd a) (λ l. bind (rd ((a + 1) % 256)) (λ h. pure (word l h, 4))))).valid
+find-ok writes IndY c =
+  (bind (rd (ahead c.pc 1)) (λ a. bind (rd a) (λ l. bind (rd ((a + 1) % 256))
+    (λ h. plus-cycles 3 (offset writes (word l h) c.y))))).valid
+
+abbrev locate : Bool → Mode → Cpu → Action Address
+locate writes mode c = record { prog = find-p writes mode c; valid = find-ok writes mode c }
+
+-- Each proof below checks by conversion against Step.exec. In particular
+-- the ignored accesses still appear, and both writes of a modify are kept.
+abbrev Result : Type 0
+Result = Cpu × ℕ
+
+abbrev branch-p : Bool → Bool → Cpu → ℕ → ℕ → Program Result
+branch-p take same c next to B bus b =
+  let f : After B = cond take
+        (cond same
+          (record { cpu = jump c to; bus = bus.after_read b next; cycles = 3 })
+          (record { cpu = jump c to; bus = bus.after_read (bus.after_read b next) (word (low to) (high next)); cycles = 4 }))
+        (record { cpu = jump c next; bus = b; cycles = 2 }) in
+  ((f.cpu, f.cycles), f.bus)
+
+branch-ok : (take same : Bool) (c : Cpu) (next to : ℕ) → Valid (branch-p take same c next to)
+branch-ok false same c next to = (pure (jump c next, 2)).valid
+branch-ok true true c next to = (bind (rd next) (λ _. pure (jump c to, 3))).valid
+branch-ok true false c next to =
+  (bind (rd next) (λ _. bind (rd (word (low to) (high next))) (λ _. pure (jump c to, 4)))).valid
+
+abbrev branch : Bool → Cpu → ℕ → ℕ → Action Result
+branch take c next to =
+  let same = eqb (high to) (high next) in
+  record { prog = branch-p take same c next to; valid = branch-ok take same c next to }
+
+abbrev execute : Instr → Cpu → Program Result
+execute instr c B bus b = let f = exec bus instr c b in ((f.cpu, f.cycles), f.bus)
+
+exec-ok : (instr : Instr) (c : Cpu) → Valid (execute instr c)
+exec-ok (ReadImm op) c =
+  (bind (rd (ahead c.pc 1)) (λ l.
+    pure (jump (alu op c l) (ahead c.pc 2), 2))).valid
+exec-ok (ReadMem op mode) c =
+  (bind (locate false mode c) (λ f. bind (rd f.0) (λ v.
+    pure (jump (alu op c v) (ahead c.pc (bytes mode)), 2 + f.1)))).valid
+exec-ok (Store reg mode) c =
+  (bind (locate true mode c) (λ f. bind (wr f.0 (register reg c)) (λ _.
+    pure (jump c (ahead c.pc (bytes mode)), 2 + f.1)))).valid
+exec-ok (ModifyMem op mode) c =
+  (bind (locate true mode c) (λ f. bind (rd f.0) (λ old.
+    bind (wr f.0 old) (λ _. bind (wr f.0 (changed op c old)) (λ _.
+    pure (jump (modify op c old) (ahead c.pc (bytes mode)), 4 + f.1)))))).valid
+exec-ok (ModifyA op) c =
+  (bind (rd (ahead c.pc 1)) (λ _.
+    pure (jump (record (modify op c c.a) { a = changed op c c.a }) (ahead c.pc 1), 2))).valid
+exec-ok (OneByte op) c =
+  (bind (rd (ahead c.pc 1)) (λ _.
+    pure (jump (implied op c) (ahead c.pc 1), 2))).valid
+exec-ok (Branch test) c =
+  (bind (rd (ahead c.pc 1)) (λ v.
+    branch (taken test c) c (ahead c.pc 2) (target (ahead c.pc 2) v))).valid
+exec-ok Pha c =
+  (bind (rd (ahead c.pc 1)) (λ _. bind (wr (stack c.s) c.a) (λ _.
+    pure (record c { s = (c.s + 255) % 256; pc = ahead c.pc 1 }, 3)))).valid
+exec-ok Php c =
+  (bind (rd (ahead c.pc 1)) (λ _. bind (wr (stack c.s) (status c)) (λ _.
+    pure (record c { s = (c.s + 255) % 256; pc = ahead c.pc 1 }, 3)))).valid
+exec-ok Pla c =
+  (bind (rd (ahead c.pc 1)) (λ _. bind (rd (stack c.s)) (λ _.
+    bind (rd (stack (c.s + 1))) (λ v.
+    pure (load_a (record c { s = (c.s + 1) % 256; pc = ahead c.pc 1 }) v, 4))))).valid
+exec-ok Plp c =
+  (bind (rd (ahead c.pc 1)) (λ _. bind (rd (stack c.s)) (λ _.
+    bind (rd (stack (c.s + 1))) (λ v.
+    pure (with_status (record c { s = (c.s + 1) % 256; pc = ahead c.pc 1 }) v, 4))))).valid
+exec-ok Jmp c =
+  (bind (abs-addr c) (λ a.
+    pure (jump c a, 3))).valid
+exec-ok JmpInd c =
+  (bind (abs-addr c) (λ a. bind (rd a) (λ l.
+    bind (rd (word ((a + 1) % 256) (high a))) (λ h.
+    pure (jump c (word l h), 5))))).valid
+exec-ok Jsr c =
+  (bind (rd (ahead c.pc 1)) (λ l. bind (rd (stack c.s)) (λ _.
+    bind (wr (stack c.s) (high (ahead c.pc 2))) (λ _. bind (wr (stack (c.s + 255)) (low (ahead c.pc 2))) (λ _.
+    bind (rd (ahead c.pc 2)) (λ h.
+    pure (record c { s = (c.s + 254) % 256; pc = word l h }, 6))))))).valid
+exec-ok Rts c =
+  (bind (rd (ahead c.pc 1)) (λ _. bind (rd (stack c.s)) (λ _.
+    bind (rd (stack (c.s + 1))) (λ l. bind (rd (stack (c.s + 2))) (λ h.
+    bind (rd (word l h)) (λ _.
+    pure (record c { s = (c.s + 2) % 256; pc = ahead (word l h) 1 }, 6))))))).valid
+exec-ok Rti c =
+  (bind (rd (ahead c.pc 1)) (λ _. bind (rd (stack c.s)) (λ _.
+    bind (rd (stack (c.s + 1))) (λ p. bind (rd (stack (c.s + 2))) (λ l.
+    bind (rd (stack (c.s + 3))) (λ h.
+    pure (with_status (record c { s = (c.s + 3) % 256; pc = word l h }) p, 6))))))).valid
+exec-ok Brk c =
+  (bind (rd (ahead c.pc 1)) (λ _. bind (wr (stack c.s) (high (ahead c.pc 2))) (λ _.
+    bind (wr (stack (c.s + 255)) (low (ahead c.pc 2))) (λ _. bind (wr (stack (c.s + 254)) (status c)) (λ _.
+    bind (rd 0xFFFE) (λ l. bind (rd 0xFFFF) (λ h.
+    pure (record c { s = (c.s + 253) % 256; pc = word l h; irq_off = true }, 7)))))))).valid
+
+abbrev Outcome : Type 0
+Outcome = Cpu × Option ℕ
+
+abbrev pack : {B : Type 0} → Cpu × B × Option ℕ → Outcome × B
+pack r = ((r.0, r.2), r.1)
+
+abbrev decoded : Option Instr → Cpu → Program Outcome
+decoded op c B bus b =
+  pack (elim op [
+    None ↦ (c, b, None)
+  | Some instr ↦ let f = exec bus instr c b in (f.cpu, f.bus, Some f.cycles)
+  ])
+
+decoded-ok : (op : Option Instr) (c : Cpu) → Valid (decoded op c)
+decoded-ok None c = (pure (c, None)).valid
+decoded-ok (Some instr) c =
+  let p : Action Result = record { prog = execute instr c; valid = exec-ok instr c } in
+  (bind p (λ r. pure (r.0, Some r.1))).valid
+
+abbrev one : Cpu → Program Outcome
+one c B bus b = pack (step B bus c b)
+
+one-ok : (c : Cpu) → Valid (one c)
+one-ok c = chain-valid (fetch c.pc) (λ v. decoded (decode v) c)
+  (fetch-valid c.pc) (λ v. decoded-ok (decode v) c)
+
+abbrev many : ℕ → Cpu → Program Outcome
+many n c B bus b = pack (run B bus n c b)
+
+abbrev resume : ℕ → Outcome → Program Outcome
+resume n r B bus b =
+  pack (elim r.1 [
+    None ↦ (r.0, b, r.1)
+  | Some cycles ↦ let rest = run B bus n r.0 b in
+      (rest.0, rest.1, elim rest.2 [ None ↦ None | Some more ↦ Some (cycles + more) ])
+  ])
+
+resume-ok : (n : ℕ) → ((c : Cpu) → Valid (many n c)) → (c : Cpu) (o : Option ℕ) → Valid (resume n (c, o))
+resume-ok n ih c None = (pure (c, None)).valid
+resume-ok n ih c (Some cycles) =
+  let p : Action Outcome = record { prog = many n c; valid = ih c } in
+  (bind p (λ r. pure (r.0, elim r.1 [ None ↦ None | Some more ↦ Some (cycles + more) ]))).valid
+
+many-ok : (n : ℕ) (c : Cpu) → Valid (many n c)
+many-ok zero c = (pure (c, Some 0)).valid
+many-ok (suc n) c = chain-valid (one c) (resume n) (one-ok c)
+  (λ r. resume-ok n (many-ok n) r.0 r.1)
+
+-- No reset assumptions. Even a run ending at an undocumented opcode
+-- replays with the same None. One world suffices for the whole finite run.
+pub replay : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) → Wiring D rom dev ram →
+  (n : ℕ) (c : Cpu) (d : D) →
+  let actual = run D (pins13 D dev) n c d in
+  (world : ℕ → ℕ) ×
+    (let model = ran rom world n c (record { ram = ram d; heard = 0 }) in
+      (model.0 ≡ actual.0) × (model.1.ram ≡ ram actual.1) × (model.2 ≡ actual.2))
+replay D rom dev ram wire n c d =
+  let s = many-ok n c D rom dev ram wire d 0 in
+  let same = s.3 s.2 (λ i lo hi. refl) in
+  (s.2, (ap (λ r. r.0.0) same, ap (λ r. r.1.ram) same, ap (λ r. r.0.1) same))
+
+-- Bound supplies the reset assumptions and rules out None. The count
+-- is of nonstalled CPU cycles, not elapsed time on the console.
+pub console-bound : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) →
+  Wiring D rom dev ram → Bound rom → (d : D) (c : Cpu) → c.pc ≡ vector rom → Wired c → (n : ℕ) →
+  let actual = run D (pins13 D dev) n c d in
+  ((cycles : ℕ) × (actual.2 ≡ Some cycles)) ×
+  (actual.0.pc ≡ TOP → Safe (car (ram actual.1) 0) × Safe (car (ram actual.1) 1))
+console-bound D rom dev ram wire bound d c reset wired n =
+  let same = replay D rom dev ram wire n c d in
+  let ok = bound same.0 (ram d) c reset wired n in
+  ((ok.0.0, sym same.1.2 ∙ ok.0.1), λ top.
+    subst (λ mem. Safe (car mem 0) × Safe (car mem 1)) same.1.1 (ok.2 (ap (λ cpu. cpu.pc) same.1.0 ∙ top)))
