@@ -131,6 +131,17 @@ each digit through the final luminance latch is strictly before that
 stop and the selected endpoint. The last offset is 3439 half-clocks
 against 3558 to the stop.
 
+[After.through](After.antt) extends this to the full eight lines.
+The program check verifies the opcodes at $F200, $F201, $F203,
+$F205, $F207 and $F209. From the loop exit, INY, four zero-page
+stores and a zero-page load consume at least 17 ticks before the
+selected $F226. The proof joins the CPU and machine at the exit to
+the original reset run. Each lane's `Through` bound needs only its
+finish and disqualification checks once installed. It is independent
+of the pixel and sync hypotheses. The endpoint is at least 610 ticks
+from release. Even offset 461 of row seven, the next line's horizontal
+counter sample at relative half-clock 3653, precedes half-clock 3660.
+
 The beam remains universally quantified. [Glass.Image](Glass.antt)
 requires pad agreement with the history, positioning and storage
 conditions for internal pixels, then inactive gaps, object and
@@ -441,6 +452,8 @@ In separate generated copies the checker rejected these changes.
 | Shift the separator gap by one half-clock or use the tenths launch for the ones column | `Glass.quiet` |
 | Move the sync decode to group five | `Tia.hit5` |
 | Shift the line boundary, shorten the sync pulse or invert the pad sink | `Sync.full` |
+| Replace any of the six checked opcodes from $F200 through $F209 with NOP | `screen` refuses each |
+| Charge four ticks for LDA zero page, demand 611 ticks or extend the last row through offset 468 | `After` |
 | Remove the indexed dummy read from the expected log | `Contact.recorded` |
 | Change NUSIZ0 data from 6 to 7 | `Install.row` |
 | Use lane 0's setup for lane 1 | `Readout.finish` |
