@@ -1343,6 +1343,9 @@ for label, driver, pad in [("L0", 949, 2390), ("L1", 1425, 2367),
     net(f"pin{label}", [i for i, _, _ in inc(pad)])
 print(f"-- {len(used)-start} additional transistor records for luminance and blank pins")
 
+assert names[1168] == "col" and inc(1168) == [(1243, 2452, G)]
+net("pinCOL", [i for i, _, _ in inc(1168)])
+
 # A floating storage node is driven either by a bus line or by the
 # preceding output through the complementary feedback pass gate.
 start = len(used)

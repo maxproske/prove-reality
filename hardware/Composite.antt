@@ -1,0 +1,170 @@
+-- A sampled monochrome receiver. The decoder sees only scalar samples.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, false, cond, refl, not, inr, leb, ltb,
+  ◌≡◌, ◌≤◌, ◌<◌, ◌+◌, ◌*◌, ◌&&◌, ◌∷◌, []
+from std.Path use ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use
+  Wire, pinCOL, high, pinL0, pinL1, pinL2, pinBL, asNat, reduceVideoInverters
+from Rattle.dragster.crate.proofs.Luma use Drivers, Polarity, output, contrast, point
+from Rattle.dragster.crate.proofs.Glass use Cell, light
+from Rattle.dragster.crate.proofs.Positioning use Setup, Row, carrier, active
+from Rattle.dragster.crate.proofs.Ports use face, ink, Pixel, Output, Shown
+from Rattle.dragster.crate.proofs.Point use Circuit
+from Rattle.dragster.crate.proofs.Scan use Mask, readout
+from Rattle.dragster.crate.proofs.Picture use value
+from Rattle.dragster.crate.proofs.Sync use sink, Continuous, full
+
+-- Sim2600 net_TIA.pkl af3bc453, sole incident FET 1243 on col.
+-- Its phase and drive are arbitrary. The argument tolerates both states.
+
+abbrev pub Signal : Type 0
+Signal = ℕ → ℕ → ℕ
+
+-- Normalised ADC counts. Model sync clamping, blank pedestal and
+-- weighted light, with a bipolar colour contribution of ±12.
+abbrev pub mix : Wire → ℕ
+mix v =
+  cond (sink v) 24
+    (52 + 24 * asNat (high v pinCOL 9999 1168) +
+     cond (high v pinBL 9999 107)
+       (8 + 12 * asNat (high v pinL0 9999 2390) +
+            24 * asNat (high v pinL1 9999 2367) +
+            48 * asNat (high v pinL2 9999 1526)) 0)
+
+abbrev Near : Wire → ℕ → Type 0
+Near v a = (mix v ≤ a + 7) × (a ≤ mix v + 7)
+
+abbrev pub Channel : (ℕ → ℕ → Wire) → Signal → Type 0
+Channel w a = (y t : ℕ) → y < 8 → t < 456 → Near (w y t) (a y t)
+
+pub ideal : (w : ℕ → ℕ → Wire) → Channel w (λ y t. mix (w y t))
+ideal w y t row small = (omega, omega)
+
+abbrev pub sync : ℕ → Bool
+sync a = ltb a 44
+
+abbrev pub mask : Signal → ℕ → Mask
+mask a k y i = asNat (ltb (a y (k + 2 * i + 3)) 108)
+
+abbrev pub score : Signal → ℕ
+score a =
+  let d = λ (k : ℕ). readout (mask a k) in
+  value (d 166) (d 182) (d 214) (d 230)
+
+separate : (v : Wire) (a : ℕ) → Near v a → sync a ≡ sink v
+separate v a h = grind only (h.0, h.1)
+
+abbrev Pair : Wire → Type 0
+Pair v = (v 10 ≡ false) × (v 663 ≡ true) × (v 1541 ≡ v 2464)
+
+sample : (v : Wire) (a : ℕ) → Drivers v → Pair v → sink v ≡ false → Near v a →
+  asNat (ltb a 108) ≡ asNat (not (high v pinL0 9999 2390) && not (high v pinL1 9999 2367) &&
+    not (high v pinL2 9999 1526) && high v pinBL 9999 107)
+sample v a g pair off h =
+  let inv = reduceVideoInverters v g.0 in
+  let p : v 949 ≡ not (v 1579) = g.1.0 in
+  let q : v 1425 ≡ not (v 2577) = g.2.0 in
+  let r : v 1139 ≡ not (v 1835) = g.3.0 in
+  let s : v 2372 ≡ not (v 629) = g.4.0 in
+  let lo : high v pinL0 9999 2390 ≡ false = grind_qf only (p, inv.0, pair.1) in
+  let eq : high v pinL1 9999 2367 ≡ high v pinL2 9999 1526 =
+    grind_qf only (q, r, inv.1, inv.2, pair.2) in
+  let on : high v pinBL 9999 107 ≡ true = grind_qf only (s, inv.3, pair.0) in
+  grind only (off, lo, eq, on, h.0, h.1)
+
+abbrev Rows : Setup → (ℕ → ℕ → Wire) → Type 0
+Rows s w = (y : ℕ) → y < 8 → Row s y (w y)
+
+abbrev pub Timing : Setup → (ℕ → ℕ → Wire) → Type 0
+Timing s w = (y : ℕ) → y < 8 → Continuous s y (w y)
+
+abbrev pub Pulses : Signal → Type 0
+Pulses a = (y t : ℕ) → y < 8 → t < 456 →
+  sync (a y t) ≡ (leb 44 t && ltb t 76)
+
+pub pulses : (s : Setup) (w : ℕ → ℕ → Wire) → Rows s w →
+  Timing s w → (a : Signal) → Channel w a → Pulses a
+pulses s w rows timing a ch y t row small =
+  separate (w y t) (a y t) (ch y t row small) ∙
+  full s y (w y) (rows y row) (timing y row) t small
+
+abbrev pub Same : (ℕ → ℕ → Wire) → Signal → ℕ → Type 0
+Same w a k = (y i : ℕ) → y < 8 → i < 8 →
+  mask a k y i ≡ ink (light w k) y i
+
+recover : (s : Setup) (w : ℕ → ℕ → Wire) → Rows s w →
+  Timing s w → (a : Signal) → Channel w a →
+  (x : ℕ) → 83 ≤ x → x ≤ 115 → Pixel (light w (2 * x)) →
+  ((y i : ℕ) → y < 8 → i < 8 → let t = light w (2 * x) y i in
+    Polarity (t 0) (t 1) (t 2) (t 3) → Pair (t 3)) →
+  Same w a (2 * x)
+recover s w rows timing a ch x left right g pairs y i row col =
+  let k = 2 * x + 2 * i + 3 in
+  let drive = λ (j : ℕ) (small : j < 4).
+    carrier s y (w y) (rows y row) (2 * x + 2 * i + j) (omega only left)
+      (omega only (right, col, small)) in
+  let levels = pairs y i row col
+    (drive 0 omega ∙ grind, drive 1 omega ∙ grind,
+     drive 2 omega ∙ grind, drive 3 omega ∙ grind,
+     active s y (w y) (rows y row) (2 * x + 2 * i + 0) (omega only left) (omega only (right, col))) in
+  let small : k < 456 = omega only (right, col) in
+  let pulse = full s y (w y) (rows y row) (timing y row) k small in
+  sample (w y k) (a y k) (g y i row col) levels (pulse ∙ grind only left) (ch y k row small)
+
+digit : (s : Setup) (w : ℕ → ℕ → Wire) → Rows s w →
+  Timing s w → (a : Signal) → Channel w a →
+  (second : Bool) (start x : ℕ) → 83 ≤ x → x ≤ 115 →
+  Cell second s start (2 * x) (light w (2 * x)) → Pixel (light w (2 * x)) →
+  Same w a (2 * x)
+digit s w rows timing a ch second start x lo hi cell g =
+  recover s w rows timing a ch x lo hi g (λ y i row col p.
+    let t = light w (2 * x) y i in
+    let path = output (t 0) (t 1) (t 2) (t 3) (cell y i row col).1 p in
+    let c = contrast (t 0) (t 1) (t 2) (t 3) path.0 in
+    (path.1, c.0, grind_qf only (c.1, c.2)))
+
+pub separator : (s : Setup) (w : ℕ → ℕ → Wire) → Rows s w →
+  Timing s w → (a : Signal) → Channel w a →
+  Circuit w → Pixel (light w 198) → Same w a 198
+separator s w rows timing a ch gates g =
+  recover s w rows timing a ch 99 omega omega g (λ y i row col p.
+    let t = light w 198 y i in
+    let c = point (t 0) (t 1) (t 2) (t 3) (gates.2 y i row col).1 p in
+    (c.0, c.1, grind_qf only (c.2, c.3)))
+
+read : (w : ℕ → ℕ → Wire) (a : Signal) (k : ℕ) → Same w a k →
+  readout (mask a k) ≡ readout (ink (light w k))
+read w a k h =
+  grind_qf only (h 1 2 omega omega, h 6 2 omega omega, h 4 3 omega omega, h 1 5 omega omega)
+abbrev Four : Setup → (ℕ → ℕ → Wire) → Type 0
+Four setup w =
+  Cell false setup 228 166 (light w 166) × Cell true setup 636 182 (light w 182) ×
+  Cell true setup 636 214 (light w 214) × Cell false setup 684 230 (light w 230)
+
+abbrev pub Visible : Signal → Type 0
+Visible a =
+  let d = λ (k : ℕ). readout (mask a k) in
+  (d 166 ≡ 10) × (d 182 ≡ 10) × (d 214 ≡ 10) × (d 230 ≡ 10) → ⊥
+
+abbrev pub Received : (ℕ → ℕ → Wire) → Signal → Type 0
+Received w a =
+  Pulses a × (score a ≡ face ink w) × (Visible a → Shown w) ×
+  Same w a 166 × Same w a 182 × Same w a 214 × Same w a 230 ×
+  (Circuit w → Pixel (light w 198) → Same w a 198)
+
+pub receive : (s : Setup) (w : ℕ → ℕ → Wire) → Rows s w → Four s w →
+  Output w → Timing s w → (a : Signal) → Channel w a → Received w a
+receive s w rows cells pins timing a ch =
+  let get = digit s w rows timing a ch in
+  let l = get false 228 83 omega omega cells.0 pins.0 in
+  let m = get true 636 91 omega omega cells.1 pins.1 in
+  let r = get true 636 107 omega omega cells.2 pins.2 in
+  let u = get false 684 115 omega omega cells.3 pins.3 in
+  let p = read w a 166 l in
+  let q = read w a 182 m in
+  let v = read w a 214 r in
+  let z = read w a 230 u in
+  (pulses s w rows timing a ch,
+   grind_qf only (p, q, v, z),
+   λ seen. inr (pins, λ h. seen (p ∙ h.0, q ∙ h.1, v ∙ h.2, z ∙ h.3)),
+   l, m, r, u, separator s w rows timing a ch)

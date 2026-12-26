@@ -48,6 +48,8 @@ from Rattle.dragster.crate.proofs.Picture use value
 from Rattle.dragster.crate.proofs.Point use PlainNetwork, colour-dot, Circuit, Shape, level, render, Network, connect as point-circuit
 from Rattle.dragster.crate.proofs.DotWidth use Width, width, Gates, Body, Decoder, sized, supply as size
 from Rattle.dragster.crate.proofs.Ctrl use Store, retained
+from Rattle.dragster.crate.proofs.Composite use
+  Signal, Channel, Visible, Received, receive, score as decoded, mask, Timing as Locked
 from Rattle.dragster.crate.proofs.Sync use Continuous as SyncChain, full as sync-full, sink
 from Rattle.dragster.crate.proofs.BallCount use Stream, samples, Channels
 from Rattle.dragster.crate.proofs.BallClock use Raster, stream as clocked, gates as pulse-gates
@@ -290,6 +292,11 @@ supply-point w source sample input =
     inl h ↦ h
   | inr pair ↦ colour-dot w pair.1 (sample pair.0 198 omega omega) ]
 
+-- Visibility can be established entirely from the scalar signal.
+abbrev pub Evidence : Setup → (ℕ → ℕ → Wire) → Type 0
+Evidence setup w = Shown w ⊎ (Output w × Locked setup w ×
+  ((z : Signal) × Channel w z × Visible z))
+
 abbrev pub Digital : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ) →
   Installed rom keys c d j n x → Type 0
 Digital rom keys c d j n x h =
@@ -320,7 +327,7 @@ Digital rom keys c d j n x h =
   Four setup w ⊎ (source × Plain setup w) →
   let digit = λ (k : ℕ). readout (dark (light w k)) in
   let score = value (digit 166) (digit 182) (digit 214) (digit 230) in
-  Shown w →
+  Evidence setup w →
   (score ≡ time a / 100) × (557 ≤ score) × Recorded a × (0 < a.off) ×
   (digit 166 ≡ tens_index a.high) × (digit 182 ≡ a.high % 16) ×
   (digit 214 ≡ a.mid / 16) × (digit 230 ≡ a.mid % 16) ×
@@ -334,6 +341,19 @@ Digital rom keys c d j n x h =
   (Network w ⊎ (source × PlainNetwork w) → Between setup w → Circuit w) ×
   ((y : ℕ) → y < 8 → SyncChain setup y (w y) → (k : ℕ) → k < 456 →
     sink (w y k) ≡ (leb 44 k && ltb k 76)) ×
+  (Output w → Locked setup w → (z : Signal) → Channel w z →
+    Received w z × (decoded z ≡ time a / 100) × (557 ≤ decoded z) ×
+    Glyph rom (tens_index a.high) (mask z 166) ×
+    Glyph rom (a.high % 16) (mask z 182) ×
+    Glyph rom (a.mid / 16) (mask z 214) ×
+    Glyph rom (a.mid % 16) (mask z 230) ×
+    ((p : Prior rom keys c d (j + (h.0.0.0 + 222)) o) →
+      Carry beam (tick rom keys c d (p.0 + 4)) (6 * o) →
+      Pixel (light w 198) → Circuit w → Raster w → Channels w →
+      Store beam (t 191) (6 * o + 456 * 7 + 212) →
+      ((y : ℕ) → y < 8 → Decoder (w y)) →
+      (y i : ℕ) → y < 8 → i < 8 →
+        mask z 198 y i ≡ asNat ((eqb i 3 || eqb i 4) && level false y))) ×
   (Output w → (face ink w ≡ time a / 100) × (557 ≤ face ink w)) ×
   (Pixel (light w 198) → (y i : ℕ) → y < 8 → i < 8 →
     ink (light w 198) y i ≡ dark (light w 198) y i) ×
@@ -397,7 +417,12 @@ digital rom keys c d bound reset wired code j n x h clean over beam contact coup
           (omega only (writes.2.0, valid)) (omega only (writes.3.0, valid))) in
   let cells = supply-four setup (slice beam o) source sample input in
   let digits = pixels.1 cells.0 cells.1 cells.2 cells.3 in
-  let shown = nonblank (slice beam o) evidence in
+  let w0 = slice beam o in
+  let decode = receive setup w0 rows cells in
+  let visible : Shown w0 = elim evidence [
+    inl pin ↦ pin
+  | inr tv ↦ (decode tv.0 tv.1 tv.2.0 tv.2.1).2 tv.2.2 ] in
+  let shown = nonblank w0 visible in
   let record-time = digits.4.5 shown in
   let pattern : enables (car s.1.ram x).mid ≡ [ 2, 2, 2, 2, 0, 0, 0, 0 ] =
     grind only record-time.1.0 in
@@ -428,6 +453,21 @@ digital rom keys c d bound reset wired code j n x h clean over beam contact coup
       show, follow, clock, separator,
       λ net gap. point-circuit w (supply-point w source sample net) (quiet setup w rows before l m cells.2 gap),
       λ y small. sync-full setup y (w y) (rows y small),
+      λ drivers lock z channel.
+        let tv = decode drivers lock z channel in
+        let eq = tv.1 ∙ pin-score w drivers in
+        (tv, eq ∙ result.0, omega only (eq, result.1),
+         (λ y i row col. tv.3 y i row col ∙ match-pixel (light w 166) drivers.0 y i row col ∙ digits.0 y i row col),
+         (λ y i row col. tv.4 y i row col ∙ match-pixel (light w 182) drivers.1 y i row col ∙ digits.1 y i row col),
+         (λ y i row col. tv.5 y i row col ∙ match-pixel (light w 214) drivers.2 y i row col ∙ digits.2 y i row col),
+         (λ y i row col. tv.6 y i row col ∙ match-pixel (light w 230) drivers.3 y i row col ∙ digits.3 y i row col),
+         λ p carry dot gates raster channels store decoders y i row col.
+           let same : 6 * o + 456 * 0 + 0 ≡ 6 * o = omega in
+           let off : w 0 0 1683 ≡ true =
+             ap (λ k. beam k 1683) same ∙ p.4.2 beam contact carry in
+           tv.7 gates dot y i row col ∙ match-pixel (light w 198) dot y i row col ∙
+           separator gates raster channels store decoders y i row col ∙
+           ap (λ b. asNat ((eqb i 3 || eqb i 4) && level (not b) y)) off),
       λ drivers. (pin-score w drivers ∙ result.0, omega only (pin-score w drivers, result.1)),
       match-pixel (light w 198),
       λ drivers.
