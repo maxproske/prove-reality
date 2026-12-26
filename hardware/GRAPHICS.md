@@ -54,7 +54,7 @@ stops before player priority, color mixing, sync and composite output.
 
 ## From a copy start to eight pixels
 
-`Glass.outputs` uses the more specific `band0` and `band1` at clock 83.
+`Glass.outputs` uses the more specific `band0` and `band1` at clock 85.
 The high phases come from the row used by `Positioning.starts`. Each
 low sample uses the four stored bits of its column after the last
 applicable graphics transfer. The bus can change before the pixel.

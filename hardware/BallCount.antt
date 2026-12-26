@@ -1,9 +1,9 @@
 -- Follow one ball counter across the eight score rows. At the start
--- of a line the slave holds through horizontal blank, so the next
--- master sample is at 144, not 8.
+-- of a line the counter holds through horizontal blank until the
+-- master at 140. The last slave transfer is on the line boundary.
 from Prim.Native.Nat use zero, suc
 from RattleGenerated.Prelude use
-  ℕ, Bool, true, false, not, refl, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌≡◌
+  ℕ, Bool, cond, eqb, true, false, not, refl, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌≡◌
 from std.Path use ap, sym, ◌∙◌
 from Rattle.dragster.crate.proofs.Graphics use
   Wire, BallInputs, BallDecode, BallTransfer, BallSize, BallShift, BallCopy,
@@ -42,9 +42,9 @@ tick a b h =
   let p5 : (state b).5 ≡ (step (state a)).5 = grind_qf only (z, t.10, t.11, s.5, s.12) in
   grind only (p0, p1, p2, p3, p4, p5)
 
+-- At lap end the slave holds across blank until the next master.
 abbrev pub at : ℕ → ℕ
-at zero = 0
-at (suc i) = 144 + 8 * i
+at i = cond (eqb i 40) (456 + 140) (140 + 8 * i)
 
 abbrev expected : ℕ → Bits
 expected zero = (true, false, false, false, true, true)
@@ -61,9 +61,10 @@ Stream w =
   ((y i : ℕ) → y < 8 → i < 40 → 40 * y + i < 289 →
     let a = w y (at i) in let b = w y (at i + 4) in
     Cycle a b × (state (w y (at (suc i))) ≡ state b)) ×
-  ((y : ℕ) → y < 8 → BallInputs (w y 208) × (w y 208 1702 ≡ true))
+  ((y : ℕ) → y < 8 → BallInputs (w y 212) × (w y 212 1702 ≡ true)) ×
+  (state (w 0 140) ≡ state (w 0 0))
 
-walk : (w : ℕ → ℕ → Wire) → Stream w → (y : ℕ) → y < 8 → state (w y 0) ≡ expected 0 →
+walk : (w : ℕ → ℕ → Wire) → Stream w → (y : ℕ) → y < 8 → state (w y 140) ≡ expected 0 →
   (i : ℕ) → i ≤ 40 → 40 * y + i ≤ 289 → state (w y (at i)) ≡ expected i
 walk w h y row start zero small bound = start
 walk w h y row start (suc i) small bound =
@@ -72,14 +73,14 @@ walk w h y row start (suc i) small bound =
     ap step (walk w h y row start i (omega only small) (omega only bound))
 
 begin : (w : ℕ → ℕ → Wire) → Stream w → Chain w → (y : ℕ) → y < 8 →
-  state (w y 0) ≡ expected 0
-begin w h chain zero row = h.0
+  state (w y 140) ≡ expected 0
+begin w h chain zero row = h.3 ∙ h.0
 begin w h chain (suc y) row =
   let e = walk w h y (omega only row) (begin w h chain y (omega only row)) 40 omega (omega only row) in
-  sym (ap state (chain y 0)) ∙ e ∙ lap
+  sym (ap state (chain y 140)) ∙ e ∙ lap
 
 pub samples : (w : ℕ → ℕ → Wire) → Stream w → Chain w → (y : ℕ) → y < 8 →
-  Counter (w y 192) false × Counter (w y 200) true × Counter (w y 208) false
+  Counter (w y 196) false × Counter (w y 204) true × Counter (w y 212) false
 samples w h chain y row =
   let reach = walk w h y row (begin w h chain y row) in
   let a = h.1 y 7 row omega (omega only row) in
@@ -88,9 +89,9 @@ samples w h chain y row =
   let p = reach 7 omega (omega only row) in
   let q = reach 8 omega (omega only row) in
   let r = reach 9 omega (omega only row) in
-  let x = reduceBallInputs (w y 192) a.0.0 in
-  let z = reduceBallInputs (w y 200) b.0.0 in
-  let u = reduceBallInputs (w y 208) c.0 in
+  let x = reduceBallInputs (w y 196) a.0.0 in
+  let z = reduceBallInputs (w y 204) b.0.0 in
+  let u = reduceBallInputs (w y 212) c.0 in
   ((a.0.5, grind only (p, x.0), λ eq. absurd (grind only eq)),
    (b.0.5, grind only (q, z.0), λ eq. (grind only (q, z.1), grind only (q, z.2),
      grind only (q, z.3), grind only q, grind only q)),
@@ -104,7 +105,8 @@ Channels w =
     BallInputs a × BallDecode a × BallShift b × BallCopy b × BallSize b ×
     (a 1702 ≡ true) × (a 1000 ≡ true → b 540 ≡ true → BallTransfer a b) ×
     (state (w y (at (suc i))) ≡ state b)) ×
-  ((y : ℕ) → y < 8 → BallInputs (w y 208) × (w y 208 1702 ≡ true))
+  ((y : ℕ) → y < 8 → BallInputs (w y 212) × (w y 212 1702 ≡ true)) ×
+  (state (w 0 140) ≡ state (w 0 0))
 
 pub connect : (w : ℕ → ℕ → Wire) → Channels w →
   ((y i : ℕ) → y < 8 → i < 40 → 40 * y + i < 289 →
@@ -113,4 +115,4 @@ connect w channels phases =
   (channels.0, λ y i row lt bound.
     let pair = phases y i row lt bound in
     let h = channels.1 y i row lt bound in
-    ((h.0, h.1, h.2, h.3, h.4, h.5, pair.0, pair.1, h.6), h.7), channels.2)
+    ((h.0, h.1, h.2, h.3, h.4, h.5, pair.0, pair.1, h.6), h.7), channels.2, channels.3)

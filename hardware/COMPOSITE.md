@@ -12,7 +12,7 @@ The receiver has a scalar sample stream and fixed sampling coordinates.
 It tests for sync below 44 and for dark ink below 108 at half-clock
 `k + 2*i + 3` for column `i` of cell `k`. It gets no pin values, font,
 lane, timer or expected answer. As in the digital proof the four digit
-origins are 166, 182, 214 and 230. The separator starts at 198.
+origins are 170, 186, 218 and 234. The separator starts at 202.
 `Visible` excludes four blank signatures on that signal. The proof
 transfers this evidence to `Ports.Shown`. A nonblank signature alone
 cannot authenticate a finish.

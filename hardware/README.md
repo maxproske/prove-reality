@@ -185,8 +185,8 @@ phase 28 and HMOVE at phase 3 after their respective WSYNC releases.
 For either installed lane, `Readout.strobes` joins the instruction's
 final access from reset to the device reached by running from TOP.
 Given `Contact`, it supplies the two RESP writes on the absolute beam
-at half-clocks 169 and 170 relative to their own releases. It supplies
-the HMOVE write at 19 and 20.
+at half-clocks 172 and 173 relative to their own releases. It supplies
+the HMOVE write at 22 and 23.
 
 [Overlay.same](Overlay.antt) exposes the checked bytes from $F4EB
 through $F525 without changing the bus. [Spacing.releases](Spacing.antt)
@@ -200,11 +200,11 @@ INX and CPX force the loop exit, so the next WSYNC occurs at phase
 
 `Readout.locate` places those three writes on lines 0, 2 and 3.
 [Retention.extend](Retention.antt) carries the address and write
-selection from each RESP through half-clock 172, given the inverter
-feedback at 171 and 172, stable low clock and settled driver and
+selection from each RESP through half-clock 175, given the inverter
+feedback at 174 and 175, stable low clock and settled driver and
 control equations. `Motion.actual` uses the HMP0 and HMP1 writes at
 instructions 225 and 267 in all fifteen comparisons. The HMOVE
-request uses samples 20, 24 and 28 on line 3. No independent RESP
+request uses samples 23, 24 and 28 on line 3. No independent RESP
 address, motion write or request sample is supplied to `Digital`.
 The fifteen settling transfers use samples 368 and 372 on line 2,
 then every eighth half-clock through the first counter sample on
@@ -219,9 +219,9 @@ the processor state, switch conditions and response on the data bus.
 observer in [Contact](Contact.antt) proves the full per-instruction
 access log, including each indexed dummy read. `Install.precedes`
 bounds the two pad samples before the first digit decode, at offset
-159. Physical correspondence is separate. `Contact` requires every
+163. Physical correspondence is separate. `Contact` requires every
 instruction-final TIA write to satisfy the pad equations at offsets
-1 and 2 after its machine tick. It does not cover earlier accesses
+4 and 5 after its machine tick. It does not cover earlier accesses
 within the instruction or derive the chip inputs from CPU switches.
 
 Given that correspondence, `Install.row` supplies the two NUSIZ
@@ -262,7 +262,8 @@ control conditions, and a responding cartridge. The entry and
 pixel implications can be applied to the same TIA history. Neither
 constructs a joint witness. The capture matched the divider holds
 and PH0/RDY samples over both strips, with 60 and 59 held reads
-respectively. The preceding WSYNC write also had low RDY.
+respectively. In the earlier capture the preceding WSYNC write also had low RDY.
+With PHI2, the CPU samples RDY before the latch pulls it down.
 
 [Timer](Timer.antt) starts with the normalized power-on byte 0 and
 1,023 ticks before the first borrow, then switches from a divider
@@ -340,9 +341,9 @@ To test the proof, change only gate 992 to 743 on
 device 775 in the generated Graphics file. The PassLight reduction fails.
 
 `Glass.Cell` takes all four samples from the same beam as the player
-counters. `historyAt` samples GRP transfers one colour clock after
+counters. `historyAt` samples GRP transfers five half-clocks after
 their CPU ticks and holds the stored bits for future writes. Each
-digit starts at its own clock (83, 91, 107 or 115).
+digit starts at its own clock (85, 93, 109 or 117).
 For every one of its 64 pixels, the three luminance controls three
 half-clocks later encode the corresponding bit of the ROM glyph.
 The other player's disable signal follows from its terminal reset,
@@ -367,7 +368,7 @@ $AA, $D4 and $D5 still hold the values seen at the lane entry.
 [Install](Install.antt) transports the lane and its disqualification
 flag from that entry. For a completed, clean lane,
 [Readout.colours](Readout.antt) proves these writes with both pad
-samples earlier than the first launch sample at offset 159.
+samples earlier than the first launch sample at offset 163.
 
 | Module | RAM read | Instruction | TIA register |
 |---|---|---:|---|
@@ -378,12 +379,13 @@ samples earlier than the first launch sample at offset 159.
 For the alternative path through `Readout.Source`, the caller supplies
 `PlainCell` and `PlainNetwork` without per-pixel colour bits.
 [Colour.retained](Colour.antt) takes three bits from each write and
-follows twelve storage cells through offset 246 of the eighth row.
+follows twelve storage cells through offset 250 of the eighth row.
 Each unpulled node samples either the current data bus or the preceding
 half-clock's output. Both inverter stages use the generated channels.
-The decoder is checked at the write and the select must stay low
-afterwards for that register. The switch equations and this absence
-of re-selection are assumptions. The direct paths through `Cell`
+The decoder is checked at the write and may remain selected for
+two further half-clocks if the three data lines remain stable. The
+switch equations, data stability and subsequent isolation remain
+assumptions. The direct paths through `Cell`
 and `Network` remain available.
 
 `Contrast` still requires the three sampled RAM bytes to encode ink
@@ -543,8 +545,8 @@ ordinary clock is low at those samples by `Blank.waveform`.
 
 The positioning model starts on the RESP0 line. The CPU proofs place
 RESP1 two lines later and HMOVE on the next line. With RESP at access 28
-and a four-clock start delay, the enables precede clocks 83, 91,
-107, 115 and 147. The last copy is the gear. The serializer derives
+and a four-clock start delay, the enables precede clocks 85, 93,
+109, 117 and 149. The last copy is the gear. The serializer derives
 its starting count of seven from a prior release and retention
 through the idle interval.
 
@@ -574,6 +576,28 @@ The local switch properties are separate from the
 complete CPU trace from transistor switches, derive the phase schedule
 from the CPU trace, or establish hue, composite sync or analog
 output. The CPU source is a 6502 reconstruction with a 6507 wiring model.
+
+## Clock convention and checks
+
+The PHI2 version uses node 421 with one half-clock of propagation
+to TIA CLK2. [BoardContact](BoardContact.antt) derives the setup
+writes from bus pins, clock and linkage conditions. The former
++1/+2 write times are retained in `Replay` for the incompatibility
+proof. [EntryFetch.Joint](EntryFetch.antt) uses one CPU history and
+one TIA history from the STA through the $B1 fetch. It obtains the
+first read trace and initial PC controls from the same WSYNC
+transition. Instruction requests, storage, bus responses, switching
+and the second read trace still require evidence.
+
+Two separate simulations from reset used the same controller history
+and software RIOT. Across 333 timed pictures and both lanes, all
+213,120 score samples agreed with reference frames when shifted two
+colour clocks right on PHI2. With zero shift 89,307 differed. Swapping
+lanes gave 9,164 differences. On the last picture the first lane
+finished at 5.57 with distance 24,929 and no disqualification. The
+second showed 5.54 with distance zero. The two simulations used
+separate CPU reset and TIA warmup, and supply no universal reset proof.
+Earlier capture checks below refer to the old convention.
 
 ## Adversarial checks
 

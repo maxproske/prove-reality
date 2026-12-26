@@ -12,7 +12,7 @@ from Rattle.dragster.crate.proofs.Pads use Write, Edge, Address, Byte, Lanes, He
 from Rattle.dragster.crate.proofs.ClockPad use Phi2Links, Physical, phi2-fall, phi2-rise, edge
 from Rattle.dragster.crate.proofs.BoardSync use line, middle, Store
 from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
-from Rattle.dragster.crate.proofs.Contact use Contact, events, tick
+from Rattle.dragster.crate.proofs.Contact use Contact, Replay, events, tick
 from Rattle.dragster.crate.proofs.Observe use History
 from Rattle.dragster.specs.Video use Program
 from Rattle.dragster.crate.proofs.WsStore use recorded
@@ -73,11 +73,6 @@ incompatible beam cpu o i k a value t lt exact links w =
   let rise = phi2-rise beam cpu o i k k t lt exact links in
   grind_qf only (rise.0,w.0.2)
 
--- A reindexing of the bus samples only. Pixel times keep their original
--- reference. The line origin and cycle number can vary by instruction.
-abbrev pub shift : (ℕ → Wire) → ℕ → Wire
-shift beam t = beam (t + 3)
-
 abbrev pub Board : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → (ℕ → Wire) →
   (ℕ → ℕ) → (ℕ → ℕ) → Type 0
 Board rom keys c d beam cpu origin cycle =
@@ -91,13 +86,11 @@ Board rom keys c d beam cpu origin cycle =
 
 pub contact : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
   (beam cpu : ℕ → Wire) (origin cycle : ℕ → ℕ) →
-  Board rom keys c d beam cpu origin cycle → Contact rom keys c d (shift beam)
+  Board rom keys c d beam cpu origin cycle → Contact rom keys c d beam
 contact rom keys c d beam cpu origin cycle board n a value xs log sel =
   let k = tick rom keys c d n in
   let h = board n a value xs log sel in
-  let w = write beam cpu (origin n) (cycle n) k a value h.0 h.1 h.2 h.3 sel h.4 in
-  subst (λ j. Write (shift beam (k + 1)) (beam j) a value) omega
-    (subst (λ j. Write (beam j) (beam (k + 5)) a value) omega w)
+  write beam cpu (origin n) (cycle n) k a value h.0 h.1 h.2 h.3 sel h.4
 
 -- The instruction's observed write forces the old Contact premise to
 -- request a falling edge at a time when the board has a rising edge.
@@ -107,19 +100,12 @@ pub no-contact : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
   let k = tick rom keys c d n in
   Program rom → r.0.pc ≡ 0xF1DC →
   Timing (line beam o) (middle beam o) 0 → i < 76 → k ≡ o + 6 * i + 1 →
-  Phi2Links beam cpu k k → Contact rom keys c d beam → ⊥
+  Phi2Links beam cpu k k → Replay rom keys c d beam → ⊥
 no-contact rom keys c d beam cpu n o i program pc timing lt exact links old =
   let r = run Machine (bus rom keys) n c d in
   let log = recorded rom keys r.0 r.1 program pc in
   let w = old n 2 r.0.a (None ∷ None ∷ []) log refl in
   incompatible beam cpu o i (tick rom keys c d n) 2 r.0.a timing lt exact links w
-
-pub unshift : (beam : ℕ → Wire) (k a value : ℕ) →
-  Write (shift beam (k + 1)) (shift beam (k + 2)) a value →
-  Write (beam (k + 4)) (beam (k + 5)) a value
-unshift beam k a value w =
-  subst (λ j. Write (beam (k + 4)) (beam j) a value) omega
-    (subst (λ j. Write (beam j) (shift beam (k + 2)) a value) omega w)
 
 -- A logical CPU address can include bits above A12. Neither the two
 -- variable chip selects nor the six register pins observe those bits.
