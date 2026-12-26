@@ -26,8 +26,9 @@ from Rattle.dragster.types use
     lift-Cell as Cell, Kept, Byte, Lost, lift-State as State, lift-Next as Next, Stuck, One, Two
 from Rattle.dragster.specs.Atari use Atari, atari, in_ram, in_rom, written
 from Rattle.dragster.specs.Bound use machine
+from Rattle.dragster.crate.proofs.Pick use either, zero-is
 from Rattle.dragster.specs.Abstract use
-    Agrees, Fits, Holds, Keeps, a_add, a_alu, a_changed, a_compare, a_exec, a_find, a_implied, a_modify, a_of,
+    poll, Agrees, Fits, Holds, Keeps, a_add, a_alu, a_changed, a_compare, a_exec, a_find, a_implied, a_modify, a_of,
     a_pushed_out, a_register, a_set_nz, a_step, a_sum, a_taken, added, cpu_of, as_cell, carry_of, cell_value, down, is_negative,
     is_zero, negative_of, next_in_page, on, on1, on2, operand, overflow_of, peek, to, turned, up, within, write, zero_of
 
@@ -783,6 +784,27 @@ rts-case rom world before s c b h keeps (Some sp) spm fit =
         (peek-sound rom world before s b1 k1 (Some (stack (sp + 1))) (stack (sp + 1)) refl)
         (peek-sound rom world before s b2 k2 (Some (stack (sp + 2))) (stack (sp + 2)) refl)))
 
+poll-sound : (op : Read) (flag : Bool) (before : ℕ → ℕ) (t : State) (c : Cpu) (m pc : ℕ) (b : Atari) →
+  Meets before t (jump (alu op c m) pc) b → Lands before (poll op flag t) (jump (alu op c m) pc) b
+poll-sound Lda true before t c m pc b met =
+  let h = met.0 in
+  elim (either (eqb m 0)) [
+    inl z ↦ inl ((h.0, zero-is m z, h.2, h.3, h.4, h.5, z, h.7, h.8, h.9, h.10, h.11, h.12, h.13), met.1)
+  | inr nz ↦ inr ((h.0, h.1, h.2, h.3, h.4, h.5, nz, h.7, h.8, h.9, h.10, h.11, h.12, h.13), met.1)
+  ]
+poll-sound Lda false before t c m pc b met = met
+poll-sound Ora flag before t c m pc b met = met
+poll-sound And flag before t c m pc b met = met
+poll-sound Eor flag before t c m pc b met = met
+poll-sound Adc flag before t c m pc b met = met
+poll-sound Sbc flag before t c m pc b met = met
+poll-sound Cmp flag before t c m pc b met = met
+poll-sound Cpx flag before t c m pc b met = met
+poll-sound Cpy flag before t c m pc b met = met
+poll-sound Bit flag before t c m pc b met = met
+poll-sound Ldx flag before t c m pc b met = met
+poll-sound Ldy flag before t c m pc b met = met
+
 -- One instruction, the opcode already read: the machine lands in a successor, if there is one.
 pub exec-sound : (rom : List ℕ) (world before : ℕ → ℕ) (instr : Instr) (s : State) (c : Cpu) (b : Atari) → Holds s c
   → Keeps before s b.ram
@@ -794,9 +816,11 @@ exec-sound rom world before (ReadImm op) s c b h keeps =
 exec-sound rom world before (ReadMem op mode) s c b h keeps =
   let f = find (machine rom world) false mode c b in
   let fs = find-sound rom world before false mode s c b h keeps in
-  read-done rom world before op s c (R rom world f.bus f.addr) (bytes mode) h
+  poll-sound op (eqb s.pc 0xF046) before (on (a_alu op s (peek rom s (a_find rom mode s))) (bytes mode)) c
+    (V rom world f.bus f.addr) (ahead c.pc (bytes mode)) (R rom world f.bus f.addr)
+    (read-done rom world before op s c (R rom world f.bus f.addr) (bytes mode) h
     (after-read rom world before s f.bus fs.1 f.addr) (peek rom s (a_find rom mode s)) (V rom world f.bus f.addr)
-    (peek-sound rom world before s f.bus fs.1 (a_find rom mode s) f.addr fs.0) (byte-read rom world f.bus f.addr)
+    (peek-sound rom world before s f.bus fs.1 (a_find rom mode s) f.addr fs.0) (byte-read rom world f.bus f.addr))
 exec-sound rom world before (Store reg mode) s c b h keeps =
   let f = find (machine rom world) true mode c b in
   let fs = find-sound rom world before true mode s c b h keeps in

@@ -1,8 +1,11 @@
+from Rattle.dragster.crate.proofs.Observe use Probe, probe, empty, emit
 from RattleGenerated.Prelude use [], length, ◌∷◌, ◌++◌, ◌||◌, ◌⊎◌
 from Rattle.dragster.types use video-Store as Store
 from Rattle.dragster.specs.Video use Sequence, strobe
 from Rattle.dragster.crate.proofs.Period use aligned
 from native.List use length-append, get_or, get_or-append, get_or-append_right, get_elem?, get_elem?-eq-get_or
+from Rattle.dragster.specs.Atari use Atari, atari
+from Rattle.cpu.specs.Step use pins13
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
   List, None, Option, Some, cond, eqb, false, inl, inr, refl, true, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌
@@ -35,34 +38,16 @@ join {D} {bus} (suc n) k {c} {d} {e} {a} {b} {z} {i} {j} first second =
       let h : k + suc n ≡ suc (k + n) = omega in
       subst (λ s. run D bus s c a ≡ (e, z, Some (i + j))) (sym h) (grind only (x, y, first, rest))
 
--- A probe attached at a WSYNC release. It only observes writes to GRP0
--- and GRP1. All other reads in this kernel come from ROM and RAM.
-pub record Probe : Type 0 where
-  pub tick : ℕ
-  pub log : List Store
-
 abbrev read : Probe → Probe
 read s = record s { tick = s.tick + 1 }
 
-abbrev emit : List Store → ℕ → ℕ → ℕ → List Store
-emit xs t a v = xs ++ [ record { tick = t; port = a; value = v } ]
-
-abbrev pub probe : ℕ → Memory → Bus Probe
-probe origin m = record {
-  value = λ s a. m a;
-  after_read = λ s a. read s;
-  after_write = λ s a v. record {
-    tick = cond (eqb a 2) (aligned (s.tick + 1)) (s.tick + 1);
-    log = cond (eqb a 27 || eqb a 28) (emit s.log (origin + (s.tick + 1)) a v) s.log;
-  };
-}
-
-stable : (origin : ℕ) (m : Memory) → Stable Probe (probe origin m) (λ s. m) read
-stable origin m = record {
-  reads = λ s a local. refl;
-  next = λ s a local. refl;
+stable : (origin : ℕ) (rom : List ℕ) (w : Memory) →
+  Stable Probe (probe origin rom w) (λ s. image rom s.console.ram) read
+stable origin rom w = record {
+  reads = λ s a local. elim local [ inl lo ↦ grind | inr hi ↦ grind ];
+  next = λ s a local. elim local [ inl lo ↦ grind | inr hi ↦ grind ];
   same = λ s. refl;
-  grp = λ s a v lo hi. refl;
+  grp = λ s a v lo hi. grind;
 }
 
 abbrev pub Prefix : Face → List ℕ → ℕ → List Store → Type 0
@@ -84,7 +69,7 @@ push {f} {rom} {n} {xs} p w eq =
 abbrev pub line : Face → List ℕ → ℕ → Memory → Probe → Probe
 line f rom y m s =
   let g = λ (d : ℕ). row rom d y in
-  effect (probe f.origin m) read s (g f.tens) (g f.ones) (g f.tenths) (g f.hundredths) (g f.gear)
+  effect (probe f.origin rom m) read s (g f.tens) (g f.ones) (g f.tenths) (g f.hundredths) (g f.gear)
 
 abbrev advance : ℕ → ℕ → ℕ
 advance zero t = t
@@ -127,43 +112,43 @@ part f rom y c s =
   (c.pc ≡ 0xF1F7) × (c.y + y ≡ 7) × (c.x + y ≤ 10) × (7 ≤ c.x + y)
   × (s.tick ≡ 76 * y + 48) × Prefix f rom (7 * (y + 1)) s.log
 
-begin : (f : Face) (rom : List ℕ) (ram : ℕ → ℕ) → Setup f rom ram →
-  (y : ℕ) (c : Cpu) (s : Probe) → Ready f rom y c s →
+begin : (f : Face) (rom : List ℕ) (w : Memory) →
+  (y : ℕ) (c : Cpu) (s : Probe) → Setup f rom s.console.ram → Ready f rom y c s →
   (d : Cpu) × (z : Probe) ×
-    (run Probe (probe f.origin (image rom ram)) 13 c s ≡ (d, z, Some 48)) × part f rom y d z
-begin f rom ram setup y c s ready =
-  let m = image rom ram in
-  let h = draw (stable f.origin m) c s rom ram f refl ready.0 (omega only ready.1) setup.0 setup.1 in
-  let z = line f rom (7 - c.y) m s in
+    (run Probe (probe f.origin rom w) 13 c s ≡ (d, z, Some 48)) × part f rom y d z × (z.console ≡ s.console)
+begin f rom w y c s setup ready =
+  let ram = s.console.ram in
+  let h = draw (stable f.origin rom w) c s rom ram f refl ready.0 (omega only ready.1) setup.0 setup.1 in
+  let z = line f rom (7 - c.y) w s in
   let d = jump (load_a c (row rom f.gear (7 - c.y))) 0xF1F7 in
-  let ended = seven f rom (7 - c.y) m s (omega only (ready.1, ready.4))
+  let ended = seven f rom (7 - c.y) w s (omega only (ready.1, ready.4))
     (subst (λ k. Prefix f rom (7 * k) s.log) (omega only ready.1) ready.5) in
   (d, z, h, (refl, ready.1, ready.2, ready.3, ended.0 ∙ ap (λ t. t + 48) ready.4,
-    subst (λ k. Prefix f rom (7 * (k + 1)) z.log) (omega only ready.1) ended.1))
+    subst (λ k. Prefix f rom (7 * (k + 1)) z.log) (omega only ready.1) ended.1), refl)
 
 -- 48 + 15 + 3 = 66 active clocks, followed by ten held clocks.
-next : (f : Face) (rom : List ℕ) (ram : ℕ → ℕ) → Setup f rom ram →
-  (y : ℕ) (c : Cpu) (s : Probe) → part f rom y c s → y < 7 →
+next : (f : Face) (rom : List ℕ) (w : Memory) →
+  (y : ℕ) (c : Cpu) (s : Probe) → Setup f rom s.console.ram → part f rom y c s → y < 7 →
   (d : Cpu) × (z : Probe) ×
-    (run Probe (probe f.origin (image rom ram)) 6 c s ≡ (d, z, Some 18)) × Ready f rom (y + 1) d z
-next f rom ram setup y c s state more =
-  let m = image rom ram in
-  let bus = probe f.origin m in
-  let st = stable f.origin m in
+    (run Probe (probe f.origin rom w) 6 c s ≡ (d, z, Some 18)) × Ready f rom (y + 1) d z × (z.console ≡ s.console)
+next f rom w y c s setup state more =
+  let m = image rom s.console.ram in
+  let bus = probe f.origin rom w in
+  let st = stable f.origin rom w in
   let v = m (0xF56A + c.x) in
   let d = jump (down c v) 0xF1DC in
   let z = tail bus read s v in
   let b = read (read (read (read z))) in
-  let p = finish st c s state.0 (omega only state.2) (setup.0 ram).1 in
+  let p = finish st c s state.0 (omega only state.2) (setup.0 s.console.ram).1 in
   let a = p.2 (grind only (state.1, more)) in
-  let w = store st d b 2 (omega, omega) (setup.0 ram).1.9 (setup.0 ram).1.10 in
+  let w = store st d b 2 (omega, omega) (setup.0 s.console.ram).1.9 (setup.0 s.console.ram).1.10 in
   let e = jump d 0xF1DE in
   let u = send bus read b 2 d.a in
   let last : run Probe bus 1 d b ≡ (e, u, Some 3) =
     chain {D = Probe} {bus = bus} {c = d} {b = b} {n = 0} w refl in
   let eq = join {D = Probe} {bus = bus} 5 1 {c = c} {a = s} a last in
   (e, u, eq, (refl, omega only (state.1, more), omega only (state.2, state.3, more),
-    omega only (state.2, state.3, more), omega only state.4, state.5))
+    omega only (state.2, state.3, more), omega only state.4, state.5), refl)
 
 abbrev count : ℕ → ℕ
 count zero = 18
@@ -176,37 +161,35 @@ cycles (suc n) = 48 + (18 + cycles n)
 abbrev pub Complete : Face → List ℕ → Cpu → Probe → Type 0
 Complete f rom c s = (c.pc ≡ 0xF200) × (s.tick ≡ 593) × Sequence f s.log rom
 
-rows : (f : Face) (rom : List ℕ) (ram : ℕ → ℕ) → Setup f rom ram →
-  (n y : ℕ) (c : Cpu) (s : Probe) → Ready f rom y c s → n + y ≡ 7 →
+rows : (f : Face) (rom : List ℕ) (w : Memory) →
+  (n y : ℕ) (c : Cpu) (s : Probe) → Setup f rom s.console.ram → Ready f rom y c s → n + y ≡ 7 →
   (d : Cpu) × (z : Probe) ×
-    (run Probe (probe f.origin (image rom ram)) (count n) c s ≡ (d, z, Some (cycles n))) × Complete f rom d z
-rows f rom ram setup zero y c s start last =
-  let m = image rom ram in
-  let bus = probe f.origin m in
-  let a = begin f rom ram setup y c s start in
+    (run Probe (probe f.origin rom w) (count n) c s ≡ (d, z, Some (cycles n))) × Complete f rom d z
+rows f rom w zero y c s setup start last =
+  let bus = probe f.origin rom w in
+  let a = begin f rom w y c s setup start in
   let st = a.3 in
+  let m = image rom a.1.console.ram in
+  let ok = subst (λ d. Setup f rom d.ram) (sym a.4) setup in
   let v = m (0xF56A + a.0.x) in
   let d = jump (down a.0 v) 0xF200 in
   let z = read (read (tail bus read a.1 v)) in
-  let p = finish (stable f.origin m) a.0 a.1 st.0 (omega only st.2) (setup.0 ram).1 in
+  let p = finish (stable f.origin rom w) a.0 a.1 st.0 (omega only st.2) (ok.0 a.1.console.ram).1 in
   let end = p.1 (grind only (st.1, last)) in
   (d, z, join {D = Probe} {bus = bus} 13 5 {c = c} {a = s} a.2 end, (refl, omega only (st.4, last),
     subst (λ k. Prefix f rom k a.1.log) (omega only last) st.5))
-rows f rom ram setup (suc n) y c s start left =
-  let bus = probe f.origin (image rom ram) in
-  let a = begin f rom ram setup y c s start in
-  let b = next f rom ram setup y a.0 a.1 a.3 (omega only left) in
-  let rest = rows f rom ram setup n (y + 1) b.0 b.1 b.3 (omega only left) in
+rows f rom w (suc n) y c s setup start left =
+  let bus = probe f.origin rom w in
+  let a = begin f rom w y c s setup start in
+  let b = next f rom w y a.0 a.1 (subst (λ d. Setup f rom d.ram) (sym a.4) setup) a.3 (omega only left) in
+  let rest = rows f rom w n (y + 1) b.0 b.1 (subst (λ d. Setup f rom d.ram) (sym (b.4 ∙ a.4)) setup) b.3 (omega only left) in
   let after = join {D = Probe} {bus = bus} 6 (count n) {c = a.0} {a = a.1} b.2 rest.2 in
   (rest.0, rest.1, join {D = Probe} {bus = bus} 13 (count n + 6) {c = c} {a = s} a.2 after, rest.3)
 
-abbrev pub empty : Probe
-empty = record { tick = 0; log = [] }
-
-pub strip : (f : Face) (rom : List ℕ) (ram : ℕ → ℕ) → Setup f rom ram →
+pub strip : (f : Face) (rom : List ℕ) (w : Memory) (b : Atari) → Setup f rom b.ram →
   (c : Cpu) → c.pc ≡ 0xF1DE → c.y ≡ 7 → 7 ≤ c.x → c.x ≤ 10 →
   (d : Cpu) × (z : Probe) ×
-    (run Probe (probe f.origin (image rom ram)) 151 c empty ≡ (d, z, Some 523)) × Complete f rom d z
-strip f rom ram setup c pc cy lo hi =
-  rows f rom ram setup 7 0 c empty
+    (run Probe (probe f.origin rom w) 151 c (empty b) ≡ (d, z, Some 523)) × Complete f rom d z
+strip f rom w b setup c pc cy lo hi =
+  rows f rom w 7 0 c (empty b) setup
     (pc, omega, omega, omega, refl, (refl, λ i low. absurd (omega only low))) refl

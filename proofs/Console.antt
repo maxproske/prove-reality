@@ -1,3 +1,4 @@
+from Rattle.dragster.crate.proofs.Observe use Observed, Probe, tap, probe, empty, unchanged, update
 -- A stateful console can be replayed by Atari's stream of external bytes.
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
@@ -34,6 +35,9 @@ project ram d h = record { ram = ram d; heard = h }
 
 -- A fragment owns just [h,k). This lets us concatenate fragments even
 -- when the second sequence of addresses depends on the first one's data.
+abbrev mark : {D : Type 0} → (D → ℕ → ℕ) → Observed D → ℕ → Probe
+mark ram s h = record { console = project ram s.console h; tick = s.tick; log = s.log }
+
 abbrev Agrees : ℕ → ℕ → World → World → Type 0
 Agrees h k w t = (i : ℕ) → h ≤ i → i < k → w i ≡ t i
 
@@ -42,31 +46,31 @@ Program X = (B : Type 0) → Bus B → B → X × B
 
 abbrev Valid : {X : Type 0} → Program X → Type 1
 Valid p = (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) → Wiring D rom dev ram →
-  (d : D) (h : ℕ) → (k : ℕ) × (h ≤ k) × (t : World) × ((w : World) → Agrees h k w t →
-    let r = p D (pins13 D dev) d in
-    p Atari (machine rom w) (project ram d h) ≡ (r.0, project ram r.1 k))
+  (origin : ℕ) (d : Observed D) (h : ℕ) → (k : ℕ) × (h ≤ k) × (t : World) × ((w : World) → Agrees h k w t →
+    let r = p (Observed D) (tap D origin (pins13 D dev)) d in
+    p Probe (probe origin rom w) (mark ram d h) ≡ (r.0, mark ram r.1 k))
 
 record Action (X : Type 0) : Type 1 where
   prog : Program X
   valid : Valid prog
 
 abbrev pure : {X : Type 0} → X → Action X
-pure x = record { prog = λ B bus b. (x, b); valid = λ D rom dev ram wire d h. (h, omega, λ i. 0, λ w same. refl) }
+pure x = record { prog = λ B bus b. (x, b); valid = λ D rom dev ram wire origin d h. (h, omega, λ i. 0, λ w same. refl) }
 
 abbrev chain : {X Y : Type 0} → Program X → (X → Program Y) → Program Y
 chain p q B bus b = let r = p B bus b in q r.0 B bus r.1
 
 chain-valid : {X Y : Type 0} (p : Program X) (q : X → Program Y) → Valid p → ((x : X) → Valid (q x)) → Valid (chain p q)
-chain-valid p q first next D rom dev ram wire d h =
-  let r = p D (pins13 D dev) d in
-  let s = first D rom dev ram wire d h in
-  let u = next r.0 D rom dev ram wire r.1 s.0 in
+chain-valid p q first next D rom dev ram wire origin d h =
+  let r = p (Observed D) (tap D origin (pins13 D dev)) d in
+  let s = first D rom dev ram wire origin d h in
+  let u = next r.0 D rom dev ram wire origin r.1 s.0 in
   (u.0, omega only (s.1, u.1), λ i. cond (leb s.0 i) (u.2 i) (s.2 i), λ w same.
     let left : Agrees h s.0 w s.2 = λ i lo hi.
           same i lo (omega only (hi, u.1)) ∙ (grind_qf only hi) in
     let right : Agrees s.0 u.0 w u.2 = λ i lo hi.
           same i (omega only (lo, s.1)) hi ∙ (grind_qf only lo) in
-    ap (λ z. q z.0 Atari (machine rom w) z.1) (s.3 w left) ∙ u.3 w right)
+    ap (λ z. q z.0 Probe (probe origin rom w) z.1) (s.3 w left) ∙ u.3 w right)
 
 abbrev bind : {X Y : Type 0} → Action X → (X → Action Y) → Action Y
 bind p q = record {
@@ -100,7 +104,8 @@ abbrev fetch : ℕ → Program ℕ
 fetch a B bus b = (bus.value b a, bus.after_read b a)
 
 fetch-valid : (addr : ℕ) → Valid (fetch addr)
-fetch-valid addr D rom dev ram wire d h =
+fetch-valid addr D rom dev ram wire origin s h =
+  let d = s.console in
   let a = addr % 8192 in
   let small : a < 8192 = omega in
   let k = end-read (in_rom a) (in_ram a) h in
@@ -111,7 +116,8 @@ fetch-valid addr D rom dev ram wire d h =
     let state : (atari rom w).after_read b a ≡ project ram (dev.after_read d a) k =
           read-state (in_rom a || in_ram a) b ∙
           ap (λ mem. record { ram = mem; heard = k }) (sym (wire.keeps d a small)) in
-    ap (λ n. (n, (atari rom w).after_read b a)) v ∙ ap (λ t. (dev.value d a, t)) state)
+    ap (λ n. (n, (probe origin rom w).after_read (mark ram s h) addr)) v ∙
+    ap (λ t. (dev.value d a, record (mark ram s h) { console = t; tick = s.tick + 1 })) state)
 
 abbrev rd : ℕ → Action ℕ
 rd a = record { prog = fetch a; valid = fetch-valid a }
@@ -125,10 +131,11 @@ abbrev store : ℕ → ℕ → Program ℕ
 store a v B bus b = (v, bus.after_write b a v)
 
 store-valid : (addr v : ℕ) → Valid (store addr v)
-store-valid addr v D rom dev ram wire d h =
+store-valid addr v D rom dev ram wire origin s h =
+  let d = s.console in
   let a = addr % 8192 in
   (h, omega, λ i. 0, λ w same.
-    ap (λ t. (v, t)) (write-state (in_ram a) (project ram d h) (written (ram d) (a % 128) v) ∙
+    ap (λ t. (v, update origin (mark ram s h) addr v t)) (write-state (in_ram a) (project ram d h) (written (ram d) (a % 128) v) ∙
       ap (λ mem. record { ram = mem; heard = h }) (sym (wire.writes d a v omega))))
 
 abbrev wr : ℕ → ℕ → Action ℕ
@@ -318,19 +325,74 @@ resume n r B bus b =
       (rest.0, rest.1, elim rest.2 [ None ↦ None | Some more ↦ Some (cycles + more) ])
   ])
 
-resume-ok : (n : ℕ) → ((c : Cpu) → Valid (many n c)) → (c : Cpu) (o : Option ℕ) → Valid (resume n (c, o))
-resume-ok n ih c None = (pure (c, None)).valid
-resume-ok n ih c (Some cycles) =
-  let p : Action Outcome = record { prog = many n c; valid = ih c } in
-  (bind p (λ r. pure (r.0, elim r.1 [ None ↦ None | Some more ↦ Some (cycles + more) ]))).valid
+-- Use one world for all prefixes. The projected read count at a prefix
+-- may be smaller than the amount of world reserved for the whole run.
+abbrev Trace : (ℕ → Program Outcome) → ℕ → Type 1
+Trace f n = (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) → Wiring D rom dev ram →
+  (origin : ℕ) (d : Observed D) (h : ℕ) → (k : ℕ) × (h ≤ k) × (t : World) × ((w : World) → Agrees h k w t →
+    (i : ℕ) → i ≤ n → (j : ℕ) × (let r = f i (Observed D) (tap D origin (pins13 D dev)) d in
+      f i Probe (probe origin rom w) (mark ram d h) ≡ (r.0, mark ram r.1 j)))
 
-many-ok : (n : ℕ) (c : Cpu) → Valid (many n c)
-many-ok zero c = (pure (c, Some 0)).valid
-many-ok (suc n) c = chain-valid (one c) (resume n) (one-ok c)
-  (λ r. resume-ok n (many-ok n) r.0 r.1)
+resume-ok : (n : ℕ) → ((c : Cpu) → Trace (λ i. many i c) n) → (c : Cpu) (o : Option ℕ) →
+  Trace (λ i. resume i (c, o)) n
+resume-ok n ih c None D rom dev ram wire origin d h = (h, omega, λ i. 0, λ w same i lt. (h, refl))
+resume-ok n ih c (Some cycles) D rom dev ram wire origin d h =
+  let u = ih c D rom dev ram wire origin d h in
+  (u.0, u.1, u.2, λ w same i lt.
+    let r = u.3 w same i lt in
+    (r.0, ap (λ p. ((p.0.0, elim p.0.1 [ None ↦ None | Some more ↦ Some (cycles + more) ]), p.1)) r.1))
 
--- No reset assumptions. Even a run ending at an undocumented opcode
--- replays with the same None. One world suffices for the whole finite run.
+prefix : (P : ℕ → Type 0) → P 0 → ((i : ℕ) → P (suc i)) → (i : ℕ) → P i
+prefix P none more zero = none
+prefix P none more (suc i) = more i
+
+many-ok : (n : ℕ) (c : Cpu) → Trace (λ i. many i c) n
+many-ok zero c D rom dev ram wire origin d h =
+  (h, omega, λ i. 0, λ w same i lt. let z : 0 ≡ i = omega only lt in (h, subst (λ m.
+    let actual = many m c (Observed D) (tap D origin (pins13 D dev)) d in
+    many m c Probe (probe origin rom w) (mark ram d h) ≡ (actual.0, mark ram actual.1 h))
+    z refl))
+many-ok (suc n) c D rom dev ram wire origin d h =
+  let r = one c (Observed D) (tap D origin (pins13 D dev)) d in
+  let s = one-ok c D rom dev ram wire origin d h in
+  let u = resume-ok n (many-ok n) r.0.0 r.0.1 D rom dev ram wire origin r.1 s.0 in
+  (u.0, omega only (s.1, u.1), λ i. cond (leb s.0 i) (u.2 i) (s.2 i), λ w same.
+    let left : Agrees h s.0 w s.2 = λ i lo hi.
+          same i lo (omega only (hi, u.1)) ∙ (grind_qf only hi) in
+    let right : Agrees s.0 u.0 w u.2 = λ i lo hi.
+          same i (omega only (lo, s.1)) hi ∙ (grind_qf only lo) in
+    prefix (λ i. i ≤ suc n → (j : ℕ) × (let actual = many i c (Observed D) (tap D origin (pins13 D dev)) d in
+      many i c Probe (probe origin rom w) (mark ram d h) ≡ (actual.0, mark ram actual.1 j)))
+      (λ lt. (h, refl)) (λ j lt.
+        let rest = u.3 w right j (omega only lt) in
+        (rest.0, ap (λ z. resume j z.0 Probe (probe origin rom w) z.1) (s.3 w left) ∙ rest.1)))
+
+pub replay-all : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) → Wiring D rom dev ram →
+  (n : ℕ) (c : Cpu) (d : D) →
+  (world : ℕ → ℕ) × ((i : ℕ) → i ≤ n →
+    let actual = run D (pins13 D dev) i c d in
+    let model = ran rom world i c (record { ram = ram d; heard = 0 }) in
+    (model.0 ≡ actual.0) × (model.1.ram ≡ ram actual.1) × (model.2 ≡ actual.2))
+replay-all D rom dev ram wire n c d =
+  let s = many-ok n c D rom dev ram wire 0 (empty d) 0 in
+  (s.2, λ i lt.
+    let same = (s.3 s.2 (λ j lo hi. refl) i lt).1 in
+    let m = unchanged Atari 0 (machine rom s.2) i c (project ram d 0) in
+    let r = unchanged D 0 (pins13 D dev) i c d in
+    (m.0 ∙ ap (λ p. p.0.0) same ∙ sym r.0,
+     ap (λ b. b.ram) m.1 ∙ ap (λ p. p.1.console.ram) same ∙ ap ram (sym r.1),
+     m.2 ∙ ap (λ p. p.0.1) same ∙ sym r.2))
+
+pub observed : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) → Wiring D rom dev ram →
+  (origin n : ℕ) (c : Cpu) (d : D) →
+  (world : ℕ → ℕ) × (let actual = run (Observed D) (tap D origin (pins13 D dev)) n c (empty d) in
+    let model = run Probe (probe origin rom world) n c (empty (project ram d 0)) in
+    (model.0 ≡ actual.0) × (model.1.log ≡ actual.1.log) × (model.1.tick ≡ actual.1.tick) × (model.2 ≡ actual.2))
+observed D rom dev ram wire origin n c d =
+  let s = many-ok n c D rom dev ram wire origin (empty d) 0 in
+  let same = (s.3 s.2 (λ j lo hi. refl) n omega).1 in
+  (s.2, (ap (λ p. p.0.0) same, ap (λ p. p.1.log) same, ap (λ p. p.1.tick) same, ap (λ p. p.0.1) same))
+
 pub replay : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) → Wiring D rom dev ram →
   (n : ℕ) (c : Cpu) (d : D) →
   let actual = run D (pins13 D dev) n c d in
@@ -338,9 +400,8 @@ pub replay : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → �
     (let model = ran rom world n c (record { ram = ram d; heard = 0 }) in
       (model.0 ≡ actual.0) × (model.1.ram ≡ ram actual.1) × (model.2 ≡ actual.2))
 replay D rom dev ram wire n c d =
-  let s = many-ok n c D rom dev ram wire d 0 in
-  let same = s.3 s.2 (λ i lo hi. refl) in
-  (s.2, (ap (λ r. r.0.0) same, ap (λ r. r.1.ram) same, ap (λ r. r.0.1) same))
+  let s = replay-all D rom dev ram wire n c d in
+  (s.0, s.1 n omega)
 
 -- Bound supplies the reset assumptions and rules out None. The count
 -- is of nonstalled CPU cycles, not elapsed time on the console.

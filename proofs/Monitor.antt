@@ -1,0 +1,82 @@
+-- Find the real row entry in each lane, then instrument its continuation
+-- with a clock and two graphics ports. No log is an input to this theorem.
+from RattleGenerated.Prelude use
+  List, Some, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use Bus, pins13, run
+from Rattle.dragster.types use frame-Car as Car
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Frame use car, byte
+from Rattle.dragster.specs.Bound use Bound, Panel, Lift, TOP, Wired, vector
+from Rattle.dragster.specs.Rules use Fastest
+from Rattle.dragster.specs.Video use Face, Font, Program, image, layout
+from Rattle.dragster.specs.Scope use AtRow, Kernel, Stages, icon
+from Rattle.dragster.crate.proofs.Console use Wiring, console-bound, observed
+from Rattle.dragster.crate.proofs.Display use console-rows, DeviceRows
+from Rattle.dragster.crate.proofs.Picture use Readable, Result, clock, picture
+from Rattle.dragster.crate.proofs.Scan use Latches, Raster, readout
+from Rattle.dragster.crate.proofs.Strip use Setup, strip
+from Rattle.dragster.crate.proofs.Observe use Observed, Probe, tap, empty, unchanged
+from Rattle.dragster.specs.Video use Sequence
+
+setup : (f : Face) (rom : List ℕ) (m : ℕ) (c : Cpu) (d : Atari) → Program rom → Readable f →
+  AtRow f m 7 c d → Setup f rom d.ram
+setup f rom m c d program ok entry =
+  let p = entry.6 in
+  (program, ((omega, omega, grind only (p.0, ok.0), grind only (p.0, ok.0), omega only ok.0),
+    (omega, omega, grind only (p.1, ok.1), grind only (p.1, ok.1), omega only ok.1),
+    (omega, omega, grind only (p.2, ok.2), grind only (p.2, ok.2), omega only ok.2),
+    (omega, omega, grind only (p.3, ok.3), grind only (p.3, ok.3), omega only ok.3),
+    (omega, omega, grind only (p.4, p.5), grind only (p.4, p.5), p.5)))
+
+abbrev pub Shown : (D : Type 0) → List ℕ → Bus D → (D → ℕ → ℕ) → Cpu → D → ℕ → Car → Type 0
+Shown D rom dev ram c d n a =
+  a.out ≡ 0 → 0x61 ≤ a.far → (origin : ℕ) →
+  let f = layout origin (icon a.gear) 0 a in
+  (i : ℕ) × (i ≤ n) × (let r = run D (pins13 D dev) i c d in
+    (r.0.pc ≡ 0xF1DE) × ((cycles : ℕ) × (r.2 ≡ Some cycles)) ×
+    (let raw = run D (pins13 D dev) 151 r.0 r.1 in
+     let out = (run (Observed D) (tap D origin (pins13 D dev)) 151 r.0 (empty r.1)).1 in
+     (raw.0.pc ≡ 0xF200) × (raw.2 ≡ Some 523) × (out.tick ≡ 593) × Sequence f out.log rom ×
+    ((before : ℕ → Latches) (x lag : ℕ) → 81 ≤ x → x ≤ 84 → lag ≤ 2 →
+      let at = Raster f out.log before x lag in
+      Result a (readout (at 0 (λ s. s.delayed0))) (readout (at 8 (λ s. s.delayed1)))
+        (readout (at 24 (λ s. s.delayed1))) (readout (at 32 (λ s. s.delayed0))))))
+
+lane : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) (c : Cpu) (d : D) (n wait : ℕ) (a : Car) →
+  Wiring D rom dev ram → Font rom → Program rom → Panel wait a → DeviceRows D dev ram c d n a → Shown D rom dev ram c d n a
+lane D rom dev ram c d n wait a wire font program panel rows clean over origin =
+  let safe = subst (λ w. Panel w a) (panel clean over).0 panel in
+  let f = layout origin (icon a.gear) 0 a in
+  let readable = (clock origin (icon a.gear) 0 a safe clean over).0 in
+  let seen = rows clean over origin 7 omega in
+  let r = run D (pins13 D dev) seen.0 c d in
+  let b : Atari = record { ram = ram r.1; heard = 0 } in
+  let at = seen.2.1 in
+  let fixed = setup f rom a.mid r.0 b program readable at in
+  let same = observed D rom dev ram wire origin 151 r.0 r.1 in
+  let raw = unchanged D origin (pins13 D dev) 151 r.0 r.1 in
+  let done = strip f rom same.0 b fixed r.0 at.0 at.2 (grind only at.1) (grind only at.1) in
+  let pc = ap (λ cpu. cpu.pc) (raw.0 ∙ sym same.1.0 ∙ ap (λ p. p.0) done.2) ∙ done.3.0 in
+  let cycles = raw.2 ∙ sym same.1.3 ∙ ap (λ p. p.2) done.2 in
+  let tick = sym same.1.2 ∙ ap (λ p. p.1.tick) done.2 ∙ done.3.1 in
+  let log = sym (ap (λ p. p.1.log) done.2) ∙ same.1.1 in
+  let events = subst (λ xs. Sequence f xs rom) log done.3.2 in
+  let out = (run (Observed D) (tap D origin (pins13 D dev)) 151 r.0 (empty r.1)).1 in
+  (seen.0, seen.1, (at.0, seen.2.0, (pc, cycles, tick, events,
+    picture origin (icon a.gear) 0 a safe clean over rom out.log font events)))
+
+pub monitor : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) →
+  Wiring D rom dev ram → Bound rom → Lift rom → Fastest 167 → Stages rom × Kernel rom → Font rom → Program rom →
+  (d : D) (c : Cpu) → c.pc ≡ vector rom → Wired c → (k n : ℕ) →
+  let s = run D (pins13 D dev) k c d in
+  s.0.pc ≡ TOP → (run D (pins13 D dev) n s.0 s.1).0.pc ≡ 0xF226 →
+  Shown D rom dev ram s.0 s.1 n (car (ram s.1) 0) × Shown D rom dev ram s.0 s.1 n (car (ram s.1) 1)
+monitor D rom dev ram wire bound lift fastest checks font program d c reset wired k n top end =
+  let s = run D (pins13 D dev) k c d in
+  let wait = byte (ram s.1) 0x8D in
+  let panels = (console-bound D rom dev ram wire bound d c reset wired k).1 top in
+  let rows = console-rows D rom dev ram wire lift fastest checks d c reset wired k n top end in
+  (lane D rom dev ram s.0 s.1 n wait (car (ram s.1) 0) wire font program panels.0 rows.0,
+   lane D rom dev ram s.0 s.1 n wait (car (ram s.1) 1) wire font program panels.1 rows.1)

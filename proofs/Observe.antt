@@ -1,0 +1,46 @@
+-- Pass every access through to the device. Record GRP writes while
+-- counting active clocks and rounding the next WSYNC fetch to a line.
+from RattleGenerated.Prelude use List, [], cond, eqb, refl, ℕ, ◌%◌, ◌+◌, ◌≡◌, ◌++◌, ◌||◌, ◌∷◌
+from Rattle.dragster.types use video-Store as Store
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use Bus, pins13, run
+from Rattle.dragster.specs.Atari use Atari, atari
+from Rattle.dragster.crate.proofs.Period use aligned
+from Rattle.dragster.crate.proofs.Tape use Same, run-same
+
+pub record Observed (D : Type 0) : Type 0 where
+  pub console : D
+  pub tick : ℕ
+  pub log : List Store
+
+abbrev pub empty : {D : Type 0} → D → Observed D
+empty d = record { console = d; tick = 0; log = [] }
+
+abbrev pub emit : List Store → ℕ → ℕ → ℕ → List Store
+emit xs t a v = xs ++ [ record { tick = t; port = a; value = v } ]
+
+abbrev pub update : {D : Type 0} → ℕ → Observed D → ℕ → ℕ → D → Observed D
+update origin s a v d = record {
+  console = d;
+  tick = cond (eqb a 2) (aligned (s.tick + 1)) (s.tick + 1);
+  log = cond (eqb a 27 || eqb a 28) (emit s.log (origin + (s.tick + 1)) a v) s.log;
+}
+
+abbrev pub tap : (D : Type 0) → ℕ → Bus D → Bus (Observed D)
+tap D origin bus = record {
+  value = λ s a. bus.value s.console a;
+  after_read = λ s a. record s { console = bus.after_read s.console a; tick = s.tick + 1 };
+  after_write = λ s a v. update origin s a v (bus.after_write s.console a v);
+}
+
+abbrev pub Probe : Type 0
+Probe = Observed Atari
+
+abbrev pub probe : ℕ → List ℕ → (ℕ → ℕ) → Bus Probe
+probe origin rom w = tap Atari origin (pins13 Atari (atari rom w))
+
+pub unchanged : (D : Type 0) (origin : ℕ) (bus : Bus D) (n : ℕ) (c : Cpu) (d : D) →
+  Same (λ s. s.console) (run (Observed D) (tap D origin bus) n c (empty d)) (run D bus n c d)
+unchanged D origin bus n c d =
+  run-same (Observed D) D (tap D origin bus) bus (λ s. s.console)
+    (λ s a. refl, λ s a. refl, λ s a v. refl) n c (empty d)

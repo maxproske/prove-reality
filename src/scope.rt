@@ -1,0 +1,165 @@
+//! Prove each pair of visible bytes for both lanes. The rest of RAM and
+//! the console's replies are unknown. Every step must have one successor.
+use crate::lift::{a_step, search, starts, Cell, Goal, Next, State};
+use crate::play::{lay, plain};
+
+ghost { from Rattle.dragster.specs.Bound use Bound };
+
+#[total]
+fn reached(t: &State, pc: u16, y: u8) -> bool {
+    if t.pc != pc { return false; }
+    if pc == 0xF1BF { return true; }
+    match t.y { Some(v) => v == y, None => false }
+}
+
+#[total]
+fn follow(rom: &[u8], start: State, pc: u16, y: u8) -> Option<State>
+    ensures { (t : types.lift-State) → result ≡ Some t → specs.PathTo rom.now start t }
+{
+    let mut s = start;
+    let mut i: u16 = 0;
+    while i < 512 && !reached(&s, pc, y) {
+        if s.pc == 0xF226 { return None; }
+        match a_step(rom, s) {
+            Next::One(next) => s = next,
+            _ => return None,
+        }
+        i += 1;
+    }
+    Some(s)
+}
+
+#[total]
+fn has(t: &State, j: usize, v: u8) -> bool
+    requires { j < 128 }
+    ensures { result ≡ true → specs.Known t.now j v }
+{
+    match t.ram[j] {
+        Cell::Byte(b) => b == v,
+        _ => false,
+    }
+}
+
+#[total]
+fn untouched(t: &State, j: usize) -> bool
+    requires { j < 128 }
+    ensures { result ≡ true → specs.Untouched t.now j }
+{
+    match t.ram[j] { Cell::Kept => true, _ => false }
+}
+
+#[total]
+fn regs(t: &State, pc: u16, x: u8) -> bool
+    ensures { result ≡ true → specs.Regs t.now pc x }
+{
+    match (t.x, t.s, t.decimal) {
+        (Some(v), Some(sp), Some(d)) => t.pc == pc && v == x && sp == 255 && !d,
+        _ => false,
+    }
+}
+
+// The gear and separator paths depend on just two bytes. Keep the
+// pointer slots symbolic so the result applies to every clock.
+#[total]
+fn suffix(rom: &[u8], x: u8, g: u8, m: u8, y: u8) -> bool
+    requires { x < 2 }
+    requires { y < 8 }
+    ensures { result ≡ true → specs.Suffix rom.now x g m y }
+{
+    let base = State { x: Some(x), ..plain(0xF1BF, false) };
+    let start = lay(lay(base, 76 + x, g), 53 + x, m);
+    let t = match follow(rom, start, 0xF1DE, y) {
+        Some(state) => state,
+        None => return false,
+    };
+    let gear = if g >= 128 { 12 } else if g == 0 { 11 } else { g % 32 };
+    let extra = if m == 170 { 3 } else { 0 };
+    let row = match t.y { Some(v) => v, None => return false };
+    row == y && regs(&t, 0xF1DE, y + extra) && has(&t, 24, gear * 8)
+        && untouched(&t, 16) && untouched(&t, 17) && untouched(&t, 18) && untouched(&t, 19)
+        && untouched(&t, 20) && untouched(&t, 21) && untouched(&t, 22) && untouched(&t, 23)
+        && untouched(&t, 25)
+}
+
+#[total]
+fn suffixes(rom: &[u8], x: u8, g: u8, m: u8) -> bool
+    requires { x < 2 }
+    ensures { result ≡ true → (i : ℕ) → i < 8 → specs.Suffix rom.now x g m i }
+{
+    let mut y: u8 = 0;
+    while y < 8 {
+        if !suffix(rom, x, g, m, y) { return false; }
+        y += 1;
+    }
+    true
+}
+
+#[total]
+fn test(rom: &[u8], x: u8, h: u8, m: u8) -> bool
+    requires { x < 2 }
+    ensures { result ≡ true → specs.Probe rom.now x h m }
+{
+    if !suffixes(rom, x, h, m) { return false; }
+    let s = lay(lay(lay(plain(0xF10C, false), 42, x), 84 + x, 0), 13, 0);
+    let start = lay(lay(s, 51 + x, h), 53 + x, m);
+    let t = match follow(rom, start, 0xF1BF, 0) {
+        Some(state) => state,
+        None => return false,
+    };
+    let left = if h == 0 { 104 } else if h < 16 { 80 } else { h / 16 * 8 };
+    regs(&t, 0xF1BF, x)
+        && has(&t, 16, left) && has(&t, 17, 247)
+        && has(&t, 18, h % 16 * 8) && has(&t, 19, 247)
+        && has(&t, 20, m % 16 * 8) && has(&t, 21, 247)
+        && has(&t, 22, m / 16 * 8) && has(&t, 23, 247)
+        && has(&t, 25, 247) && has(&t, 53 + x as usize, m) && untouched(&t, 76 + x as usize)
+}
+
+#[total]
+pub fn pointers(rom: &[u8]) -> bool
+    ensures { result ≡ true → specs.Kernel rom.now }
+{
+    let mut i: u32 = 0;
+    while i < 131072 {
+        if !test(rom, (i / 65536) as u8, (i / 256 % 256) as u8, (i % 256) as u8) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+fn stage(rom: &[u8], pc: u16, j: u8, v: u8, target: u16, x: u8) -> bool
+    ensures { result ≡ true → specs.Stage rom.now pc j v target x }
+{
+    let s = lay(plain(pc, false), j, v);
+    let mut seen: Vec<State> = Vec::new();
+    let mut first: Vec<usize> = Vec::new();
+    let mut second: Vec<usize> = Vec::new();
+    search(rom, s, s, target, 60000, true, &mut seen, &mut first, &mut second);
+    starts(rom, &seen, &first, &second, &s, &s, target, 0xF226, Goal::Lane(x))
+}
+
+#[total]
+pub fn picture(rom: &[u8]) -> bool
+    ensures { result ≡ true → specs.Stages rom.now × specs.Kernel rom.now }
+{
+    stage(rom, 0xF016, 15, 0, 0xF10C, 0) && stage(rom, 0xF016, 15, 1, 0xF10C, 0)
+        && stage(rom, 0xF10C, 42, 0, 0xF051, 1) && stage(rom, 0xF051, 42, 1, 0xF10C, 1)
+        && pointers(rom)
+}
+
+#[total]
+pub fn screen(rom: &Vec<u8>) -> bool
+    ensures {
+        result ≡ true → specs.Screen rom.now × specs.Lift rom.now × specs.Fastest 167
+        × specs.Stages rom.now × specs.Kernel rom.now
+        × Bound rom.now × specs.Font rom.now × specs.Program rom.now
+    }
+{
+    if rom.len() != 2048 { return false; }
+    if !crate::video::font(rom) || !crate::video::program(rom) { return false; }
+    if !crate::lowest::accepts(rom) { return false; }
+    picture(rom)
+}

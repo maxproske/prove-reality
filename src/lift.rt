@@ -39,6 +39,7 @@ pub enum Goal {
     Boot,
     Draw,
     Block(State),
+    Lane(u8),
 }
 
 /// What one instruction leads to.
@@ -445,6 +446,19 @@ fn stack_at(sp: u8) -> u16
     256 + sp as u16
 }
 
+/// Split the timer load so the branch that leaves the loop knows A is zero.
+#[total]
+fn poll(op: Read, flag: bool, t: State) -> Next
+    ensures { result ≡ specs.poll op flag t }
+{
+    match op {
+        Read::Lda => if flag {
+            Next::Two(State { a: Some(0), zero: Some(true), ..t }, State { zero: Some(false), ..t })
+        } else { Next::One(t) },
+        _ => Next::One(t),
+    }
+}
+
 #[total]
 fn a_exec(rom: &[u8], instr: Instr, s: State) -> Next
     ensures { result ≡ specs.a_exec rom.now instr s }
@@ -453,7 +467,7 @@ fn a_exec(rom: &[u8], instr: Instr, s: State) -> Next
         Instr::ReadImm(op) => Next::One(on(a_alu(op, s, operand(rom, &s, 1)), 2)),
         Instr::ReadMem(op, mode) => {
             let m = look(rom, &s, a_find(rom, mode, &s));
-            Next::One(on(a_alu(op, s, m), size(mode)))
+            poll(op, s.pc == 0xF046, on(a_alu(op, s, m), size(mode)))
         }
         Instr::Store(reg, mode) => match a_find(rom, mode, &s) {
             None => Next::Stuck,
@@ -776,6 +790,7 @@ fn good(goal: Goal, s: &State) -> bool
         Goal::Boot => boot_good(s),
         Goal::Draw => draw_good(s),
         Goal::Block(w) => near(s, &w),
+        Goal::Lane(x) => draw_good(s) && match s.ram[42] { Cell::Byte(v) => v == x, _ => false },
     }
 }
 
