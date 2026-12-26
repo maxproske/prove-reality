@@ -40,8 +40,12 @@ For each of the two selected lanes, `Digital` concludes that the number
 decoded from four digital luminance masks equals that car's time divided
 by 100 and is at least 557. It takes evidence that the car finished
 without disqualification and that the four masks do not all read as
-blanks. The readout uses the ROM glyph signatures. The position of the
-decimal point is implicit in the arithmetic.
+blanks. [Glass.Codes](Glass.antt) retains the correspondence between
+each decoded mask and its ROM glyph index. A nonblank readout rules
+out the $AA/$AA branch of the panel invariant. The result includes
+`Recorded` for this car, a positive stop flag, its four BCD digit
+indices (including leading-zero suppression), and the eight ENABL
+values. The decimal position is still implicit in the arithmetic.
 
 The caller still identifies a TOP and an endpoint. For each lane, the
 theorem constructs the earlier positioning beam by offsetting the
@@ -278,8 +282,20 @@ objects and inactive blanking input. Latch retention is assumed.
 [Capture.separator](Capture.antt) reads the internal byte when node 682
 selects ENABL. Under the ball decoder equations and pad coupling this
 gives the eight CPU writes in newest-first order. The last write is
-after the digits. This does not derive ball position, width, delay or
+after the digits. For a nonblank finish `Readout.digital` proves the
+list is `[2, 2, 2, 2, 0, 0, 0, 0]` in the tapped CPU history. Only
+the additional conclusion about internal data at node 682 requires
+`SettledBall`. This does not derive ball position, width, delay or
 the visible decimal point.
+
+An independent capture check compared all 64 output bits per glyph
+with the cartridge and the four-bit readout. At the same TOP, lane
+zero read 5.57 with BCD $055778, distance $61, stop 1 and out 0.
+Lane one read 5.54 with BCD $055444, distance 0, stop 0 and out 0.
+The latter fails the finish test. Both had the same ENABL pattern.
+The local switch capture used a spliced tape. Its final segment agrees
+with the full CPU log from TOP through $F226. This is a consistency
+check only. The scripts live on the separate `proof-search` branch.
 
 `Positioning.starts` follows both six-bit counters for a finite interval
 after RESP. A write on the pads to $10 or $11 clears the corresponding
@@ -357,6 +373,8 @@ In separate generated copies the checker rejected these changes.
 | Change NUSIZ0 data from 6 to 7 | `Install.row` |
 | Use lane 0's setup for lane 1 | `Readout.finish` |
 | Advance the setup beam one half-clock | `Readout.same` |
+| Decode tenths from the seconds byte | `Readout.digital` |
+| Require three enabled writes instead of four | `Readout.digital` |
 | Demand 558 instead of 557 | `Readout.digital` |
 | Treat zero in the ones column as the blank code | `Readout.digital` |
 | Replace the RESP0 sample at 170 with the transfer at 172 | `Readout.strobes` |

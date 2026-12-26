@@ -1,7 +1,7 @@
 -- The numbered output nodes, given the sampled switch constraints.
 -- The 151-instruction trace, its entry point and the GRP log are outputs.
 from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use leb
+from RattleGenerated.Prelude use leb, inl, inr
 from Rattle.dragster.types use video-Store as Store
 from Rattle.dragster.specs.Video use Face
 from Rattle.dragster.crate.proofs.Capture use Captured, captured, SettledBall, ballData, separator
@@ -14,7 +14,7 @@ from Rattle.cpu.types use Cpu
 from Rattle.cpu.specs.Step use Bus, pins13, run
 from Rattle.dragster.types use frame-Car as Car, ntsc-Beam as Beam
 from Rattle.dragster.specs.Frame use byte, car
-from Rattle.dragster.specs.Bound use Bound, Panel, Lift, TOP, Wired, vector
+from Rattle.dragster.specs.Bound use Bound, Recorded, Panel, Lift, TOP, Wired, vector
 from Rattle.dragster.specs.Rules use Fastest
 from Rattle.dragster.specs.Video use Font, Program, layout, Sequence, delta
 from Rattle.dragster.specs.Scope use Kernel, Stages, icon
@@ -234,6 +234,24 @@ Strip select node sweep before x h hi = (y : ℕ) → y < 8 →
   sweep (λ i. h y i 7) (hi y) ×
   ((i : ℕ) → i < 8 → Samples h x y i (before y) × select (h y i 7) × (h y i 7 node ≡ true))
 
+-- Keep the lane's BCD bytes available after decoding the output
+-- pins. An all-blank panel cannot witness a displayed time.
+abbrev pub Codes : Car → Face → ℕ → ℕ → ℕ → ℕ → Type 0
+Codes racer f a b c d =
+  (a ≡ f.tens) × (b ≡ f.ones) × (c ≡ f.tenths) × (d ≡ f.hundredths) ×
+  (0 < racer.off) × ((((a ≡ 10) × (b ≡ 10) × (c ≡ 10) × (d ≡ 10)) → ⊥) → Recorded racer)
+
+codes : (racer : Car) (origin : ℕ) → Panel 0 racer → racer.out ≡ 0 → 0x61 ≤ racer.far →
+  let f = layout origin (icon racer.gear) 0 racer in
+  (a b c d : ℕ) → a ≡ f.tens → b ≡ f.ones → c ≡ f.tenths → d ≡ f.hundredths →
+  Codes racer f a b c d
+codes racer origin panel clean over a b c d p q r s =
+  let result = panel clean over in
+  (p, q, r, s, result.1, λ lit. elim result.2 [
+    inl blank ↦ absurd (lit (grind only (p, blank.0), grind only (q, blank.0),
+      grind only (r, blank.1), grind only (s, blank.1)))
+  | inr recorded ↦ recorded ])
+
 abbrev pub Image : (D : Type 0) → Bus D → List ℕ → Cpu → D → ℕ → Car → (ℕ → ℕ → Wire) → Type 0
 Image D bus rom c d origin racer w =
     let face = layout origin (icon racer.gear) 0 racer in
@@ -257,6 +275,7 @@ Image D bus rom c d origin racer w =
      Cell false setup 228 166 p → Cell true setup 636 182 q → Cell true setup 636 214 r → Cell false setup 684 230 s →
       Glyph rom face.tens (dark p) × Glyph rom face.ones (dark q) ×
      Glyph rom face.tenths (dark r) × Glyph rom face.hundredths (dark s) ×
+     Codes racer face (readout (dark p)) (readout (dark q)) (readout (dark r)) (readout (dark s)) ×
      Result racer (readout (dark p)) (readout (dark q)) (readout (dark r)) (readout (dark s))))))
 
 abbrev pub Signal : (D : Type 0) → Bus D → (D → Beam) → List ℕ → Cpu → D → ℕ → Car → Type 0
@@ -375,6 +394,9 @@ lane D dev ram timing sync rom cpu state n wait racer font panel shown clean ove
        (λ y i low col. bit true b q pb y i low col ∙ digits.1.1 y i low col),
        (λ y i low col. bit true c r pc y i low col ∙ digits.2.1 y i low col),
        (λ y i low col. bit false d z pd y i low col ∙ digits.3.1 y i low col),
+       codes racer origin safe clean over (readout (dark p)) (readout (dark q)) (readout (dark r)) (readout (dark z))
+         (digit false a p pa ∙ digits.0.0) (digit true b q pb ∙ digits.1.0)
+         (digit true c r pc ∙ digits.2.0) (digit false d z pd ∙ digits.3.0),
        grind only (internal, digit false a p pa, digit true b q pb, digit true c r pc, digit false d z pd)))))))
 
 -- Peripheral bytes may change on every read. The entry clock comes
