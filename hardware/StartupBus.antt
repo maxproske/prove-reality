@@ -1,0 +1,55 @@
+-- Startup writes RSYNC. The horizontal Trace used later for the strip
+-- rules this out, so use PH0 directly at the bus boundary here.
+from RattleGenerated.Prelude use
+  List, Some, true, false, ℕ, ◌∷◌, ◌≡◌, ◌+◌, ◌%◌
+from std.Path use ap, subst, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run, step
+from Rattle.dragster.crate.proofs.FreeClock use Clock, levels
+from Rattle.dragster.specs.Ntsc use tia
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.ClockPad use Falling, edge, phi2-pin
+from Rattle.dragster.crate.proofs.ClockRun use Cable, links
+from Rattle.dragster.crate.proofs.BoardContact use Pins, decode
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.Contact use Contact, tick, events
+from Rattle.dragster.crate.proofs.Observe use History
+from Rattle.dragster.crate.proofs.Pads use Write, Edge
+
+abbrev pub Phase : (ℕ → Wire) → ℕ → Type 0
+Phase beam k =
+  (beam (k + 3) 1123 ≡ true) × (beam (k + 4) 1123 ≡ false) × (beam (k + 5) 1123 ≡ false)
+
+pub capture : (beam cpu : ℕ → Wire) (k a value : ℕ) →
+  Cable beam cpu → Phase beam k → tia a ≡ true → Pins beam cpu k a value →
+  Write (beam (k + 4)) (beam (k + 5)) a value
+capture beam cpu k a value cable phase sel p =
+  let l = links beam cpu (k + 3) cable in
+  let t = k + 3 in
+  let f : Falling beam t =
+    (phi2-pin beam cpu t (t + 1) l.0 ∙ phase.0,
+     phi2-pin beam cpu (t + 1) (t + 2) l.1 ∙ ap (λ n. beam n 1123) omega ∙ phase.1,
+     phi2-pin beam cpu (t + 2) (t + 3) l.2 ∙ ap (λ n. beam n 1123) omega ∙ phase.2) in
+  let e : Edge (beam (k + 4)) (beam (k + 5)) =
+    subst (λ j. Edge (beam (k + 4)) (beam j)) omega
+      (subst (λ j. Edge (beam j) (beam (t + 2))) omega (edge beam t p.0 f)) in
+  let h = decode (cpu t) (beam (k + 4)) p.4 (ap tia p.5 ∙ sel) p.7 in
+  (e,p.1,p.2,p.3,h.0,h.1 ∙ ap (λ x. x % 64) p.5,h.2 ∙ p.6)
+
+abbrev pub Writes : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → (ℕ → Wire) → Type 0
+Writes rom keys c d beam cpu =
+  Clock beam × (
+  (n a value : ℕ) (xs : History) →
+  let r = run Machine (bus rom keys) n c d in
+  let k = tick rom keys c d n in
+  events rom keys r.0 r.1 ≡ Some (a,value) ∷ xs → tia a ≡ true →
+  Pins beam cpu k a value)
+
+pub contact : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (beam cpu : ℕ → Wire) →
+  Writes rom keys c d beam cpu → Cable beam cpu → Contact rom keys c d beam
+contact rom keys c d beam cpu writes cable n a value xs logged sel =
+  let h = writes.1 n a value xs logged sel in
+  let b = bus rom keys in
+  let r = run Machine b n c d in
+  let ph = levels beam (step Machine b r.0 r.1).1.beam.now writes.0 in
+  capture beam cpu (tick rom keys c d n) a value cable ph sel h

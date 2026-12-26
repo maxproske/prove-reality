@@ -43,6 +43,44 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 
 ## What the top-level proof requires
 
+[Broadcast.television](Broadcast.antt) applies the digital proof to
+one pair of CPU and TIA histories and a single scalar receiver stream
+for both lanes. The PC comes from the two reset-vector reads.
+The four 8-bit registers and the six status bits are read from storage
+nodes. The tick count starts at zero. The initial RIOT model state,
+RAM and beam phase are arbitrary.
+
+* `Pins` begins at the final stack high phase of forced BRK. It
+  requires the reset sequencer, specific decoder inputs, the other
+  switch, precharge and retention equations, and eight cartridge
+  data bits when A12 is high. [ResetVector](../tools/reset-vector.py)
+  obtains the two addresses, read direction and 16-bit PC.
+* [FreeClock](FreeClock.antt) carries PH0 without requiring a normal
+  horizontal count through the startup RSYNC writes. It uses a CPU
+  divider trace, alternating colour clock and retained divider pulses.
+  [StartupBus](StartupBus.antt) uses this clock. `Writes` still
+  requires CPU address, data and direction matching instruction-final
+  TIA writes. It also requires switch equations and board connections.
+* [IoSelect](IoSelect.antt) decodes 13 address pads and supplies
+  the cartridge interface. Its `read` and `write` lemmas check against
+  the behavioral RAM and timer. Other peripheral responses remain
+  inputs. The finite playback model misses some input mirrors.
+* `Screen` requires a clean completed race and the receiver's own
+  nonblank test. It uses the lane's actual schedule, causal filter,
+  sync search and four ROM glyphs. It returns the lane's recorded
+  time, lower bound and active finish flag, plus the deadline for
+  **every** row. The dot conclusion also needs clear retention,
+  network and ball timing. [Missile](Missile.antt) uses initial
+  enable-cell states, no further selects and circuit samples to
+  exclude the two missiles from the priority decision.
+* CPU drive during the strip, clock alignment, row and latch
+  equations, register retention, colour contrast, priority, output
+  gates and vertical anchor are still conditional. In particular the
+  proof does not inductively derive every instruction from CPU
+  switches, every chip drive from reset, or the scalar filter from
+  an analog NTSC circuit. The nonblank condition alone cannot
+  qualify a running or disqualified lane.
+
 [Readout.finish](Readout.antt) is a conditional digital result.
 It calls [Install.display](Install.antt) on the machine at reset.
 For each of the two selected lanes, `Digital` concludes that the number
