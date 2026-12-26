@@ -64,6 +64,7 @@ from Rattle.dragster.crate.proofs.Ready use level, Core, clocks, Cycle, Phi1, Ph
 from Rattle.dragster.crate.proofs.IoSelect use DataPins, offset, cartridge
 from native.List use get_or
 from Rattle.dragster.crate.proofs.Fetch use ir
+from Rattle.dragster.crate.proofs.NextPc use Counter, Enable, count-pc, even, AddressBus
 from Rattle.dragster.crate.proofs.ResetVector use Reset, word, boot as vector-boot,
     Sequence, Strobes, Precharge, Latch, Data, Sum, Paths, Control, storage, control, decode
 from Rattle.dragster.specs.Bound use vector
@@ -182,6 +183,9 @@ def declare(i, term):
         return f"h.2.{len(ready_samples) - 1}"
     j = len(given[i])
     given[i].append(term)
+    if first_phase and phase_base == 18 and i == 18:
+        assert j == 0  # A single pass law at the preceding low phase.
+        return "h.0"
     return f"h.{i - phase_base}.{j}" if first_phase else f"h.0.0.{i}.{j}"
 
 
@@ -1267,13 +1271,18 @@ nor(19, 952, True, [272])
 nor(19, 152, False, [952])
 nor(19, 1343, True, [152, 248])
 nor(19, 696, False, [79, 1343], [911])
-for reg, a, b, c in ((190, 220, 130, 639), (610, 582, 1067, 821)):
-    transfer(19, reg, 943)
-    retain(20, reg, 943)
-    nor(20, a, True, [reg])
-    nor(20, b, False, [a])
-    eq = declare(20, f"w20 {c} ≡ not ({channel('w20', c, 558)})")
-    know(20, c, True, f"{eq} ∙ ap not {use(20, b)}")
+def address_enable(j):
+    i = j + 1
+    for reg, a, b, c in ((190, 220, 130, 639), (610, 582, 1067, 821)):
+        transfer(j, reg, 943)
+        retain(i, reg, 943)
+        nor(i, a, True, [reg])
+        nor(i, b, False, [a])
+        eq = declare(i, f"w{i} {c} ≡ not ({channel(f'w{i}', c, 558)})")
+        know(i, c, True, f"{eq} ∙ ap not {use(i, b)}")
+
+
+address_enable(19)
 
 # Release the reset latch and inhibit injected BRK while SYNC is high.
 nor(17, 861, False, [1452])
@@ -1408,6 +1417,12 @@ transfer(21, 1011, 943)
 retain(22, 1011, 943)
 nor(22, 1214, False, [1011])
 nor(22, 879, True, [1214, 248])
+pc_seed = [(i,n) for i,ns in [
+    (18,[710,1380]), (19,[710,943,971,236,646,1708,1357,690,1567,440,824]),
+    (20,[943,717,1350]), (21,[971,67,862,17]), (22,[248,1350,926])
+] for n in ns]
+for i, n in pc_seed:
+    use(i, n)
 first_context = given, proof, uses, owner, facts
 given, proof, uses, owner, facts = reset_context
 first_phase = False
@@ -1593,13 +1608,17 @@ boot rom prior cpu h b = vector-boot rom (suffix cpu) (ready rom prior cpu h b)
 # Transfer the PC selected during reset through the ordinary address
 # latches. At the entry cycle both halves of the address are enabled.
 print("""
-entry-address : (q s t u : Wire) → Paths q s t → Latch s t u → Buffers u →
+entry-link : (q s t : Wire) → Paths q s t → t 414 ≡ true → t 48 ≡ true → AddressBus t
+entry-link q s t paths pcl pch =""")
+print("  (" + ", ".join(
+    f"paths.{13 * (i % 8) + (10 if i < 8 else 12)} {'pcl' if i < 8 else 'pch'}"
+    for i in range(13)) + ")")
+print("""
+entry-address : (s t u : Wire) → AddressBus t → Latch s t u → Buffers u →
   t 710 ≡ true → u 943 ≡ true → u 710 ≡ false →
-  t 414 ≡ true → t 48 ≡ true → t 639 ≡ true → t 821 ≡ true →
-  pads u ≡ pc-storage t
-entry-address q s t u paths h drive low high off pcl pch lo hi =""")
+  t 639 ≡ true → t 821 ≡ true → pads u ≡ pc-storage t
+entry-address s t u paths h drive low high off lo hi =""")
 for i, n in enumerate(rv["cell"]):
-    path = 13 * (i % 8) + (10 if i < 8 else 12)
     c = rv["pc"][i]
     ad = rv["ad"][i]
     load = 639 if i < 8 else 821
@@ -1608,7 +1627,7 @@ for i, n in enumerate(rv["cell"]):
     src = rv["follow"](mid, 710)
     down = rv["follow"](n, 943)
     pos = next(g for g, m in inc(down) if m == 558)
-    print(f"""  let same : t {c} ≡ t {ad} = paths.{path} {"pcl" if i < 8 else "pch"} in
+    print(f"""  let same : t {c} ≡ t {ad} = paths.{i} in
   let a : t {src} ≡ not (t {ad}) = h.{j} in
   let b : t {mid} ≡ not (t {c}) = h.{j + 1} low ∙ a ∙ ap not (sym same) in
   let d : t {n} ≡ not (t {c}) = h.{j + 2} {"lo" if i < 8 else "hi"} ∙ b in
@@ -1660,7 +1679,7 @@ targets = [
     (21, 646),
     (21, 967),
     (22, 943),
-]
+]+pc_seed
 print("""
 abbrev pub FallingClock : Wire → Type 0
 FallingClock w = Core w × (w 558 ≡ false) × (w 1171 ≡ false)
@@ -1690,7 +1709,7 @@ given = [[] for _ in range(25)]
 proof, owner, uses, facts = [], {}, {}, {}
 first_phase = True
 phase_base = 20
-seed = [targets[j] for j in (3, 5, 6, 11, *range(12, len(targets)))]
+seed = [targets[j] for j in (3, 5, 6, 11, *range(12,18))]
 for j, (i, n) in enumerate(seed):
     know(i, n, post[i, n], f"seed.{j}")
 # Carry the branch inhibit and timing paths into the first instruction.
@@ -1772,25 +1791,205 @@ abbrev pub FlagPath : Wire → Wire → Wire → Wire → Wire → Type 0
 FlagPath w20 w21 w22 w23 w24 =""")
 for i in range(20, 25):
     print("  ((" + ") ×\n   (".join(given[i]) + "))" + (" ×" if i < 24 else ""))
+seed += pc_seed
+# Counter and bus controls are a separate extension. Only request their
+# switch laws when proving execution, leaving the fetch and flag laws alone.
+flag_proof = proof
+given = [[] for _ in range(25)]
+proof = []
+phase_base = 18
+for i,n in pc_seed:
+    if (i,n) not in facts:
+        know(i,n,post[i,n],f"seed.{seed.index((i,n))}")
+
+# BRK is over, so the final vector cycle permits an increment.
+nor(19, 1239, False, [971])
+nor(19, 636, True, [1239])
+nor(19, 967, False, [636])
+nor(19, 1427, True, [236,967])
+nor(19, 1448, False, [1427])
+nor(19, 182, False, [646], [1151])
+nor(19, 1619, True, [1448,182])
+discharge(19, 586, 1619)
+nor(19, 19, False, [1708])
+for n in (832,899):
+    transfer(19,n,943)
+    retain(20,n,943)
+transfer(18,666,710)
+retain(19,666,710)
+nor(19,862,False,[666])
+transfer(19,1011,943)
+retain(20,1011,943)
+nor(20,1214,True,[1011])
+nor(20,879,False,[1214])
+nor(20,1077,True,[879],[380])
+nor(20,1587,False,[1077])
+nor(20,1083,True,[1587])
+nor(20,1019,False,[1083])
+nor(20,926,False,[717])
+
+# Decode the T2 and stack paths on the dummy cycle.
+for i in (19,21):
+    nor(i,378,False,[1357])
+    nor(i,909,True,[378])
+    for n,m in [(281,690),(1385,909),(904,1567),(219,971),(607,1567)]:
+        nor(i,n,False,[m])
+    nor(i,347,True,[281,1385,904,219,607])
+    nor(i,191,False,[347])
+    transfer(i,456,943)
+    retain(i+1,456,943)
+    nor(i+1,1039,True,[456,248],[2])
+    transfer(i+1,24,710)
+    retain(i+2,24,710)
+    nor(i+2,440,False,[24])
+    nor(i,504,True,[440],[137])
+    transfer(i,1438,943)
+    retain(i+1,1438,943)
+    nor(i+1,1497,False,[1438])
+    transfer(i+1,653,710)
+    retain(i+2,653,710)
+    nor(i+2,390,True,[653])
+    nor(i+2,1258,False,[390])
+    if i == 19:
+        nor(21,188,False,[1357])
+        nor(21,690,True,[188])
+nor(21,510,False,[347])
+for n,m in [(309,971),(1589,690),(446,909),(932,971),(1430,1567),(528,909)]:
+    nor(21,n,False,[m])
+nor(21,368,True,[309,1589,446,932,1430,528])
+nor(21,218,False,[368])
+nor(21,1716,True,[1258,510,660,218])
+nor(21,180,False,[1716])
+nor(21,819,False,[596])
+nor(21,501,True,[819,67,180])
+transfer(21,1713,943)
+retain(22,1713,943)
+nor(22,238,False,[1713])
+nor(21,447,False,[1567])
+nor(21,461,False,[690])
+nor(21,261,True,[447,461])
+transfer(21,729,943)
+retain(22,729,943)
+nor(22,1185,False,[729])
+nor(19,370,False,[909])
+nor(19,689,True,[370])
+nor(19,1465,False,[689])
+transfer(19,1126,943)
+retain(20,1126,943)
+nor(20,1290,True,[1126,248],[912])
+transfer(20,698,710)
+retain(21,698,710)
+nor(21,1481,False,[698])
+transfer(21,1452,943)
+retain(22,1452,943)
+nor(22,861,True,[1452])
+nor(22,1382,False,[861])
+nor(22,1215,True,[1382,1185,238])
+transfer(22,223,710)
+retain(23,223,710)
+nor(23,1357,False,[223])
+transfer(21,537,943)
+retain(22,537,943)
+nor(22,16,True,[248])
+nor(22,1091,False,[16,537],[12,363])
+transfer(22,1360,710)
+retain(23,1360,710)
+nor(23,1575,True,[1357,1360])
+nor(23,971,False,[1575])
+nor(23,791,False,[1112])
+nor(23,273,True,[791,971,1125])
+nor(21,470,True,[646])
+nor(21,467,False,[470])
+up = declare(21,f"w21 1536 ≡ {channel('w21',1536,657)}")
+know(21,1536,True,f"{up} ∙ {use(21,17)}")
+nor(21,1721,False,[1536])
+for n in (1052,1557,259):
+    nor(23,n,False,[1112])
+nor(23,134,True,[1052,1557,259])
+nor(23,467,False,[134])
+nor(23,1721,False,[1576])
+for i,n in [(21,862),(23,273)]:
+    nor(i,1211,False,[n])
+    nor(i,10,True,[467,1721,1211])
+
+# Drive the dummy read from the incremented counter.
+nor(21, 354, False, [690])
+nor(21, 1168, False, [909])
+nor(21, 595, True, [354, 1168])
+nor(21, 992, False, [595])
+nor(21, 813, True, [440, 1258])
+nor(21, 46, True, [248, 992])
+nor(21, 1101, False, [813, 46], [1508])
+nor(21, 236, False, [1708])
+nor(21, 79, True, [236])
+nor(21, 272, False, [862])
+nor(21, 952, True, [272])
+nor(21, 152, False, [952])
+nor(21, 1343, True, [152, 248])
+nor(21, 696, False, [79, 1343], [911])
+address_enable(21)
+transfer(19, 56, 943)
+retain(20, 56, 943)
+nor(20, 720, False, [56])
+transfer(20, 1338, 710)
+retain(21, 1338, 710)
+nor(21, 462, True, [1338])
+nor(21, 579, False, [1567])
+nor(21, 487, False, [971])
+nor(21, 824, True, [579, 487])
+nor(21, 1642, False, [824, 462], [1278])
+nor(21, 335, False, [347])
+nor(21, 352, False, [690])
+nor(21, 1352, True, [440, 352, 1258, 932, 335, 1642])
+transfer(21, 1131, 943)
+retain(22, 1131, 943)
+
 print("""
-abbrev pub Flag : Wire → Wire → Wire → Wire → Wire → Type 0
-Flag t u q s p =
+abbrev pub PcPath : Wire → Wire → Wire → Wire → Wire → Wire → Wire → Type 0
+PcPath w18 w19 w20 w21 w22 w23 w24 =""")
+for i in range(18, 25):
+    if given[i]:
+        print("  ((" + ") ×\n   (".join(given[i]) + "))" + (" ×" if i < 24 and any(given[i+1:]) else ""))
+pc_proof = proof
+proof = flag_proof
+
+print("""
+abbrev pub Flag : Wire → Wire → Wire → Wire → Wire → Wire → Wire → Type 0
+Flag a b t u q s p =
   FlagPath t u q s p → (Core s × (s 558 ≡ false) × (s 1171 ≡ true)) → FallingClock p →
   (set : Bool) → ir q ≡ cond set 0x78 0x58 →
-  (s 539 ≡ false) × (s 1292 ≡ true) × (p 1662 ≡ true) × (p 1553 ≡ set)
+  (s 539 ≡ false) × (s 1292 ≡ true) × (p 1662 ≡ true) × (p 1553 ≡ set) ×
+  (PcPath a b t u q s p → Counter t u q → Counter q s p →
+   pc-storage t % 2 ≡ 0 →
+   (word q ≡ word t + 1) × (word p ≡ word q) ×
+   (pc-storage q ≡ pc-storage t + 1) × (pc-storage p ≡ pc-storage q) × AddressBus q × AddressBus p ×
+   (q 710 ≡ true) × (q 1131 ≡ true) × (Latch u q s → Buffers s → pads s ≡ pc-storage q))
 
-abbrev Seed : Wire → Wire → Wire → Type 0
-Seed w20 w21 w22 =""")
+abbrev Seed : Wire → Wire → Wire → Wire → Wire → Type 0
+Seed w18 w19 w20 w21 w22 =""")
 print("  " + " × ".join(f"(w{i} {n} ≡ {literal(post[i,n])})" for i,n in seed))
 print("""
-flag : (w20 w21 w22 w23 w24 : Wire) → Load w21 w22 → w22 879 ≡ true →
-  Seed w20 w21 w22 → Flag w20 w21 w22 w23 w24
-flag w20 w21 w22 w23 w24 l fetch seed h hi lo set code =""")
+flag : (w18 w19 w20 w21 w22 w23 w24 : Wire) → Load w21 w22 → w22 879 ≡ true →
+  Seed w18 w19 w20 w21 w22 → Flag w18 w19 w20 w21 w22 w23 w24
+flag w18 w19 w20 w21 w22 w23 w24 l fetch seed h hi lo set code =""")
 print("\n".join(proof))
 print(f"""  let write : w24 1553 ≡ w24 845 = {write} e24x710 in
   let bit : w22 1609 ≡ not set = grind_qf only code in
   (e23x539,e23x1292,e24x1662,
-   grind_qf only (write,bit,saved,g1329,g1394,g503,g270,g845,e24x1662,e24x553,e24x781))
+   grind_qf only (write,bit,saved,g1329,g1394,g503,g270,g845,e24x1662,e24x553,e24x781),
+   λ h first second parity.
+{chr(10).join('  '+line for line in pc_proof)}
+    let begin = even w20 parity in
+    let a = count-pc w20 w21 w22 first
+      (e20x710,e21x943,e22x710,e22x943,e20x899,e20x1350,e20x926,grind_qf only e21x862,e21x10)
+      (grind_qf only (begin,e20x832,e20x248,e20x1019)) in
+    let b = count-pc w22 w23 w24 second
+      (e22x710,e23x943,e24x710,e24x943,e22x899,e22x1350,e22x926,grind_qf only e23x273,e23x10)
+      (grind_qf only (a.0,e22x1019)) in
+    let plus = ap {{B = ℕ}} (λ x. cond x 0 1) begin in
+    let stop = ap {{B = ℕ}} (λ x. cond x 0 1) a.0 in
+    (omega only (a.2,plus),omega only (b.2,stop),omega only (a.1,plus),omega only (b.1,stop),a.3,b.3,
+     e22x710,e22x1131,λ latch drive. entry-address w21 w22 w23 a.3 latch drive e22x710 e23x943 e23x710 e22x639 e22x821))
 """)
 print("""
 abbrev pub First : List ℕ → (ℕ → Wire) → Type 0
@@ -1804,7 +2003,7 @@ pub fetch : (rom : List ℕ) (prior cpu : ℕ → Wire) → Start prior cpu →
   (pads (cpu 21) ≡ vector rom % 8192) × (cpu 21 1156 ≡ true) ×
   (cpu 21 539 ≡ true) × (cpu 22 879 ≡ true) × (ir (cpu 22) ≡ pad-byte (cpu 21)) ×
   (4096 ≤ vector rom % 8192 → ir (cpu 22) ≡ get_or rom (vector rom % 2048) 0 % 256) ×
-  ((s p : Wire) → Flag (cpu 20) (cpu 21) (cpu 22) s p)
+  ((s p : Wire) → Flag (cpu 18) (cpu 19) (cpu 20) (cpu 21) (cpu 22) s p)
 fetch rom prior cpu start rest next rdy f =
   let r = cpu 15 in let p = cpu 16 in let v = cpu 17 in let q = cpu 18 in
   let s = cpu 19 in let t = cpu 20 in let u = cpu 21 in let w = cpu 22 in
@@ -1817,7 +2016,7 @@ fetch rom prior cpu start rest next rdy f =
   let l : q 710 ≡ true = grind_qf only ((clocks q h.1.0 h.1.4).0,h.1.6) in
   let g = control v q s t h.19 hi l ((clocks q h.1.0 h.1.4).1 ∙ h.1.6) a.53 d.8 in
   let pc = select-pc s t g.8 h.20 e.3 e.4 in
-  let addr = entry-address q s t u h.18 f.1 f.2 e.3 e.5 e.6 pc.0 pc.1 e.0 e.1 ∙
+  let addr = entry-address s t u (entry-link q s t h.18 pc.0 pc.1) f.1 f.2 e.3 e.5 e.6 e.0 e.1 ∙
     storage rom (suffix cpu) h in
   let gate : t 187 ≡ not (((((((t 710) && false) || (t 1131)) || (t 248)) ||
     ((t 710) && false)) || ((t 710) && false)) || (t 926)) = h.2.0.14 in
@@ -1825,7 +2024,7 @@ fetch rom prior cpu start rest next rdy f =
   let loaded = entry-data u w f.3 e.5 e.11 e.8 e.9 e.10 in
   (addr,read,e.7,e.10,loaded,(λ selected. loaded ∙ cartridge rom u f.4 (omega only (selected,addr)) ∙
     ap (λ i. get_or rom i 0 % 256) (omega only addr)),
-   λ s p. flag t u w s p f.3 e.10 (e.3,e.5,e.6,e.11,e.12,e.13,e.14,e.15,e.16,e.17))
+   λ v x. flag q s t u w v x f.3 e.10 (""" + ",".join(f"e.{targets.index(k)}" for k in seed) + """))
 """)
 
 # Two complete CPU periods with RES asserted. The first loads the

@@ -108,8 +108,15 @@ RAM and beam phase are arbitrary.
   select signal on 1662 is high and the I latch on 1553 equals opcode
   bit 5. The original ROM starts with SEI. The reset trace already has I
   set, so just observing an unchanged flag would miss a broken write.
-  This proves one flag result. The PC, dummy bus address, preservation
-  of other registers and the next fetch still need a joint proof.
+  For an even entry PC ($F000 on the original cartridge), the same
+  theorem uses `PcPath` and two `NextPc.Counter` instances to prove the
+  16-bit PC advances once and holds through the dummy cycle. The PC
+  at sample 17 agrees with `Step`. With the address latches, buffers,
+  direction driver and cartridge pin laws, the dummy cycle reads the
+  byte at PC + 1 ($1001 on the original 13-bit bus). The counter
+  controls follow from the switch equations. The equations themselves
+  are premises. Preservation of the other registers, device effects
+  and the next opcode fetch remain open.
 * [StartupBus.deliver](StartupBus.antt) combines two separate obligations.
   `Output` requires the CPU address, data and direction for instruction-final
   TIA writes. `Transfer` requires the R/W wire, capture network and
