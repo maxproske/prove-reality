@@ -1256,3 +1256,23 @@ print(f"-- {len(used)-start} additional transistor records for the blank output"
 
 assert names[682] == "ENABL"
 cone("BallPort", [682])
+
+# ENABL bit 1, its feedback path, vertical delay select and the two
+# clocked stages between the ball width gates and the priority network.
+start = len(used)
+ball_storage = (2574, 1683, 2078)
+assert [pu[n] for n in ball_storage] == [0, 1, 1]
+channels = [
+    device(361, 2574, 682),
+    device(2574, 2078, 91),
+    device(1683, G, 2574),
+    device(2078, G, 1683),
+]
+assert set(channels) == {i for n in ball_storage for i, _, _ in inc(n)}
+net("ballCell", channels)
+cone("EnableHold", [91])
+cone("BallSelect", [122, 1494, 1742, 2343, 2027])
+cone("BallMaster", [1410, 1073, 2380, 440, 177])
+cone("BallSlave", [2303, 2043])
+cone("BallMix", [595])
+print(f"-- {len(used)-start} additional transistor records for ball storage and output")

@@ -5,7 +5,7 @@ from Rattle.dragster.crate.proofs.Graphics use
   Wire, Trace, Pixels, asNat, high, node1790, node2115,
   SamplePlayers, reduceSamplePlayers, PassPlayers, reducePassPlayers,
   Priority, reducePriority, Palette, reducePalette, SampleLight, reduceSampleLight,
-  PassLight, reducePassLight
+  PassLight, reducePassLight, BallMix, reduceBallMix
 from Rattle.dragster.crate.proofs.Scan use Mask, readout
 
 from Rattle.dragster.crate.proofs.Graphics use BlankSample, BlankOutput, reduceBlankSample, reduceBlankOutput
@@ -192,3 +192,59 @@ possible-circuit p q =
    (((refl, refl), refl), ((refl, refl), refl), ((refl, refl), refl), ((refl, refl), refl),
     h.0.2, h.1, h.2, h.3, h.4, h.5, h.6.2, (refl, refl, refl, refl, refl), (refl, refl), refl),
    (refl, refl, refl, refl))
+
+-- Separator pixels have a different source. Only the background and
+-- playfield/ball palette bits are needed when both players are idle.
+abbrev DotField : Wire → Type 0
+DotField v =
+  (v 46 ≡ false) × (v 1185 ≡ false) × (v 1995 ≡ false) × (v 785 ≡ false)
+  × (v 2508 ≡ false) × (v 1404 ≡ false)
+  × (v 1796 ≡ false) × (v 1298 ≡ true) × (v 448 ≡ true)
+  × (v 483 ≡ false) × (v 1651 ≡ false) × (v 2595 ≡ false)
+
+dot-mix : (v : Wire) → DotField v → BallMix v → Priority v → Palette v →
+  v 893 ≡ false → v 2164 ≡ false →
+  (v 1270 ≡ true) × (v 1854 ≡ v 2043) × (v 1484 ≡ v 2043)
+dot-mix v f ball priority palette left right =
+  let p = reducePriority v priority in
+  let q = reducePalette v palette in
+  let a : v 103 ≡ false = grind_qf only (p.0, p.2, f.0, f.1, left) in
+  let b : v 1828 ≡ false = grind_qf only (p.1, p.3, f.2, f.3, right) in
+  let on : v 1605 ≡ v 2043 = grind_qf only (p.4, f.4, f.5, a, b, reduceBallMix v ball) in
+  let back : v 533 ≡ not (v 2043) = grind_qf only (p.5, f.5, on, a, b) in
+  (grind_qf only (q.0, a, b, f.6, f.9),
+   grind_qf only (q.1, a, b, back, f.7, f.10),
+   grind_qf only (q.2, a, b, back, f.8, f.11))
+
+abbrev pub Separator : Wire → Wire → Wire → Wire → Type 0
+Separator a b v w =
+  Phase404 a × Phase404 b × Phase207 v × Phase207 w ×
+  PlayerData a b × (v 893 ≡ b 893) × (v 2164 ≡ b 2164) ×
+  DotField v × Priority v × Palette v × LightData v w ×
+  BlankSample v × BlankOutput w × (w 1232 ≡ v 1232) ×
+  BallMix v × (a 1790 ≡ false) × (a 2115 ≡ false)
+
+pub point : (a b v w : Wire) → Separator a b v w → Polarity a b v w →
+  (w 10 ≡ false) × (w 663 ≡ true) × (w 1541 ≡ v 2043) × (w 2464 ≡ v 2043)
+point a b v w h p =
+  let x : a 404 ≡ false = grind_qf only (phase404 a h.0, p.0) in
+  let y : b 404 ≡ true = grind_qf only (phase404 b h.1, p.1) in
+  let low : v 207 ≡ false = grind_qf only (phase207 v h.2, p.2) in
+  let high : w 207 ≡ true = grind_qf only (phase207 w h.3, p.3) in
+  let t = transfer a b (x, y, h.4) in
+  let m = dot-mix v h.7 h.14 h.8 h.9 (grind_qf only (h.5, t.0, h.15)) (grind_qf only (h.6, t.1, h.16)) in
+  let d = drive v w (low, high, h.10) in
+  let r = reduceBlankSample v h.11 in
+  let z = reduceBlankOutput w h.12 in
+  let on : v 1232 ≡ true = grind_qf only (low, h.7.5, r.0, r.1, r.2, r.3, r.4) in
+  (grind_qf only (on, h.13, high, z.0),
+   grind_qf only (d.0, m.0), grind_qf only (d.1, m.1), grind_qf only (d.2, m.2))
+
+pub dot : (r : Trace) (y i : ℕ) →
+  let t = r y i in
+  Separator (t 0) (t 1) (t 2) (t 3) → Polarity (t 0) (t 1) (t 2) (t 3) →
+  dark r y i ≡ asNat (t 2 2043)
+dot r y i h p =
+  let t = r y i in
+  let d = point (t 0) (t 1) (t 2) (t 3) h p in
+  grind_qf only (d.0, d.1, d.2, d.3)
