@@ -21,6 +21,7 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 | [Ready](READY.md) | 65 | CPU read stalls and write progress |
 | [Tia](TIA.md) | 259 | Horizontal divider, PH0 and WSYNC |
 | [Graphics](GRAPHICS.md) | 430 | Player latches, delay, reflection and serial output |
+| [Luma](Luma.antt) | 118 additional | Player priority, palette selection and three luminance controls |
 | [Pads](PADS.md) | 74 | Graphics write strobes and internal data |
 
 [Glass.outputs](Glass.antt) starts with the same program and game premises
@@ -30,8 +31,25 @@ configuration, timing and position hypotheses, four readouts on internal
 nodes 1790 and 2115 give blanks or the recorded clock of at least 5.57.
 No score log or glyph choices are supplied by the caller.
 
+The same theorem also reads the clock from unblanked luminance controls
+663, 1541 and 2464. [Luma](Luma.antt) follows four settled samples per
+pixel. The player bits enter the first latches, transfer to 893 and 2164,
+select a palette through the priority network, then drive the output
+latches. With the score palette and no competing objects, the three
+active-low controls encode luminance 0 for ink and 6 for background.
+`possible` constructs compatible local samples for either player and
+any digit bits. To test the proof, change only gate 992 to 743 on
+device 775 in the generated Graphics file. The PassLight reduction fails.
+
+`Visible` assumes a correctly phased sample of the selected player, the
+other player absent, the specified colour register bits, quiet missile
+and playfield inputs, unblanked video and latch retention. It allows
+separate samples per pixel. The proof does not derive those conditions
+for a continuous physical chip. It covers the four digit cells. The ball
+that supplies the decimal point is outside those cells.
+
 The local switch properties are separate from the
 [continuous replay](replay/README.md). The proof does not generate a
 complete CPU trace from transistor switches, prove the position of a copy
-from its reset strobe, or establish priority, color, contrast or analog
+from its reset strobe, or establish hue, composite sync or analog
 output. The CPU source is a 6502 reconstruction with a 6507 wiring model.
