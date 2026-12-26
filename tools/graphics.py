@@ -1316,3 +1316,14 @@ assert names[1833] == "CTRLPF"
 cone("FieldPort", [1833, 350])
 net("size1342", sorted({i for n in [1342, 1189, 720] for i, _, _ in inc(n)}))
 print(f"-- {len(used)-start} additional transistor records for CTRLPF")
+
+# The SYNC pad itself is an open-drain output. Track the path to
+# ground separately from the external circuit's voltage on that pad.
+start = len(used)
+assert names[2325] == "SYNC_lowCtrl" and names[1003] == "SYNC_low" and names[1782] == "SYNC"
+cone("SyncDecode", [243, 2602])
+cone("SyncLatch", [271, 388, 1463, 86])
+cone("SyncDriver", [2550, 2325, 1652])
+net("syncOut", [i for i, _, _ in inc(1003)])
+net("syncPad", [i for i, _, _ in inc(1782)])
+print(f"-- {len(used)-start} additional transistor records for horizontal sync")

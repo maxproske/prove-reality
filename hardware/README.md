@@ -36,6 +36,7 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 | [BallCount](BallCount.antt) | 42 additional | Counter feedback and shift |
 | [BallClock](BallClock.antt) | 5 additional | Ball divider clocks |
 | [Ctrl](Ctrl.antt) | 12 additional | CTRLPF address decode and width storage |
+| [Sync](Sync.antt) | 33 additional | Horizontal sync decode, storage and pad pull-down |
 
 ## What the top-level proof requires
 
@@ -82,6 +83,8 @@ In particular the following physical conditions remain inputs.
 | Counter transfers, raster, decode gates and retained size bits | `CircuitRow` |
 | Latch state, held graphics, selectors and serializer drive | `Strip` |
 | Competing objects, palette, gaps, blanking and output switch conditions | `Cell` |
+| Decimal storage, phases, counter seeds, isolation, decoder gates and player gaps | `Network`, `Raster`, `Channels`, `Store`, `Decoder`, `Between` |
+| Sync transfer phases, latch settling and retention, inactive vertical sync, driver switches | `Sync.Continuous` |
 
 No theorem yet connects every legitimate TV observation to these
 antecedents. In particular this is not a composite-video decoder.
@@ -136,7 +139,7 @@ physical witness of all these conditions nor uniqueness of a strip
 has been proved. Both lanes can use one absolute beam. The same
 instruction-final pad agreement applies to both lanes' setup writes.
 
-`Install.Ordered` retains the selector and eleven setup stores for
+`Install.Ordered` retains the selector, eleven positioning stores and CTRLPF for
 each lane. Its row comes from the same `Position.Followed` witness.
 The selector plus 296 instructions strictly precedes the strip entry.
 [Alignment.timed](Alignment.antt) proves both RESP stores finish at
@@ -340,7 +343,19 @@ of row seven. This replaces per-row width values and sampled retention
 with switch equations, isolation after the write and stable bus data
 while selected. Absence of intervening writes is still a premise.
 Both captures matched across 15,734 half-clocks in total.
-No identification of composite sync or television decoding follows.
+
+[Sync.full](Sync.antt) uses the horizontal counter from the same
+positioning proof. The decodes at groups four and eight drive the sync
+latch. Group eight clears either incoming state, so the preceding line
+supplies the latch across the boundary without a per-line seed.
+For every half-clock on each of the eight rows, the path from node
+1782 to ground conducts exactly at offsets 44 through 75 inclusive.
+This requires the vertical sync bit at node 596 to be low, the
+sampled transfers, latch retention and driver equations. The capture
+matched 1,026 transfers and 7,296 driver samples across both lanes.
+The open-drain path does not determine the released pad voltage.
+Vertical timing, the analog composite signal and television decoding
+remain open.
 
 An independent capture check compared all 64 output bits per glyph
 with the cartridge and the four-bit readout. At the same TOP, lane
@@ -424,6 +439,8 @@ In separate generated copies the checker rejected these changes.
 | Change a RESP delay to 27 ticks | `Alignment.timed` |
 | Shift the P1 gap by one half-clock | Previous row's terminal count |
 | Shift the separator gap by one half-clock or use the tenths launch for the ones column | `Glass.quiet` |
+| Move the sync decode to group five | `Tia.hit5` |
+| Shift the line boundary, shorten the sync pulse or invert the pad sink | `Sync.full` |
 | Remove the indexed dummy read from the expected log | `Contact.recorded` |
 | Change NUSIZ0 data from 6 to 7 | `Install.row` |
 | Use lane 0's setup for lane 1 | `Readout.finish` |

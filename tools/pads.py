@@ -66,7 +66,7 @@ source v (e ∷ es) n =
   let hit = (eqb n e.1 && eqb 1756 e.2) || (eqb n e.2 && eqb 1756 e.1) in
   cond hit (v e.0 || source v es n) (source v es n)
 
-abbrev Driven : Wire → Net → ℕ → Type 0
+abbrev pub Driven : Wire → Net → ℕ → Type 0
 Driven v net n = (v n ≡ high v net 9999 n) × (v n ≡ source v net n)
 """)
 

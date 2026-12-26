@@ -1190,8 +1190,15 @@ for j,n in enumerate([1274,755]):
 print("""  (grind_qf only (e1267, e232), grind_qf only (e1274, e2124, e2638, e1478),
    grind_qf only (e755, e2638, e1478, e861, e2009))
 
+abbrev set-sync : Six → Bool
+set-sync x = not (not x.2 || not x.1 || not x.3 || x.5 || x.4 || not x.0)
+
+abbrev reset-sync : Six → Bool
+reset-sync x = not (not x.1 || not x.3 || not x.4 || not x.5 || x.2 || not x.0)
+
 abbrev Hits : Six → ℕ → Type 0
 Hits x n = (terminal x ≡ eqb n 0) × (early (masked x) ≡ eqb n 16) × (late (masked x) ≡ eqb n 18)
+  × (set-sync (masked x) ≡ eqb n 4) × (reset-sync (masked x) ≡ eqb n 8)
 
 abbrev Decode : Six → ℕ → ℕ → Type 0
 Decode x n zero = Hits x n × (masked x ≡ orbit 0)
@@ -1206,7 +1213,7 @@ lookup n (suc k) (suc i) d ok =
 """)
 for i in reversed(range(57)):
     print(f"hit{i} : Decode {six(states[i-1])} {i} {56-i}")
-    print(f"hit{i} = " + ("((refl, refl, refl), refl)" if i==56 else f"((refl, refl, refl), hit{i+1})"))
+    print(f"hit{i} = ((refl, refl, refl, refl, refl), " + ("refl)" if i==56 else f"hit{i+1})"))
 print("""
 abbrev pub Scan : (ℕ → Wire) → Type 0
 Scan w = At (w 0) zero-six true × ((i : ℕ) → i < 57 →
@@ -1252,3 +1259,25 @@ decode w tr i ok h =
   let r : Hits (orbit i) i = subst (λ j. Hits (orbit j) j) (omega) (lookup 0 56 i hit0 ok) in
   (d.0 ∙ hb.6 ∙ a.2 ∙ r.0, d.1 ∙ ap early x ∙ r.1, d.2 ∙ ap late x ∙ r.2)
 """)
+print("""
+pub sync-taps : (w : ℕ → Wire) → Scan w → (i : ℕ) → i < 57 →
+  let v = w (8 * i + 4) in
+  (not (v 2124 || v 2638 || v 1478 || v 2339 || v 226 || v 1010) ≡ eqb i 4) ×
+  (not (v 2638 || v 1478 || v 861 || v 2009 || v 1103 || v 1010) ≡ eqb i 8)
+sync-taps w tr i ok =
+  let p = w (8 * i) in
+  let v = w (8 * i + 4) in
+  let f = tr.1 i ok in
+  let a = walk w tr i omega in
+  let hb : HoldB p v =
+    (f.10.0 ∙ f.9.0, f.10.1 ∙ f.9.1, f.10.2 ∙ f.9.2, f.10.3 ∙ f.9.3,
+     f.10.4 ∙ f.9.4, f.10.5 ∙ f.9.5, f.10.6 ∙ f.9.6) in
+  let x = retain-word p v f.4 f.5 hb ∙ a.1 in
+  let r : Hits (orbit i) i = subst (λ j. Hits (orbit j) j) omega (lookup 0 56 i hit0 ok) in""")
+for j, n in enumerate(logic):
+    if n in (2009, 2124, 2638, 1478, 861, 1010):
+        print(f"  let e{n} : v {n} ≡ not {expr(n,at)} = f.5.{j} in")
+print("""  let u = ap set-sync x ∙ r.3 in
+  let z = ap reset-sync x ∙ r.4 in
+  (grind_qf only (e2124, e2638, e1478, e1010, u),
+   grind_qf only (e2638, e1478, e861, e2009, e1010, z))""")
