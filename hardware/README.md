@@ -118,6 +118,14 @@ each lane. Its row comes from the same `Position.Followed` witness.
 The selector plus 296 instructions strictly precedes the strip entry.
 [Alignment.timed](Alignment.antt) proves both RESP stores finish at
 phase 28 and HMOVE at phase 3 after their respective WSYNC releases.
+For either installed lane, `Readout.strobes` joins the instruction's
+final access from reset to the device reached by running from TOP.
+Given `Contact`, it supplies the two RESP writes on the absolute beam
+at half-clocks 169 and 170 relative to their own releases. It supplies
+the HMOVE write at 19 and 20. The first RESP address therefore lands
+on the high sample of the positioning model. That model also needs
+an edge through half-clock 172. The write at 170 alone does not give
+that later transfer.
 The line counts between releases and the offset to the strip remain
 open. Four startup stores and the conditional [Fetch](Fetch.antt)
 checks use this same machine from reset. The fetch checks still need
@@ -263,8 +271,8 @@ $E0 to HMP1 and a strobe on HMOVE, the driven player clocks at 90
 and 1219 are high on 14 and 6 of the 15 selected samples. The
 ordinary clock is low at those samples by `Blank.waveform`.
 
-The shared timeline starts on the RESP0 line. RESP1 follows two
-lines later and HMOVE on the next line. With RESP at access 28
+The positioning model starts on the RESP0 line and assumes RESP1
+two lines later and HMOVE on the next line. With RESP at access 28
 and a four-clock start delay, the enables precede clocks 83, 91,
 107, 115 and 147. The last copy is the gear. The serializer derives
 its starting count of seven from a prior release and retention
@@ -318,6 +326,9 @@ In separate generated copies the checker rejected these changes.
 | Advance the setup beam one half-clock | `Readout.same` |
 | Demand 558 instead of 557 | `Readout.digital` |
 | Treat zero in the ones column as the blank code | `Readout.digital` |
+| Replace the RESP0 sample at 170 with the transfer at 172 | `Readout.strobes` |
+| Use the first release instead of the second for RESP1 | `Readout.strobes` |
+| Advance the high HMOVE sample from 19 to 18 | `Readout.strobes` |
 
 A separate, shortened switch trace put the two strip origins 97 lines
 apart. Both strips had 452 reads and 71 writes each. At all 1,046
@@ -328,7 +339,8 @@ This is a check for incompatible sample requirements on one capture.
 It neither establishes every premise jointly nor supplies evidence
 that the second lane had finished.
 
-The same capture matched all 80 NUSIZ retention samples. Six half-clock
+The same capture matched all 80 NUSIZ retention samples and both
+lanes' RESP and HMOVE address, data and pad checks. Six half-clock
 offsets per row (164, 175, 181, 212, 223, 229) coincide with both a bus
 sample and a decode, launch or enable sample. Across both lanes, the
 switch checks for the overlapping cones, bus edges and write selection

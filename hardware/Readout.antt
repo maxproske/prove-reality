@@ -2,21 +2,23 @@
 -- the WSYNC release before RESP0, on the same axis as the strip.
 from Prim.Native.Nat use suc
 from RattleGenerated.Prelude use
-  List, ℕ, inl, inr, false, true, ◌<◌, ◌≤◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌≡◌
-from std.Path use fun_ext, ap, subst, sym
+  List, ℕ, Option, Some, None, refl, inl, inr, false, true, ◌<◌, ◌≤◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌≡◌
+from std.Path use fun_ext, ap, subst, sym, ◌∙◌
 from Rattle.cpu.types use Cpu
-from Rattle.cpu.specs.Step use run
+from Rattle.cpu.specs.Step use run, step
 from Rattle.dragster.specs.Bound use time, Bound, Lift, TOP, vector, Wired
 from Rattle.dragster.specs.Rules use Fastest
 from Rattle.dragster.specs.Scope use Hardware, Kernel, Stages
 from Rattle.dragster.specs.Video use Font, Program
 from Rattle.dragster.specs.Frame use car
-from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, slice
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, slice, device, wiring
+from Rattle.dragster.crate.proofs.Bound use join, which
+from Rattle.dragster.crate.proofs.Console use console-bound
 from Rattle.dragster.crate.proofs.Contact use Contact, tick
 from Rattle.dragster.crate.proofs.Install use Installed, row, display
 from Rattle.dragster.crate.proofs.StripTime use release
 from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty
-from Rattle.dragster.crate.proofs.Pads use Coupled
+from Rattle.dragster.crate.proofs.Pads use Coupled, Write
 from Rattle.dragster.crate.proofs.Positioning use Configured, Retained0, Retained1, Setup, scan, Row
 from Rattle.dragster.crate.proofs.Glass use Cell, Strip, highAt, historyAt, light, pad
 from Rattle.dragster.crate.proofs.Graphics use Wire, Selector0, Selector1, Drive0, Drive1
@@ -107,3 +109,62 @@ finish rom bound lift fastest checks font program hw keys d c reset start k n le
   let show = digital rom keys c d r.2 (r.3 - r.2) in
   (r.2, r.3, r.4, r.5, r.6, r.7, r.8, r.9,
     (r.10.0, (r.10.1, show 0 r.10.1), (r.10.2, show 1 r.10.2)))
+
+-- The pin samples are counted from reset, whereas Alignment gives
+-- phases in the suffix from TOP. Identify the clocks for every store.
+end-tick : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → (j i : ℕ) →
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  tick rom keys c d (j + i) ≡ 6 * (run Machine b (i + 1) s.0 s.1).1.beam.now
+end-tick rom keys c d bound reset wired j i =
+  let b = bus rom keys in
+  let fine = λ (m : ℕ). (console-bound Machine rom (device rom keys) (λ z. z.ram)
+    (wiring rom keys) bound d c reset wired m).0 in
+  let s = run Machine b (j + i) c d in
+  let end = j + i + 1 in
+  let a = join Machine b (j + i) 1 end c d refl (fine (j + i)) in
+  let z = join Machine b j (i + 1) end c d omega (fine j) in
+  let f = step Machine b s.0 s.1 in
+  let choose : Option ℕ → Cpu × Machine × Option ℕ =
+    λ o. elim o [ None ↦ f | Some k ↦ (f.0, f.1, Some (k + 0)) ] in
+  let out = λ (o : Option ℕ). (choose o).1 in
+  let one : f.1 ≡ (run Machine b 1 s.0 s.1).1 =
+    elim (which f.2) [ inl bad ↦ sym (ap out bad) | inr ok ↦ sym (ap out ok.1) ] in
+  ap (λ v. 6 * v.beam.now) (one ∙ sym a.1 ∙ z.1)
+
+abbrev pub Strobes : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ) →
+  Installed rom keys c d j n x → Type 0
+Strobes rom keys c d j n x h =
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let r = λ (i : ℕ). 6 * release (run Machine b (h.0.0.0 + i) s.0 s.1).1.beam in
+  (beam : ℕ → Wire) → Contact rom keys c d beam →
+  Write (beam (r 227 + 169)) (beam (r 227 + 170)) 16 96 ×
+  Write (beam (r 269 + 169)) (beam (r 269 + 170)) 17 224 ×
+  Write (beam (r 287 + 19)) (beam (r 287 + 20)) 42 23
+
+pub strobes : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → (j n x : ℕ) →
+  (h : Installed rom keys c d j n x) → Strobes rom keys c d j n x h
+strobes rom keys c d bound reset wired j n x h beam contact =
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let k = h.0.0.0 in
+  let r = λ (i : ℕ). 6 * release (run Machine b (k + i) s.0 s.1).1.beam in
+  let t = λ (i : ℕ). tick rom keys c d (j + (k + i)) in
+  let at : (i l : ℕ) → k + i + 1 ≡ k + l →
+      t i ≡ 6 * (run Machine b (k + l) s.0 s.1).1.beam.now =
+    λ i l eq. end-tick rom keys c d bound reset wired j (k + i) ∙
+      ap (λ m. 6 * (run Machine b m s.0 s.1).1.beam.now) eq in
+  let p = h.1 237 omega (record { pc = 0xF516; indexed = true; base = 16; value = 96; x = 0; y = 255 }) refl in
+  let q = h.1 279 omega (record { pc = 0xF516; indexed = true; base = 16; value = 224; x = 1; y = 255 }) refl in
+  let v = h.1 287 omega (record { pc = 0xF524; indexed = false; base = 42; value = 23; x = 2; y = 255 }) refl in
+  let move : (i u l a z : ℕ) → t i + 1 ≡ u → u + 1 ≡ l →
+      Write (beam (t i + 1)) (beam (t i + 2)) a z → Write (beam u) (beam l) a z =
+    λ i u l a z eq next w.
+      subst (λ m. Write (beam u) (beam m) a z) (omega only (eq, next))
+        (subst (λ m. Write (beam m) (beam (t i + 2)) a z) eq w) in
+  (move 237 (r 227 + 169) (r 227 + 170) 16 96 (omega only (at 237 238 omega, h.0.1.0.1)) omega (p.1.1 beam contact refl),
+   move 279 (r 269 + 169) (r 269 + 170) 17 224 (omega only (at 279 280 omega, h.0.1.1.1)) omega (q.1.1 beam contact refl),
+   move 287 (r 287 + 19) (r 287 + 20) 42 23 (omega only (at 287 288 omega, h.0.1.2.1)) omega (v.1.1 beam contact refl))
