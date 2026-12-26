@@ -2,7 +2,7 @@
 -- the WSYNC release before RESP0, on the same axis as the strip.
 from Prim.Native.Nat use suc
 from RattleGenerated.Prelude use
-  List, ℕ, Option, Some, None, refl, inl, inr, false, true, ◌<◌, ◌≤◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌≡◌
+  List, ℕ, Option, Some, None, refl, inl, inr, false, true, ◌<◌, ◌≤◌, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌≡◌
 from std.Path use fun_ext, ap, subst, sym, ◌∙◌
 from Rattle.cpu.types use Cpu
 from Rattle.cpu.specs.Step use run, step
@@ -12,7 +12,7 @@ from Rattle.dragster.specs.Position use DelayCode
 from Rattle.dragster.specs.Scope use Hardware, Kernel, Stages
 from Rattle.dragster.specs.Video use Font, Program
 from Rattle.dragster.specs.Frame use car
-from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, slice, device, wiring
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, slice, device, wiring, forward
 from Rattle.dragster.crate.proofs.Bound use join, which
 from Rattle.dragster.crate.proofs.Console use console-bound
 from Rattle.dragster.crate.proofs.Contact use Contact, tick
@@ -24,7 +24,9 @@ from Rattle.dragster.crate.proofs.Positioning use Configured, Retained0, Retaine
 from Rattle.dragster.crate.proofs.Spacing use releases
 from Rattle.dragster.crate.proofs.SpacingMove use following
 from Rattle.dragster.crate.proofs.Retention use Hold, extend
-from Rattle.dragster.crate.proofs.Motion use Physical, actual, phi, psi
+from Rattle.dragster.crate.proofs.Alignment use advanced
+from Rattle.dragster.crate.proofs.Phase use Quiet, aligned as held-phase
+from Rattle.dragster.crate.proofs.Motion use Quiet as Idle, Slots, actual, phi, psi
 from Rattle.dragster.crate.proofs.Blank use aligned
 from Rattle.dragster.crate.proofs.Glass use Cell, Strip, highAt, historyAt, light, pad
 from Rattle.dragster.crate.proofs.Graphics use Wire, Selector0, Selector1, Drive0, Drive1
@@ -136,7 +138,8 @@ Storage s v u =
   let m = aligned (scan s 3) in
   Hold (scan s 0 170) (scan s 0 171) (scan s 0 172) ×
   Hold (scan s 2 170) (scan s 2 171) (scan s 2 172) ×
-  Physical (phi m) (psi m) v u (scan s 3 20) (scan s 3 24) (scan s 3 28)
+  Idle (λ i. scan s 2 (368 + 8 * i)) (λ i. scan s 2 (372 + 8 * i)) ×
+  Slots (phi m) (psi m) v u (scan s 3 20) (scan s 3 24) (scan s 3 28)
 
 prepare : (s : Setup) (p v q u : Wire) → Located s → Write p v 32 96 → Write q u 33 224 →
   Storage s v u →
@@ -146,7 +149,75 @@ prepare s p v q u pins left right hold =
   (extend (scan s 0 169) (scan s 0 170) (scan s 0 171) (scan s 0 172) 16 96 pins.0 hold.0,
    extend (scan s 2 169) (scan s 2 170) (scan s 2 171) (scan s 2 172) 17 224 pins.1 hold.1,
    actual (phi m) (psi m) p v q u (scan s 3 19) (scan s 3 20) (scan s 3 24) (scan s 3 28)
-     left right pins.2 hold.2)
+     left right pins.2 ((λ i. scan s 2 (368 + 8 * i), λ i. scan s 2 (372 + 8 * i), hold.2, refl), hold.3))
+
+-- The first HMOVE completes three ticks into line 3, strictly before
+-- strip release. Only congruence of the two releases is needed for
+-- the entire line offset and its lower bound.
+abbrev pub distance : ℕ → ℕ → ℕ
+distance first o = (o - first) / 76 - 1
+
+pub room : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → DelayCode rom → (j n x : ℕ) →
+  (h : Installed rom keys c d j n x) →
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let o = release (run Machine b (h.0.3 clean over).0 s.0 s.1).1.beam in
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  (first + 231 ≤ o) × (o % 76 ≡ first % 76 →
+    (3 ≤ distance first o) × (o ≡ first + 76 * suc (distance first o)))
+room rom keys c d bound reset wired code j n x h clean over =
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let i = h.0.0.0 + 288 in
+  let k = (h.0.3 clean over).0 in
+  let fine = λ (m : ℕ). (console-bound Machine rom (device rom keys) (λ z. z.ram)
+    (wiring rom keys) bound d c reset wired m).0 in
+  let early = join Machine b j i (j + i) c d refl (fine j) in
+  let entry = join Machine b j k (j + k) c d refl (fine j) in
+  let bridge = join Machine b (j + i) (k - i) (j + k) c d (omega only (h.0.4 clean over)) (fine (j + i)) in
+  let r = run Machine b (j + i) c d in
+  let e = ap (λ z. z.beam.now) early.1 in
+  let f = ap (λ z. z.beam.now) (sym bridge.1 ∙ entry.1) in
+  let later = forward rom keys (k - i) r.0 r.1 in
+  let middle = releases rom keys code s.0 s.1 n x h.0.0 in
+  let last = following rom keys code s.0 s.1 n x h.0.0 h.0.1 in
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  let o = release (run Machine b k s.0 s.1).1.beam in
+  let after : first + 231 ≤ o = omega only (middle, last, h.0.1.2.1, e, f, later) in
+  (after, λ phase. (omega only (after, phase), omega only (after, phase)))
+
+pub release-phase : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  DelayCode rom → (j n x : ℕ) →
+  (h : Installed rom keys c d j n x) →
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let o = release (run Machine b (h.0.3 clean over).0 s.0 s.1).1.beam in
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  let i = h.0.0.0 + 287 in
+  let prev = run Machine b i s.0 s.1 in
+  Quiet (run (Observed Machine) (tap Machine b) ((h.0.3 clean over).0 - i) prev.0 (empty prev.1)).1.history →
+  o % 76 ≡ first % 76
+release-phase rom keys c d code j n x h clean over quiet =
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let k = (h.0.3 clean over).0 in
+  let i = h.0.0.0 + 287 in
+  let prev = run Machine b i s.0 s.1 in
+  let move = h.0.0.4 287 omega (record { pc = 0xF524; indexed = false; base = 42; value = 23; x = 2; y = 255 }) refl in
+  let fine = advanced Machine b i k s.0 s.1 (omega only (h.0.4 clean over))
+    (λ eq. absurd (omega only (move.0, eq, (h.0.3 clean over).2.0))) in
+  let eq = (join Machine b i (k - i) k s.0 s.1 (omega only (h.0.4 clean over)) fine).1 in
+  let stop = sym (ap (λ z. z.beam.hold) eq) ∙ h.0.5 clean over in
+  let result = ap (λ z. release z.beam % 76) eq ∙
+    held-phase rom keys prev.0 prev.1 (k - i) h.0.1.2.0 stop quiet in
+  let middle = releases rom keys code s.0 s.1 n x h.0.0 in
+  let last = following rom keys code s.0 s.1 n x h.0.0 h.0.1 in
+  omega only (result, middle, last)
 
 abbrev pub Digital : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ) →
   Installed rom keys c d j n x → Type 0
@@ -160,7 +231,10 @@ Digital rom keys c d j n x h =
   let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
   let t = λ (i : ℕ). tick rom keys c d (j + (h.0.0.0 + i)) in
   (beam : ℕ → Wire) → Contact rom keys c d beam →
-  (lines : ℕ) → o ≡ first + 76 * suc lines →
+  let i = h.0.0.0 + 287 in
+  let prev = run Machine b i s.0 s.1 in
+  Quiet (run (Observed Machine) (tap Machine b) ((h.0.3 clean over).0 - i) prev.0 (empty prev.1)).1.history →
+  let lines = distance first o in
   let setup = origin beam first lines in
   let w = slice beam o in
   let hist = (run (Observed Machine) (tap Machine b) 151 entry.0 (empty entry.1)).1.history in
@@ -183,13 +257,16 @@ Digital rom keys c d j n x h =
 pub digital : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
   Bound rom → c.pc ≡ vector rom → Wired c → DelayCode rom → (j n x : ℕ) →
   (h : Installed rom keys c d j n x) → Digital rom keys c d j n x h
-digital rom keys c d bound reset wired code j n x h clean over beam contact lines gap coupled storage config before l m r u p q v z shown =
+digital rom keys c d bound reset wired code j n x h clean over beam contact quiet coupled storage config before l m r u p q v z shown =
   let b = bus rom keys in
   let s = run Machine b j c d in
   let view = h.0.3 clean over in
   let entry = run Machine b view.0 s.0 s.1 in
   let o = release entry.1.beam in
   let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  let lines = distance first o in
+  let phase = release-phase rom keys c d code j n x h clean over quiet in
+  let count = (room rom keys c d bound reset wired code j n x h clean over).1 phase in
   let setup = origin beam first lines in
   let t = λ (i : ℕ). tick rom keys c d (j + (h.0.0.0 + i)) in
   let pins = locate rom keys c d bound reset wired code j n x h beam contact lines in
@@ -201,8 +278,8 @@ digital rom keys c d bound reset wired code j n x h clean over beam contact line
   let mode1 = Retained1 (beam (t 295 + 2)) in
   let rows : (y : ℕ) → y < 8 → Row setup y (slice beam o y) =
     λ y small. row rom keys c d j n x h clean over beam contact setup y
-      (subst (Configured mode0 mode1 setup y) (sym (same beam first lines o y gap))
-        (supply mode0 mode1 setup y (scan setup (suc (lines + y))) inputs.0 inputs.1 inputs.2 (config y small))) in
+      (subst (Configured mode0 mode1 setup y) (sym (same beam first lines o y count.1))
+        (supply mode0 mode1 setup y (scan setup (suc (lines + y))) inputs.0 inputs.1 inputs.2 count.0 (config y small))) in
   let image = (view.2.4 beam).1 in
   let pixels = (image.1 coupled).1 before setup rows l m r u in
   let digits = pixels.1 p q v z in

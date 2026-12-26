@@ -1,0 +1,49 @@
+-- The TIA horizontal reset strobe (RSYNC) is distinct from WSYNC.
+-- In its absence every bus transition preserves the line origin,
+-- including a read which waits for horizontal release.
+from RattleGenerated.Prelude use
+  List, ℕ, true, false, [], Some, None, ◌∷◌, ◌%◌, ◌+◌, ◌≡◌, ◌&&◌, eqb, refl
+from std.Path use subst, sym, ap, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use Bus, run
+from Rattle.dragster.types use ntsc-Beam as Beam
+from Rattle.dragster.specs.Ntsc use tia
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.Observe use Observed, History, tap, empty, unchanged
+from Rattle.dragster.crate.proofs.Tape use run-same
+from Rattle.dragster.crate.proofs.StripTime use release
+
+abbrev pub Quiet : History → Type 0
+Quiet [] = true ≡ true
+Quiet (None ∷ xs) = Quiet xs
+Quiet (Some (a, v) ∷ xs) = Quiet xs × (tia (a % 8192) && eqb (a % 8192 % 64) 3 ≡ false)
+
+abbrev Phase : ℕ → Beam → Type 0
+Phase o b = b.now % 76 ≡ (o + b.phase) % 76
+
+abbrev Track : ℕ → Type 0
+Track o = (p : Observed Machine) × (Quiet p.history → Phase o p.console.beam)
+
+pub aligned : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (n : ℕ) →
+  let b = bus rom keys in
+  let end = (run Machine b n c d).1.beam in
+  d.beam.hold ≡ true → end.hold ≡ true →
+  Quiet (run (Observed Machine) (tap Machine b) n c (empty d)).1.history →
+  release end % 76 ≡ release d.beam % 76
+aligned rom keys c d n start stop quiet =
+  let b = bus rom keys in
+  let o = release d.beam in
+  let m = tap Machine b in
+  let monitored : Bus (Track o) = record {
+    value = λ p a. m.value p.0 a;
+    after_read = λ p a. (m.after_read p.0 a, λ h. omega only (p.1 h));
+    after_write = λ p a v. (m.after_write p.0 a v, λ h. grind only (p.1 h.0, h.1));
+  } in
+  let seed : Track o = (empty d, λ h. grind only start) in
+  let r = run (Track o) monitored n c seed in
+  let e = run-same (Track o) (Observed Machine) monitored m (λ p. p.0)
+    (λ p a. refl, λ p a. refl, λ p a v. refl) n c seed in
+  let good = r.1.1 (subst (λ z. Quiet z.history) e.1 quiet) in
+  let eq = (unchanged Machine b n c d).1 ∙ ap (λ z. z.console) e.1 in
+  let ok = subst (λ z. Phase o z.beam) (sym eq) good in
+  grind only (ok, stop)

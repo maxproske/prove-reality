@@ -45,18 +45,21 @@ decimal point is implicit in the arithmetic.
 
 The caller still identifies a TOP and an endpoint. For each lane, the
 theorem constructs the earlier positioning beam by offsetting the
-absolute beam to the WSYNC release immediately before RESP0. It needs
-the interval to the strip release to be `76 * (lines + 1)` CPU ticks.
-It derives the per-row beam equality from that interval. This removes
-the independent choice of a setup beam. It derives the RESP1 and HMOVE
-line numbers. The interval to the strip and the physical TIA remain open.
+absolute beam to the WSYNC release immediately before RESP0. [Readout.room](Readout.antt)
+proves the strip release is at least 231 ticks later. Given no TIA
+RSYNC write between the WSYNC release for HMOVE and strip entry,
+[Phase.aligned](Phase.antt) and `Readout.release-phase` give equal
+residues modulo 76. This tests the tapped history of the same run,
+including mirrored addresses and intermediate writes. The caller
+still owes that history predicate. The line count, its lower bound
+and per-row beam equality follow without a separate gap choice.
 In particular the following physical conditions remain inputs.
 
 | Condition | Where used |
 |---|---|
 | Instruction-final writes on TIA pins | `Contact` |
 | Pad agreement for every access of the actual strip, including reads | `Coupled` |
-| Low-phase feedback, motion counter initialization and gates, HMP storage | `Storage` |
+| Low-phase feedback, motion settling and gates, HMP storage | `Storage` |
 | Counter transfers, raster, decode gates and retained size bits | `CircuitRow` |
 | Latch state, held graphics, selectors and serializer drive | `Strip` |
 | Competing objects, palette, gaps, blanking and output switch conditions | `Cell` |
@@ -143,6 +146,9 @@ control equations. `Motion.actual` uses the HMP0 and HMP1 writes at
 instructions 225 and 267 in all fifteen comparisons. The HMOVE
 request uses samples 20, 24 and 28 on line 3. No independent RESP
 address, motion write or request sample is supplied to `Digital`.
+The fifteen settling transfers use samples 368 and 372 on line 2,
+then every eighth half-clock through the first counter sample on
+line 3. The caller no longer chooses an independent preamble.
 Storage and physical clock and gate behavior still require evidence.
 
 Four startup stores and the conditional [Fetch](Fetch.antt)
@@ -346,6 +352,10 @@ In separate generated copies the checker rejected these changes.
 | Treat zero in the ones column as the blank code | `Readout.digital` |
 | Replace the RESP0 sample at 170 with the transfer at 172 | `Readout.strobes` |
 | Use the first release instead of the second for RESP1 | `Readout.strobes` |
+| Shorten the RESP release interval to 151 ticks | `Spacing.releases` |
+| Shorten the HMOVE release interval to 75 ticks | `SpacingMove.following` |
+| Test register 4 instead of RSYNC | `Phase.aligned` |
+| Begin motion settling at 367 instead of 368 | `Readout.prepare` |
 | Advance the high HMOVE sample from 19 to 18 | `Readout.strobes` |
 
 A separate, shortened switch trace put the two strip origins 97 lines
