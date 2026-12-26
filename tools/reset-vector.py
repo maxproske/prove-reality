@@ -5,6 +5,8 @@ import sys
 from hashlib import sha256
 from pathlib import Path
 
+from visual_channels import index
+
 if not __debug__:
     raise SystemExit("run with Python assertions enabled")
 
@@ -38,8 +40,11 @@ names = {
 }
 
 
+incident, adjacent = index(edges)
+
+
 def inc(n):
-    return [(g, a + b - n) for i, g, a, b in edges if n in (a, b)]
+    return adjacent.get(n, [])
 
 
 def family(s):
@@ -80,7 +85,7 @@ def devices(n):
     if n in emit:
         return
     emit.add(n)
-    ts = [(i, (g, r, s)) for i, g, r, s in edges if n in (r, s)]
+    ts = incident.get(n, [])
     print(f"abbrev d{n} : List (ℕ × ℕ × ℕ)\nd{n} = [")
     for i, t in ts:
         print(f"  {t}" + ("," if i != ts[-1][0] else "") + f" -- t{i}")

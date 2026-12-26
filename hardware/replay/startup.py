@@ -263,3 +263,58 @@ assert v[879] and opcode == cart[pc % 2048]
 for shift in (-1, 1):
     assert any(row(i)[6][1171] != row(i + shift)[7][1123] for i in range(start, 660))
 print("reset link samples", 660 - start, "first opcode", hex(opcode))
+
+
+# SEI and CLI share the timing path. Check the switch equations even
+# when the value in the I latch happens to be unchanged by SEI.
+def check_mask(op, t, u, q, s, p):
+    assert t[710] and u[943] and not u[710] and not q[943]
+    assert t[1718] != t[248] and t[671] == u[671] == t[1718]
+    assert u[678] == (not (u[1357] or u[644])) and u[1567] != u[678]
+    assert u[660] == (not any(u[n] for n in (26, 1567, 1576, 996, 1384)))
+    assert u[1708] != u[660] and u[19] == (not (u[770] or u[1708]))
+    assert u[899] == q[899] == u[19] and q[850] != q[899]
+    assert q[850] and not q[430]
+    assert u[14] == (not (u[671] or u[67] or u[323]))
+    assert u[294] == q[294] == u[14] and q[959] == (not (q[294] or q[430]))
+    assert u[1085] == (not (u[248] and u[862] or u[372] and (u[646] or u[1544] and u[967])))
+    assert u[596] == q[596] == u[1085]
+    assert op in (0x58, 0x78)
+    ir = [310, 119, 1300, 1620, 927, 1609, 1675, 541]
+    assert byte(q, ir) == (op ^ 255)
+    assert q[710] and s[943] and p[710] and not (s[710] or p[943])
+    assert q[596] and q[959]
+    assert q[1019] == (not (q[1622] or q[1083] or q[1671]))
+    assert q[365] == (not (q[1410] or q[809] or q[540]))
+    assert q[125] != q[365]
+    assert q[851] == (not (q[1294] or q[302] or q[1019] and q[125]))
+    assert q[819] == (not (q[449] or q[596]))
+    assert q[1154] == (not (q[248] or q[959]))
+    assert q[1380] == (not (q[819] or q[1154]))
+    assert q[109] != q[1380]
+    for n, src in ((792, 851), (1161, 109), (666, 1380)):
+        assert s[n] == q[n] == q[src]
+    assert s[732] == (not (s[1161] or s[792] and s[1528]))
+    assert s[732] and not s[1536]
+    assert s[862] != s[666] and s[445] != s[862] and s[539] != s[445]
+    assert p[1011] == s[1011] == s[862]
+    for v in (s, p):
+        assert v[1214] != v[1011] and v[879] == (not (v[1214] or v[248]))
+    assert byte(s, ir) == byte(q, ir) and p[1609] == s[1609]
+    for n, inv in zip(ir, [328, 1626, 1384, 1576, 1112, 1329, 337, 1328]):
+        assert s[n] != s[inv]
+    assert s[26] != s[1112] and s[895] != s[337] and s[1125] != s[1576]
+    assert s[1133] == (not (s[328] or s[1626])) and s[996] != s[1133]
+    assert s[1292] == (not any(s[n] for n in (1536, 1328, 26, 895, 1125, 996, 1384)))
+    assert s[1065] != s[1292] and s[1292] and not s[539]
+    assert s[1112] and s[337] and not s[1569] and not s[1226] and s[327]
+    assert p[1124] == s[1124] == s[1065] and p[199] == s[199] == s[327]
+    assert p[1662] != p[1124] and p[1662]
+    assert p[781] == (not (p[199] or p[248])) and p[553] == (not (p[781] or p[1662]))
+    assert p[1329] != p[1609] and p[1394] != p[1329]
+    assert p[503] != p[1394] and p[270] != p[503]
+    assert p[845] == (not (p[1662] and p[270] or p[553] and p[1078] or p[1573] and p[781]))
+    assert p[1553] == p[845] == bool(op & 32)
+
+
+check_mask(cart[pc % 2048], *(row(base+i)[6] for i in (5, 9, 11, 15, 17)))

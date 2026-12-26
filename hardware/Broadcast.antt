@@ -1,7 +1,7 @@
 -- Index CPU samples from the high phase preceding the two vector reads.
 -- A reset-vector pair consumes two CPU cycles. The entry PC sample is
 -- at 14, corresponding to +5 on the running beam.
-from Rattle.dragster.crate.proofs.ResetStart use Networks, Asserted, Inhibit, force-reset, force-read, read1, read2, read3, read4, read5, read6, read7, read8, read9, read10, read11, Start, Rest, First, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
+from Rattle.dragster.crate.proofs.ResetStart use Networks, Asserted, Inhibit, force-reset, force-read, read1, read2, read3, read4, read5, read6, read7, read8, read9, read10, read11, Start, Rest, First, FlagPath, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
 from Prim.Native.Nat use suc, zero
 from Rattle.dragster.crate.proofs.ClockPad use Phi2Pad, phi2
 from std.Path use ap, subst, sym, fun_ext, ◌∙◌
@@ -18,7 +18,10 @@ from Rattle.dragster.crate.proofs.PfStore use Stores, retained
 from Rattle.dragster.crate.proofs.Playfield use Retained as Saved, Digits, Dot, Columns, Strip as Background
 from RattleGenerated.Prelude use
   List, Bool, refl, cond, ltb, true, false, not, eqb, inl, inr, ℕ, ◌||◌, ◌&&◌, ◌≡◌, ◌≤◌, ◌<◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
-from Rattle.cpu.types use Cpu
+from Rattle.cpu.types use Cpu, OneByte, Sei, Cli
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.crate.proofs.Period use fetched
+from Rattle.dragster.specs.Atari use in_rom
 from Rattle.cpu.specs.Step use run, step
 from Rattle.dragster.specs.Bound use Recorded, time, Bound, Lift, TOP, vector, Wired
 from Rattle.dragster.specs.Rules use Fastest
@@ -509,9 +512,27 @@ pub from-pins : (rom : List ℕ) (raw : ℕ → Wire) →
   Pins rom (startup (vector-phase raw))
 from-pins rom raw h r = release-reset rom (prior raw) (prefix raw) h r
 
+-- The two one-byte opcodes differ only in bit five. Check the
+-- selected I latch against the same Step used by the game proof.
+mask-step : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (bit : Bool) →
+  (bus rom keys).value d c.pc ≡ cond bit 0x78 0x58 →
+  (step Machine (bus rom keys) c d).0.irq_off ≡ bit
+mask-step rom keys c d true op =
+  ap (λ z. z.0.irq_off) (fetched Machine (bus rom keys) c d (OneByte Sei) (ap decode op))
+mask-step rom keys c d false op =
+  ap (λ z. z.0.irq_off) (fetched Machine (bus rom keys) c d (OneByte Cli) (ap decode op))
+
+abbrev pub Mask : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → Type 0
+Mask rom keys c d cpu =
+  FlagPath (cpu 5) (cpu 9) (cpu 11) (cpu 15) (cpu 17) →
+  (bit : Bool) → get_or rom (c.pc % 2048) 0 % 256 ≡ cond bit 0x78 0x58 →
+  (cpu 15 539 ≡ false) × (cpu 15 1292 ≡ true) × (cpu 17 1662 ≡ true) ×
+  (cpu 17 1553 ≡ bit) × ((registers (cpu 17)).irq_off ≡ (step Machine (bus rom keys) c d).0.irq_off)
+
 -- The instruction at the reset vector is fetched from the selected
 -- cartridge. The address range follows from Flow at instruction zero.
-pub first-read : (rom : List ℕ) (raw : ℕ → Wire) → Bound rom →
+pub first-read : (rom : List ℕ) (keys : Inputs) (d : Machine) (raw beam : ℕ → Wire) →
+  Clock beam → Cable beam (running (vector-phase raw)) → Bound rom →
   Start (prior raw) (prefix raw) →
   let cpu = vector-phase raw in
   Rest rom (startup cpu) → FallingClock (running cpu 11) → running cpu 9 89 ≡ true → First rom (startup cpu) →
@@ -519,7 +540,8 @@ pub first-read : (rom : List ℕ) (raw : ℕ → Wire) → Bound rom →
   let v = running cpu 9 in let w = running cpu 11 in
   (pads v ≡ c.pc % 8192) × (v 1156 ≡ true) × (v 539 ≡ true) ×
   (w 879 ≡ true) × (ir w ≡ get_or rom (c.pc % 2048) 0 % 256)
-first-read rom raw bound h r fall rdy f =
+  × Mask rom keys c d (running cpu)
+first-read rom keys d raw beam clk cable bound h r fall rdy f =
   let cpu = vector-phase raw in
   let c = registers (running cpu 5) in
   let reset = boot rom (startup cpu) (connect rom (startup cpu) (from-pins rom raw h r)) in
@@ -528,8 +550,18 @@ first-read rom raw bound h r fall rdy f =
   let hi : c.pc ≤ 0xF7FD = p.1 in
   let selected : 4096 ≤ vector rom % 8192 = omega only (lo,hi,reset) in
   let a = fetch rom (prior raw) (prefix raw) h r fall rdy f in
+  let opcode = subst (λ pc. ir (running cpu 11) ≡ get_or rom (pc % 2048) 0 % 256) (sym reset) (a.5 selected) in
+  let inside : in_rom (c.pc % 8192) ≡ true = grind only (lo,hi) in
+  let page : c.pc % 8192 % 2048 ≡ c.pc % 2048 = omega in
+  let read : (bus rom keys).value d c.pc ≡ get_or rom (c.pc % 2048) 0 % 256 =
+    (wiring rom keys).reads d (c.pc % 8192) omega ∙ grind_qf only (page,inside) in
+  let phases = wave beam 2 clk in
+  let high = cable 15 in let low = cable 17 in
   (subst (λ pc. pads (running cpu 9) ≡ pc % 8192) (sym reset) a.0,a.1,a.2,a.3,
-   subst (λ pc. ir (running cpu 11) ≡ get_or rom (pc % 2048) 0 % 256) (sym reset) (a.5 selected))
+   opcode,λ laws bit code.
+    let flag = a.6 (running cpu 15) (running cpu 17) laws
+      (high.0.0,high.0.1,high.1 ∙ phases.0) (low.0.0,low.0.1,low.1 ∙ phases.2) bit (opcode ∙ code) in
+    (flag.0,flag.1,flag.2,flag.3,flag.3 ∙ sym (mask-step rom keys c d bit (read ∙ code))))
 
 -- The origin is computed from the TIA divider and counter, not
 -- selected from a replay. Shift both histories by exactly that amount.
@@ -592,7 +624,7 @@ pub television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   (First rom (startup cpu) →
    let v = running cpu 9 in let w = running cpu 11 in
    (pads v ≡ c.pc % 8192) × (v 1156 ≡ true) × (v 539 ≡ true) ×
-   (w 879 ≡ true) × (ir w ≡ get_or rom (c.pc % 2048) 0 % 256)) ×
+   (w 879 ≡ true) × (ir w ≡ get_or rom (c.pc % 2048) 0 % 256) × Mask rom keys c d (running cpu)) ×
   (j : ℕ) × (m : ℕ) × (j ≤ m) × (m ≤ n) × (pc j ≡ TOP) × (pc m ≡ 0xF226) ×
   ((i : ℕ) → i ≤ n → pc i ≡ TOP → i ≤ j) ×
   ((i : ℕ) → j ≤ i → pc i ≡ 0xF226 → m ≤ i) ×
@@ -639,7 +671,8 @@ television rom bound lift fastest checks font program hw keys initial chip tia e
   let earliest = λ (i : ℕ) (lo : h.0 ≤ i) (hit : (run Machine (bus rom keys) i c d).0.pc ≡ 0xF226).
     let found : h.0 + (h.1 - h.0) ≤ i = omega only (h.2,h.7 i lo hit) in found in
   let show = screen rom keys c d h.0 (h.1 - h.0) in
-  (start, pins, first-read rom raw bound held tail fall release.1, h.0, h.1, h.2, h.3, h.4, h.5, h.6, h.7,
+  (start, pins, first-read rom keys d raw beam board.0 cable bound held tail fall release.1,
+   h.0, h.1, h.2, h.3, h.4, h.5, h.6, h.7,
    (h.8.0,h.8.1,h.8.2,
     show 0 h.8.1 beam (running cpu) gain noise bound start pins hw.1.1
       lift fastest hw.1.3 h.4 earliest hw.1.2 lock physical board cable transfer limits,

@@ -99,7 +99,17 @@ RAM and beam phase are arbitrary.
   cartridge response. With the additional `First` switch and data
   equations, `Broadcast.first-read` proves that the latched opcode is
   the byte at that PC. Cartridge selection follows from `Bound` at
-  instruction zero. Execution of the opcode is still modeled by Step.
+  instruction zero. The fetch premises are unchanged by the flag proof.
+* `Broadcast.Mask` compares the first instruction's interrupt flag to
+  `Step`. It uses the ROM byte at the reset PC, the same clock cable and
+  the additional `FlagPath` switch and charge retention equations. For
+  SEI ($78) and CLI ($58), SYNC is low during the dummy cycle. Node
+  1292 decodes the instruction at running sample 15. At sample 17 the
+  select signal on 1662 is high and the I latch on 1553 equals opcode
+  bit 5. The original ROM starts with SEI. The reset trace already has I
+  set, so just observing an unchanged flag would miss a broken write.
+  This proves one flag result. The PC, dummy bus address, preservation
+  of other registers and the next fetch still need a joint proof.
 * [StartupBus.deliver](StartupBus.antt) combines two separate obligations.
   `Output` requires the CPU address, data and direction for instruction-final
   TIA writes. `Transfer` requires the R/W wire, capture network and
