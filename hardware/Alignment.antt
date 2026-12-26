@@ -1,0 +1,159 @@
+-- Establish the time of both RESP strobes and HMOVE on the same
+-- unbounded machine that executes the lane setup.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  List, Some, None, Option, inl, inr, true, false, refl, ℕ, ◌+◌, ◌%◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use Bus, run, step
+from Rattle.dragster.types use ntsc-Beam as Beam
+from Rattle.dragster.specs.Position use DelayCode
+from Rattle.dragster.specs.Ntsc use stall, on_write
+from Rattle.dragster.crate.proofs.Bound use Fine, which, later, later-fine, join
+from Rattle.dragster.crate.proofs.Position use SetupAt, alignment, motion, AtSync, Move, Delay
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring
+from Rattle.dragster.crate.proofs.StripTime use release
+
+-- A later distinct PC rules out any earlier unsupported instruction.
+pub advanced : (D : Type 0) (b : Bus D) (i j : ℕ) (c : Cpu) (d : D) →
+  i ≤ j → (run D b i c d).0.pc ≢ (run D b j c d).0.pc → Fine (run D b i c d).2
+advanced D b zero j c d le diff = (0, refl)
+advanced D b (suc i) zero c d le diff = absurd (omega only le)
+advanced D b (suc i) (suc j) c d le diff =
+  let one = step D b c d in
+  let rest = λ (n : ℕ). run D b n one.0 one.1 in
+  let prefix : ℕ → Option ℕ → Cpu × D × Option ℕ = λ (n : ℕ) (o : Option ℕ). elim o [
+    None ↦ one | Some k ↦ later (rest n) k ] in
+  elim (which one.2) [
+    inl stop ↦ absurd (diff (ap (λ o. (prefix i o).0.pc) stop ∙ sym (ap (λ o. (prefix j o).0.pc) stop)))
+  | inr go ↦
+      let a = ap (prefix i) go.1 in
+      let z = ap (prefix j) go.1 in
+      let next = advanced D b i j one.0 one.1 (omega only le)
+        (λ same. diff (ap (λ r. r.0.pc) a ∙ same ∙ sym (ap (λ r. r.0.pc) z))) in
+      subst (λ r. Fine r.2) (sym a) (later-fine (rest i) go.0 next)
+  ]
+
+abbrev pub Stamp : Beam → Beam → ℕ → Type 0
+Stamp before after ticks =
+  (before.hold ≡ true) × (after.now ≡ release before + ticks) ×
+  (after.phase ≡ ticks) × (after.hold ≡ false)
+
+abbrev pub Aligned : List ℕ → Inputs → Cpu → Machine → ℕ → Type 0
+Aligned rom inputs c d j =
+  let at = λ (i : ℕ). (run Machine (bus rom inputs) (j + i) c d).1.beam in
+  Stamp (at 227) (at 238) 28 × Stamp (at 269) (at 280) 28 × Stamp (at 287) (at 288) 3
+
+-- The clock projection of all the reads is independent of address.
+abbrev reads : Beam → ℕ → Beam
+reads b zero = b
+reads b (suc i) =
+  let v = reads b i in record v { now = release v + 1; phase = (v.phase + stall v + 1) % 76; hold = false }
+
+elapsed : (b : Beam) (n : ℕ) → b.hold ≡ true → suc n < 76 → Stamp b (reads b (suc n)) (suc n)
+elapsed b zero sync bound = (sync, refl, grind only sync, refl)
+elapsed b (suc n) sync bound =
+  let p = elapsed b n sync (omega only bound) in
+  (sync, grind only (p.1, p.3), grind only (p.2, p.3, bound), refl)
+
+abbrev SyncWrite : (b : Bus Machine) → Machine → ℕ → ℕ → Machine
+SyncWrite b d pc value = b.after_write (b.after_read (b.after_read d pc) (pc + 1)) 2 value
+
+after : (rom : List ℕ) (inputs : Inputs) (c : Cpu) (d : Machine) (j pc : ℕ) →
+  let b = bus rom inputs in
+  let r = run Machine b j c d in
+  Fine r.2 → let sync = SyncWrite b r.1 pc r.0.a in
+  ◌≡◌ {A = Machine × Option ℕ} ((step Machine b r.0 r.1).1, (step Machine b r.0 r.1).2) (sync, Some 3) →
+  (run Machine b (j + 1) c d).1 ≡ sync
+after rom inputs c d j pc fine h =
+  let b = bus rom inputs in
+  let r = run Machine b j c d in
+  let one = step Machine b r.0 r.1 in
+  let eq = join Machine b j 1 (j + 1) c d refl fine in
+  let single : (run Machine b 1 r.0 r.1).1 ≡ one.1 = grind_qf only (ap (λ p. p.1) h) in
+  eq.1 ∙ single ∙ ap (λ p. p.0) h
+
+abbrev written : Beam → ℕ → ℕ → Beam
+written b a v =
+  let e = on_write b (a % 8192) v in
+  record b { now = b.now + 1; phase = e.phase; hold = e.hold }
+
+last : (b : Beam) (n a v : ℕ) → b.hold ≡ true → suc n + 1 < 76 →
+  16 ≤ a → a ≤ 42 → Stamp b (written (reads b (suc n)) a v) (suc n + 1)
+last b n a v held small lo hi =
+  let h = elapsed b n held (omega only small) in
+  (held, omega only h.1, grind only (h.2, lo, hi, small), grind only (h.3, lo, hi))
+
+resp : (rom : List ℕ) (inputs : Inputs) (c : Cpu) (d : Machine) (x : ℕ) →
+  let b = bus rom inputs in
+  x ≤ 1 → c.x ≡ x → Delay Machine b c d →
+  Stamp (SyncWrite b d 0xF511 c.a).beam (run Machine b 12 c d).1.beam 28
+resp rom inputs c d x small reg h =
+  let b = bus rom inputs in
+  let before = (SyncWrite b d 0xF511 c.a).beam in
+  let a = (16 + c.x) % 256 in
+  let eq : (run Machine b 12 c d).1.beam ≡ written (reads before 27) a c.a =
+    ap (λ z. z.beam) h.0 in
+  subst (λ z. Stamp before z 28) (sym eq)
+    (last before 26 a c.a refl omega (omega only (reg, small)) (omega only (reg, small)))
+
+move : (rom : List ℕ) (inputs : Inputs) (c : Cpu) (d : Machine) →
+  let b = bus rom inputs in Move Machine b c d →
+  Stamp (SyncWrite b d 0xF522 c.a).beam (run Machine b 2 c d).1.beam 3
+move rom inputs c d h =
+  let b = bus rom inputs in
+  let before = (SyncWrite b d 0xF522 c.a).beam in
+  let eq : (run Machine b 2 c d).1.beam ≡ written (reads before 2) 42 c.a =
+    ap (λ z. z.beam) h.0 in
+  subst (λ z. Stamp before z 3) (sym eq) (last before 1 42 c.a refl omega omega omega)
+
+prefix : (rom : List ℕ) (inputs : Inputs) (c : Cpu) (d : Machine)
+  (j pc count ticks u z : ℕ) →
+  let b = bus rom inputs in
+  let r = run Machine b j c d in
+  let sync = SyncWrite b r.1 pc r.0.a in
+  Fine r.2 → u ≡ j + 1 → z ≡ j + count →
+  ◌≡◌ {A = Machine × Option ℕ} ((step Machine b r.0 r.1).1, (step Machine b r.0 r.1).2) (sync, Some 3) →
+  Stamp sync.beam (run Machine b count r.0 r.1).1.beam ticks →
+  Stamp (run Machine b u c d).1.beam (run Machine b z c d).1.beam ticks
+prefix rom inputs c d j pc count ticks u z ok first second store stamp =
+  let b = bus rom inputs in
+  let a = ap (λ k. (run Machine b k c d).1) first ∙ after rom inputs c d j pc ok store in
+  let e = (join Machine b j count z c d second ok).1 in
+  subst (λ v. Stamp (run Machine b u c d).1.beam v.beam ticks) (sym e)
+    (subst (λ v. Stamp v.beam (run Machine b count (run Machine b j c d).0 (run Machine b j c d).1).1.beam ticks)
+      (sym a) stamp)
+
+pub timed : (rom : List ℕ) (inputs : Inputs) → DelayCode rom →
+  (c : Cpu) (d : Machine) (n x : ℕ) →
+  (s : SetupAt Machine (bus rom inputs) (λ z. z.ram) c d n x) →
+  Aligned rom inputs c d s.0
+timed rom inputs code c d n x s =
+  let dev = device rom inputs in
+  let b = bus rom inputs in
+  let j = s.0 in
+  let ram = λ (z : Machine). z.ram in
+  let wire = wiring rom inputs in
+  let r = alignment Machine rom dev ram wire code c d n x s in
+  let m = motion Machine rom dev ram wire code c d n x s in
+  let p = s.4 226 omega (record { pc = 0xF511; indexed = false; base = 2; value = 96; x = 0; y = 4 }) refl in
+  let q = s.4 268 omega (record { pc = 0xF511; indexed = false; base = 2; value = 224; x = 1; y = 4 }) refl in
+  let t = s.4 286 omega (record { pc = 0xF522; indexed = false; base = 2; value = 23; x = 2; y = 255 }) refl in
+  let u = s.4 287 omega (record { pc = 0xF524; indexed = false; base = 42; value = 23; x = 2; y = 255 }) refl in
+  let a = run Machine b (j + 226) c d in
+  let e = run Machine b (j + 268) c d in
+  let f = run Machine b (j + 286) c d in
+  let fine = λ (i : ℕ) (lt : i ≤ 287). advanced Machine b (j + i) (j + 287) c d (omega only lt) in
+  let link = prefix rom inputs c d in
+  (link (j + 226) 0xF511 12 28 (j + 227) (j + 238)
+     (fine 226 omega (λ h. absurd (omega only (h, p.0, u.0)))) omega omega
+     (p.4 ∙ ap (λ v. (SyncWrite b a.1 0xF511 v, Some 3)) (sym p.1))
+     (resp rom inputs a.0 a.1 0 omega r.0.0 r.0.2),
+   link (j + 268) 0xF511 12 28 (j + 269) (j + 280)
+     (fine 268 omega (λ h. absurd (omega only (h, q.0, u.0)))) omega omega
+     (q.4 ∙ ap (λ v. (SyncWrite b e.1 0xF511 v, Some 3)) (sym q.1))
+     (resp rom inputs e.0 e.1 1 omega r.1.0 r.1.2),
+   link (j + 286) 0xF522 2 3 (j + 287) (j + 288)
+     (fine 286 omega (λ h. absurd (omega only (h, t.0, u.0)))) omega omega
+     (t.4 ∙ ap (λ v. (SyncWrite b f.1 0xF522 v, Some 3)) (sym t.1))
+     (move rom inputs f.0 f.1 m))
