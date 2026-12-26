@@ -1,6 +1,6 @@
 # How the Dragster proof works
 
-**5.57 is the fastest legitimate finish in Dragster** (Activision, Atari 2600, 1980). The [Rattle](https://github.com/anthropics/rattle) proof checks the original 2,048-byte NTSC cartridge against a 6507 model. It rules out faster finishes and verifies a run that achieves 5.57. The running clock can show 5.51 before the car crosses the line.
+**5.57 is the fastest legitimate finish in Dragster** (Activision, Atari 2600, 1980). The [Rattle](https://github.com/anthropics/rattle) proof checks the original 2,048-byte NTSC cartridge against a 6507 model. It rules out faster finishes and verifies a run that achieves 5.57.
 
     pictures: 1614
     instructions: 6738479
