@@ -28,7 +28,63 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 | [Motion](Motion.antt) | 173 additional | Motion writes, counter, comparators and extra player pulses |
 | [Blank](Blank.antt) | 19 additional | Blanking latch and ordinary player clock |
 | [Divider](Divider.antt) | 72 additional | Both player clock dividers |
-| [Pads](PADS.md) | 83 | Address and data drivers, player clock outputs |
+| [Pads](PADS.md) | 89 | Address and data drivers, player clock outputs, player and light latch clocks |
+| [Graphics](GRAPHICS.md) | 15 additional | Blank control latches |
+| [Graphics](GRAPHICS.md) | 8 additional | ENABL address decode |
+
+## What the top-level proof requires
+
+[Continuous.display](Continuous.antt) is a conditional digital result.
+The cartridge checker `screen` supplies `Bound`, `Lift`, `Fastest 167`,
+`Stages`, `Kernel`, `Font` and `Program` for accepted bytes. Its
+[contract](../src/scope.rt) also returns `Screen` and `Hardware`.
+The theorem does not use the extra `Hardware` certificate to establish
+the setup of the transistor beam. The cartridge identity is checked
+outside Rattle. The local 2,048-byte dump with the SHA-1 in the
+[main README](../README.md) was accepted. A 2,047-byte prefix was refused.
+
+The CPU starts with byte registers at the ROM reset vector. Flags, RAM,
+timer state and horizontal phase are arbitrary. `power` gives one
+normalized instance. `device` fixes the cartridge, decodes memory,
+advances the tick timer during WSYNC waits and acknowledges INTIM at
+release. Other peripheral reads may return any byte as a function
+of time and address. There is no replay length or input tape bound.
+The proof constructs the wiring, WSYNC and clock laws for this device.
+The CPU still executes [Step](../cpu/specs/Step.antt). A physical reset
+sequence, RIOT switches and a 6507 execution producing these accesses
+have not been derived.
+
+Given a TOP and a subsequent draw endpoint, the theorem picks the
+latest TOP and its first subsequent $F226. It retains equality of the
+device state reached from reset and by continuing from that TOP.
+Both lane claims use that TOP's RAM. For each lane the caller must
+establish `out = 0` and `far ≥ $61`. They are implications, so the
+theorem neither asserts a finish occurred nor classifies a photograph.
+[Picture.Result](../proofs/Picture.antt) allows four blanks or a value
+equal to the same car's clock divided by 100 and at least 557.
+The running 5.51 and a faulted machine do not establish those premises.
+
+[Span.complete](../proofs/Span.antt) follows PC, Y and the branch
+after DEY. From $F1DE with Y = 7 it takes strictly more than 151
+instructions to reach $F226. [Monitor.Shown](../proofs/Monitor.antt)
+applies this to the actual suffix. `Continuous.Lane` joins the
+151-instruction stop to the same run, proves it reaches $F200 at
+release + 593 ticks, then proves time cannot go backwards.
+For every absolute half-clock beam, the pad and pixel functions use
+the same slice starting at six times the release tick. Every sample of
+each digit through the final luminance latch is strictly before that
+stop and the selected endpoint. The last offset is 3439 half-clocks
+against 3558 to the stop.
+
+The beam remains universally quantified. [Glass.Image](Glass.antt)
+requires pad agreement with the history, positioning and storage
+conditions for internal pixels, then inactive gaps, object and
+colour inputs and settled latch networks for luminance. Neither a
+physical witness of all these conditions nor uniqueness of a strip
+has been proved. The two lanes can use one absolute beam, but their
+setup histories before entry have not been obtained from CPU execution.
+
+## Circuit details
 
 [Fetch.instruction](Fetch.antt) uses the cartridge proof at an arbitrary
 instruction boundary. Given the low 13 PC bits in processor
@@ -49,7 +105,10 @@ and 16,384 after. A restoring read restarts the prescaler before
 the first load and preserves its phase afterwards. This models the
 board's restoration rule. The board acknowledges INTIM at release.
 Earlier acknowledgements have the same effect if the held samples
-end by the first underflow byte (`holds`).
+end by the first underflow byte (`holds`). `Timer.continuous` lifts
+the tick comparison through all modeled instructions from the finite
+board's normalized reset. Its `Tracks` conclusion requires a live clock
+below 100 million ticks. The unbounded device above uses ticks directly.
 
 [Startup](Startup.antt) assumes the first INTIM poll at tick 3,669,
 then one every seven ticks. In the board's 1024-clock mode, for
@@ -85,19 +144,22 @@ digit enables follow from the shared setup and sampled latch circuits.
 
 [Glass.latest](Glass.antt) starts at an observed $F226 with at least
 one prior TOP. [Provenance.cut](Provenance.antt) finds the latest TOP
-and the first $F226 after it. Both lane entries are located
-within this interval when eligible. The proof does
-not establish a unique strip, bound its last pixel by that endpoint,
-or infer a finish from a photograph.
+and the first $F226 after it. Both complete instruction strips are
+inside this interval when eligible. The additional elapsed-time
+conclusion uses the unbounded device above.
 
-The same theorem also reads the clock from unblanked luminance controls
+The same theorem also reads the clock from luminance controls
 663, 1541 and 2464. [Luma](Luma.antt) follows four settled samples per
 pixel. The player bits enter the first latches, transfer to 893 and 2164,
 select a palette through the priority network, then drive the output
 latches. With the score palette and no competing objects, the three
 active-low controls encode luminance 0 for ink and 6 for background.
-`possible` constructs compatible local samples for either player and
-any digit bits. To test the proof, change only gate 992 to 743 on
+`Positioning.carrier` derives node 1132 from the horizontal divider.
+The drivers for 404 and 207 determine the phases of both latch pairs.
+`Luma.output` derives low blank control 10 from the field input at 1404,
+the switch equations and retention of 1232. `possible-circuit` constructs
+local assignments for all pairs of player bits, including blank control.
+To test the proof, change only gate 992 to 743 on
 device 775 in the generated Graphics file. The PassLight reduction fails.
 
 `Glass.Cell` takes all four samples from the same beam as the player
@@ -108,11 +170,17 @@ For every one of its 64 pixels, the three luminance controls three
 half-clocks later encode the corresponding bit of the ROM glyph.
 The other player's disable signal follows from its terminal reset,
 no fresh trigger during the gap, the latch gates and retention.
-The first gap begins on the preceding line. The selector and the
-reset and trigger schedule remain premises.
-It assumes the specified colour bits, quiet missile and playfield
-inputs, unblanked video and latch retention. The ball that supplies
-the decimal point is outside the four cells.
+The first gap begins on the preceding line. The beam supplies both
+players' clock levels
+at all digit pixels and the preceding high phases. The selector,
+terminal reset and absence of fresh triggers remain premises.
+The field still assumes the specified colour bits, quiet competing
+objects and inactive blanking input. Latch retention is assumed.
+[Capture.separator](Capture.antt) reads the internal byte when node 682
+selects ENABL. Under the ball decoder equations and pad coupling this
+gives the eight CPU writes in newest-first order. The last write is
+after the digits. This does not derive ball position, width, delay or
+the visible decimal point.
 
 `Positioning.starts` follows both six-bit counters for a finite interval
 after RESP. A write on the pads to $10 or $11 clears the corresponding
@@ -155,7 +223,13 @@ The proof assumes the initial horizontal alignment, input clock,
 settled switch equations, storage and transfer timing, disarmed
 motion latches at the start of each line, the HMOVE request schedule,
 player configuration and pad correspondence.
-The proof does not exclude other starts. In generated Graphics, changing
+`Positioning.decodes` checks all forty states. `exact0` and `exact1`
+exclude other counter decodes at covered indices in the ordinary
+visible interval with the specified sizes. The second stream need
+only reach its last required copy. These results do not rule out
+extra physical launches from latch inputs outside the model.
+
+In generated Graphics, changing
 gate 1444 to 1445 on device 654 breaks the Feedback0 reduction. Changing
 gate 1657 to 614 on device 850 breaks Compare0.
 
@@ -164,3 +238,25 @@ The local switch properties are separate from the
 complete CPU trace from transistor switches, derive the phase schedule
 from the CPU trace, or establish hue, composite sync or analog
 output. The CPU source is a 6502 reconstruction with a 6507 wiring model.
+
+## Adversarial checks
+
+In separate generated copies the checker rejected these changes.
+
+| Change | Failed obligation |
+|---|---|
+| Start the span recursion with Y = 6 and retain the full bound | `Span.complete` only gets 133 instructions instead of 152 |
+| Skip the timer ticks during WSYNC | Timer agreement after a read |
+| Move the absolute beam slice forward one half-clock | The sampled wire no longer has the required time in `Continuous.Lane` |
+| Replace gate 1232 with 1233 on transistor 2257 | `reduceBlankOutput` |
+| Replace gate 1765 with 1766 on transistor 648 | `reduceBallPort` |
+| Move P0's residue 15 to 14 | The 40-state decode table |
+
+A separate, shortened switch trace put the two strip origins 97 lines
+apart. Both strips had 452 reads and 71 writes each. At all 1,046
+accesses the ENABL decode matched, yielding four zeroes then four twos
+in each lane. All 512 digit pixels passed the player clocks, latch
+phases and blank control checks. The glyphs read 5.57 and 5.54.
+This is a check for incompatible sample requirements on one capture.
+It neither establishes every premise jointly nor supplies evidence
+that the second lane had finished.
