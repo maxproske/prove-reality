@@ -44,7 +44,7 @@ The [Atari field service manual, 2600A motherboard schematic](https://www.valoro
 shows the physical components between the TIA and RF output. The model's
 weights, gating, sync clamp and error budget are design assumptions.
 They have no measured calibration against that circuit. The theorem
-assumes the sample clock and line origins. It does not prove vertical
+for individual lines assumes the sample clock and line origins. It does not prove vertical
 lock, RF modulation or reception, subcarrier phase, hue, filter settling,
 or the visibility of one-clock features on a particular television.
 For example, a filter averaging equally across a dark-to-light edge
@@ -55,3 +55,13 @@ A negative check changes both occurrences of threshold 108 to 79.
 Rattle rejects `sample`. For active luminance zero and the positive
 colour phase, the nominal count is 84 and an error of −5 gives 79,
 which fails the modified strict inequality.
+
+[ReceiverLock](ReceiverLock.antt) removes the precise horizontal
+origin input to the receiver in the stream version of the theorem.
+Given an anchor anywhere in the first row, it starts at anchor + 45
+and searches 456 samples for a transition into sync. The pulse
+description forces the result to be start + 500. Subtracting 500
+recovers the raster, preserving the masks and score. Starting one
+sample earlier can include the preceding edge and fails the proof.
+Sampling rate, the vertical anchor and the transmitter and channel
+assumptions remain necessary here.

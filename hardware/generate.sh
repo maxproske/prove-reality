@@ -2,7 +2,7 @@
 # Run once in a disposable checkout, then build normally.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-modules=(Pla Tia Ready Fetch Timer Startup Graphics Luma Ball Divider Blank Motion Positioning Provenance Capture StripTime DotStore Glass Continuous Alignment Overlay Spacing SpacingMove Retention Contact Install Tint Back Paint Overlap Phase DotWidth Point BallCount BallClock Ctrl Sync After Ports Colour Swatch Clear Previous WsStore WsEdge EntryFetch Composite Readout Pads)
+modules=(Pla Tia Ready Fetch Timer Startup Graphics Luma Ball Divider Blank Motion Positioning Provenance Capture StripTime DotStore Glass Continuous Alignment Overlay Spacing SpacingMove Retention Contact Install Tint Back Paint Overlap Phase DotWidth Point BallCount BallClock Ctrl Sync After Ports Colour Swatch Clear Previous WsStore WsEdge ClockPad BoardSync BoardContact NextPc EntryFetch Composite ReceiverLock Readout Pads)
 for module in "${modules[@]}"; do
     if [[ -e proofs/$module.antt ]] || grep -qx "pub mod $module" proofs/Lib.antt; then
         echo "Use a clean checkout. Found $module" >&2
@@ -12,6 +12,8 @@ done
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
 uv run --no-project python tools/branch-pla.py "$1" >"$temp/Pla.antt"
+uv run --no-project python tools/clock-pad.py "$1" >"$temp/ClockPad.antt"
+uv run --no-project python tools/next-pc.py "$1" >"$temp/NextPc.antt"
 uv run --no-project python tools/cpu-ready.py "$1" >"$temp/Ready.antt"
 uv run --no-project python tools/tia-timing.py "$2" >"$temp/Tia.antt"
 uv run --no-project python tools/graphics.py "$2" >"$temp/Graphics.antt"

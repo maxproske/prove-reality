@@ -251,7 +251,9 @@ For CPU tick t it samples PH0 at half-clocks 6t + 5 and 6t + 9,
 with the TIA address sample at 6t + 7. It derives $11DE on the
 address pins throughout the wait, RDY high only on the releasing
 read, $EA on the data pins then and $EA in the instruction register
-at 6 × release + 11. Changing the register conclusion to $EB fails.
+at 6 × release + 11. The extended proof in [Ready](READY.md) also
+checks PC advance and the next $B1 fetch under additional electrical
+conditions. Changing the register conclusion to $EB fails.
 
 These conclusions require a wire history satisfying the divider
 and CPU clock traces from the chosen line onward, the initial

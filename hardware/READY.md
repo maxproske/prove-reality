@@ -140,3 +140,21 @@ replay, which drives TIA 124 from CPU 1163 (clk1out). Visual6502
 names node 421 clk2out. The two pads have opposite phase. Connecting
 421 with one half-clock of latency moves the falling edge to +5.
 The replay result by itself cannot justify the board connection.
+
+### PHI2 and the next instruction
+
+[BoardSync](BoardSync.antt) and [BoardContact](BoardContact.antt) use
+421, with a one-sample cable delay. A write spans +4/+5. The STA
+samples RDY before capture. The latch then causes the first held read.
+At the old offsets the edge has the opposite sign. The theorem
+`no-contact` rules out using the old write premise together with the
+PHI2 connections at the actual $F1DC store.
+
+[EntryFetch.board](EntryFetch.antt) recovers the read trace on this
+clock. Under the PC and switch conditions in `access`, the $EA fetch
+advances the low PC, followed by a dummy read and the $B1 fetch at
+$F1DF. `nop` also checks the corresponding timed machine step.
+The second transfer has its own electrical conditions on the same
+histories. This leaves the upstream storage, control, bus drives and
+switch evolution conditional. Replacing $B1 by $B0 or forcing RDY
+high at the new latch sample fails checking.

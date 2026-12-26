@@ -1,0 +1,133 @@
+-- PHI2 drives CLK2. The CPU supplies the bus at +3. At +4 the TIA
+-- samples it, and at +5 its internal latches retain that sample.
+from RattleGenerated.Prelude use
+  List, Some, None, [], cond, ℕ, true, false, refl, ◌∷◌, ◌≡◌, ◌+◌, ◌*◌, ◌%◌, ◌<◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.specs.Ntsc use tia
+from Rattle.dragster.crate.proofs.Tia use Wire, writing
+from Rattle.dragster.crate.proofs.Ready use pads, pad-byte, Timing
+from Rattle.dragster.crate.proofs.Pads use Write, Edge, Address, Byte, Lanes, Held
+from Rattle.dragster.crate.proofs.ClockPad use Phi2Links, Physical, phi2-fall, phi2-rise, edge
+from Rattle.dragster.crate.proofs.BoardSync use line, middle, Store
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.Contact use Contact, events, tick
+from Rattle.dragster.crate.proofs.Observe use History
+from Rattle.dragster.specs.Video use Program
+from Rattle.dragster.crate.proofs.WsStore use recorded
+
+-- Six low address pins, chip selects CS0..CS3, R/W, and D0..D7.
+abbrev pub Cable : Wire → Wire → Type 0
+Cable c p =
+  (p 1824 ≡ c 268) × (p 1088 ≡ c 451) × (p 52 ≡ c 1340) ×
+  (p 1144 ≡ c 211) × (p 2259 ≡ c 435) × (p 1156 ≡ c 736) ×
+  (p 1093 ≡ c 1237) × (p 955 ≡ true) × (p 21 ≡ false) × (p 1174 ≡ c 1493) ×
+  (p 646 ≡ c 1156) ×
+  (p 1160 ≡ c 1005) × (p 1577 ≡ c 82) × (p 1841 ≡ c 945) × (p 64 ≡ c 650) ×
+  (p 2079 ≡ c 1393) × (p 1647 ≡ c 175) × (p 2571 ≡ c 1591) × (p 1427 ≡ c 1349)
+
+pub decode : (c p : Wire) → Cable c p → tia (pads c) ≡ true → c 1156 ≡ false →
+  (writing p ≡ true) × (Address p ≡ pads c % 64) × (Byte p ≡ pad-byte c)
+decode c p l sel rw =
+  let cs : writing p ≡ true = grind_qf only (sel,rw,l.6,l.7,l.8,l.9,l.10) in
+  let lo = cond (c 268) 1 0 + cond (c 451) 2 0 + cond (c 1340) 4 0 +
+    cond (c 211) 8 0 + cond (c 435) 16 0 + cond (c 736) 32 0 in
+  let hi = cond (c 887) 1 0 + cond (c 1493) 2 0 + cond (c 230) 4 0 +
+    cond (c 148) 8 0 + cond (c 1443) 16 0 + cond (c 399) 32 0 + cond (c 1237) 64 0 in
+  let low : Address p ≡ lo = grind_qf only (l.0,l.1,l.2,l.3,l.4,l.5) in
+  let bound : lo < 64 = grind_qf in
+  let join : pads c ≡ lo + 64 * hi = grind_qf in
+  let addr : Address p ≡ pads c % 64 = low ∙ sym (ap (λ x. x % 64) join ∙ (omega only bound)) in
+  let byte : Byte p ≡ pad-byte c = grind_qf only (l.11,l.12,l.13,l.14,l.15,l.16,l.17,l.18) in
+  (cs, addr, byte)
+
+abbrev pub Pins : (ℕ → Wire) → (ℕ → Wire) → ℕ → ℕ → ℕ → Type 0
+Pins beam cpu k a value =
+  let c = cpu (k + 3) in let p = beam (k + 4) in let v = beam (k + 5) in
+  Physical beam (k + 3) × Lanes p × Lanes v × Held p v ×
+  Cable c p × (pads c ≡ a) × (pad-byte c ≡ value) × (c 1156 ≡ false)
+
+pub store : (beam cpu : ℕ → Wire) (k a value : ℕ) →
+  tia a ≡ true → a % 64 ≡ 2 → Pins beam cpu k a value → Store beam k value
+store beam cpu k a value sel reg p =
+  let h = decode (cpu (k + 3)) (beam (k + 4)) p.4 (ap tia p.5 ∙ sel) p.7 in
+  (p.0,p.1,p.2,p.3,h.0,h.1 ∙ ap (λ x. x % 64) p.5 ∙ reg,h.2 ∙ p.6)
+
+pub write : (beam cpu : ℕ → Wire) (o i k a value : ℕ) →
+  Timing (line beam o) (middle beam o) 0 → i < 76 → k ≡ o + 6 * i + 1 →
+  Phi2Links beam cpu (k + 3) (k + 3) → tia a ≡ true → Pins beam cpu k a value →
+  Write (beam (k + 4)) (beam (k + 5)) a value
+write beam cpu o i k a value timing bound exact links sel p =
+  let f = phi2-fall beam cpu o i k (k + 3) timing bound exact links in
+  let e : Edge (beam (k + 4)) (beam (k + 5)) =
+    subst (λ j. Edge (beam (k + 4)) (beam j)) omega
+      (subst (λ j. Edge (beam j) (beam (k + 3 + 2))) omega (edge beam (k + 3) p.0 f)) in
+  let h = decode (cpu (k + 3)) (beam (k + 4)) p.4 (ap tia p.5 ∙ sel) p.7 in
+  (e,p.1,p.2,p.3,h.0,h.1 ∙ ap (λ x. x % 64) p.5,h.2 ∙ p.6)
+
+pub incompatible : (beam cpu : ℕ → Wire) (o i k a value : ℕ) →
+  Timing (line beam o) (middle beam o) 0 → i < 76 → k ≡ o + 6 * i + 1 →
+  Phi2Links beam cpu k k → Write (beam (k + 1)) (beam (k + 2)) a value → ⊥
+incompatible beam cpu o i k a value t lt exact links w =
+  let rise = phi2-rise beam cpu o i k k t lt exact links in
+  grind_qf only (rise.0,w.0.2)
+
+-- A reindexing of the bus samples only. Pixel times keep their original
+-- reference. The line origin and cycle number can vary by instruction.
+abbrev pub shift : (ℕ → Wire) → ℕ → Wire
+shift beam t = beam (t + 3)
+
+abbrev pub Board : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → (ℕ → Wire) →
+  (ℕ → ℕ) → (ℕ → ℕ) → Type 0
+Board rom keys c d beam cpu origin cycle =
+  (n a value : ℕ) (xs : History) →
+  let r = run Machine (bus rom keys) n c d in
+  let k = tick rom keys c d n in
+  let o = origin n in let i = cycle n in
+  events rom keys r.0 r.1 ≡ Some (a, value) ∷ xs → tia a ≡ true →
+  Timing (line beam o) (middle beam o) 0 × (i < 76) × (k ≡ o + 6 * i + 1) ×
+  Phi2Links beam cpu (k + 3) (k + 3) × Pins beam cpu k a value
+
+pub contact : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (beam cpu : ℕ → Wire) (origin cycle : ℕ → ℕ) →
+  Board rom keys c d beam cpu origin cycle → Contact rom keys c d (shift beam)
+contact rom keys c d beam cpu origin cycle board n a value xs log sel =
+  let k = tick rom keys c d n in
+  let h = board n a value xs log sel in
+  let w = write beam cpu (origin n) (cycle n) k a value h.0 h.1 h.2 h.3 sel h.4 in
+  subst (λ j. Write (shift beam (k + 1)) (beam j) a value) omega
+    (subst (λ j. Write (beam j) (beam (k + 5)) a value) omega w)
+
+-- The instruction's observed write forces the old Contact premise to
+-- request a falling edge at a time when the board has a rising edge.
+pub no-contact : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (beam cpu : ℕ → Wire) (n o i : ℕ) →
+  let r = run Machine (bus rom keys) n c d in
+  let k = tick rom keys c d n in
+  Program rom → r.0.pc ≡ 0xF1DC →
+  Timing (line beam o) (middle beam o) 0 → i < 76 → k ≡ o + 6 * i + 1 →
+  Phi2Links beam cpu k k → Contact rom keys c d beam → ⊥
+no-contact rom keys c d beam cpu n o i program pc timing lt exact links old =
+  let r = run Machine (bus rom keys) n c d in
+  let log = recorded rom keys r.0 r.1 program pc in
+  let w = old n 2 r.0.a (None ∷ None ∷ []) log refl in
+  incompatible beam cpu o i (tick rom keys c d n) 2 r.0.a timing lt exact links w
+
+pub unshift : (beam : ℕ → Wire) (k a value : ℕ) →
+  Write (shift beam (k + 1)) (shift beam (k + 2)) a value →
+  Write (beam (k + 4)) (beam (k + 5)) a value
+unshift beam k a value w =
+  subst (λ j. Write (beam (k + 4)) (beam j) a value) omega
+    (subst (λ j. Write (beam j) (shift beam (k + 2)) a value) omega w)
+
+-- A logical CPU address can include bits above A12. Neither the two
+-- variable chip selects nor the six register pins observe those bits.
+pub mirror : (beam cpu : ℕ → Wire) (o i k a value : ℕ) →
+  Timing (line beam o) (middle beam o) 0 → i < 76 → k ≡ o + 6 * i + 1 →
+  Phi2Links beam cpu (k + 3) (k + 3) → tia a ≡ true → Pins beam cpu k (a % 8192) value →
+  Write (beam (k + 4)) (beam (k + 5)) a value
+mirror beam cpu o i k a value timing bound exact links sel p =
+  let choose : tia (a % 8192) ≡ true = grind_qf only sel in
+  let w = write beam cpu o i k (a % 8192) value timing bound exact links choose p in
+  (w.0,w.1,w.2,w.3,w.4,w.5 ∙ omega,w.6)

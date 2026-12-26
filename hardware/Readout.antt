@@ -5,7 +5,7 @@ from RattleGenerated.Prelude use
   eqb, not, ◌||◌, ◌⊎◌, List, [], ◌∷◌, ℕ, Option, Some, None, refl, inl, inr, false, true, leb, ltb, ◌&&◌, ◌<◌, ◌≤◌, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌≡◌
 from std.Path use fun_ext, ap, subst, sym, ◌∙◌
 from Rattle.cpu.types use Cpu
-from Rattle.cpu.specs.Step use run, step
+from Rattle.cpu.specs.Step use run, step, jump
 from Rattle.dragster.specs.Bound use Recorded, time, Bound, Lift, TOP, vector, Wired
 from Rattle.dragster.specs.Rules use Fastest
 from Rattle.dragster.specs.Position use DelayCode, Initialized
@@ -18,7 +18,9 @@ from Rattle.dragster.crate.proofs.Console use console-bound
 from Rattle.dragster.crate.proofs.Contact use Contact, tick
 from Rattle.dragster.crate.proofs.Ports use Shown, nonblank, Output, face, ink, Pixel, match-pixel, same as pin-score
 from Rattle.dragster.crate.proofs.Previous use Prior, Zero, prior
-from Rattle.dragster.crate.proofs.EntryFetch use Access, access, Chain, chain
+from Rattle.dragster.crate.proofs.Timer use tick as timer-tick, idle
+from Rattle.dragster.specs.Ntsc use stall
+from Rattle.dragster.crate.proofs.EntryFetch use Access, access, Chain, chain, Board, board, nop, after
 from Rattle.dragster.crate.proofs.WsStore use recorded as sync-write
 from Rattle.dragster.crate.proofs.Clear use clear
 from Rattle.dragster.crate.proofs.Ball use Carry
@@ -48,6 +50,7 @@ from Rattle.dragster.crate.proofs.Picture use value
 from Rattle.dragster.crate.proofs.Point use PlainNetwork, colour-dot, Circuit, Shape, level, render, Network, connect as point-circuit
 from Rattle.dragster.crate.proofs.DotWidth use Width, width, Gates, Body, Decoder, sized, supply as size
 from Rattle.dragster.crate.proofs.Ctrl use Store, retained
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream as Wave, lines as frames, Locked as Found, Anchor, raster as tuned, retime
 from Rattle.dragster.crate.proofs.Composite use
   Signal, Channel, Visible, Received, receive, score as decoded, mask, Timing as Locked
 from Rattle.dragster.crate.proofs.Sync use Continuous as SyncChain, full as sync-full, sink
@@ -293,9 +296,11 @@ supply-point w source sample input =
   | inr pair ↦ colour-dot w pair.1 (sample pair.0 198 omega omega) ]
 
 -- Visibility can be established entirely from the scalar signal.
-abbrev pub Evidence : Setup → (ℕ → ℕ → Wire) → Type 0
-Evidence setup w = Shown w ⊎ (Output w × Locked setup w ×
-  ((z : Signal) × Channel w z × Visible z))
+abbrev pub Evidence : Setup → (ℕ → ℕ → Wire) → ℕ → Type 0
+Evidence setup w start = Shown w ⊎ (Output w × Locked setup w ×
+  (((z : Signal) × Channel w z × Visible z) ⊎
+   ((signal : Wave) × (anchor : ℕ) × Anchor start anchor ×
+    Channel w (frames signal start) × Visible (tuned signal anchor))))
 
 abbrev pub Digital : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ) →
   Installed rom keys c d j n x → Type 0
@@ -327,7 +332,7 @@ Digital rom keys c d j n x h =
   Four setup w ⊎ (source × Plain setup w) →
   let digit = λ (k : ℕ). readout (dark (light w k)) in
   let score = value (digit 166) (digit 182) (digit 214) (digit 230) in
-  Evidence setup w →
+  Evidence setup w (6 * o) →
   (score ≡ time a / 100) × (557 ≤ score) × Recorded a × (0 < a.off) ×
   (digit 166 ≡ tens_index a.high) × (digit 182 ≡ a.high % 16) ×
   (digit 214 ≡ a.mid / 16) × (digit 230 ≡ a.mid % 16) ×
@@ -341,6 +346,11 @@ Digital rom keys c d j n x h =
   (Network w ⊎ (source × PlainNetwork w) → Between setup w → Circuit w) ×
   ((y : ℕ) → y < 8 → SyncChain setup y (w y) → (k : ℕ) → k < 456 →
     sink (w y k) ≡ (leb 44 k && ltb k 76)) ×
+  (Output w → Locked setup w → (signal : Wave) (anchor : ℕ) → Anchor (6 * o) anchor →
+    Channel w (frames signal (6 * o)) →
+    Found signal (6 * o) anchor × Received w (tuned signal anchor) ×
+    (decoded (tuned signal anchor) ≡ time a / 100) × (557 ≤ decoded (tuned signal anchor)) ×
+    Channel w (tuned signal anchor)) ×
   (Output w → Locked setup w → (z : Signal) → Channel w z →
     Received w z × (decoded z ≡ time a / 100) × (557 ≤ decoded z) ×
     Glyph rom (tens_index a.high) (mask z 166) ×
@@ -421,7 +431,11 @@ digital rom keys c d bound reset wired code j n x h clean over beam contact coup
   let decode = receive setup w0 rows cells in
   let visible : Shown w0 = elim evidence [
     inl pin ↦ pin
-  | inr tv ↦ (decode tv.0 tv.1 tv.2.0 tv.2.1).2 tv.2.2 ] in
+  | inr tv ↦ elim tv.2 [
+      inl one ↦ (decode tv.0 tv.1 one.0 one.1).2 one.2
+    | inr raw ↦
+      let pulses = decode tv.0 tv.1 (frames raw.0 (6 * o)) raw.3 in
+      (retime w0 raw.0 (6 * o) raw.1 raw.2 pulses).1.2 raw.4 ] ] in
   let shown = nonblank w0 visible in
   let record-time = digits.4.5 shown in
   let pattern : enables (car s.1.ram x).mid ≡ [ 2, 2, 2, 2, 0, 0, 0, 0 ] =
@@ -453,6 +467,11 @@ digital rom keys c d bound reset wired code j n x h clean over beam contact coup
       show, follow, clock, separator,
       λ net gap. point-circuit w (supply-point w source sample net) (quiet setup w rows before l m cells.2 gap),
       λ y small. sync-full setup y (w y) (rows y small),
+      λ drivers clock signal anchor bound ch.
+        let aligned = retime w signal (6 * o) anchor bound (decode drivers clock (frames signal (6 * o)) ch) in
+        let eq = aligned.1.1 ∙ pin-score w drivers in
+        (aligned.0, aligned.1, eq ∙ result.0, omega only (eq,result.1),
+         subst (Channel w) (sym aligned.0.2) ch),
       λ drivers lock z channel.
         let tv = decode drivers lock z channel in
         let eq = tv.1 ∙ pin-score w drivers in
@@ -536,7 +555,11 @@ Entry rom keys c d j n x h =
   let prev = (h.0.5 clean over).2 in
   let r = run Machine b (j + prev) c d in
   let t = 6 * entry.1.beam.now in
-  Access rom entry.0 entry.1.beam ×
+  let next = step Machine b entry.0 entry.1 in
+  ((next.0 ≡ jump entry.0 0xF1DF) × (next.1.beam ≡ after entry.1.beam) ×
+    (next.2 ≡ Some 2) × (next.1.ram ≡ entry.1.ram) ×
+    (next.1.timer ≡ timer-tick false (timer-tick false (idle entry.1.timer (stall entry.1.beam))))) ×
+  Access rom entry.0 entry.1.beam × Board entry.1.beam r.0.a ×
   (tick rom keys c d (j + prev) ≡ t) ×
   ((beam : ℕ → Wire) → Contact rom keys c d beam →
     Write (beam (t + 1)) (beam (t + 2)) 2 r.0.a × Chain entry.1.beam beam)
@@ -565,8 +588,10 @@ fetch rom keys c d bound reset wired program code j n x h clean over =
   let log = sync-write rom keys r.0 r.1 program (ap (λ z. z.pc) start.0 ∙ row.4) in
   let stamp = end-tick rom keys c d bound reset wired j prev ∙
     ap (λ i. 6 * (run Machine b i s.0 s.1).1.beam.now) (sym row.3) in
-  (subst (λ (z : Machine). Access rom entry.0 z.beam) eq.1
-    (subst (λ u. Access rom u (run Machine b k c d).1.beam) eq.0 got), stamp,
+  (nop rom keys entry.0 entry.1 program view.2.0 row.0,
+   subst (λ (z : Machine). Access rom entry.0 z.beam) eq.1
+    (subst (λ u. Access rom u (run Machine b k c d).1.beam) eq.0 got),
+   board entry.1.beam r.0.a row.0 (omega only space), stamp,
    λ beam contact.
      let write = subst (λ t. Write (beam (t + 1)) (beam (t + 2)) 2 r.0.a) stamp
        (contact (j + prev) 2 r.0.a (None ∷ None ∷ []) log refl) in
