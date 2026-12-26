@@ -82,7 +82,7 @@ from RattleGenerated.Prelude use Bool, List, [], cond, eqb, leb, false, not, ref
 from std.Path use ap, sym, ◌∙◌
 from Rattle.dragster.types use video-Store as Store
 from Rattle.dragster.crate.proofs.Scan use Latches, latch, sample, pixel, copies, pulse, stores, correct, recognize, readout, Mask
-from Rattle.dragster.specs.Video use Face, Sequence, Font, strobe
+from Rattle.dragster.specs.Video use Face, Sequence, Font, strobe, row
 
 abbrev pub Wire : Type 0
 Wire = ℕ → Bool
@@ -383,11 +383,18 @@ step-ok u v i s w t lag prev h =
 """)
 print(
     """
+-- The last store and the pixel low are distinct events. Only the four
+-- storage nodes of this column need to survive to the sampling instant.
+abbrev Last : Wire → Wire → ℕ → Store → ℕ → ℕ → Type 0
+Last u v i w t lag = (z : Wire) × Step u z i w t lag ×
+  (v (cell0 i).7 ≡ z (cell0 i).7) × (v (cell0 i).10 ≡ z (cell0 i).10) ×
+  (v (cell1 i).7 ≡ z (cell1 i).7) × (v (cell1 i).10 ≡ z (cell1 i).10)
+
 abbrev pub Run : (ℕ → Wire) → ℕ → Latches → (ℕ → Store) → ℕ → ℕ → Type 0
 Run h i s f t lag =
   Shows (h 0) i s ×
   """
-    + product([f"Step (h {j}) (h {j + 1}) i (f {j}) t lag" for j in range(7)])
+    + product([f"Step (h {j}) (h {j + 1}) i (f {j}) t lag" for j in range(6)] + ["Last (h 6) (h 7) i (f 6) t lag"])
     + """
 
 pub sample-ok : (h : ℕ → Wire) (i : ℕ) (s : Latches) (f : ℕ → Store) (t lag : ℕ) →
@@ -396,11 +403,12 @@ sample-ok h i s f t lag r =
   let s0 = s in
   let b0 = r.0 in"""
 )
-for j in range(7):
+for j in range(6):
     print(f"  let b{j + 1} = step-ok (h {j}) (h {j + 1}) i s{j} (f {j}) t lag b{j} r.{j + 1} in")
-    if j < 6:
-        print(f"  let s{j + 1} = latch s{j} (f {j}) t lag in")
-print("""  b7
+    print(f"  let s{j + 1} = latch s{j} (f {j}) t lag in")
+print("""  let e = r.7 in
+  let b7 = step-ok (h 6) e.0 i s6 (f 6) t lag b6 e.1 in
+  (e.2 ∙ b7.0, e.3 ∙ b7.1, e.4 ∙ b7.2, e.5 ∙ b7.3)
 
 abbrev pub asNat : Bool → ℕ
 asNat b = cond b 1 0
@@ -433,14 +441,24 @@ Window face log before x lag offset h probe = (y i : ℕ) → y < 8 → i < 8 �
   Run (h y i) i (before y) (stores log y) (pulse face y (x + offset + i)) lag ×
   probe (h y i 7) i
 
+abbrev pub Glyph : List ℕ → ℕ → Mask → Type 0
+Glyph rom d pixels = (y i : ℕ) → y < 8 → i < 8 → pixels y i ≡ pixel (row rom d y) i
+
+abbrev pub Image : List ℕ → ℕ → Mask → Type 0
+Image rom d pixels = (readout pixels ≡ d) × Glyph rom d pixels
+
+image : (rom : List ℕ) → Font rom → (d : ℕ) → d < 11 → (pixels : Mask) →
+  Glyph rom d pixels → Image rom d pixels
+image rom font d small pixels g = (recognize rom font d small pixels g, g)
+
 pub digits : (face : Face) (rom : List ℕ) (log : List Store) → Font rom → Sequence face log rom →
   face.tens < 11 → face.ones < 11 → face.tenths < 11 → face.hundredths < 11 →
   (before : ℕ → Latches) (x lag : ℕ) → 81 ≤ x → x ≤ 84 → lag ≤ 2 →
   (a b c d : Trace) →
   Window face log before x lag 0 a Probe0 → Window face log before x lag 8 b Probe1 →
   Window face log before x lag 24 c Probe1 → Window face log before x lag 32 d Probe0 →
-  (readout (Pixels a 1790) ≡ face.tens) × (readout (Pixels b 2115) ≡ face.ones) ×
-  (readout (Pixels c 2115) ≡ face.tenths) × (readout (Pixels d 1790) ≡ face.hundredths)
+  Image rom face.tens (Pixels a 1790) × Image rom face.ones (Pixels b 2115) ×
+  Image rom face.tenths (Pixels c 2115) × Image rom face.hundredths (Pixels d 1790)
 digits face rom log font band tens ones tenths hundredths before x lag left right delay a b c d ha hb hc hd =""")
 for k, (tr, digit, j, offset, out) in enumerate(
     [
@@ -451,7 +469,7 @@ for k, (tr, digit, j, offset, out) in enumerate(
     ]
 ):
     start = "(" if k == 0 else ","
-    print(f"""  {start} recognize rom font face.{digit} {digit} (Pixels {tr} {out}) (λ y i low small.
+    print(f"""  {start} image rom font face.{digit} {digit} (Pixels {tr} {out}) (λ y i low small.
       let h = h{tr} y i low small in
       probe{j} ({tr} y i) i (before y) (stores log y) (pulse face y (x + {offset} + i)) lag small h.0 h.1 ∙
       ap (λ z. pixel z i) (copies face (before y) log rom band y x i lag low left right small delay).{k})""")
@@ -680,7 +698,7 @@ history-ok i f t lag small ok =
   let h = history i f t lag in""")
 for j in range(7):
     print(f"  let a{j} = realized (h {j}) i (f {j}) t lag small (ok {j} omega) in")
-print("""  ((empty-start i small, a0.0, a1.0, a2.0, a3.0, a4.0, a5.0, a6.0), a6.1, a6.2)
+print("""  ((empty-start i small, a0.0, a1.0, a2.0, a3.0, a4.0, a5.0, (h 7, a6.0, refl, refl, refl, refl)), a6.1, a6.2)
 
 abbrev pub trace : Face → List Store → ℕ → ℕ → ℕ → Trace
 trace face log x lag offset y i =
@@ -887,8 +905,8 @@ pub serial-digits : (face : Face) (rom : List ℕ) (log : List Store) → Font r
   (a b c d : Trace) (ra rb rc rd : ℕ → ℕ → Wire) →
   Streaming0 face log before x lag 0 a ra → Streaming1 face log before x lag 8 b rb →
   Streaming1 face log before x lag 24 c rc → Streaming0 face log before x lag 32 d rd →
-  (readout (Pixels a 1790) ≡ face.tens) × (readout (Pixels b 2115) ≡ face.ones) ×
-  (readout (Pixels c 2115) ≡ face.tenths) × (readout (Pixels d 1790) ≡ face.hundredths)
+  Image rom face.tens (Pixels a 1790) × Image rom face.ones (Pixels b 2115) ×
+  Image rom face.tenths (Pixels c 2115) × Image rom face.hundredths (Pixels d 1790)
 serial-digits face rom log font band tens ones tenths hundredths before x lag left right delay
     a b c d ra rb rc rd sa sb sc sd =
   digits face rom log font band tens ones tenths hundredths before x lag left right delay a b c d

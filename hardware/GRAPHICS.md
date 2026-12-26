@@ -56,7 +56,10 @@ stops before player priority, color mixing, sync and composite output.
 
 `Glass.outputs` uses the more specific `band0` and `band1` at clock 83.
 The high phases come from the row used by `Positioning.starts`. Each
-low sample uses the final state of the corresponding graphics history.
+low sample uses the four stored bits of its column after the last
+applicable graphics transfer. The bus can change before the pixel.
+`Glass` ties this low sample and the next three half-clocks to the
+same beam. `Glyph` compares every output pixel with its ROM bit.
 `sustain0/1` prove counter position and master state together. At counts
 seven through one the terminal NOR stays low, so the master retains
 its value. At count zero, `lit0/1` use the slave latch to obtain the

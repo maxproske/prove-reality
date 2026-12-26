@@ -28,6 +28,8 @@ an aligned state and applies to every line index under the assumptions below.
 * `decode` uses another 13 devices for the two blanking decodes.
   At the sampled phase of each group, node 232 selects group 0,
   node 1274 selects group 16 and node 755 selects group 18.
+  `next-line` carries the horizontal alignment over 57 four-clock
+  transitions in a finite trace.
 * `ph0-line` independently checks PH0 (node 1123) through its divider and
   synchronizer. Each `Cycles4` proof fixes all 24 half-clock pin levels
   to four repetitions of 001110. `Train` composes 19 such groups, with

@@ -1,8 +1,8 @@
 -- The numbered output nodes, given the sampled switch constraints.
 -- The 151-instruction trace, its entry point and the GRP log are outputs.
 from Prim.Native.Nat use suc
-from RattleGenerated.Prelude use ◌*◌, List, false, true, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌
-from std.Path use subst, sym
+from RattleGenerated.Prelude use ◌*◌, List, Bool, false, true, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌
+from std.Path use subst, sym, ap, ◌∙◌
 from Rattle.cpu.types use Cpu
 from Rattle.cpu.specs.Step use Bus, pins13, run
 from Rattle.dragster.types use frame-Car as Car, ntsc-Beam as Beam
@@ -19,15 +19,39 @@ from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty
 from Rattle.dragster.specs.Ntsc use Board, sample_time
 from Rattle.dragster.crate.proofs.Bridge use fixed, wired as wiring
 from Rattle.dragster.crate.proofs.Pads use Coupled, replay, collect
-from Rattle.dragster.crate.proofs.Graphics use Trace, Wire, Band0, Band1, band0, band1, Pixels, serial-digits
+from Rattle.dragster.crate.proofs.Graphics use Glyph, Selector0, Selector1, reduceSelector0, reduceSelector1, Trace, Wire, Band0, Band1, band0, band1, Pixels, serial-digits
 from Rattle.dragster.crate.proofs.Positioning use Setup, Row, starts
 
-from Rattle.dragster.crate.proofs.Luma use Visible, dark, digit
+from Rattle.dragster.crate.proofs.Luma use Path, Visible, dark, digit, bit
 
 -- Each digit uses alternating phases of the same scanline. The first
 -- high sample is the last half-clock before the first low pixel.
 abbrev highAt : (ℕ → ℕ → Wire) → ℕ → ℕ → ℕ → Wire
 highAt w t y i = w y (t + 2 * i)
+
+-- The same beam supplies the serializer lows and all four output phases.
+abbrev pub light : (ℕ → ℕ → Wire) → ℕ → Trace
+light w x y i t = w y (x + 2 * i + t)
+
+abbrev inactive : Bool → Wire → Type 0
+inactive false v = Selector1 v × (v 1895 ≡ true)
+inactive true v = Selector0 v × (v 394 ≡ true)
+
+abbrev pub Cell : Bool → Trace → Trace → Type 0
+Cell second h r = (y i : ℕ) → y < 8 → i < 8 →
+  let t = r y i in
+  (t 0 ≡ h y i 7) × inactive second (t 0) ×
+  Path (t 0) (t 1) (t 2) (t 3) × (t 3 10 ≡ false)
+
+visible : (second : Bool) (h r : Trace) → Cell second h r → Visible second h r
+visible false h r cell y i row col =
+  let c = cell y i row col in
+  let e = reduceSelector1 (r y i 0) c.1.0 in
+  (ap (λ (v : Wire). v 1790) c.0, grind_qf only (c.1.1, e.15, e.16, e.17, e.18), c.2, c.3)
+visible true h r cell y i row col =
+  let c = cell y i row col in
+  let e = reduceSelector0 (r y i 0) c.1.0 in
+  (ap (λ (v : Wire). v 2115) c.0, grind_qf only (c.1.1, e.15, e.16, e.17, e.18), c.2, c.3)
 
 abbrev pub Signal : List ℕ → Cpu → Board → ℕ → Car → Type 0
 Signal rom cpu state n racer = racer.out ≡ 0 → 0x61 ≤ racer.far →
@@ -48,8 +72,12 @@ Signal rom cpu state n racer = racer.out ≡ 0 → 0x61 ≤ racer.far →
     Band1 face log before lag 24 c (highAt w 213) → Band0 face log before lag 32 d (highAt w 229) →
     Result racer (readout (Pixels a 1790)) (readout (Pixels b 2115))
       (readout (Pixels c 2115)) (readout (Pixels d 1790)) ×
-    ((p q r s : Trace) → Visible false a p → Visible true b q → Visible true c r → Visible false d s →
-      Result racer (readout (dark p)) (readout (dark q)) (readout (dark r)) (readout (dark s)))))
+    (let p = light w 166 in let q = light w 182 in
+     let r = light w 214 in let s = light w 230 in
+     Cell false a p → Cell true b q → Cell true c r → Cell false d s →
+      Glyph rom face.tens (dark p) × Glyph rom face.ones (dark q) ×
+     Glyph rom face.tenths (dark r) × Glyph rom face.hundredths (dark s) ×
+     Result racer (readout (dark p)) (readout (dark q)) (readout (dark r)) (readout (dark s)))))
 
 lane : (rom : List ℕ) (cpu : Cpu) (state : Board) (n wait : ℕ) (racer : Car) →
   Font rom → Panel wait racer → Shown Board rom (fixed rom) (λ b. b.ram) cpu state n racer →
@@ -79,9 +107,19 @@ lane rom cpu state n wait racer font panel shown clean over =
       (band0 face log before lag 32 d (highAt w 229) v (λ y ok. (first y ok).3.1)) in
     let internal : Result racer (readout (Pixels a 1790)) (readout (Pixels b 2115))
           (readout (Pixels c 2115)) (readout (Pixels d 1790)) =
-          grind only (digits.0, digits.1, digits.2, digits.3, claim.1) in
-    (internal, λ p q r z pa pb pc pd.
-      grind only (internal, digit false a p pa, digit true b q pb, digit true c r pc, digit false d z pd))))
+          grind only (digits.0.0, digits.1.0, digits.2.0, digits.3.0, claim.1) in
+    let p = light w 166 in let q = light w 182 in
+    let r = light w 214 in let z = light w 230 in
+    (internal, λ ca cb cc cd.
+      let pa = visible false a p ca in
+      let pb = visible true b q cb in
+      let pc = visible true c r cc in
+      let pd = visible false d z cd in
+      ((λ y i low col. bit false a p pa y i low col ∙ digits.0.1 y i low col),
+       (λ y i low col. bit true b q pb y i low col ∙ digits.1.1 y i low col),
+       (λ y i low col. bit true c r pc y i low col ∙ digits.2.1 y i low col),
+       (λ y i low col. bit false d z pd y i low col ∙ digits.3.1 y i low col),
+       grind only (internal, digit false a p pa, digit true b q pb, digit true c r pc, digit false d z pd)))))
 
 pub outputs : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 → Stages rom × Kernel rom → Font rom → Program rom →
   (d : Board) (c : Cpu) → c.pc ≡ vector rom → Wired c → (k n : ℕ) →

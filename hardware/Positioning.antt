@@ -1,14 +1,14 @@
 -- One sample per transfer of the player polynomial counter.
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-  Bool, eqb, ◌<◌, ◌≤◌, ◌%◌, false, true, not, refl, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌&&◌, ◌||◌, ◌≡◌
+  Bool, cond, ltb, eqb, ◌<◌, ◌≤◌, ◌%◌, false, true, not, refl, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌&&◌, ◌||◌, ◌≡◌
 from Rattle.dragster.crate.proofs.Pads use Edge, Address, strobes, Write, byte, Bus, column
-from Rattle.dragster.crate.proofs.Tia use writing
-from Rattle.dragster.crate.proofs.Motion use Line, total, totals, phi, psi
-from Rattle.dragster.crate.proofs.Blank use aligned, Sequence, distance, travelled, width, pulses
+from Rattle.dragster.crate.proofs.Tia use writing, next-line, At as Horizontal, zero-six
+from Rattle.dragster.crate.proofs.Motion use Line, total, totals, phi, psi, Drive, driven, signal
+from Rattle.dragster.crate.proofs.Blank use Row as BlankRow, aligned, Sequence, distance, travelled, width, pulses
 from Rattle.dragster.crate.proofs.Divider use
   Rise0, Rise1, state0 as pair0, state1 as pair1, afterResp0, afterResp1
-from std.Path use ap, ◌∙◌
+from std.Path use subst, sym, ap, ◌∙◌
 from Rattle.dragster.crate.proofs.Graphics use
   Divider0, Divider1, Size0, Size1, reduceSize0, reduceSize1, bit, Resp, reduceResp, Feedback0, Feedback1, Transfer0, Transfer1, Shift0, Shift1,
   reduceFeedback0, reduceFeedback1, reduceShift0, reduceShift1,
@@ -319,15 +319,68 @@ Samples start state a w n h x =
 
 -- The transfer streams are shared by every score row.
 pub record Setup : Type 0 where
-  pub lo0 : ℕ → Wire
-  pub hi0 : ℕ → Wire
-  pub lo1 : ℕ → Wire
-  pub hi1 : ℕ → Wire
   pub beam : ℕ → Wire
   pub n : ℕ
 
+-- Time of the high sample at a player clock rise, in half-clocks
+-- from the kernel origin. The first sample after RESP is at 173.
+abbrev regular : ℕ → ℕ → ℕ
+regular line j = 456 * (line + j / 160) + 141 + 2 * (j % 160)
+
+abbrev stamp : ℕ → ℕ → ℕ → ℕ
+stamp first extra i =
+  let cut = 160 * (3 - first) - 16 in
+  cond (ltb i cut) (regular first (i + 16))
+    (cond (ltb i (cut + extra)) (1408 + 8 * (i - cut))
+       (regular 3 (i - cut - extra + 8)))
+
+-- No omitted edges. Invert the pulse number on each of the three
+-- regions: ordinary, motion burst, and the remaining visible clocks.
+pub complete : (first extra y t : ℕ) → first ≤ 2 → extra ≤ 14 →
+  t < 456 → 456 * first + 173 ≤ 456 * y + t + 4 →
+  signal (eqb y 3) t extra ≡ true → signal (eqb y 3) (t - 1) extra ≡ false →
+  (i : ℕ) × (stamp first extra i ≡ 456 * y + t + 4)
+complete first extra y t start size small after high low =
+  let cut = 160 * (3 - first) - 16 in
+  let i = cond (ltb y 3) (160 * (y - first) + (t - 137) / 2 - 16)
+            (cond (eqb y 3 && ltb t 152) (cut + (t - 36) / 8)
+              (cut + extra + 160 * (y - 3) + (t - 137) / 2 - 8)) in
+  (i, grind only (start, size, small, after, high, low))
+
+pub ordered : (first extra i : ℕ) → first ≤ 2 → extra ≤ 14 →
+  stamp first extra i < stamp first extra (suc i)
+ordered first extra i start size = grind only (start, size)
+
+abbrev lo0 : Setup → ℕ → Wire
+lo0 s i = s.beam (stamp 0 14 i - 1)
+
+abbrev hi0 : Setup → ℕ → Wire
+hi0 s i = s.beam (stamp 0 14 i)
+
+abbrev lo1 : Setup → ℕ → Wire
+lo1 s i = s.beam (stamp 2 6 i - 1)
+
+abbrev hi1 : Setup → ℕ → Wire
+hi1 s i = s.beam (stamp 2 6 i)
+
 abbrev scan : Setup → ℕ → ℕ → Wire
 scan s i t = s.beam (456 * i + t)
+
+-- A single horizontal alignment suffices across all overlapping scans.
+abbrev Aligned : Wire → Type 0
+Aligned v = Horizontal v zero-six true
+
+abbrev pub Raster : Setup → ℕ → Type 0
+Raster s end = Aligned (s.beam 5) × ((i : ℕ) → i ≤ end →
+  Aligned (scan s i 5) → BlankRow (eqb i 3) (aligned (scan s i)))
+
+rows : (s : Setup) (end : ℕ) → Raster s end → Sequence (scan s) end
+rows s end h zero ok = h.1 0 ok h.0
+rows s end h (suc i) ok =
+  let prev = rows s end h i omega in
+  let done = next-line (λ t. aligned (scan s i) (t + 1)) prev.0.0 in
+  let same : 456 * i + 461 ≡ 456 * suc i + 5 = omega in
+  h.1 (suc i) ok (subst (λ t. Aligned (s.beam t)) same done)
 
 abbrev pub Row : Setup → ℕ → (ℕ → Wire) → Type 0
 Row s y w =
@@ -339,13 +392,40 @@ Row s y w =
   let l = total (phi motion) 90 15 in
   let r = total (phi motion) 1219 15 in
   Line (phi motion) (psi motion) ×
-  Stream0 (scan s 0 169) s.lo0 s.hi0 (40 * suc n + 15) ×
-  Stream1 (scan s 2 169) s.lo1 s.hi1 (40 * suc m + 3) ×
-  Samples Start0 state0 (sample s.lo0) w u l 83 × Samples Start1 state1 (sample s.lo1) w v r 91 ×
-  Samples Start1 state1 (sample s.lo1) w v r 107 × Samples Start0 state0 (sample s.lo0) w u l 115 ×
-  Samples Start0 state0 (sample s.lo0) w u l 147 ×
-  (3 ≤ s.n) × Sequence (scan s) (suc n) × (w ≡ scan s (suc n)) ×
-  (s.lo0 0 ≡ scan s 0 172) × (s.lo1 0 ≡ scan s 2 172)
+  Stream0 (scan s 0 169) (lo0 s) (hi0 s) (40 * suc n + 15) ×
+  Stream1 (scan s 2 169) (lo1 s) (hi1 s) (40 * suc m + 3) ×
+  Samples Start0 state0 (sample (lo0 s)) w u l 83 × Samples Start1 state1 (sample (lo1 s)) w v r 91 ×
+  Samples Start1 state1 (sample (lo1 s)) w v r 107 × Samples Start0 state0 (sample (lo0 s)) w u l 115 ×
+  Samples Start0 state0 (sample (lo0 s)) w u l 147 ×
+  (3 ≤ s.n) × Raster s (suc n) × (w ≡ scan s (suc n)) ×
+  ((i : ℕ) → i ≤ suc n → Drive (aligned (scan s i)))
+
+-- Every rise of either player clock after its reset belongs to the
+-- ordered stream used by the divider. Tick zero is low on both pins.
+pub clocks : (s : Setup) (row : ℕ) (w : ℕ → Wire) → Row s row w →
+  (y t : ℕ) → y ≤ suc (s.n + row) → t < 456 →
+  let a = aligned (scan s y) t in
+  (a 90 ≡ signal (eqb y 3) t 14) × (a 1219 ≡ signal (eqb y 3) t 6)
+clocks s row w h y t bound small =
+  let line = rows s (suc (s.n + row)) h.9 y bound in
+  let move : eqb y 3 ≡ true →
+    Line (phi (aligned (scan s y))) (psi (aligned (scan s y))) =
+      λ on. let e : 3 ≡ y = grind only on in subst (λ i. Line (phi (aligned (scan s i))) (psi (aligned (scan s i))))
+        e h.0 in
+  driven (eqb y 3) (aligned (scan s y)) line (h.11 y bound) move t small
+
+pub edges : (s : Setup) (row : ℕ) (w : ℕ → Wire) → Row s row w →
+  (y t : ℕ) → y ≤ suc (s.n + row) → t < 456 →
+  let a = aligned (scan s y) t in
+  let b = aligned (scan s y) (t - 1) in
+  let tick = 456 * y + t + 4 in
+  (173 ≤ tick → a 90 ≡ true → b 90 ≡ false → (i : ℕ) × (stamp 0 14 i ≡ tick)) ×
+  (1085 ≤ tick → a 1219 ≡ true → b 1219 ≡ false → (i : ℕ) × (stamp 2 6 i ≡ tick))
+edges s row w h y t bound small =
+  let a = clocks s row w h y t bound small in
+  let b = clocks s row w h y (t - 1) bound omega in
+  ((λ after high low. complete 0 14 y t omega omega small after (sym a.0 ∙ high) (sym b.0 ∙ low)),
+   (λ after high low. complete 2 6 y t omega omega small after (sym a.1 ∙ high) (sym b.1 ∙ low)))
 
 pub starts : (s : Setup) (y : ℕ) (w : ℕ → Wire) → Row s y w →
   ((w 165 394 ≡ false) × (w 165 1126 ≡ true)) × ((w 181 1895 ≡ false) × (w 181 1250 ≡ true)) × ((w 213 1895 ≡ false) × (w 213 1250 ≡ true)) ×
@@ -359,18 +439,19 @@ starts s row w h =
   let l = total (phi motion) 90 15 in
   let r = total (phi motion) 1219 15 in
   let enough : 3 ≤ n = omega only h.8 in
-  let extra = totals motion (h.9 3 omega) h.0 in
-  let bounds = travelled (scan s) n enough h.9 in
+  let lines = rows s (suc n) h.9 in
+  let extra = totals motion (lines 3 omega) (h.11 3 omega) h.0 in
+  let bounds = travelled (scan s) n enough lines in
   let prefix = pulses (aligned w) in
-  let span = width (eqb (suc n) 3) (aligned (scan s (suc n))) (h.9 (suc n) omega) in
+  let span = width (eqb (suc n) 3) (aligned (scan s (suc n))) (lines (suc n) omega) in
   let spans : (x : ℕ) → x ≤ 228 → prefix x ≡ x - 68 =
     λ x ok. grind only (span x ok, h.10, enough) in
-  let p = placement (λ i. state0 (sample s.lo0 i)) (λ i. state1 (sample s.lo1 i)) n m u v l r prefix spans
+  let p = placement (λ i. state0 (sample (lo0 s) i)) (λ i. state1 (sample (lo1 s) i)) n m u v l r prefix spans
     (bounds 0 omega) (bounds 2 omega) extra.0 extra.1
-    (run0 (scan s 0 169) s.lo0 s.hi0 (40 * suc n + 15) h.1)
-    (run1 (scan s 2 169) s.lo1 s.hi1 (40 * suc m + 3) h.2) in
-  (enable0 (state0 (sample s.lo0 (index u l (prefix 81)))) (w 159) (w 164) (w 165) h.3 p.0.1,
-   enable1 (state1 (sample s.lo1 (index v r (prefix 89)))) (w 175) (w 180) (w 181) h.4 p.1.1,
-   enable1 (state1 (sample s.lo1 (index v r (prefix 105)))) (w 207) (w 212) (w 213) h.5 p.2.1,
-   enable0 (state0 (sample s.lo0 (index u l (prefix 113)))) (w 223) (w 228) (w 229) h.6 p.3.1,
-   enable0 (state0 (sample s.lo0 (index u l (prefix 145)))) (w 287) (w 292) (w 293) h.7 p.4.1)
+    (run0 (scan s 0 169) (lo0 s) (hi0 s) (40 * suc n + 15) h.1)
+    (run1 (scan s 2 169) (lo1 s) (hi1 s) (40 * suc m + 3) h.2) in
+  (enable0 (state0 (sample (lo0 s) (index u l (prefix 81)))) (w 159) (w 164) (w 165) h.3 p.0.1,
+   enable1 (state1 (sample (lo1 s) (index v r (prefix 89)))) (w 175) (w 180) (w 181) h.4 p.1.1,
+   enable1 (state1 (sample (lo1 s) (index v r (prefix 105)))) (w 207) (w 212) (w 213) h.5 p.2.1,
+   enable0 (state0 (sample (lo0 s) (index u l (prefix 113)))) (w 223) (w 228) (w 229) h.6 p.3.1,
+   enable0 (state0 (sample (lo0 s) (index u l (prefix 145)))) (w 287) (w 292) (w 293) h.7 p.4.1)

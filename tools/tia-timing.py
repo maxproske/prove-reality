@@ -1194,11 +1194,11 @@ abbrev Hits : Six → ℕ → Type 0
 Hits x n = (terminal x ≡ eqb n 0) × (early (masked x) ≡ eqb n 16) × (late (masked x) ≡ eqb n 18)
 
 abbrev Decode : Six → ℕ → ℕ → Type 0
-Decode x n zero = Hits x n
+Decode x n zero = Hits x n × (masked x ≡ orbit 0)
 Decode x n (suc k) = Hits x n × Decode (masked x) (suc n) k
 
 lookup : (n k i : ℕ) → Decode (orbit n) n k → i < suc k → Hits (orbit (n + i)) (n + i)
-lookup n zero zero d ok = subst (λ j. Hits (orbit j) j) (omega) d
+lookup n zero zero d ok = subst (λ j. Hits (orbit j) j) (omega) d.0
 lookup n (suc k) zero d ok = subst (λ j. Hits (orbit j) j) (omega) d.0
 lookup n zero (suc i) d ok = absurd (omega only ok)
 lookup n (suc k) (suc i) d ok =
@@ -1206,14 +1206,14 @@ lookup n (suc k) (suc i) d ok =
 """)
 for i in reversed(range(57)):
     print(f"hit{i} : Decode {six(states[i-1])} {i} {56-i}")
-    print(f"hit{i} = " + ("(refl, refl, refl)" if i==56 else f"((refl, refl, refl), hit{i+1})"))
+    print(f"hit{i} = " + ("((refl, refl, refl), refl)" if i==56 else f"((refl, refl, refl), hit{i+1})"))
 print("""
 abbrev pub Scan : (ℕ → Wire) → Type 0
 Scan w = At (w 0) zero-six true × ((i : ℕ) → i < 57 →
   Four (w (8 * i)) (w (8 * i + 1)) (w (8 * i + 2)) (w (8 * i + 3))
     (w (8 * i + 4)) (w (8 * i + 5)) (w (8 * i + 6)) (w (8 * i + 7)) (w (8 * suc i)))
 
-walk : (w : ℕ → Wire) → Scan w → (i : ℕ) → i < 57 →
+walk : (w : ℕ → Wire) → Scan w → (i : ℕ) → i < 58 →
   At (w (8 * i)) (masked (orbit i)) (terminal (orbit i))
 walk w tr zero ok = tr.0
 walk w tr (suc i) ok =
@@ -1222,6 +1222,20 @@ walk w tr (suc i) ok =
     (w (8 * i + 4)) (w (8 * i + 5)) (w (8 * i + 6)) (w (8 * i + 7)) (w (8 * suc i)) (tr.1 i omega) a.0 in
   (e.0, e.1 ∙ ap shift a.1 ∙ sym (mask-ok (masked (orbit i))), e.2 ∙ ap terminal a.1)
 
+wrap : (n k : ℕ) → Decode (orbit n) n k → orbit (n + suc k) ≡ orbit 0
+wrap n zero d =
+  let e : suc n ≡ n + 1 = omega in
+  subst (λ j. orbit j ≡ orbit 0) e d.1
+wrap n (suc k) d =
+  let e : suc n + suc k ≡ n + suc (suc k) = omega in
+  subst (λ j. orbit j ≡ orbit 0) e (wrap (suc n) k d.1)
+
+pub next-line : (w : ℕ → Wire) → Scan w → At (w 456) zero-six true
+next-line w tr =
+  let done = walk w tr 57 omega in
+  let loop : orbit 57 ≡ orbit 0 = wrap 0 56 hit0 in
+  (done.0, done.1 ∙ ap masked loop, done.2 ∙ ap terminal loop)
+
 pub decode : (w : ℕ → Wire) → Scan w → (i : ℕ) → i < 57 →
   let v = w (8 * i + 4) in Select v →
   (v 232 ≡ eqb i 0) × (v 1274 ≡ eqb i 16) × (v 755 ≡ eqb i 18)
@@ -1229,7 +1243,7 @@ decode w tr i ok h =
   let p = w (8 * i) in
   let v = w (8 * i + 4) in
   let f = tr.1 i ok in
-  let a = walk w tr i ok in
+  let a = walk w tr i omega in
   let hb : HoldB p v =
     (f.10.0 ∙ f.9.0, f.10.1 ∙ f.9.1, f.10.2 ∙ f.9.2, f.10.3 ∙ f.9.3,
      f.10.4 ∙ f.9.4, f.10.5 ∙ f.9.5, f.10.6 ∙ f.9.6) in

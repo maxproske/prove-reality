@@ -2,7 +2,7 @@
 -- motion latches on phase 693. Slot zero starts the sequence.
 from Prim.Native.Nat use zero, suc
 from RattleGenerated.Prelude use
-  ◌*◌, Bool, cond, eqb, ltb, true, false, not, refl, ℕ, ◌≡◌, ◌+◌, ◌%◌, ◌/◌, ◌<◌, ◌≤◌, ◌&&◌, ◌||◌
+  ◌*◌, Bool, cond, eqb, leb, ◌-◌, ltb, true, false, not, refl, ℕ, ◌≡◌, ◌+◌, ◌%◌, ◌/◌, ◌<◌, ◌≤◌, ◌&&◌, ◌||◌
 from Rattle.dragster.crate.proofs.Pads use Write, byte, Bus, column, strobes, Address, Edge, PlayerClocks, clocks
 from Rattle.dragster.crate.proofs.Tia use writing
 from Rattle.dragster.crate.proofs.Blank use Row, waveform
@@ -71,8 +71,7 @@ Slot i a b c =
   MotionLatch0 b × (b 1785 ≡ a 1588) × (b 2059 ≡ a 420) × (b 929 ≡ a 1774) ×
   (b 1901 ≡ b 77) × (b 993 ≡ b 819) × (c 1774 ≡ b 1774) ×
   MotionLatch1 b × (b 939 ≡ a 287) × (b 721 ≡ a 420) × (b 2265 ≡ a 66) ×
-  (b 1327 ≡ b 1334) × (b 2051 ≡ b 1148) × (c 66 ≡ b 66) ×
-  (c 2057 ≡ true) × MotionGate0 c × MotionGate1 c × PlayerClocks c
+  (b 1327 ≡ b 1334) × (b 2051 ≡ b 1148) × (c 66 ≡ b 66)
 
 abbrev pub Counter : Wire → Wire → Wire → Type 0
 Counter a b c = MotionCount a × Carry a × Increment a × NextCount b × Shift a b c ×
@@ -191,17 +190,6 @@ armed a b h (suc i) small =
   transfer (suc i) (a (suc i)) (b (suc i)) (a (suc (suc i))) small e (counted a b h (suc i) omega)
     (grind only (e.5, prev.0)) (grind only (e.5, prev.1))
 
-pub pulses : (a b : ℕ → Wire) → Line a b → (i : ℕ) → i < 15 → a (suc i) 2286 ≡ false →
-  (a (suc i) 90 ≡ ltb i 14) × (a (suc i) 1219 ≡ ltb i 6)
-pulses a b h i small off =
-  let e = h.1 i small in
-  let r = armed a b h i small in
-  let p = reduceMotionGate0 (a (suc i)) e.35 in
-  let q = reduceMotionGate1 (a (suc i)) e.36 in
-  let clock = clocks (a (suc i)) e.37 in
-  (grind_qf only (e.34, off, r.0, p.0, p.1, p.2, clock.0),
-   grind_qf only (e.34, off, r.1, q.0, q.1, q.2, clock.1))
-
 abbrev pub total : (ℕ → Wire) → ℕ → ℕ → ℕ
 total a node zero = 0
 total a node (suc i) = total a node i + cond (a (suc i) node) 1 0
@@ -226,10 +214,83 @@ phi w i = w (28 + 8 * i)
 abbrev pub psi : (ℕ → Wire) → ℕ → Wire
 psi w i = w (32 + 8 * i)
 
-pub totals : (w : ℕ → Wire) → Row true w → Line (phi w) (psi w) →
+-- Sample the motion latches on phase 2057. On phase 693 the two
+-- feedback gates cannot re-arm a stopped player without a new request.
+abbrev sample : (ℕ → Wire) → ℕ → Wire
+sample w i = w (8 * i + 4)
+
+abbrev pub Drive : (ℕ → Wire) → Type 0
+Drive w =
+  (sample w 0 1774 ≡ false) × (sample w 0 66 ≡ false) ×
+  ((i : ℕ) → suc i < 57 →
+    let a = sample w i in
+    let b = w (8 * suc i) in
+    let c = sample w (suc i) in
+    MotionLatch0 b × MotionLatch1 b ×
+    (b 2059 ≡ w (8 * i + 4 + 1) 420) × (b 721 ≡ b 2059) ×
+    (b 929 ≡ a 1774) × (b 2265 ≡ a 66) ×
+    (b 993 ≡ b 819) × (b 2051 ≡ b 1148) ×
+    (c 1774 ≡ b 1774) × (c 66 ≡ b 66)) ×
+  ((t : ℕ) → t < 456 →
+    let v = w t in
+    let a = sample w (t / 8) in
+    MotionGate0 v × MotionGate1 v × PlayerClocks v ×
+    (v 2057 ≡ eqb (t % 8 / 2) 2) × (v 1774 ≡ a 1774) × (v 66 ≡ a 66))
+
+abbrev window : Bool → ℕ → ℕ → Bool
+window late i n = late && leb 4 i && ltb i (4 + n)
+
+abbrev live : Bool → ℕ → Wire → Type 0
+live late i a = (a 1774 ≡ window late i 14) × (a 66 ≡ window late i 6)
+
+latches : (late : Bool) (w : ℕ → Wire) → Row late w → Drive w →
+  (late ≡ true → Line (phi w) (psi w)) →
+  (i : ℕ) → i < 57 → live late i (sample w i)
+latches late w blank drive line zero small = (grind only drive.0, grind only drive.1)
+latches late w blank drive line (suc i) small =
+  let prev = latches late w blank drive line i omega in
+  let e = drive.2 i small in
+  let g = blank.0.1 i omega in
+  let p = reduceMotionLatch0 (w (8 * suc i)) e.0 in
+  let q = reduceMotionLatch1 (w (8 * suc i)) e.1 in
+  let left : (sample w i 1774 ≡ false → (late && eqb i 3) ≡ false →
+    sample w (suc i) 1774 ≡ false) =
+    grind_qf only (e.2, e.4, e.6, e.8, p.2, p.3, g.2) in
+  let right : (sample w i 66 ≡ false → (late && eqb i 3) ≡ false →
+    sample w (suc i) 66 ≡ false) =
+    grind_qf only (e.2, e.3, e.5, e.7, e.9, q.2, q.3, g.2) in
+  let mid : late ≡ true → 3 ≤ i → i < 18 → Armed (sample w (suc i)) (i - 3) =
+    λ on lo hi.
+      let r = armed (phi w) (psi w) (line on) (i - 3) omega in
+      (grind only (lo, r.0), grind only (lo, r.1)) in
+  (grind only (prev.0, left, mid), grind only (prev.1, right, mid))
+
+abbrev pub signal : Bool → ℕ → ℕ → Bool
+signal late t n =
+  (leb (cond late 152 136) t && eqb (t % 2) 1) ||
+  (window late (t / 8) n && eqb (t % 8 / 2) 2)
+
+pub driven : (late : Bool) (w : ℕ → Wire) → Row late w → Drive w →
+  (late ≡ true → Line (phi w) (psi w)) → (t : ℕ) → t < 456 →
+  (w t 90 ≡ signal late t 14) × (w t 1219 ≡ signal late t 6)
+driven late w blank drive line t ok =
+  let a = latches late w blank drive line (t / 8) omega in
+  let e = drive.3 t ok in
+  let p = reduceMotionGate0 (w t) e.0 in
+  let q = reduceMotionGate1 (w t) e.1 in
+  let c = clocks (w t) e.2 in
+  let normal : w t 2286 ≡ (leb (cond late 152 136) t && eqb (t % 2) 1) =
+    grind only (waveform late w blank t ok) in
+  (grind_qf only (normal, c.0, e.3, e.4, a.0, p.0, p.1, p.2),
+   grind_qf only (normal, c.1, e.3, e.5, a.1, q.0, q.1, q.2))
+
+pub totals : (w : ℕ → Wire) → Row true w → Drive w → Line (phi w) (psi w) →
   (total (phi w) 90 15 ≡ 14) × (total (phi w) 1219 15 ≡ 6)
-totals w blank h =
-  let off : (i : ℕ) → i < 15 → phi w (suc i) 2286 ≡ false =
-    λ i lt. grind only (waveform true w blank (28 + 8 * suc i) (omega only lt)) in
-  (sum (phi w) 90 (λ i. ltb i 14) (λ i lt. (pulses (phi w) (psi w) h i lt (off i lt)).0) 15 omega,
-   sum (phi w) 1219 (λ i. ltb i 6) (λ i lt. (pulses (phi w) (psi w) h i lt (off i lt)).1) 15 omega)
+totals w blank drive h =
+  let slot : (i : ℕ) → i < 15 →
+    (phi w (suc i) 90 ≡ ltb i 14) × (phi w (suc i) 1219 ≡ ltb i 6) =
+    λ i lt.
+      let e = driven true w blank drive (λ on. h) (28 + 8 * suc i) (omega only lt) in
+      (grind only (lt, e.0), grind only (lt, e.1)) in
+  (sum (phi w) 90 (λ i. ltb i 14) (λ i lt. (slot i lt).0) 15 omega,
+   sum (phi w) 1219 (λ i. ltb i 6) (λ i lt. (slot i lt).1) 15 omega)

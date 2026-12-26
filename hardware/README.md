@@ -47,12 +47,14 @@ active-low controls encode luminance 0 for ink and 6 for background.
 any digit bits. To test the proof, change only gate 992 to 743 on
 device 775 in the generated Graphics file. The PassLight reduction fails.
 
-`Visible` assumes a correctly phased sample of the selected player, the
-other player absent, the specified colour register bits, quiet missile
-and playfield inputs, unblanked video and latch retention. It allows
-separate samples per pixel. The proof does not derive those conditions
-for a continuous physical chip. It covers the four digit cells. The ball
-that supplies the decimal point is outside those cells.
+`Glass.Cell` takes all four samples from the same beam as the player
+counters. Each digit starts at its own clock (83, 91, 107 or 115).
+For every one of its 64 pixels, the three luminance controls three
+half-clocks later encode the corresponding bit of the ROM glyph.
+The proof uses the inactive player's selector and disable signal.
+It assumes the specified colour bits, quiet missile and playfield
+inputs, unblanked video and latch retention. The ball that supplies
+the decimal point is outside the four cells.
 
 `Positioning.starts` follows both six-bit counters for a finite interval
 after RESP. A write on the pads to $10 or $11 clears the corresponding
@@ -84,11 +86,17 @@ and a four-clock start delay, the enables precede clocks 83, 91,
 its starting count of seven from a prior release and retention
 through the idle interval.
 
-The proof assumes the input clock, settled switch equations, storage
-and transfer timing, the HMOVE request schedule, player configuration
-and pad correspondence. The player edge streams still need to be
-identified with every actual rise on the beam timeline. In particular,
-counting selected extra pulses does not rule out intervening ones.
+`Tia.next-line` carries the initial alignment between adjacent
+scanlines. `Positioning.clocks` determines both driven clock levels
+at every half-clock. The formula includes two high half-clocks per
+extra pulse. `edges` maps every rise from each RESP to a sample index,
+and `ordered` proves that the indices visit increasing times.
+The divider samples are taken directly from that beam.
+
+The proof assumes the initial horizontal alignment, input clock,
+settled switch equations, storage and transfer timing, disarmed
+motion latches at the start of each line, the HMOVE request schedule,
+player configuration and pad correspondence.
 The proof does not exclude other starts. In generated Graphics, changing
 gate 1444 to 1445 on device 654 breaks the Feedback0 reduction. Changing
 gate 1657 to 614 on device 850 breaks Compare0.
