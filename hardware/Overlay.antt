@@ -1,0 +1,60 @@
+-- Expose certified cartridge reads for reduction. Unlisted addresses
+-- still use the original device, as do all read and write transitions.
+from RattleGenerated.Prelude use
+  List, length, [], ◌∷◌, ℕ, ◌+◌, ◌%◌, ◌≡◌, ◌<◌, ◌≤◌, cond, eqb, true, refl
+from native.List use get_or
+from std.Path use ap, fun_ext, ◌∙◌
+from Rattle.cpu.specs.Step use Bus, pins13
+from Rattle.dragster.specs.Position use DelayCode
+from Rattle.dragster.specs.Atari use in_rom
+from Rattle.dragster.crate.proofs.Console use Wiring
+
+abbrev read : List ℕ → ℕ → (ℕ → ℕ) → ℕ → ℕ
+read [] pc base a = base a
+read (x ∷ xs) pc base a = cond (eqb a pc) x (read xs (pc + 1) base a)
+
+abbrev Valid : List ℕ → ℕ → List ℕ → Type 0
+Valid rom pc [] = true ≡ true
+Valid rom pc (x ∷ xs) = (get_or rom (pc % 2048) 0 % 256 ≡ x) × Valid rom (pc + 1) xs
+
+correct : (rom : List ℕ) (base : ℕ → ℕ) →
+  ((a : ℕ) → 0xF000 ≤ a → a < 0xF800 → base a ≡ get_or rom (a % 2048) 0 % 256) →
+  (xs : List ℕ) (pc : ℕ) → 0xF000 ≤ pc → pc + length xs ≤ 0xF800 → Valid rom pc xs →
+  (a : ℕ) → read xs pc base a ≡ base a
+correct rom base fetch [] pc lo hi ok a = refl
+correct rom base fetch (x ∷ xs) pc lo hi ok a =
+  let next = correct rom base fetch xs (pc + 1) (omega only lo) (omega only hi) ok.1 a in
+  grind only (next, fetch pc lo (omega only hi) ∙ ok.0)
+
+abbrev bytes : List ℕ
+bytes = [ 0xA4, 0x8C, 0x84, 0x02, 0x84, 0x09, 0x18, 0x69, 0x2E, 0xA8,
+  0x29, 0x0F, 0x85, 0xD8, 0x98, 0x4A, 0x4A, 0x4A, 0x4A, 0xA8,
+  0x18, 0x65, 0xD8, 0xC9, 0x0F, 0x90, 0x03, 0xE9, 0x0F, 0xC8,
+  0x49, 0x07, 0x0A, 0x0A, 0x0A, 0x0A, 0x95, 0x20, 0x85, 0x02,
+  0x88, 0x10, 0xFD, 0x95, 0x10, 0xA5, 0xD9, 0x18, 0x69, 0x08,
+  0xE8, 0xE0, 0x02, 0x90, 0xC9, 0x85, 0x02, 0x85, 0x2A ]
+
+abbrev pub fixed : (D : Type 0) → Bus D → Bus D
+fixed D b = record b { value = λ d. read bytes 0xF4EB (b.value d) }
+
+pub same : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) → Wiring D rom dev ram →
+  DelayCode rom → fixed D (pins13 D dev) ≡ pins13 D dev
+same D rom dev ram wire code =
+  let b = pins13 D dev in
+  let fetch : (d : D) (a : ℕ) → 0xF000 ≤ a → a < 0xF800 → b.value d a ≡ get_or rom (a % 2048) 0 % 256 =
+    λ d a lo hi.
+      let page : a % 8192 % 2048 ≡ a % 2048 = omega in
+      let inside : in_rom (a % 8192) ≡ true = grind only (lo, hi) in
+      wire.reads d (a % 8192) omega ∙ grind_qf only (page, inside) in
+  let ok : Valid rom 0xF4EB bytes =
+    (code.21, (code.22, (code.23, (code.24, (code.25, (code.26, (code.27, (code.28,
+     (code.29, (code.30, (code.31, (code.32, (code.33, (code.34, (code.35, (code.36,
+     (code.37, (code.38, (code.39, (code.40, (code.41, (code.42, (code.43, (code.44,
+     (code.45, (code.46, (code.47, (code.48, (code.49, (code.50, (code.51, (code.52,
+     (code.53, (code.54, (code.55, (code.56, (code.57, (code.58, (code.0, (code.1,
+     (code.2, (code.3, (code.4, (code.5, (code.6, (code.11, (code.12, (code.13,
+     (code.14, (code.15, (code.16, (code.17, (code.18, (code.19, (code.20, (code.7,
+     (code.8, (code.9, (code.10, refl))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) in
+  let values : (fixed D b).value ≡ b.value = fun_ext (λ d.
+    fun_ext (correct rom (b.value d) (fetch d) bytes 0xF4EB omega omega ok)) in
+  ap (λ v. record b { value = v }) values
