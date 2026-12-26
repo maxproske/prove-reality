@@ -1,0 +1,509 @@
+const $ = (id) => document.getElementById(id);
+const repo = "https://github.com/maxproske/rattle-dragster/blob/main/";
+const files = ["cpu-ready", "branch-pla", "reset-vector", "reset-start", "clock-pad", "next-pc"];
+
+const stops = [
+  [
+    "overview",
+    "Overview",
+    "The question",
+    "Can anybody beat 5.57?",
+    "I can prove the answer is no for the original 2,048 bytes running on a model of the processor. I'm still working on the trip from the actual transistors to the TV.",
+    "A proof is a chain of small claims. Rattle checks that each step follows from the ones before it. Pick a part or take the tour, starting with a single switch.",
+    "Try the drawing",
+    "Click a label. Drag to pan, scroll or pinch to zoom. On the die you can look up any transistor by number.",
+    "PROOF.md",
+    "Read the proof guide",
+    600,
+    227,
+    1,
+  ],
+  [
+    "gate",
+    "Gate",
+    "◐ Conditional",
+    "One switch, two cases",
+    "Find the yellow path. That's wire 89, the ready signal (RDY). At transistor t475 a high input connects wire 958 to ground. A low input leaves this switch off.",
+    "Why does the output go high when the switch is off? The proof checks the other path to ground too. With the circuit settled and the pull-up working, wire 958 is the opposite of RDY. This is a claim about the whole gate.",
+    "Change RDY",
+    "",
+    "tools/cpu-ready.py",
+    "See the gate equations",
+    0,
+    0,
+    34,
+  ],
+  [
+    "die",
+    "Die",
+    "◐ Conditional",
+    "What's been checked?",
+    "This is the Visual6502 revision D layout used to study the 6507. Click a transistor to see its gate, the two wires it connects and which tables list it.",
+    "The checker follows the circuit equations for particular jobs, like fetching a byte. That assumes the wiring was traced correctly and a disconnected wire keeps its charge long enough. There's no separate proof stamped on each transistor.",
+    "Reading the map",
+    "Yellow outlines mean the selected tables list the device. Other devices are dimmed. A transistor can appear in several tables.",
+    "hardware/READY.md",
+    "Read about RDY",
+    163,
+    253,
+    1.65,
+  ],
+  [
+    "cpu",
+    "CPU",
+    "○ Open",
+    "Does the chip follow the model?",
+    "On reset, the CPU reads two bytes that tell it where to start. The cartridge supplies 00 and F0 in that order. Together they give the address $F000.",
+    "Given the switch and memory equations, I can prove the CPU fetches the first instruction. For the rest of the game I need to show that every real instruction leaves the same registers and bus activity as the model, including waits.",
+    "How that would work",
+    "First show that the chip and model agree at the start. Then show that if they agree now, they still agree after the next instruction. That's induction.",
+    "tools/reset-start.py",
+    "Inspect the reset proof",
+    485,
+    254,
+    4.7,
+  ],
+  [
+    "rom",
+    "ROM",
+    "● Proved in the CPU model",
+    "Why 167 turns?",
+    "I checked the cartridge code against the rules used in the search. For every possible choice of controls, a car that finishes without a disqualification needs at least 167 turns.",
+    "That's half the proof. The other half is one set of inputs that actually does it in 167 turns. Together those two facts give the fastest time.",
+    "What the clock records",
+    "",
+    "specs/Bound.antt",
+    "Read the exact claim",
+    564,
+    117,
+    2.5,
+  ],
+  [
+    "riot",
+    "RIOT",
+    "○ Open",
+    "What if you change the inputs?",
+    "The RIOT chip handles RAM, the timer and inputs. For the lower bound I let the model read arbitrary input bytes. That includes anything either joystick can do.",
+    "If even that bigger set of choices can't win sooner, real controllers can't either. To prove what appears on the TV I also need the actual chips to agree about each bus cycle.",
+    "Why the timing matters",
+    "A write to WSYNC can hold the CPU until the next scanline. A delay changes which pixels a later write can affect.",
+    "hardware/IoSelect.antt",
+    "Trace the bus decoder",
+    552,
+    314,
+    4.4,
+  ],
+  [
+    "tia",
+    "TIA",
+    "◐ Conditional",
+    "Whose time is it?",
+    "The TIA video chip draws each line as the TV beam moves. I have to connect the digits, including the decimal point, to the car that crossed the line in that lane. A disqualified car doesn't count.",
+    "Given the timing, latch states and colour selection, the circuit proof follows the score writes to the brightness pins. I still need to derive those conditions continuously from reset.",
+    "One step you can check",
+    "",
+    "hardware/Readout.antt",
+    "Inspect the lane proof",
+    631,
+    254,
+    4.3,
+  ],
+  [
+    "tv",
+    "TV",
+    "○ Open",
+    "What reaches the glass?",
+    "The three brightness pins are digital. A television receives a changing signal. It has to find the start of each line and recover the brightness of the picture.",
+    "I can check the digits with a simplified receiver under bounds on noise and gain. I still need to connect the physical NTSC signal and a real decoder to that model.",
+    "Where the proof ends",
+    "The 5.57 drawn here illustrates the claim. It isn't a measurement from a TV.",
+    "hardware/Broadcast.antt",
+    "See the top-level theorem",
+    1002,
+    239,
+    1.51,
+  ],
+];
+let rdy = 1,
+  selected = 0,
+  part = 475,
+  table = -1,
+  camera = { x: 600, y: 227, z: 1 },
+  width,
+  height,
+  base,
+  anim;
+const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+const nav = $("stops"),
+  control = $("filter");
+modules.forEach((name, i) => control.add(new Option(name, i)));
+for (const [i, stop] of stops.entries()) {
+  const el = document.createElement("button");
+  el.textContent = stop[1];
+  el.onclick = () => go(i);
+  nav.append(el);
+}
+function draw() {
+  const ratio = scene.width / width;
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.fillStyle = ink;
+  ctx.fillRect(0, 0, width, height);
+  ctx.strokeStyle = "#23343b";
+  ctx.lineWidth = 0.6;
+  ctx.beginPath();
+  for (let i = (width / 2) % 27; i < width; i += 27) {
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, height);
+  }
+  for (let i = (height / 2) % 27; i < height; i += 27) {
+    ctx.moveTo(0, i);
+    ctx.lineTo(width, i);
+  }
+  ctx.stroke();
+  const factor = base * camera.z;
+  ctx.translate(width / 2, height / 2);
+  ctx.scale(factor, factor);
+  ctx.translate(-camera.x, -camera.y);
+  if ((selected !== 2 || camera.x > 310) && camera.x + width / (2 * factor) > 300) board();
+  die();
+  if (selected === 1 && part === 475 && camera.z > 8) {
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    const x = width > 650 ? 22 : 8;
+    const y = width > 650 ? 20 : 5;
+    const w = width > 650 ? 214 : 160;
+    box(x, y, w, 58, "#0a161bf2", 5, "#536971");
+    words("89   RDY     " + (rdy ? "HIGH" : "LOW"), x + 10, y + 17, 13, gold, "left");
+    words("958  OUTPUT  " + (rdy ? "LOW" : "HIGH"), x + 10, y + 40, 13, "#7effe0", "left");
+  }
+  if (selected === 2 && width > 900 && camera.z < 2.2) {
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    words("VISUAL6502", 26, 42, 17, paper, "left");
+    words("Revision D", 26, 68, 15, "#abbebf", "left");
+    words("Click any device", 26, 111, 14, gold, "left");
+    words("to inspect its wires.", 26, 133, 14, gold, "left");
+    const i = width - 212;
+    for (const [j, n] of [
+      "Metal",
+      "Diffusion",
+      "Input diode",
+      "Grounded diffusion",
+      "Powered diffusion",
+      "Polysilicon",
+    ].entries()) {
+      box(i, 48 + j * 25, 11, 11, palette[j], 2);
+      words(n, i + 20, 54 + j * 25, 13, paper, "left");
+    }
+  }
+  $("scale").textContent = Number(camera.z.toFixed(1)) + "×";
+}
+function frame(i) {
+  let [x, y, z] = stops[i].slice(-3);
+  if (i === 1) {
+    const [a, b, w, h] = bounds[part];
+    x = a + w / 2;
+    y = b + h / 2;
+    z = Math.min(48, (height - 125) / ((h + 4) * base), width / ((w + 5) * base));
+    y += (width < 720 ? 36 : 24) / (base * z);
+  } else if (i === 2) {
+    z = Math.min(width / (base * 300), (height - 85) / (base * 290));
+    y = 227 + 33 / (base * z);
+  } else if (i === 7) z = Math.min(2.7, width / (base * 370), (height - 10) / (base * 316));
+  return { x, y, z };
+}
+function renderPart() {
+  const row = devices[part];
+  const list = modules.flatMap((name, i) =>
+    row[7] & (1 << i)
+      ? [
+          '<a target="_blank" rel="noopener" href="' +
+            repo +
+            "tools/" +
+            files[i] +
+            '.py">' +
+            name +
+            " ↗</a>",
+        ]
+      : [],
+  );
+  $("part").value = part;
+  $("title").textContent = "Transistor t" + part;
+  $("tag").textContent = "01 / Die index · " + (list.length ? "Listed" : "Unlisted");
+  $("story").innerHTML =
+    "<p>Wire <b>" +
+    row[0] +
+    "</b> controls the connection between wires <b>" +
+    row[1] +
+    "</b> and <b>" +
+    row[2] +
+    "</b>.</p><p>The yellow trace is the gate. The rectangle marks the device bounds in the extracted layout.</p>";
+  $("example").innerHTML =
+    "<b>Listed in</b><p>" +
+    (list.join(" · ") || "None of the six indexed tables.") +
+    "</p>Listing a device tells you where to look. It doesn't establish that the whole processor works.";
+  $("source").textContent = "Return to the RDY example";
+  $("source").href = "#gate";
+  $("source").removeAttribute("target");
+}
+function counterExample() {
+  const el = $("example");
+  el.innerHTML = `<b>Can you prove the counter should reset?</b>
+    <p>The <a href="${repo}tools/tia-timing.py#L405-L407" target="_blank" rel="noopener">reset rule</a> accepts 111111 or 010100 in wire order. Flip any bit.</p>
+    <div></div><output aria-live="polite"></output>`;
+  const bits = Array(6).fill(1);
+  function check() {
+    const word = bits.join("");
+    const result = word === "111111" || word === "010100";
+    el.querySelector("output").textContent =
+      "terminal(" +
+      word +
+      ") = true? " +
+      (result
+        ? "That reduces to true = true. Both sides are identical. Rattle calls this step refl, short for reflexivity."
+        : "That reduces to false = true. The proof fails. For these wires you can prove the opposite claim, since false = false.");
+  }
+  bits.forEach((_, k) => {
+    const button = document.createElement("button");
+    const update = () => {
+      button.textContent = bits[k];
+      button.setAttribute("aria-label", "Wire " + (k + 1));
+      button.setAttribute("aria-pressed", String(Boolean(bits[k])));
+    };
+    button.onclick = () => {
+      bits[k] ^= 1;
+      update();
+      check();
+    };
+    update();
+    el.querySelector("div").append(button);
+  });
+  check();
+}
+function explain(i) {
+  $("part").value = part;
+  const [, , status, title, a, b, sub, detail, file, label] = stops[i];
+  $("tag").textContent = (i ? "0" + i + " / " : "") + status;
+  $("title").textContent = title;
+  $("story").innerHTML = "<p>" + a + "</p><p>" + b + "</p>";
+  $("example").innerHTML = "<b>" + sub + "</b><p>" + detail + "</p>";
+  $("source").textContent = label + " ↗";
+  $("source").target = "_blank";
+  $("source").href = repo + file;
+  $("next").textContent = i === 7 ? "Overview ↗" : i ? "Next →" : "Start the tour →";
+  $("prev").disabled = !i;
+  $("inspect").hidden = i !== 1 && i !== 2;
+  [...nav.children].forEach((el, j) =>
+    j === i ? el.setAttribute("aria-current", "step") : el.removeAttribute("aria-current"),
+  );
+  if (i === 1 && part !== 475) return renderPart();
+  if (i === 6) return counterExample();
+  if (i === 1 || i === 4) {
+    const config = {
+      1: [
+        ["Low", "High"],
+        ["RDY = 0 → wire 958 = 1", "RDY = 1 → wire 958 = 0"],
+        "There are only two input values. Once both cases check out, there's no third case left to try.",
+      ],
+      4: [
+        ["166 turns", "167 turns"],
+        ["166 × 0.0334 = 5.5444", "167 × 0.0334 = 5.5778"],
+        "166 turns is too soon. 167 is achievable. The game drops the last two digits.",
+      ],
+    }[i];
+    const el = $("example");
+    el.innerHTML = "<b>" + sub + '</b><div></div><output aria-live="polite"></output>' + config[2];
+    const buttons = config[0].map((txt, j) => {
+      const btn = document.createElement("button");
+      btn.textContent = txt;
+      el.querySelector("div").append(btn);
+      btn.onclick = () => {
+        if (i === 1) {
+          rdy = j;
+          draw();
+        }
+        buttons.forEach((other, k) => other.setAttribute("aria-pressed", String(j === k)));
+        el.querySelector("output").textContent = config[1][j];
+      };
+      return btn;
+    });
+    buttons[1].click();
+  }
+}
+function go(i, id = 475, instant = false, record = true) {
+  selected = i;
+  part = id;
+  explain(i);
+  updateCount();
+  const hash = "#" + (i === 1 && part !== 475 ? "t" + part : stops[i][0]);
+  if (record && location.hash !== hash) history.pushState(null, "", hash);
+  cancelAnimationFrame(anim);
+  const from = camera,
+    to = frame(i),
+    start = performance.now();
+  if (instant || reduced.matches) {
+    camera = to;
+    draw();
+    return;
+  }
+  const wide = Math.min(from.z, to.z, 650 / Math.max(1, Math.hypot(from.x - to.x, from.y - to.y)));
+  function step(now) {
+    const p = Math.min(1, (now - start) / 680),
+      u = p * p * (3 - 2 * p);
+    const z = Math.exp(
+      (1 - u) ** 2 * Math.log(from.z) + 2 * (1 - u) * u * Math.log(wide) + u * u * Math.log(to.z),
+    );
+    camera = { x: from.x + (to.x - from.x) * u, y: from.y + (to.y - from.y) * u, z };
+    draw();
+    if (p < 1) anim = requestAnimationFrame(step);
+  }
+  anim = requestAnimationFrame(step);
+}
+function updateCount() {
+  const hits = devices.filter((d) => maskHits(d[7])).length;
+  $("tip").textContent =
+    table === -2 ? "Metal · diffusion · polysilicon" : hits.toLocaleString("en-US") + " / 3,510 listed";
+}
+function resize() {
+  width = scene.clientWidth;
+  height = scene.clientHeight;
+  base = Math.min(width / 1200, height / 460);
+  const d = Math.min(devicePixelRatio, 2);
+  scene.width = width * d;
+  scene.height = height * d;
+  cancelAnimationFrame(anim);
+  camera = frame(selected);
+  draw();
+}
+function route() {
+  const hash = location.hash.slice(1),
+    t = /^t(\d{1,4})$/.exec(hash);
+  if (t && +t[1] < devices.length) go(1, +t[1], true, false);
+  else
+    go(
+      Math.max(
+        0,
+        stops.findIndex((s) => s[0] === hash),
+      ),
+      475,
+      true,
+      false,
+    );
+}
+$("home").onclick = () => go(0);
+$("next").onclick = () => go((selected + 1) % stops.length);
+$("prev").onclick = () => go(Math.max(selected - 1, 0));
+$("find").onsubmit = (e) => {
+  e.preventDefault();
+  go(1, Number($("part").value));
+};
+control.onchange = () => {
+  table = Number(control.value);
+  updateCount();
+  draw();
+};
+function zoom(x, y, mul) {
+  cancelAnimationFrame(anim);
+  const z = Math.max(1, Math.min(80, camera.z * mul));
+  camera.x += ((x - width / 2) / base) * (1 / camera.z - 1 / z);
+  camera.y += ((y - height / 2) / base) * (1 / camera.z - 1 / z);
+  camera.z = z;
+  if (z === 1) camera = frame(0);
+  draw();
+}
+$("minus").onclick = () => zoom(width / 2, height / 2, 0.65);
+$("plus").onclick = () => zoom(width / 2, height / 2, 1.6);
+scene.addEventListener(
+  "wheel",
+  (e) => {
+    e.preventDefault();
+    zoom(e.offsetX, e.offsetY, Math.exp(-e.deltaY * 0.002));
+  },
+  { passive: false },
+);
+function hit(x, y) {
+  x = camera.x + (x - width / 2) / (base * camera.z);
+  y = camera.y + (y - height / 2) / (base * camera.z);
+  if (x > 15 && x < 305 && y > 25 && y < 445) {
+    if (camera.z < 1.6 && selected !== 2) return [y > 390 || Math.hypot(x - 110, y - 110) < 20 ? 1 : 2];
+    let best = 16 / (base * camera.z),
+      id = -1;
+    bounds.forEach(([a, b, w, h], i) => {
+      const dist = Math.hypot(Math.max(0, a - x, x - a - w), Math.max(0, b - y, y - b - h));
+      if (dist < best) {
+        best = dist;
+        id = i;
+      }
+    });
+    return id < 0 ? null : [1, id];
+  }
+  if (selected === 2 && camera.x <= 310) return null;
+  if (x > 640 && x < 795 && y > 55 && y < 150) return [5];
+  if (y > 395 && camera.z < 1.25) {
+    if (x > 900 && x < 1100) return [6];
+    if (x > 360 && x < 755) return [x < 485 ? 3 : x < 620 ? 5 : 6];
+  }
+  if (x > 826 && x < 1177 && y > 40 && y < 390) return [7];
+  if (x > 485 && x < 644 && y < 190) return [4];
+  if (x > 358 && x < 783 && y > 154 && y < 391) return [y > 286 ? 5 : x > 555 ? 6 : 3];
+  return null;
+}
+const pointers = new Map();
+let originPoint, drag;
+function span() {
+  const [a, b] = pointers.values();
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+function pan(x, y) {
+  cancelAnimationFrame(anim);
+  camera.x = Math.max(0, Math.min(1200, camera.x + x / (base * camera.z)));
+  camera.y = Math.max(0, Math.min(460, camera.y + y / (base * camera.z)));
+  draw();
+}
+scene.onpointerdown = (e) => {
+  scene.setPointerCapture(e.pointerId);
+  originPoint = { x: e.offsetX, y: e.offsetY };
+  pointers.set(e.pointerId, originPoint);
+  drag = pointers.size > 1;
+};
+scene.onpointermove = (e) => {
+  const x = e.offsetX,
+    y = e.offsetY,
+    p = pointers.get(e.pointerId);
+  if (!p) {
+    scene.style.cursor = hit(x, y) ? "pointer" : "grab";
+    return;
+  }
+  const old = pointers.size === 2 ? span() : 0;
+  pointers.set(e.pointerId, { x, y });
+  if (old) {
+    const [a, b] = pointers.values();
+    zoom((a.x + b.x) / 2, (a.y + b.y) / 2, span() / old);
+    return;
+  }
+  if (Math.hypot(x - originPoint.x, y - originPoint.y) > 4) drag = true;
+  if (drag) pan(p.x - x, p.y - y);
+};
+scene.onpointercancel = (e) => pointers.delete(e.pointerId);
+scene.onpointerup = (e) => {
+  pointers.delete(e.pointerId);
+  if (!drag) {
+    const target = hit(e.offsetX, e.offsetY);
+    if (target) go(...target);
+  }
+};
+window.onkeydown = (e) => {
+  if (e.target.matches("input,select")) return;
+  if (e.key === "Escape") go(0);
+  if (e.key === "+" || e.key === "=") $("plus").click();
+  if (e.key === "-") $("minus").click();
+  if (e.target === scene && e.key.startsWith("Arrow")) {
+    e.preventDefault();
+    pan(
+      e.key === "ArrowRight" ? 70 : e.key === "ArrowLeft" ? -70 : 0,
+      e.key === "ArrowDown" ? 70 : e.key === "ArrowUp" ? -70 : 0,
+    );
+  }
+};
+window.addEventListener("hashchange", route);
+new ResizeObserver(resize).observe(scene);
+resize();
+route();
