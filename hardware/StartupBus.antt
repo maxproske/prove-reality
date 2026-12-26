@@ -8,13 +8,14 @@ from Rattle.cpu.specs.Step use run, step
 from Rattle.dragster.crate.proofs.FreeClock use Clock, levels
 from Rattle.dragster.specs.Ntsc use tia
 from Rattle.dragster.crate.proofs.Tia use Wire
-from Rattle.dragster.crate.proofs.ClockPad use Falling, edge, phi2-pin
+from Rattle.dragster.crate.proofs.ClockPad use Falling, edge, phi2-pin, Physical, phi2
 from Rattle.dragster.crate.proofs.ClockRun use Cable, links
-from Rattle.dragster.crate.proofs.BoardContact use Pins, decode
+from Rattle.dragster.crate.proofs.BoardContact use Pins, decode, Cable as BusPins
 from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
 from Rattle.dragster.crate.proofs.Contact use Contact, tick, events
 from Rattle.dragster.crate.proofs.Observe use History
-from Rattle.dragster.crate.proofs.Pads use Write, Edge
+from Rattle.dragster.crate.proofs.Pads use Write, Edge, Lanes, Held
+from Rattle.dragster.crate.proofs.Ready use pads, pad-byte
 
 abbrev pub Phase : (ℕ → Wire) → ℕ → Type 0
 Phase beam k =
@@ -44,6 +45,41 @@ Drives rom keys c d beam cpu =
   let k = tick rom keys c d n in
   events rom keys r.0 r.1 ≡ Some (a,value) ∷ xs → tia a ≡ true →
   Pins beam cpu k a value
+
+-- The instruction obligation concerns CPU pads only. A board transfer
+-- is triggered by a physical falling edge, independently of the log.
+abbrev pub Output : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → Type 0
+Output rom keys c d cpu =
+  (n a value : ℕ) (xs : History) →
+  let r = run Machine (bus rom keys) n c d in
+  let v = cpu (tick rom keys c d n + 3) in
+  events rom keys r.0 r.1 ≡ Some (a,value) ∷ xs → tia a ≡ true →
+  (pads v ≡ a) × (pad-byte v ≡ value) × (v 1156 ≡ false)
+
+abbrev pub Transfer : (ℕ → Wire) → (ℕ → Wire) → Type 0
+Transfer beam cpu =
+  (i : ℕ) → let v = cpu i in let p = beam (i + 1) in let q = beam (i + 2) in
+  v 421 ≡ true → cpu (i + 1) 421 ≡ false → v 1156 ≡ false → tia (pads v) ≡ true →
+  Physical beam i × Lanes p × Lanes q × Held p q × BusPins v p
+
+pub deliver : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (beam cpu : ℕ → Wire) →
+  Clock beam → Cable beam cpu → Transfer beam cpu → Output rom keys c d cpu →
+  Drives rom keys c d beam cpu
+deliver rom keys c d beam cpu clk cable pins out n a value xs logged sel =
+  let r = run Machine (bus rom keys) n c d in
+  let k = tick rom keys c d n in
+  let i = k + 3 in
+  let w = out n a value xs logged sel in
+  let ph = levels beam (step Machine (bus rom keys) r.0 r.1).1.beam.now clk in
+  let edge : (t : ℕ) → cpu t 421 ≡ beam t 1123 =
+    λ t. (phi2 (cpu t) (cable t).0).0 ∙ (cable t).1 in
+  let h = pins i (edge i ∙ ph.0)
+    (edge (i + 1) ∙ ap (λ j. beam j 1123) omega ∙ ph.1) w.2 (ap tia w.0 ∙ sel) in
+  let e : beam (i + 1) ≡ beam (k + 4) = ap beam omega in
+  let f : beam (i + 2) ≡ beam (k + 5) = ap beam omega in
+  (h.0, subst Lanes e h.1, subst Lanes f h.2,
+   subst (Held (beam (k + 4))) f (subst (λ z. Held z (beam (i + 2))) e h.3),
+   subst (BusPins (cpu i)) e h.4, w.0,w.1,w.2)
 
 abbrev pub Writes : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → (ℕ → Wire) → Type 0
 Writes rom keys c d beam cpu = Clock beam × Drives rom keys c d beam cpu

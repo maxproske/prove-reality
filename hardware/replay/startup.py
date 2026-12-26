@@ -54,6 +54,29 @@ assert count > 30648 and sync == [(87, 3), (859, 67)]
 assert bad > 9000
 print("vector", hex(pc), "RSYNC writes", sync, "zero-delay errors", bad)
 
+# Same sample zero on both chips. PHI2 reaches CLK2 one sample later.
+# Check physical transfers without selecting them from an instruction log.
+tia_addr = [1824, 1088, 52, 1144, 2259, 1156]
+tia_data = [1160, 1577, 1841, 64, 2079, 1647, 2571, 1427]
+storage = [1296, 1634, 733, 2440, 928, 2485, 2092, 160]
+transfers = off_edge = 0
+for i in range(count-2):
+    c, t = row(i)[6:]
+    nxt, p = row(i+1)[6:]
+    assert c[1171] == t[1123] == c[421] == p[124]
+    if i < base or c[1156] or c[1237] or c[1493]:
+        continue
+    if not c[421] or nxt[421]:
+        off_edge += byte(c, db) != byte(p, tia_data)
+        continue
+    assert not p[646] and not p[1093] and not p[1174] and p[955] and not p[21]
+    assert byte(c, addr) % 64 == byte(p, tia_addr)
+    assert byte(c, db) == byte(p, tia_data)
+    assert byte(p, storage) == byte(row(i+2)[7], storage)
+    transfers += 1
+assert transfers and off_edge
+print("selected falling-edge transfers", transfers, "off-edge data mismatches", off_edge)
+
 # In this capture the earlier divider pulse is at 196. The board
 # proof allows an arbitrary number of extra cycles after the clear.
 def warm(samples, extra):

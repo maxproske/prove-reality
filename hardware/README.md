@@ -64,6 +64,12 @@ RAM and beam phase are arbitrary.
   complete cycle loads reset node 1036 and the second discharges
   direction node 402. This requires the sampled reset pin, transistor
   equations, charge retention and clock wiring.
+* `Broadcast.common-clock` takes one clock cable from cold sample zero.
+  It derives the reset PH0 links and the running PH0 and PHI2 links
+  from it. CPU and TIA samples now use the same absolute index.
+  At running sample zero the CPU offset is 3 + 54 + 9, exactly the
+  TIA offset of 66. The clock pad equations and the one-sample delay
+  from PHI2 to CLK2 are still physical assumptions.
 * Any number of additional reset cycles may follow. `unblocked`
   propagates the clear through each of them. The final reset window
   uses the same two histories shifted by `6 * (extra + 2)` half-clocks.
@@ -94,8 +100,14 @@ RAM and beam phase are arbitrary.
   equations, `Broadcast.first-read` proves that the latched opcode is
   the byte at that PC. Cartridge selection follows from `Bound` at
   instruction zero. Execution of the opcode is still modeled by Step.
-* [StartupBus](StartupBus.antt) requires actual address, data and
-  direction on instruction-final TIA writes. [Horizontal](Horizontal.antt)
+* [StartupBus.deliver](StartupBus.antt) combines two separate obligations.
+  `Output` requires the CPU address, data and direction for instruction-final
+  TIA writes. `Transfer` requires bus wiring and latch equations for any
+  selected physical write at a falling PHI2 edge. Neither refers to
+  the other. The clock proof places the final writes at those edges.
+  The cold check sees 140 such transfers. Requiring data agreement
+  throughout a write fails at 33 other samples in that capture.
+  [Horizontal](Horizontal.antt)
   derives both startup RSYNC pulses at instruction indices 16 and 272.
   [StartupLock](StartupLock.antt) establishes the counter reset.
 * [RasterLock](RasterLock.antt) derives the initial counter state
