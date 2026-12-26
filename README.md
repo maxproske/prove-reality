@@ -1,21 +1,23 @@
 # Dragster, from transistors to TV
 
-**5.57 is the fastest legitimate finish in Dragster** (Activision, Atari 2600, 1980).
+How much work is it to formally prove you can't beat **5.57** in a 2 KB Atari game?
 
-You can get 5.51 on the clock. In [this run](hardware/replay/README.md) both players have 5.51 at the same time. Player 1 is 408 units short of the finish line. Player 2 hasn't moved.
+I got as far as [proving it for the original NTSC cartridge](PROOF.md) and then figured I should probably prove the Atari works too :)
 
-[Several people got to 5.57 before me](PROOF.md#credits). I wanted to see how much I could prove, from the transistors in the Atari to the digits on the TV.
+[Omnigamer and a few others](PROOF.md#credits) had already worked out 5.57. I used [Rattle](https://github.com/anthropics/rattle) to check the actual game code against a model of the 6507. You can start with whatever garbage you like in RAM, do whatever you like with either joystick and you still need at least 167 turns to finish.
 
-The [Rattle proof](PROOF.md) checks the original 2,048-byte NTSC cartridge on a model of the 6507. Start with any junk in RAM and do whatever you like with either joystick. The car needs at least 167 turns to finish. That's 167 x 0.0334 = 5.5778. The game drops the last two digits.
+167 x 0.0334 = 5.5778. Dragster drops the last two digits.
 
-[The hardware proof](hardware/README.md) gets from reset to the first instruction fetch, and from score writes to a simulated black and white receiver. I'm still assuming the chips execute the game and talk to each other as modelled. I haven't proved what a real TV would show.
+## How far along am I?
 
-## What if a solar flare flipped one bit?
+![Proof status from the 6507 transistors through the cartridge, RIOT and TIA to the TV. The game is proved in the CPU model. Full CPU execution, chip coupling and composite video are still open.](hardware/proof-status.svg)
 
-Depends which bit :)
+One example of what I mean by [conditional](hardware/README.md). I can tell you which pixels light up for player 1's time if I know when the Atari starts drawing each digit. I still have to get that timing from the transistors for every possible set of inputs.
 
-Flip bit 1 of `$BA` at picture 1400 and the car jumps ahead 512 units. It finishes in 165 turns. The clock counts normally to 5.5110.
+## What if a solar flare flipped a bit?
 
-Changing a finished 5.57 to 5.51 takes **two** clock bits. [I checked both cases](BITFLIPS.md). That tells us what a bad bit can do. It says nothing about what happened in 1982.
+You can leave the clock alone and [move the car](BITFLIPS.md).
+
+Flipping bit 1 of `$BA` on frame 1400 of the 5.57 run adds 512 to the distance travelled. The car finishes in 165 turns and the clock is bang on.
 
 [Run it yourself](PROOF.md#running-it) · [How long is 5.57?](RIOT.md) · [Credits](PROOF.md#credits)
