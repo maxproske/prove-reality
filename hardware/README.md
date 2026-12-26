@@ -35,6 +35,7 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 | [DotWidth](DotWidth.antt) | 69 additional | Ball divider, decode, transfer and size |
 | [BallCount](BallCount.antt) | 42 additional | Counter feedback and shift |
 | [BallClock](BallClock.antt) | 5 additional | Ball divider clocks |
+| [Ctrl](Ctrl.antt) | 12 additional | CTRLPF address decode and width storage |
 
 ## What the top-level proof requires
 
@@ -315,8 +316,22 @@ continuous [BallCount.Stream](BallCount.antt). The latter replaces
 three sampled counter positions on each row with one initial six-bit
 state, then uses the player polynomial recurrence for 289 transfers.
 Seven complete rows use 40 steps each. The last uses nine through
-half-clock 208, inside the strip. This still needs reset inhibition,
-correct transfer phases, dynamic storage and held CTRLPF bits.
+half-clock 208, inside the strip. [BallClock](BallClock.antt) derives
+the transfer phases and local divider samples from one two-bit seed,
+the horizontal blanking waveform and the divider circuit. Both
+captures matched all 1,158 rises per strip. Initial phase, reset
+inhibition, absence of ball motion and dynamic storage remain premises.
+
+The final implication of `Digital` also derives the two width bits.
+The position checker verifies instruction 191 from $F10C, a store
+of $10 to CTRLPF at $F15A. [Install](Install.antt) transports its
+receipt to the reset run. The store precedes the first width sample
+by the same bound used for the positioning strobes. [Ctrl](Ctrl.antt)
+follows both feedback cells at every half-clock through sample 212
+of row seven. This replaces per-row width values and sampled retention
+with switch equations, isolation after the write and stable bus data
+while selected. Absence of intervening writes is still a premise.
+Both captures matched across 15,734 half-clocks in total.
 No identification of composite sync or television decoding follows.
 
 An independent capture check compared all 64 output bits per glyph
@@ -408,6 +423,10 @@ In separate generated copies the checker rejected these changes.
 | Require three enabled writes instead of four | `Readout.digital` |
 | Read ENABL bit 2 instead of bit 1 | `Ball.held` |
 | Move feedback from node 1683 to 1682 | `Ball.transfer` |
+| Change the initial counter bit, blanking pause or clock threshold | `BallCount`, `BallClock`, `Positioning` respectively |
+| Change $F15B to $0B or $F159 to $20 | `position` refuses either mutation |
+| Change gate 1765 to 1766 in the CTRLPF decode | `reduceFieldPort` |
+| Delay node 721 instead of 720, or use bus column 2 for bit 4 | `Ctrl.step` or `Ctrl.retained` |
 | Enable the decimal one row early | `Point.live` |
 | Demand 558 instead of 557 | `Readout.digital` |
 | Treat zero in the ones column as the blank code | `Readout.digital` |

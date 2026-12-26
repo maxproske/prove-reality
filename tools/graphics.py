@@ -1310,3 +1310,9 @@ print(f"""abbrev pub BallTransfer : Wire → Wire → Type 0
 BallTransfer a b =
   {product(links)}""")
 print(f"-- {len(used)-start} additional transistor records for the ball counter")
+
+start = len(used)
+assert names[1833] == "CTRLPF"
+cone("FieldPort", [1833, 350])
+net("size1342", sorted({i for n in [1342, 1189, 720] for i, _, _ in inc(n)}))
+print(f"-- {len(used)-start} additional transistor records for CTRLPF")
