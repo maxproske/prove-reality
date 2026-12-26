@@ -974,7 +974,21 @@ fn place(seen: &mut Vec<State>, table: &mut Vec<usize>, t: State) -> usize {
 /// While the picture is drawn, Y counts lines at two places, and what it holds there is
 /// forgotten so that the set stays small. This only makes a state say less.
 #[total]
-fn blur(t: State, draw: bool) -> State {
+fn blur(t: State, draw: bool, top: u16) -> State {
+    if top == 0xF046 {
+        let mut ram = [Cell::Lost; 128];
+        ram[15] = t.ram[15];
+        ram[126] = t.ram[126];
+        ram[127] = t.ram[127];
+        let p = t.pc;
+        let keep_a = p == 0xF4AF || p == 0xF4B1 || p == 0xF4CE || p == 0xF4D0
+            || (p >= 0xF6E7 && p <= 0xF6F0);
+        let keep_y = p >= 0xF4B2 && p <= 0xF4BA;
+        return State {
+            a: if keep_a { t.a } else { None }, y: if keep_y { t.y } else { None },
+            ram, overflow: None, ..t
+        };
+    }
     if draw && (t.pc == 0xF035 || t.pc == 0xF03F) { State { y: None, ..t } } else { t }
 }
 
@@ -1005,10 +1019,10 @@ pub fn search(
             if s.pc != top {
                 match a_step(rom, s) {
                     Next::Stuck => {}
-                    Next::One(t) => a = place(seen, &mut table, blur(t, draw)),
+                    Next::One(t) => a = place(seen, &mut table, blur(t, draw, top)),
                     Next::Two(t, u) => {
-                        a = place(seen, &mut table, blur(t, draw));
-                        b = place(seen, &mut table, blur(u, draw));
+                        a = place(seen, &mut table, blur(t, draw, top));
+                        b = place(seen, &mut table, blur(u, draw, top));
                     }
                 }
             }
@@ -1075,7 +1089,7 @@ pub fn boots(rom: &[u8]) -> bool
 pub const DRAWN: u16 = 0xF226;
 
 #[total]
-fn top_state(pc: u16, v: u8) -> State
+pub fn top_state(pc: u16, v: u8) -> State
     ensures { result ≡ specs.top_state pc v }
 {
     let mut ram = [Cell::Kept; 128];

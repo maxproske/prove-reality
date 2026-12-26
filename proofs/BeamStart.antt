@@ -1,0 +1,230 @@
+from RattleGenerated.Prelude use ThisTarget
+mod BeamStart ⦃this_target : ThisTarget⦄ where
+
+-- From an aligned STA TIM64T #25 to the first successful poll and
+-- back to the next anchor. All paths are on the concrete board.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+  Bool, List, None, Option, Some, cond, eqb, false, inl, inr, not, refl, true, ℕ,
+  ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌, ◌≢◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.specs.Step use Bus, step, run, jump, pins13, ahead, exec, find, stack
+from Rattle.cpu.specs.Decode use decode
+from Rattle.cpu.types use
+    Cpu, Instr, ReadImm, ReadMem, Store, ModifyMem, ModifyA, OneByte, Branch, Pha, Php, Pla, Plp, Jmp, JmpInd, Jsr,
+    Rts, Rti, Brk, Mode, Zp, ZpX, ZpY, Abs, AbsX, AbsY, IndX, IndY, RegA
+from Rattle.dragster.types use lift-State as State
+from Rattle.dragster.specs.Ntsc use Board, board
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Abstract use Holds, Fits, a_step, top_state
+from Rattle.dragster.specs.Bound use machine
+from Rattle.dragster.specs.BeamTime use Timing, PictureTime, BeforeAll, Approach, Link, Links,
+  store_ok, quiet_at, checked_op, quiet, short_mode, short_op, low_op, octet
+from Rattle.dragster.crate.proofs.Period use fetched, fetch3
+from Rattle.dragster.crate.proofs.BeamPins use path-of, same, safe-stack, safe-store, fetch
+from Rattle.dragster.crate.proofs.BeamPoll use Loaded, ran, shift
+from Rattle.dragster.crate.proofs.BeamTail use Clear, Conforms, Allowed, exec-phase, Ending, ends, drawpath, live-at, rom-fixed
+from Rattle.dragster.crate.proofs.BeamRoute use minimum
+from Rattle.dragster.crate.proofs.BeamTime use Located, locate, advance
+from Rattle.dragster.crate.proofs.Sound use Meets, step-sound
+from Rattle.dragster.crate.proofs.Draws use top-meets
+
+abbrev bus : Bus Board
+bus = pins13 Board board
+
+abbrev go : Cpu → Board → Cpu × Board × Option ℕ
+go c d = step Board bus c d
+
+abbrev now : Board → ℕ
+now d = d.beam.now
+
+abbrev Keeps : ℕ → Board → Type 0
+Keeps anchor d = now d < 100000000 → Loaded anchor d
+
+laws : (anchor : ℕ) → Conforms bus (Keeps anchor)
+laws anchor =
+  (λ d a prev live.
+    let old = prev (grind_qf only live) in
+    (grind_qf only (old.0, live), old.1, grind_qf only (old.2, live), grind_qf only (old.1, old.3, live)),
+   λ d a v prev clear live.
+    let old = prev (grind_qf only live) in
+    (grind_qf only (old.0, live, clear), grind_qf only old.1,
+     grind_qf only (old.2, clear.0), grind_qf only (old.3, clear.0, live)))
+
+abbrev low : Board → Cpu → ℕ
+low d c = bus.value d (ahead c.pc 1)
+
+abbrev high : Board → Cpu → ℕ
+high d c = bus.value (bus.after_read d (ahead c.pc 1)) (ahead c.pc 2)
+
+small : (d : Board) (c : Cpu) (m : Mode) → short_mode m (high d c) ≡ true → c.y < 256 →
+  low d c < 256 → (find bus true m c d).addr < 512
+small d c Zp mode y byte = omega only byte
+small d c ZpX mode y byte = omega
+small d c AbsY mode y byte = grind_qf only (mode, y, byte)
+small d c ZpY mode y byte = absurd (grind_qf only mode)
+small d c Abs mode y byte = absurd (grind_qf only mode)
+small d c AbsX mode y byte = absurd (grind_qf only mode)
+small d c IndX mode y byte = absurd (grind_qf only mode)
+small d c IndY mode y byte = absurd (grind_qf only mode)
+
+permitted : (c : Cpu) (d : Board) (s : State) (i : Instr) → Holds s c → low d c < 256 →
+  quiet i (low d c) s.x s.y s.s ≡ true → short_op i (high d c) ≡ true → Allowed bus i c d
+permitted c d s (Store reg m) h byte ok size =
+  (small d c m size h.12 byte, safe-store bus m c d s h ok)
+permitted c d s (ModifyMem op m) h byte ok size =
+  (small d c m size h.12 byte, safe-store bus m c d s h ok)
+permitted c d s Jsr h byte ok size =
+  let good = safe-stack s.s c.s h.4 ok in ((omega, good.0), (omega, good.1))
+permitted c d s (ReadImm op) h byte ok size = tt
+permitted c d s (ReadMem op m) h byte ok size = tt
+permitted c d s (ModifyA op) h byte ok size = tt
+permitted c d s (OneByte op) h byte ok size = tt
+permitted c d s (Branch test) h byte ok size = tt
+permitted c d s Pla h byte ok size = tt
+permitted c d s Plp h byte ok size = tt
+permitted c d s Jmp h byte ok size = tt
+permitted c d s JmpInd h byte ok size = tt
+permitted c d s Rts h byte ok size = tt
+permitted c d s Rti h byte ok size = tt
+permitted c d s Pha h byte ok size = absurd (grind_qf only ok)
+permitted c d s Php h byte ok size = absurd (grind_qf only ok)
+permitted c d s Brk h byte ok size = absurd (grind_qf only ok)
+
+safe : (anchor : ℕ) (c : Cpu) (d : Board) (s : State) →
+  Holds s c → 0xF000 ≤ s.pc → s.pc ≤ 0xF7FD → quiet_at d.rom s ≡ true →
+  low_op (octet d.rom s.pc) (octet d.rom (s.pc + 2)) ≡ true →
+  Loaded anchor d → Keeps anchor (go c d).1
+safe anchor c d s h lo hi ok short active =
+  let b = bus.after_read d c.pc in
+  let op : bus.value d c.pc ≡ octet d.rom s.pc = grind_qf only (lo, hi, h.0) in
+  let a : low b c ≡ get_or d.rom (s.pc % 2048 + 1) 0 % 256 = grind_qf only (lo, hi, h.0) in
+  let v : high b c ≡ octet d.rom (s.pc + 2) = grind_qf only (lo, hi, h.0) in
+  let guard : checked_op (bus.value d c.pc) (low b c) s ≡ true =
+        ap (λ o. checked_op o (low b c) s) op ∙ ap (λ k. checked_op (octet d.rom s.pc) k s) a ∙ ok in
+  let size : low_op (bus.value d c.pc) (high b c) ≡ true =
+        ap (λ o. low_op o (high b c)) op ∙ ap (low_op (octet d.rom s.pc)) v ∙ short in
+  cases (decode (bus.value d c.pc)) (omega only a) guard size active
+  where
+    cases : (o : Option Instr) →
+      let b = bus.after_read d c.pc in
+      let r : Cpu × Board × Option ℕ = elim o [
+        None ↦ (c, b, None)
+      | Some i ↦ let f = exec bus i c b in (f.cpu, f.bus, Some f.cycles)
+      ] in
+      low b c < 256 →
+      elim o [ None ↦ false | Some i ↦ quiet i (low b c) s.x s.y s.s ] ≡ true →
+      elim o [ None ↦ false | Some i ↦ short_op i (high b c) ] ≡ true →
+      Loaded anchor d → Keeps anchor r.1
+    cases None byte guard size active = absurd (grind_qf only guard)
+    cases (Some i) byte guard size active =
+      let b = bus.after_read d c.pc in
+      exec-phase bus (Keeps anchor) (laws anchor) i c b
+        ((laws anchor).0 d c.pc (λ _. active)) (permitted c b s i h byte guard size)
+
+-- Propagate the entry certificate up to $F046. A return to $F2C5
+-- without visiting the poll is impossible, including on a reset.
+abbrev At : (ℕ → ℕ) → List State → Cpu → Board → Type 0
+At ram seen c d =
+  (j : ℕ) × (s : State) × (get_elem? seen j ≡ Some s) ×
+  Meets ram s c (record { ram = d.ram; heard = 0 })
+
+abbrev Goal : ℕ → Board → Type 0
+Goal anchor end = anchor + 262 * 76 ≤ fetch end
+
+poll-bound : (anchor n : ℕ) (c : Cpu) (d end : Board) → Timing d.rom →
+  c.pc ≡ 0xF046 → c.s ≡ 255 → c.x < 256 → c.y < 256 → Loaded anchor d →
+  Ending n c d end → (run Board bus n c d).0.pc ≡ 0xF2C5 → now end < 100000000 → Goal anchor end
+poll-bound anchor n c d end checked pc sp x y active path target live =
+  let finished = ran n c d end (drawpath n c d end path) in
+  let eq = ap (λ r. r.1) finished.3 in
+  let result = minimum anchor n c d finished.1 checked pc sp x y active (ap (λ r. r.2) finished.3)
+        target (subst (λ u. now u < 100000000) (sym eq) live) in
+  subst (Goal anchor) eq result
+
+follow : (ram : ℕ → ℕ) (seen : List State) (ds : List ℕ) (anchor n : ℕ) (c : Cpu) (d end : Board) →
+  Timing d.rom → BeforeAll d.rom seen ds → At ram seen c d → Loaded anchor d →
+  Ending n c d end → (run Board bus n c d).0.pc ≡ 0xF2C5 → now end < 100000000 → Goal anchor end
+follow ram seen ds anchor zero c d end checked all here active path target live =
+  absurd ((all here.0 here.1 here.2).0 (sym here.3.0.0 ∙ target))
+follow ram seen ds anchor (suc n) c d end checked all here active path target live =
+  let rule = all here.0 here.1 here.2 in
+  let s = here.1 in
+  let h = here.3.0 in
+  let cases : (s.pc ≡ 0xF046) ⊎ ((s.pc < 0xF046) ⊎ (0xF046 < s.pc)) = omega in
+  elim cases [
+    inl at ↦
+      let sp : c.s ≡ 255 = subst (λ o. Fits o c.s) (rule.1 at) h.4 in
+      poll-bound anchor (suc n) c d end checked (h.0 ∙ at) sp h.11 h.12 active path target live
+  | inr apart ↦
+      let edges = rule.2 (λ at. absurd (omega only (at, apart))) in
+      let r = go c d in
+      let fresh = (live-at n r.0 r.1 end path.2 live).0 in
+      let valid = safe anchor c d s h edges.0 edges.1 edges.2 edges.3 active fresh in
+      let model = same c d in
+      let b : Atari = record { ram = d.ram; heard = 0 } in
+      let t = step Atari (machine d.rom model.1) c b in
+      let moved = advance d.rom ram seen ds s.pc 0 (a_step d.rom s) t edges.4
+            (step-sound d.rom model.1 ram s c b h here.3.1) in
+      let next : At ram seen r.0 r.1 =
+            (moved.0, moved.1, moved.2,
+             subst (λ u. Meets ram moved.1 u (record { ram = r.1.ram; heard = 0 })) model.2.0
+               (subst (λ mem. Meets ram moved.1 t.0 (record { ram = mem; heard = 0 })) model.2.1 moved.3)) in
+      let goal = sym (ap (λ z. z.0.pc) (shift c d path.0 n path.1)) ∙ target in
+      follow ram seen ds anchor n r.0 r.1 end (subst Timing (sym model.0) checked)
+        (subst (λ rom. BeforeAll rom seen ds) (sym model.0) all) next valid path.2 goal live
+  ]
+
+enter : (anchor n : ℕ) (c : Cpu) (d end : Board) (v : ℕ) →
+  Timing d.rom → Approach d.rom → c.pc ≡ 0xF2C8 → c.s ≡ 255 → c.decimal ≡ false →
+  c.a < 256 → c.x < 256 → c.y < 256 → d.ram 15 % 256 ≡ v → v ≤ 1 → Loaded anchor d →
+  Ending n c d end → (run Board bus n c d).0.pc ≡ 0xF2C5 → now end < 100000000 → Goal anchor end
+enter anchor n c d end v checked cert pc sp binary a x y lane bit active path target live =
+  let b : Atari = record { ram = d.ram; heard = 0 } in
+  let start = top-meets 0xF2C8 c b v pc sp binary a x y lane in
+  let cases : (v ≡ 0) ⊎ (v ≡ 1) = omega only bit in
+  let link : Link cert.0 cert.1 (top_state 0xF2C8 v) 0 = elim cases [
+    inl left ↦ subst (λ k. Link cert.0 cert.1 (top_state 0xF2C8 k) 0) (sym left) cert.2
+  | inr right ↦ subst (λ k. Link cert.0 cert.1 (top_state 0xF2C8 k) 0) (sym right) cert.3
+  ] in
+  let here = locate d.ram cert.0 cert.1 (top_state 0xF2C8 v) c b 0 link start in
+  follow d.ram cert.0 cert.1 anchor n c d end checked cert.4 (here.0, here.1, here.2, here.3) active path target live
+
+abbrev start : Board → Board
+start d = bus.after_write (fetch3 bus d 0xF2C5) 0x296 25
+
+-- The anchor is the opcode fetch that consumes the $F2C3 hold.
+-- Its STA loads the 25-count timer on the fourth access.
+first : (c : Cpu) (d : Board) → PictureTime d.rom → c.pc ≡ 0xF2C5 → c.a ≡ 25 →
+  go c d ≡ (jump c 0xF2C8, start d, Some 4)
+first c d code pc a =
+  let op : bus.value d c.pc ≡ 0x8D = grind_qf only (pc, code.1) in
+  let instr : decode (bus.value d c.pc) ≡ Some (Store RegA Abs) = ap decode op in
+  let l : bus.value (bus.after_read d c.pc) 0xF2C6 ≡ 0x96 = grind_qf only code.2 in
+  let h : bus.value (bus.after_read (bus.after_read d c.pc) 0xF2C6) 0xF2C7 ≡ 2 = grind_qf only code.3 in
+  fetched Board bus c d (Store RegA Abs) instr ∙ grind_qf only (pc, a, l, h)
+
+load : (d : Board) → d.beam.hold ≡ true → now (start d) < 100000000 → Loaded (fetch d) (start d)
+load d hold live =
+  (grind_qf only (hold, live), grind_qf, grind_qf only live, grind_qf only live)
+
+-- For every positive number of instructions leading back to the
+-- anchor, including runs that span more than one picture.
+pub frame-time : (n : ℕ) (c : Cpu) (d : Board) (cycles : ℕ) → PictureTime d.rom →
+  c.pc ≡ 0xF2C5 → c.a ≡ 25 → c.s ≡ 255 → c.decimal ≡ false →
+  c.x < 256 → c.y < 256 → d.ram 15 % 256 ≤ 1 → d.beam.hold ≡ true →
+  let r = run Board (pins13 Board board) (suc n) c d in
+  r.2 ≡ Some cycles → r.0.pc ≡ 0xF2C5 → r.1.beam.now < 100000000 →
+  fetch d + 262 * 76 ≤ fetch r.1
+frame-time n c d cycles checked pc a sp binary x y lane hold fine target live =
+  let end = (run Board bus (suc n) c d).1 in
+  let path = ends (suc n) c d end (path-of (suc n) c d end cycles fine (inr target) refl) target in
+  let r = go c d in
+  let eq = first c d checked pc a in
+  let rest = subst (λ t. Ending n t.0 t.1 end) eq path.2 in
+  let goal = sym (ap (λ z. z.0.pc) (shift c d path.0 n path.1)) ∙ target in
+  let reached = subst (λ t. (run Board bus n t.0 t.1).0.pc ≡ 0xF2C5) eq goal in
+  let fresh = (live-at n (jump c 0xF2C8) (start d) end rest live).0 in
+  enter (fetch d) n (jump c 0xF2C8) (start d) end (d.ram 15 % 256) checked.0 checked.4
+    refl sp binary (omega only a) x y refl lane (load d hold fresh) rest reached live

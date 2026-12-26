@@ -1,7 +1,7 @@
 //! Minimum elapsed time from the opcode fetch after the first WSYNC
 //! to the opcode fetch at $F223. An independent verifier checks the
 //! labels against every possible successor of each abstract state.
-use crate::lift::{branch_target, starts_word, a_step, search, under, Cell, Next, State};
+use crate::lift::{top_state, branch_target, starts_word, a_step, search, under, Cell, Next, State};
 use cpu::{decode, Instr, Mode};
 ghost { from native.List use get_or };
 ghost { from Rattle.dragster.specs.BeamTime use address_cost, bus_cost, opcode_cost, strobe, next_tick };
@@ -447,4 +447,115 @@ pub fn picture(rom: &[u8]) -> bool
 {
     poll25(rom) && program(rom) && poll33(rom) && vblank(rom) && last_sync(rom)
         && region(rom, 0xF22B, 0xF285) && region(rom, 0xF298, 0xF2C3) && minimum(rom)
+}
+
+ghost { from Rattle.dragster.specs.BeamTime use short_mode, short_op, low_op, Before, BeforeAll, Approach, PictureTime };
+
+#[total]
+fn short_mode(m: Mode, h: u8) -> bool
+    ensures { result ≡ short_mode m h }
+{
+    match m {
+        Mode::Zp => true,
+        Mode::ZpX => true,
+        Mode::AbsY => h == 0,
+        Mode::ZpY => false,
+        Mode::Abs => false,
+        Mode::AbsX => false,
+        Mode::IndX => false,
+        Mode::IndY => false,
+    }
+}
+
+#[total]
+fn short_op(i: Instr, h: u8) -> bool
+    ensures { result ≡ short_op i h }
+{
+    match i {
+        Instr::ReadImm(_) => true,
+        Instr::ReadMem(_, _) => true,
+        Instr::Store(_, m) => short_mode(m, h),
+        Instr::ModifyMem(_, m) => short_mode(m, h),
+        Instr::ModifyA(_) => true,
+        Instr::OneByte(_) => true,
+        Instr::Branch(_) => true,
+        Instr::Pha => false,
+        Instr::Php => false,
+        Instr::Pla => true,
+        Instr::Plp => true,
+        Instr::Jmp => true,
+        Instr::JmpInd => true,
+        Instr::Jsr => true,
+        Instr::Rts => true,
+        Instr::Rti => true,
+        Instr::Brk => false,
+    }
+}
+
+#[total]
+fn low_op(op: u8, h: u8) -> bool
+    ensures { result ≡ low_op op h }
+{
+    match decode(op) {
+        None => false,
+        Some(i) => short_op(i, h),
+    }
+}
+
+#[total]
+fn before(rom: &[u8], seen: &[State], ds: &[u16], s: &State, a: usize, b: usize) -> bool
+    ensures { result ≡ true → Before rom.now seen.now ds.now s.now }
+{
+    if s.pc == 0xF2C5 { return false; }
+    if s.pc == 0xF046 {
+        return match s.s { None => false, Some(k) => k == 255 };
+    }
+    if s.pc < 0xF000 || s.pc > 0xF7FD { return false; }
+    if !quiet_at(rom, s) || !low_op(octet(rom, s.pc), octet(rom, s.pc + 2)) { return false; }
+    match a_step(rom, *s) {
+        Next::Stuck => false,
+        Next::One(t) => link(seen, ds, &t, a, tick(rom, s.pc, t.pc, 0)),
+        Next::Two(t, u) => link(seen, ds, &t, a, tick(rom, s.pc, t.pc, 0))
+            && link(seen, ds, &u, b, tick(rom, s.pc, u.pc, 0)),
+    }
+}
+
+#[total]
+fn cover(rom: &[u8], seen: &[State], ds: &[u16], first: &[usize], second: &[usize]) -> bool
+    ensures { result ≡ true → BeforeAll rom.now seen.now ds.now }
+{
+    let mut k = 0;
+    while k < seen.len() {
+        let a = if k < first.len() { first[k] } else { 0 };
+        let b = if k < second.len() { second[k] } else { 0 };
+        if !before(rom, seen, ds, &seen[k], a, b) { return false; }
+        k += 1;
+    }
+    true
+}
+
+#[total]
+fn approach(rom: &[u8], seen: &[State], ds: &[u16], first: &[usize], second: &[usize]) -> bool
+    ensures { result ≡ true → Approach rom.now }
+{
+    let zero = top_state(0xF2C8, 0);
+    let one = top_state(0xF2C8, 1);
+    if !link(seen, ds, &zero, 0, 0) { return false; }
+    if !link(seen, ds, &one, 1, 0) { return false; }
+    cover(rom, seen, ds, first, second)
+}
+
+#[total]
+pub fn frame_time(rom: &[u8]) -> bool
+    ensures { result ≡ true → PictureTime rom.now }
+{
+    if !picture(rom) || octet(rom, 0xF2C5) != 0x8D || octet(rom, 0xF2C6) != 0x96 || octet(rom, 0xF2C7) != 2 {
+        return false;
+    }
+    let mut seen: Vec<State> = Vec::new();
+    let mut first: Vec<usize> = Vec::new();
+    let mut second: Vec<usize> = Vec::new();
+    let ds: Vec<u16> = Vec::new();
+    search(rom, top_state(0xF2C8, 0), top_state(0xF2C8, 1), 0xF046, 60000, false, &mut seen, &mut first, &mut second);
+    approach(rom, &seen, &ds, &first, &second)
 }

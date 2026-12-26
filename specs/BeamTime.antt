@@ -11,7 +11,7 @@ from Rattle.cpu.types use
 from Rattle.cpu.specs.Step use step, target, word
 from Rattle.cpu.specs.Decode use decode
 from Rattle.dragster.types use lift-State as State, lift-Next as Next, Stuck, One, Two
-from Rattle.dragster.specs.Abstract use Under, a_step, blank, Holds
+from Rattle.dragster.specs.Abstract use Under, a_step, blank, Holds, top_state
 from Rattle.dragster.specs.Atari use Atari
 from Rattle.dragster.specs.Bound use machine, starts_word
 
@@ -243,3 +243,55 @@ abbrev pub Timing : List ℕ → Type 0
 Timing rom =
   DrawTime rom × Poll25 rom × Program rom × Poll33 rom × Vblank rom × Last_sync rom ×
   Region rom 0xF22B 0xF285 × Region rom 0xF298 0xF2C3
+
+-- Before the first poll, a zero high operand on the only absolute
+-- indexed writing mode keeps all writes below the timer registers.
+abbrev pub short_mode : Mode → ℕ → Bool
+short_mode AbsY h = eqb h 0
+short_mode Zp h = true
+short_mode ZpX h = true
+short_mode ZpY h = false
+short_mode Abs h = false
+short_mode AbsX h = false
+short_mode IndX h = false
+short_mode IndY h = false
+
+abbrev pub short_op : Instr → ℕ → Bool
+short_op (ReadImm op) h = true
+short_op (ReadMem op m) h = true
+short_op (Store reg m) h = short_mode m h
+short_op (ModifyMem op m) h = short_mode m h
+short_op (ModifyA op) h = true
+short_op (OneByte op) h = true
+short_op (Branch test) h = true
+short_op Pha h = false
+short_op Php h = false
+short_op Pla h = true
+short_op Plp h = true
+short_op Jmp h = true
+short_op JmpInd h = true
+short_op Jsr h = true
+short_op Rts h = true
+short_op Rti h = true
+short_op Brk h = false
+
+abbrev pub low_op : ℕ → ℕ → Bool
+low_op op h = elim (decode op) [ None ↦ false | Some i ↦ short_op i h ]
+
+abbrev pub Before : List ℕ → List State → List ℕ → State → Type 0
+Before rom seen ds s =
+  (s.pc ≢ 0xF2C5) × (s.pc ≡ 0xF046 → s.s ≡ Some 255) ×
+  (s.pc ≢ 0xF046 → (0xF000 ≤ s.pc) × (s.pc ≤ 0xF7FD) × (quiet_at rom s ≡ true)
+    × (low_op (octet rom s.pc) (octet rom (s.pc + 2)) ≡ true) × Links rom seen ds s.pc 0 (a_step rom s))
+
+abbrev pub BeforeAll : List ℕ → List State → List ℕ → Type 0
+BeforeAll rom seen ds = (i : ℕ) (s : State) → get_elem? seen i ≡ Some s → Before rom seen ds s
+
+abbrev pub Approach : List ℕ → Type 0
+Approach rom =
+  (seen : List State) × (ds : List ℕ) × Link seen ds (top_state 0xF2C8 0) 0
+    × Link seen ds (top_state 0xF2C8 1) 0 × BeforeAll rom seen ds
+
+abbrev pub PictureTime : List ℕ → Type 0
+PictureTime rom =
+  Timing rom × (octet rom 0xF2C5 ≡ 0x8D) × (octet rom 0xF2C6 ≡ 0x96) × (octet rom 0xF2C7 ≡ 2) × Approach rom

@@ -24,14 +24,14 @@ from Rattle.dragster.specs.BeamTime use
 from Rattle.dragster.crate.proofs.Sound use Meets, Steps, step-sound
 from Rattle.dragster.crate.proofs.Walk use under-meets
 from Rattle.dragster.crate.needs use
-    beamtime-labels-loop-k-preserved-goal, beamtime-labels-returns-goal, beamtime-certified-returns-goal,
+    beamtime-cover-returns-goal, beamtime-approach-returns-goal, beamtime-labels-loop-k-preserved-goal, beamtime-labels-returns-goal, beamtime-certified-returns-goal,
     beamtime-minimum-returns-goal
 
-abbrev Located : (ℕ → ℕ) → List State → List ℕ → Cpu → Atari → ℕ → Type 0
+abbrev pub Located : (ℕ → ℕ) → List State → List ℕ → Cpu → Atari → ℕ → Type 0
 Located ram seen ds c b tick =
   (i : ℕ) × (s : State) × (get_elem? seen i ≡ Some s) × Meets ram s c b × (get_or ds i 0 ≤ tick)
 
-locate : (ram : ℕ → ℕ) (seen : List State) (ds : List ℕ) (s : State) (c : Cpu) (b : Atari) (t : ℕ) →
+pub locate : (ram : ℕ → ℕ) (seen : List State) (ds : List ℕ) (s : State) (c : Cpu) (b : Atari) (t : ℕ) →
   Link seen ds s t → Meets ram s c b → Located ram seen ds c b t
 locate ram seen ds s c b t link m =
   (link.0, link.1, link.2, under-meets ram s link.1 c b link.3 m, link.4)
@@ -43,7 +43,7 @@ move : (rom : List ℕ) (ram : ℕ → ℕ) (seen : List State) (ds : List ℕ) 
 move rom ram seen ds pc d s c b link m =
   locate ram seen ds s c b _ (subst (λ p. Link seen ds s (next_tick rom pc p d)) (sym m.0.0) link) m
 
-advance : (rom : List ℕ) (ram : ℕ → ℕ) (seen : List State) (ds : List ℕ) (pc d : ℕ)
+pub advance : (rom : List ℕ) (ram : ℕ → ℕ) (seen : List State) (ds : List ℕ) (pc d : ℕ)
   (next : Next) (r : Cpu × Atari × Option ℕ) →
   Links rom seen ds pc d next → Steps ram next r →
   Located ram seen ds r.0 r.1 (next_tick rom pc r.0.pc d)
@@ -217,3 +217,24 @@ beamtime-certified-returns known accepted =
 pub beamtime-minimum-returns {𝓁} : beamtime-minimum-returns-goal {𝓁}
 beamtime-minimum-returns known accepted =
   draw-time known.args.rom.now (known.certified.ensures.value accepted)
+
+pub beamtime-cover-returns {𝓁} : beamtime-cover-returns-goal {𝓁}
+beamtime-cover-returns known _ i s member =
+  let cases : (i < known.loop-k.k) ⊎ (known.loop-k.k ≤ i) = omega in
+  elim cases [
+    inl before ↦ known.loop-k.invariant i s before member
+  | inr after ↦
+      absurd (grind_qf only
+        ( member
+        , get_elem?-eq-none known.args.seen.now {n = i}
+            (omega only (after, known.loop-k-test.is, known.len.ensures.value)) ))
+  ]
+
+pub beamtime-approach-returns {𝓁} : beamtime-approach-returns-goal {𝓁}
+beamtime-approach-returns known accepted =
+  (known.args.seen.now, known.args.ds.now,
+    subst (λ t. Link known.args.seen.now known.args.ds.now t 0) known.top_state-zero.ensures.value
+      (known.link.ensures.value known.if-not-link.is),
+    subst (λ t. Link known.args.seen.now known.args.ds.now t 0) known.top_state-one.ensures.value
+      (known.link-2.ensures.value known.if-not-link-2.is),
+    known.cover.ensures.value accepted)
