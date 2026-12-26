@@ -55,7 +55,7 @@ from Rattle.dragster.crate.proofs.Graphics use cell0, cell1, Bank, bank0, bank1,
 from Rattle.dragster.types use ntsc-Beam as Beam, video-Store as Store
 from Rattle.dragster.specs.Ntsc use on_write
 from Rattle.dragster.crate.proofs.Tia use Stable, writing, state, possible, Retain, capture
-from Rattle.dragster.crate.proofs.Graphics use Wire, Net, high, Controls, reduceControls, Rails, asNat, Resp, reduceResp, MotionPorts, reduceMotionPorts
+from Rattle.dragster.crate.proofs.Graphics use Wire, Net, high, Controls, reduceControls, Rails, asNat, Resp, reduceResp, MotionPorts, reduceMotionPorts, BallPort, reduceBallPort
 from Rattle.dragster.crate.proofs.Period use aligned
 from Rattle.dragster.crate.proofs.Observe use History, emit, port, schedule
 from Rattle.dragster.crate.proofs.RasterTime use play, Start, synchronized
@@ -143,7 +143,8 @@ pub strobes : (p v : Wire) → Edge p v → Match p v ×
             (v 51 ≡ (writing p && eqb (Address p) 5))) ×
   (MotionPorts v → (v 2148 ≡ (writing p && eqb (Address p) 32)) ×
                    (v 2328 ≡ (writing p && eqb (Address p) 33)) ×
-                   (v 984 ≡ (writing p && eqb (Address p) 42)))
+                   (v 984 ≡ (writing p && eqb (Address p) 42))) ×
+  (BallPort v → v 682 ≡ (writing p && eqb (Address p) 31))
 strobes p v h =
   let c = capture p h.0 h.2 in
   let s = h.1 in
@@ -188,7 +189,8 @@ print("""  ( ( grind only (clk, wr, d.0, w2659, w2099, w2304, w2130, w1765, w191
     let r = reduceMotionPorts v ports in
     (grind only (clk, wr, r.0, w850, w465, w2454, w2304, w2554, w30),
      grind only (clk, wr, r.1, w850, w465, w2454, w2304, w2554, w1917),
-     grind only (clk, wr, r.2, w850, w465, w1765, w2304, w2099, w30)) )
+     grind only (clk, wr, r.2, w850, w465, w1765, w2304, w2099, w30))
+  , λ ball. grind only (clk, wr, reduceBallPort v ball, w1765, w2659, w1917, w2130, w2099, w658) )
 """)
 
 

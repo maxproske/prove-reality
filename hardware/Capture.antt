@@ -1,13 +1,14 @@
 from RattleGenerated.Prelude use
-  List, None, Some, [], inl, inr, length, true, ℕ,
+  List, None, Some, [], inl, inr, length, true, false, eqb, cond, refl, ℕ,
   ◌+◌, ◌-◌, ◌≡◌, ◌∷◌, ◌++◌, ◌<◌, ◌⊎◌
 from native.List use length-append, get_or, get_or-append, get_or-append_right
 from std.Path use ap, sym, subst, ◌∙◌
 from Rattle.dragster.types use video-Store as Store
 from Rattle.dragster.crate.proofs.Observe use History, port, schedule
 from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
-from Rattle.dragster.crate.proofs.Graphics use Wire
-from Rattle.dragster.crate.proofs.Pads use Write, Coupled, elapsed-at
+from Rattle.dragster.crate.proofs.Graphics use Wire, BallPort
+from Rattle.dragster.crate.proofs.Pads use Write, Coupled, elapsed-at, Bus, byte, strobes
+from Rattle.dragster.crate.proofs.Strip use balls
 
 abbrev pub DrivenStore : (ℕ → Wire) → (ℕ → Wire) → ℕ → Store → Type 0
 DrivenStore p v o w =
@@ -46,3 +47,33 @@ captured p v o (Some (a, value) ∷ xs) h =
         (push p v o s.log w prev (hit, drive))
   | inr skip ↦ subst (Captured p v o) (sym (skipped (port a) (s.log ++ [ w ]) s.log skip)) prev
   ]
+
+-- Sample ENABL on every access, including reads. Selection uses
+-- node 682 alone. Data comes from the eight internal bus drivers.
+abbrev pub SettledBall : (ℕ → Wire) → History → Type 0
+SettledBall v [] = true ≡ true
+SettledBall v (x ∷ xs) = SettledBall v xs × BallPort (v (schedule 0 xs).tick)
+
+abbrev pub ballData : (ℕ → Wire) → History → List ℕ
+ballData v [] = []
+ballData v (x ∷ xs) =
+  let w = v (schedule 0 xs).tick in
+  let old = ballData v xs in
+  cond (w 682) (Bus w ∷ old) old
+
+pub separator : (p v : ℕ → Wire) (o : ℕ) (xs : History) →
+  Coupled p v xs → SettledBall v xs → (schedule o xs).ok ≡ true →
+  ballData v xs ≡ balls xs
+separator p v o [] h s ok = refl
+separator p v o (None ∷ xs) h s ok =
+  let k = (schedule 0 xs).tick in
+  let off : v k 682 ≡ false = grind only ((strobes (p k) (v k) h.1).4 s.1, h.2) in
+  skipped (v k 682) (Bus (v k) ∷ ballData v xs) (ballData v xs) off ∙
+    separator p v o xs h.0 s.0 ok
+separator p v o (Some (a, value) ∷ xs) h s ok =
+  let k = (schedule 0 xs).tick in
+  let w = h.1 in
+  let port : v k 682 ≡ eqb a 31 = grind only ((strobes (p k) (v k) w.0).4 s.1, w.4, w.5, ok) in
+  let pins = byte (p k) (v k) w.0 w.1 w.2 w.3 ∙ w.6 in
+  let prev = separator p v o xs h.0 s.0 (grind only ok) in
+  grind only (port, pins, prev)

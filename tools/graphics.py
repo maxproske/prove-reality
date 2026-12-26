@@ -1229,3 +1229,6 @@ start = len(used)
 cone("BlankSample", [1064, 1739, 1846, 2534, 1232])
 cone("BlankOutput", [10, 2362])
 print(f"-- {len(used)-start} additional transistor records for the blank output")
+
+assert names[682] == "ENABL"
+cone("BallPort", [682])
