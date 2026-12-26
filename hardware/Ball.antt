@@ -2,8 +2,8 @@
 -- width gates see that bit through the inverter pair 1683 / 2078.
 from Prim.Native.Nat use zero, suc
 from RattleGenerated.Prelude use
-  Bool, cond, eqb, false, true, not, refl, ℕ, ◌+◌, ◌≤◌, ◌<◌, ◌≡◌, ◌&&◌, ◌||◌
-from std.Path use ap, sym, ◌∙◌
+  Bool, cond, eqb, false, true, not, refl, ℕ, ◌-◌, ◌+◌, ◌≤◌, ◌<◌, ◌≡◌, ◌&&◌, ◌||◌
+from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.dragster.crate.proofs.Graphics use
   Wire, bit, high, ballCell, BallPort, EnableHold, reduceEnableHold,
   BallSelect, reduceBallSelect, BallMaster, reduceBallMaster, BallSlave, reduceBallSlave
@@ -33,34 +33,61 @@ Saved w =
     let a = w (332 + i) in let b = w (332 + suc i) in
     Cell a b × (b 682 ≡ true → i < 2) × (i < 2 → b 361 ≡ a 361))
 
-pub held : (w : ℕ → Wire) (value : ℕ) → Write (w 331) (w 332) 31 value →
-  Saved w → (i : ℕ) → i ≤ 336 → w (332 + i) 2078 ≡ bit value 6
-held w value write saved i small =
-  let b = w 332 in
-  let on : b 682 ≡ true = grind only ((strobes (w 331) b write.0).4 saved.0, write.4, write.5) in
-  let payload = byte (w 331) b write.0 write.1 write.2 write.3 ∙ write.6 in
+-- The select may remain high during the rest of the low phase.
+-- After that, only the preceding feedback node drives the cell.
+abbrev pub Carry : (ℕ → Wire) → ℕ → ℕ → Type 0
+Carry w t end =
+  BallPort (w (t + 2)) × Cell (w (t + 1)) (w (t + 2)) ×
+  ((i : ℕ) → t + 2 + i < end →
+    let a = w (t + 2 + i) in let b = w (t + 2 + suc i) in
+    Cell a b × (b 682 ≡ true → i < 2) × (i < 2 → b 361 ≡ a 361))
+
+retain : (w : ℕ → Wire) (t end value : ℕ) → Write (w (t + 1)) (w (t + 2)) 31 value →
+  Carry w t end → (i : ℕ) → t + 2 + i ≤ end →
+  let v = w (t + 2 + i) in
+  (v 2078 ≡ bit value 6) × (v 1683 ≡ not (bit value 6))
+retain w t end value write saved i small =
+  let a = w (t + 1) in
+  let b = w (t + 2) in
+  let on : b 682 ≡ true = grind only ((strobes a b write.0).4 saved.0, write.4, write.5) in
+  let payload = byte a b write.0 write.1 write.2 write.3 ∙ write.6 in
   let pin = (column 6 b omega).0 ∙ ap (λ k. bit k 6) payload in
-  (keep w (bit value 6) saved on pin i small).0
+  let h = keep w t end (bit value 6) saved on pin i small in
+  (h.0, h.1)
   where
-    keep : (p : ℕ → Wire) (d : Bool) → Saved p → p 332 682 ≡ true → p 332 361 ≡ d →
-      (j : ℕ) → j ≤ 336 →
-      let v = p (332 + j) in
+    keep : (p : ℕ → Wire) (t end : ℕ) (d : Bool) → Carry p t end →
+      p (t + 2) 682 ≡ true → p (t + 2) 361 ≡ d →
+      (j : ℕ) → t + 2 + j ≤ end →
+      let v = p (t + 2 + j) in
       (v 2078 ≡ d) × (v 1683 ≡ not d) × (j ≤ 2 → v 361 ≡ d)
-    keep p d h on pin zero lt =
-      let v = p 332 in
-      let eq = transfer (p 331) v h.1 in
+    keep p t end d h on pin zero lt =
+      let v = p (t + 2) in
+      let eq = transfer (p (t + 1)) v h.1 in
       let inv : v 2078 ≡ not (v 91 && false || v 1683) = h.1.3 in
-      (grind_qf only (eq, on, pin), grind_qf only (eq, on, pin, inv), λ le. pin)
-    keep p d h on pin (suc j) lt =
-      let prev = keep p d h on pin j (omega only lt) in
-      let a = p (332 + j) in
-      let v = p (332 + suc j) in
+      subst (λ n. (p n 2078 ≡ d) × (p n 1683 ≡ not d) × (0 ≤ 2 → p n 361 ≡ d))
+        omega (grind_qf only (eq, on, pin), grind_qf only (eq, on, pin, inv), λ le. pin)
+    keep p t end d h on pin (suc j) lt =
+      let prev = keep p t end d h on pin j (omega only lt) in
+      let a = p (t + 2 + j) in
+      let v = p (t + 2 + suc j) in
       let g = h.2 j (omega only lt) in
       let eq = transfer a v g.0 in
       let inv : v 2078 ≡ not (v 91 && false || v 1683) = g.0.3 in
       let payload : j < 2 → v 361 ≡ d = λ lo. g.2 lo ∙ prev.2 (omega only lo) in
       let live : v 2078 ≡ d = grind only (prev.1, eq, g.1, payload) in
       (live, grind_qf only (inv, live), λ lo. payload (omega only lo))
+
+pub held : (w : ℕ → Wire) (value : ℕ) → Write (w 331) (w 332) 31 value →
+  Saved w → (i : ℕ) → i ≤ 336 → w (332 + i) 2078 ≡ bit value 6
+held w value write saved i small =
+  (retain w 330 668 value write
+    (saved.0, saved.1, λ j lt. saved.2 j (omega only lt)) i (omega only small)).0
+
+pub cleared : (beam : ℕ → Wire) (t end : ℕ) → t + 2 ≤ end →
+  Write (beam (t + 1)) (beam (t + 2)) 31 0 → Carry beam t end → beam end 1683 ≡ true
+cleared beam t end le write carry =
+  subst (λ n. beam n 1683 ≡ true) (omega only le)
+    (retain beam t end 0 write carry (end - (t + 2)) (omega only le)).1
 
 -- The two latches sample on opposite phases of 404. The next low
 -- holds the slave inverter while the master can take a new value.

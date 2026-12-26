@@ -1,0 +1,90 @@
+-- Scan the same CPU run for the last recognized ENABL clear before
+-- positioning. Index by four instructions before the store. Reset
+-- clears are at 128 and 384. The score epilogue begins at $F200.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  List, eqb, cond, true, false, refl, ℕ, inl, inr, ◌⊎◌, ◌+◌, ◌-◌, ◌*◌, ◌≡◌, ◌≢◌, ◌<◌, ◌≤◌, ◌&&◌, ◌||◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run, step
+from Rattle.dragster.types use position-Pulse as Pulse
+from Rattle.dragster.specs.Video use Program
+from Rattle.dragster.specs.Position use Initialized, DelayCode
+from Rattle.dragster.specs.Bound use Bound, vector, Wired
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Console use console-bound
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring
+from Rattle.dragster.crate.proofs.Install use Installed, after-step
+from Rattle.dragster.crate.proofs.Provenance use last
+from Rattle.dragster.crate.proofs.Position use boot-ready
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.Contact use Contact, tick, receipt
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Pads use Write
+from Rattle.dragster.crate.proofs.Clear use clear
+from Rattle.dragster.crate.proofs.Ball use Carry, cleared
+
+abbrev pub mark : ℕ → Cpu → ℕ
+mark k r = cond (eqb k 124 || eqb k 380 || eqb r.pc 0xF200 && eqb r.y 255) 1 0
+
+abbrev pub Zero : List ℕ → Inputs → Cpu → Machine → ℕ → Type 0
+Zero rom keys c d i =
+  let t = tick rom keys c d i in
+  (beam : ℕ → Wire) → Contact rom keys c d beam → Write (beam (t + 1)) (beam (t + 2)) 31 0
+
+send : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Program rom → DelayCode rom → Initialized rom →
+  (k : ℕ) → mark k (run Machine (bus rom keys) k c d).0 ≡ 1 → Zero rom keys c d (k + 4)
+send rom keys c d bound reset wired program code init k found =
+  let boot = boot-ready Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) init d c reset wired in
+  let p : Pulse = record { pc = 0xF006; indexed = true; base = 0; value = 0; x = 31; y = 0 } in
+  let q : Pulse = record p { x = 95 } in
+  let first : Zero rom keys c d 128 = λ w link. (receipt rom keys c d 128 p (boot 128 omega p refl)).1 w link refl in
+  let second : Zero rom keys c d 384 = λ w link. (receipt rom keys c d 384 q (boot 384 omega q refl)).1 w link refl in
+  let cases : (k ≡ 124) ⊎ ((k ≡ 380) ⊎ ((k ≢ 124) × (k ≢ 380))) = omega in
+  elim cases [
+    inl a ↦ subst (λ i. Zero rom keys c d (i + 4)) (sym a) first
+  | inr b ↦ elim b [
+      inl a ↦ subst (λ i. Zero rom keys c d (i + 4)) (sym a) second
+    | inr away ↦ (clear rom keys c d bound reset wired program code.65 k
+        (grind only (found,away.0,away.1)) (grind only (found,away.0,away.1))).0 ] ]
+
+abbrev pub Prior : List ℕ → Inputs → Cpu → Machine → ℕ → ℕ → Type 0
+Prior rom keys c d limit o =
+  let flag = λ (k : ℕ). mark k (run Machine (bus rom keys) k c d).0 in
+  (k : ℕ) × (k ≤ limit) × (flag k ≡ 1) ×
+  ((i : ℕ) → i ≤ limit → flag i ≡ 1 → i ≤ k) ×
+  (let t = tick rom keys c d (k + 4) in
+  (t + 2 ≤ 6 * o) × Zero rom keys c d (k + 4) ×
+  ((beam : ℕ → Wire) → Contact rom keys c d beam → Carry beam t (6 * o) → beam (6 * o) 1683 ≡ true))
+
+pub prior : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Program rom → DelayCode rom → Initialized rom →
+  (j n x : ℕ) (h : Installed rom keys c d j n x) →
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let o = release (run Machine b (h.0.3 clean over).0 s.0 s.1).1.beam in
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  first + 231 ≤ o → Prior rom keys c d (j + (h.0.0.0 + 222)) o
+prior rom keys c d bound reset wired program code init j n x h clean over space =
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let o = release (run Machine b (h.0.3 clean over).0 s.0 s.1).1.beam in
+  let flag = λ (k : ℕ). mark k (run Machine b k c d).0 in
+  let r = last flag 1 124 (j + (h.0.0.0 + 222)) omega refl in
+  let k = r.0 + 4 in
+  let t = tick rom keys c d k in
+  let write = send rom keys c d bound reset wired program code init r.0 r.2 in
+  let fine = λ (m : ℕ). (console-bound Machine rom (device rom keys) (λ z. z.ram)
+    (wiring rom keys) bound d c reset wired m).0 in
+  let i = h.0.0.0 + 227 in
+  let rest = j + i - k - 1 in
+  let a = join Machine b j i (j + i) c d refl (fine j) in
+  let z = join Machine b k (suc rest) (j + i) c d (omega only r.1) (fine k) in
+  let eq = ap (λ m. m.beam.now) (sym z.1 ∙ a.1) in
+  let u = run Machine b k c d in
+  let le : t + 2 ≤ 6 * o = omega only (eq, space, after-step rom keys u.0 u.1 rest) in
+  (r.0, r.1, r.2, r.3, (le, write, λ beam link. cleared beam t (6 * o) le (write beam link)))

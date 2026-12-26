@@ -64,7 +64,8 @@ equals the same recorded car's time divided by 100 and is at least
 557. For each of the 256 digit positions the pin mask equals the
 ROM bit of that car's BCD glyph, including the suppressed leading
 zero. With the separator circuits and drivers, the pin result also
-gives its 64 bits. The first row still depends on node 1683.
+gives its 64 bits. The first row follows from the prior clear under
+the retention conditions below.
 For both the digits and separator, ink means all three luminance
 pull-downs conduct and the blank pull-down is off.
 
@@ -368,8 +369,8 @@ and `Network` remain available.
 
 `Contrast` still requires the three sampled RAM bytes to encode ink
 luminance 0 for both players and the playfield, and background 6.
-The code at $F018 combines table bytes with $84 and $85. The first captured TOP used a zero mask at $85 and
-wrote zero into all three bytes. At the following 507 TOPs the mask
+The code at $F018 combines table bytes with $84 and $85. The first
+captured TOP used a zero mask at $85 and wrote zero to all three bytes. At the following 507 TOPs the mask
 was $FF and $84 was zero. The capture alone cannot justify those
 levels across runs or establish decoded
 colour or contrast on a television.
@@ -421,11 +422,38 @@ Selectors, dynamic retention, absence of new triggers, other inactive
 objects and the ball and background colours remain inputs to the
 direct path. The alternative uses the same colour stores as the digits.
 
-The mask covers all eight rows and columns 99 through 106. Its only
-dark pixels on rows 1 through 7 are at x = 102 and 103 on rows 5, 6
-and 7. Row zero is determined by the initial inverter at node 1683.
-Both local captures start high there, giving a clear top row. This
-initial state is not yet derived from the preceding clear.
+The mask covers all eight rows and columns 99 through 106.
+The original result expresses row zero in terms of node 1683.
+The additional pin result uses the preceding CPU clear and
+`Ball.Carry` to prove a clear top row. Its only ink pixels are
+at x = 102 and 103 on rows 5, 6 and 7.
+
+[Previous.prior](Previous.antt) searches the same run from reset.
+It selects the latest recognized clearing instruction through step
+226 of this lane's setup. The two reset stores at instructions 128
+and 384 clear ENABL at $1F and its mirror $5F. The first is always
+within the search bound. The other recognized clears are the STYs
+four instructions after an exit at $F200 with Y = 255. The index
+in `Prior` counts from four instructions before the write.
+The proof uses the first positioning WSYNC and the strip's minimum
+separation to place the selected write before release.
+
+[Readout.clears](Readout.antt) provides this witness for each clean
+finish. Independently, it proves the current strip exits with Y = 255
+and no outstanding hold. [Clear.clear](Clear.antt) follows INY and
+four stores. The checked operands $1B, $1C and $1B exclude a WSYNC
+stall before the final $1F write. Both pad samples of the latter
+are at release + 607 CPU ticks with half-clock offsets 1 and 2.
+The instruction precedes the selected $F226. The earlier clear is selected independently
+of whether the preceding car finished.
+
+The theorem still needs contact at instruction-final writes, the
+cell equations, data hold during the strobe and isolation afterwards.
+Maximality among recognized clears does not exclude a different
+ENABL write. On this capture the preceding clears were at access
+8206554 in the previous frame and 8216694 in the current frame.
+There were no intervening writes to ENABL or its mirrors. The same
+wire file passed 112,186 transfers over these two intervals.
 
 `Readout.digital` retains a local width proof and also accepts a
 continuous [BallCount.Stream](BallCount.antt). The latter replaces
