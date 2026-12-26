@@ -1,0 +1,456 @@
+-- The second timer and the vertical sync tail.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+  Bool, List, ⊤, None, Option, Some, cond, eqb, false, inl, inr, not, refl, true, ℕ,
+  ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌, ◌≢◌, ◌⊎◌
+from native.List use get_or
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.specs.Step use Bus, step, run, jump, pins13, ahead, exec, find, stack
+from Rattle.cpu.specs.Ops use load_a, alu, register
+from Rattle.cpu.specs.Decode use decode
+from Rattle.cpu.types use
+    Cpu, Instr, ReadImm, ReadMem, Store, ModifyMem, ModifyA, OneByte, Branch, Pha, Php, Pla, Plp, Jmp, JmpInd, Jsr,
+    Rts, Rti, Brk, Mode, Zp, ZpX, ZpY, Abs, AbsX, AbsY, IndX, IndY, RegA, RegX, RegY, Reg, Ldy, Lda, Bne
+from Rattle.dragster.types use ntsc-Beam as Beam
+from Rattle.dragster.specs.Ntsc use Board, board, counter
+from Rattle.dragster.specs.BeamTime use DrawTime, away
+from Rattle.dragster.crate.proofs.Tape use run-same, pins-map
+from Rattle.dragster.crate.proofs.Bridge use fixed, plug, maps
+from Rattle.dragster.crate.proofs.Period use lda, turn, fetch3, sites, fetched
+from Rattle.dragster.crate.proofs.BeamPins use DrawPath, path-of, monotone, step-cost, same, fetch, Phase
+from Rattle.dragster.crate.proofs.BeamPoll use shift, StoreAt, Loaded, PollCode, poll-draw
+
+abbrev bus : Bus Board
+bus = pins13 Board board
+
+abbrev go : Cpu → Board → Cpu × Board × Option ℕ
+go c d = step Board bus c d
+
+abbrev now : Board → ℕ
+now d = d.beam.now
+
+abbrev Ending : ℕ → Cpu → Board → Board → Type 0
+Ending zero c d end = (c.pc ≡ 0xF2C5) × (d ≡ end)
+Ending (suc n) c d end =
+  let r = go c d in (k : ℕ) × (r.2 ≡ Some k) × Ending n r.0 r.1 end
+
+ends : (n : ℕ) (c : Cpu) (d end : Board) → DrawPath n c d end →
+  (run Board bus n c d).0.pc ≡ 0xF2C5 → Ending n c d end
+ends zero c d end path pc = (pc, path.1)
+ends (suc n) c d end path pc =
+  let r = go c d in
+  let eq = shift c d path.0 n path.1 in
+  (path.0, path.1, ends n r.0 r.1 end path.2 (sym (ap (λ t. t.0.pc) eq) ∙ pc))
+
+drawpath : (n : ℕ) (c : Cpu) (d end : Board) → Ending n c d end → DrawPath n c d end
+drawpath zero c d end path = (inr path.0, path.1)
+drawpath (suc n) c d end path =
+  let r = go c d in (path.0, path.1, drawpath n r.0 r.1 end path.2)
+
+suffix : (j n : ℕ) (c : Cpu) (d end : Board) → j ≤ n → Ending n c d end →
+  let t = run Board bus j c d in Ending (n - j) t.0 t.1 end
+suffix zero n c d end le path =
+  let eq : n ≡ n - 0 = omega in subst (λ i. Ending i c d end) eq path
+suffix (suc j) zero c d end le path = absurd (omega only le)
+suffix (suc j) (suc n) c d end le path =
+  let r = go c d in
+  let t = run Board bus j r.0 r.1 in
+  let eq : n - j ≡ suc n - suc j = omega in
+  let rest = suffix j n r.0 r.1 end (omega only le) path.2 in
+  subst (λ z. Ending (suc n - suc j) z.0 z.1 end) (sym (shift c d path.0 j path.1))
+    (subst (λ i. Ending i t.0 t.1 end) eq rest)
+
+live-at : (n : ℕ) (c : Cpu) (d end : Board) → Ending n c d end → now end < 100000000 →
+  (now d < 100000000) × (fetch d ≤ fetch end)
+live-at n c d end path live = monotone n c d end (drawpath n c d end path) live
+
+-- The only writes allowed between anchors are away from RSYNC and
+-- below the RIOT timer ports. Reads include any underflow restoration.
+abbrev Clear : ℕ → Type 0
+Clear a = (a < 512) × (away a ≡ true)
+
+abbrev Conforms : {D : Type 0} → Bus D → (D → Type 0) → Type 0
+Conforms {D} b P =
+  ((d : D) (a : ℕ) → P d → P (b.after_read d a)) ×
+  ((d : D) (a v : ℕ) → P d → Clear a → P (b.after_write d a v))
+
+abbrev Active : ℕ → Board → Type 0
+Active anchor d =
+  Phase anchor d × (d.beam.loaded ≡ true) ×
+  (anchor + 230 * 76 + 8 + 4 + 33 * 64 ≤ d.beam.due) × (d.beam.due ≤ now d + 255 * 64)
+
+abbrev Keeps : ℕ → Board → Type 0
+Keeps anchor d = now d < 100000000 → Active anchor d
+
+laws : (anchor : ℕ) → Conforms bus (Keeps anchor)
+laws anchor =
+  (λ d a prev live.
+    let old = prev (grind_qf only live) in
+    (grind_qf only (old.0, live), old.1, grind_qf only (old.2, live), grind_qf only (old.1, old.3, live)),
+   λ d a v prev clear live.
+    let old = prev (grind_qf only live) in
+    (grind_qf only (old.0, live, clear), grind_qf only old.1,
+     grind_qf only (old.2, clear.0), grind_qf only (old.3, clear.0, live)))
+
+abbrev pub Allowed : {D : Type 0} → Bus D → Instr → Cpu → D → Type 0
+Allowed b (ReadImm op) c d = ⊤
+Allowed b (ReadMem op m) c d = ⊤
+Allowed b (Store reg m) c d = Clear (find b true m c d).addr
+Allowed b (ModifyMem op m) c d = Clear (find b true m c d).addr
+Allowed b (ModifyA op) c d = ⊤
+Allowed b (OneByte op) c d = ⊤
+Allowed b (Branch test) c d = ⊤
+Allowed b Pha c d = ⊥
+Allowed b Php c d = ⊥
+Allowed b Pla c d = ⊤
+Allowed b Plp c d = ⊤
+Allowed b Jmp c d = ⊤
+Allowed b JmpInd c d = ⊤
+Allowed b Jsr c d = ⊥
+Allowed b Rts c d = ⊤
+Allowed b Rti c d = ⊤
+Allowed b Brk c d = ⊥
+
+abbrev pub SafeOp : Cpu → Board → Type 0
+SafeOp c d = elim (decode (bus.value d c.pc)) [
+  None ↦ ⊥
+  | Some i ↦ Allowed bus i c (bus.after_read d c.pc)
+]
+
+find-phase : {D : Type 0} (b : Bus D) (P : D → Type 0) → Conforms b P →
+  (w : Bool) (m : Mode) (c : Cpu) (d : D) → P d → P (find b w m c d).bus
+find-phase b P ok w Zp c d prev = grind only (ok.0, prev)
+find-phase b P ok w ZpX c d prev = grind only (ok.0, prev)
+find-phase b P ok w ZpY c d prev = grind only (ok.0, prev)
+find-phase b P ok w Abs c d prev = grind only (ok.0, prev)
+find-phase b P ok w AbsX c d prev = grind only (ok.0, prev)
+find-phase b P ok w AbsY c d prev = grind only (ok.0, prev)
+find-phase b P ok w IndX c d prev = grind only (ok.0, prev)
+find-phase b P ok w IndY c d prev = grind only (ok.0, prev)
+
+exec-phase : {D : Type 0} (b : Bus D) (P : D → Type 0) → Conforms b P →
+  (i : Instr) (c : Cpu) (d : D) → P d →
+  Allowed b i c d → P (exec b i c d).bus
+exec-phase b P ok (ReadImm op) c d prev safe = grind only (ok.0, prev)
+exec-phase b P ok (ReadMem op m) c d prev safe = grind only (ok.0, find-phase b P ok false m c d prev)
+exec-phase b P ok (Store reg m) c d prev safe =
+  grind only (ok.1, find-phase b P ok true m c d prev, safe)
+exec-phase b P ok (ModifyMem op m) c d prev safe =
+  grind only (ok.0, ok.1, find-phase b P ok true m c d prev, safe)
+exec-phase b P ok (ModifyA op) c d prev safe = grind only (ok.0, prev)
+exec-phase b P ok (OneByte op) c d prev safe = grind only (ok.0, prev)
+exec-phase b P ok (Branch test) c d prev safe = grind only (ok.0, prev)
+exec-phase b P ok Pha c d prev safe = absurd safe
+exec-phase b P ok Php c d prev safe = absurd safe
+exec-phase b P ok Pla c d prev safe = grind only (ok.0, prev)
+exec-phase b P ok Plp c d prev safe = grind only (ok.0, prev)
+exec-phase b P ok Jmp c d prev safe = grind only (ok.0, prev)
+exec-phase b P ok JmpInd c d prev safe = grind only (ok.0, prev)
+exec-phase b P ok Jsr c d prev safe = absurd safe
+exec-phase b P ok Rts c d prev safe = grind only (ok.0, prev)
+exec-phase b P ok Rti c d prev safe = grind only (ok.0, prev)
+exec-phase b P ok Brk c d prev safe = absurd safe
+
+preserve : (anchor : ℕ) (c : Cpu) (d : Board) → SafeOp c d → Keeps anchor d → Keeps anchor (go c d).1
+preserve anchor c d = cases (decode (bus.value d c.pc))
+  where
+    cases : (o : Option Instr) →
+      let b = bus.after_read d c.pc in
+      let r : Cpu × Board × Option ℕ = elim o [
+        None ↦ (c, b, None)
+      | Some i ↦ let f = exec bus i c b in (f.cpu, f.bus, Some f.cycles)
+      ] in
+      elim o [ None ↦ ⊥ | Some i ↦ Allowed bus i c b ] → Keeps anchor d → Keeps anchor r.1
+    cases None safe prev = absurd safe
+    cases (Some i) safe prev =
+      exec-phase bus (Keeps anchor) (laws anchor) i c (bus.after_read d c.pc)
+        ((laws anchor).0 d c.pc prev) safe
+
+-- A local control-flow certificate. No time or timer behavior appears
+-- here. R may constrain the program counter and registers.
+abbrev pub Corridor : List ℕ → ℕ → ℕ → (Cpu → Type 0) → Type 0
+Corridor rom lo hi R =
+  ((c : Cpu) → c.pc ≡ lo → R c) ×
+  ((c : Cpu) → R c → c.pc ≢ 0xF2C5) ×
+  ((c : Cpu) (d : Board) → d.rom ≡ rom → R c → c.pc ≢ hi → SafeOp c d × R (go c d).0)
+
+abbrev Goal : ℕ → Board → Type 0
+Goal anchor end = anchor + 262 * 76 ≤ fetch end
+
+abbrev Finish : List ℕ → ℕ → ℕ → ℕ → Board → Type 0
+Finish rom anchor p limit end =
+  (n : ℕ) (c : Cpu) (d : Board) → d.rom ≡ rom → c.pc ≡ p → Active anchor d →
+  limit ≤ fetch d → Ending n c d end → Goal anchor end
+
+through : (rom : List ℕ) (anchor lo hi limit : ℕ) (end : Board) (R : Cpu → Type 0) →
+  Corridor rom lo hi R → now end < 100000000 → Finish rom anchor hi limit end →
+  (n : ℕ) (c : Cpu) (d : Board) → d.rom ≡ rom → R c → Active anchor d →
+  limit ≤ fetch d → Ending n c d end → Goal anchor end
+through rom anchor lo hi limit end R checked live finish zero c d eq here active paid path =
+  absurd (checked.1 c here path.0)
+through rom anchor lo hi limit end R checked live finish (suc n) c d eq here active paid path =
+  let cases : (c.pc ≡ hi) ⊎ ((c.pc < hi) ⊎ (hi < c.pc)) = omega in
+  elim cases [
+    inl at ↦ finish (suc n) c d eq at active paid path
+  | inr apart ↦
+      let r = go c d in
+      let next = checked.2 c d eq here (λ at. absurd (omega only (apart, at))) in
+      let fresh = (live-at n r.0 r.1 end path.2 live).0 in
+      let time = step-cost c d path.0 path.1 fresh in
+      let bound : limit ≤ fetch r.1 = grind_qf only (fresh, paid, time) in
+      through rom anchor lo hi limit end R checked live finish n r.0 r.1 ((same c d).0 ∙ eq)
+        next.1 (preserve anchor c d next.0 (λ _. active) fresh) bound path.2
+  ]
+
+cross : (rom : List ℕ) (anchor lo hi limit : ℕ) (end : Board) (R : Cpu → Type 0) →
+  Corridor rom lo hi R → now end < 100000000 → Finish rom anchor hi limit end → Finish rom anchor lo limit end
+cross rom anchor lo hi limit end R checked live finish n c d eq pc =
+  through rom anchor lo hi limit end R checked live finish n c d eq (checked.0 c pc)
+
+abbrev One : List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+One rom anchor p q low high =
+  (c : Cpu) (d : Board) → d.rom ≡ rom → c.pc ≡ p → Active anchor d → low ≤ fetch d →
+  let r = go c d in now r.1 < 100000000 → (r.0.pc ≡ q) × Active anchor r.1 × (high ≤ fetch r.1)
+
+then-step : (rom : List ℕ) (anchor p q low high : ℕ) (end : Board) → now end < 100000000 →
+  p < 0xF2C5 → One rom anchor p q low high → Finish rom anchor q high end → Finish rom anchor p low end
+then-step rom anchor p q low high end live lt good later zero c d eq pc active paid path =
+  absurd (omega only (pc, path.0, lt))
+then-step rom anchor p q low high end live lt good later (suc n) c d eq pc active paid path =
+  let r = go c d in
+  let next = good c d eq pc active paid (live-at n r.0 r.1 end path.2 live).0 in
+  later n r.0 r.1 ((same c d).0 ∙ eq) next.0 next.1 next.2 path.2
+
+abbrev byte : List ℕ → ℕ → ℕ
+byte rom p = get_or rom (p % 2048) 0 % 256
+
+abbrev pub Direct : List ℕ → ℕ → Reg → ℕ → Type 0
+Direct rom p reg a =
+  (decode (byte rom p) ≡ Some (Store reg Zp)) × (byte rom (p + 1) ≡ a)
+
+abbrev sent : Board → ℕ → ℕ → ℕ → Board
+sent d p a v = bus.after_write (bus.after_read (bus.after_read d p) (p + 1)) a v
+
+sent-step : (rom : List ℕ) (p : ℕ) (reg : Reg) (a : ℕ) → Direct rom p reg a →
+  0xF000 ≤ p → p ≤ 0xF7FD → (c : Cpu) (d : Board) → d.rom ≡ rom → c.pc ≡ p →
+  go c d ≡ (jump c (p + 2), sent d p a (register reg c), Some 3)
+sent-step rom p reg a code lo hi c d eq pc =
+  let op : bus.value d c.pc ≡ byte rom p = grind_qf only (lo, hi, eq, pc) in
+  let addr : bus.value (bus.after_read d c.pc) (ahead c.pc 1) ≡ a = grind_qf only (lo, hi, eq, pc, code.1) in
+  fetched Board bus c d (Store reg Zp) (ap decode op ∙ code.0) ∙ grind_qf only (addr, lo, hi, pc)
+
+-- The release after a direct WSYNC is on the next line or later.
+strobe : (rom : List ℕ) (anchor p lines : ℕ) (reg : Reg) →
+  Direct rom p reg 2 → 0xF000 ≤ p → p ≤ 0xF7FD →
+  One rom anchor p (p + 2) (anchor + lines * 76) (anchor + (lines + 1) * 76)
+strobe rom anchor p lines reg code lo hi c d eq pc active paid live =
+  let b = sent d p 2 (register reg c) in
+  let step = sent-step rom p reg 2 code lo hi c d eq pc in
+  let fresh : now b < 100000000 = subst (λ u. now u < 100000000) (ap (λ r. r.1) step) live in
+  let next : Active anchor b =
+        (laws anchor).1 (bus.after_read (bus.after_read d p) (p + 1)) 2 (register reg c)
+          ((laws anchor).0 (bus.after_read d p) (p + 1) ((laws anchor).0 d p (λ _. active))) (omega, refl) fresh in
+  let line : fetch b % 76 ≡ anchor % 76 = grind_qf only (next.0, fresh) in
+  let spent : fetch d + 3 ≤ fetch b = grind_qf only fresh in
+  let bound : anchor + (lines + 1) * 76 ≤ fetch b = omega only (paid, spent, line) in
+  (ap (λ r. r.0.pc) step,
+   subst (Active anchor) (sym (ap (λ r. r.1) step)) next,
+   subst (λ u. anchor + (lines + 1) * 76 ≤ fetch u) (sym (ap (λ r. r.1) step)) bound)
+
+abbrev pub TimerCode : List ℕ → Type 0
+TimerCode rom =
+  (decode (byte rom 0xF223) ≡ Some (Store RegA Abs)) ×
+  (byte rom 0xF224 ≡ 0x96) × (byte rom 0xF225 ≡ 2)
+
+abbrev loaded : Board → Board
+loaded d = bus.after_write (fetch3 bus d 0xF223) 0x296 33
+
+load : (rom : List ℕ) (anchor : ℕ) (c : Cpu) (d : Board) →
+  TimerCode rom → d.rom ≡ rom → StoreAt anchor c d →
+  let r = go c d in now r.1 < 100000000 → (r.0.pc ≡ 0xF226) × Active anchor r.1
+load rom anchor c d code eq at live =
+  let op : bus.value d c.pc ≡ byte rom 0xF223 = grind_qf only (eq, at.0) in
+  let low : bus.value (bus.after_read d c.pc) 0xF224 ≡ 0x96 = grind_qf only (eq, code.1) in
+  let high : bus.value (bus.after_read (bus.after_read d c.pc) 0xF224) 0xF225 ≡ 2 = grind_qf only (eq, code.2) in
+  let step : go c d ≡ (jump c 0xF226, loaded d, Some 4) =
+        fetched Board bus c d (Store RegA Abs) (ap decode op ∙ code.0) ∙ grind_qf only (low, high, at.0, at.1) in
+  let fresh : now (loaded d) < 100000000 = subst (λ u. now u < 100000000) (ap (λ r. r.1) step) live in
+  let next : Active anchor (loaded d) =
+        (grind_qf only (at.2, fresh), grind_qf, grind_qf only (at.3, fresh), grind_qf only fresh) in
+  (ap (λ r. r.0.pc) step, subst (Active anchor) (sym (ap (λ r. r.1) step)) next)
+
+-- One completed poll. Only a zero sample can fall through. A failed
+-- poll returns to the loop with the original deadline or a later one.
+abbrev pub Poll33 : List ℕ → Type 0
+Poll33 rom = (byte rom 0xF285 ≡ 0xAD) × (byte rom 0xF286 ≡ 0x84) × (byte rom 0xF287 ≡ 2)
+  × (byte rom 0xF288 ≡ 0xD0) × (byte rom 0xF289 ≡ 0xFB)
+
+abbrev sampled : Board → Board
+sampled d = fetch3 bus d 0xF285
+
+abbrev value : Board → ℕ
+value d = bus.value (sampled d) 0x284
+
+abbrev polled : Board → Board
+polled d = bus.after_read (bus.after_read (bus.after_read (sampled d) 0x284) 0xF288) 0xF289
+
+abbrev again : Board → Board
+again d = bus.after_read (polled d) 0xF28A
+
+abbrev exit : Board → Bool
+exit d = eqb (value d) 0
+
+poll-turn : (c : Cpu) (d : Board) → c.pc ≡ 0xF285 → Poll33 d.rom →
+  run Board bus 2 c d ≡
+    (jump (load_a c (value d)) (cond (exit d) 0xF28A 0xF285),
+     cond (exit d) (polled d) (again d), Some (cond (exit d) 6 7))
+poll-turn c d pc code =
+  let site = subst (λ p. (p + 5 < 65536) × (p / 256 ≡ (p + 5) / 256)) (sym pc) sites.1 in
+  turn Board bus c d site (grind_qf only (pc, code.0)) (grind_qf only (pc, code.1))
+    (grind_qf only (pc, code.2)) (grind_qf only (pc, code.3)) (grind_qf only (pc, code.4))
+    ∙ grind_qf only pc
+
+keep : (anchor : ℕ) (d : Board) → Active anchor d → now (polled d) < 100000000 → Active anchor (polled d)
+keep anchor d active live =
+  (grind_qf only (active.0, live), active.1, grind_qf only (active.2, live),
+   grind_qf only (active.1, active.3, live))
+
+late-zero : (anchor t : ℕ) (b : Beam) → b.loaded ≡ true → anchor + 230 * 76 + 8 + 4 + 33 * 64 ≤ b.due →
+  b.due ≤ t + 255 * 64 → counter b t ≡ 0 → anchor + 257 * 76 ≤ t
+late-zero anchor t b yesload bound small hit = grind_qf only (yesload, bound, small, hit)
+
+late : (anchor : ℕ) (d : Board) → Active anchor d → now (polled d) < 100000000 →
+  value d ≡ 0 → anchor + 257 * 76 ≤ fetch (polled d)
+late anchor d active live hit =
+  let t = fetch (sampled d) in
+  let bound = late-zero anchor t (sampled d).beam active.1 active.2 (grind_qf only (active.3, live)) hit in
+  grind_qf only (bound, live)
+
+poll : (rom : List ℕ) (anchor : ℕ) (end : Board) → now end < 100000000 → Poll33 rom →
+  Finish rom anchor 0xF28A (anchor + 257 * 76) end → Finish rom anchor 0xF285 0 end
+poll rom anchor end live code finish zero c d eq pc active paid path = absurd (omega only (pc, path.0))
+poll rom anchor end live code finish (suc zero) c d eq pc active paid path =
+  let site = subst (λ p. (p + 5 < 65536) × (p / 256 ≡ (p + 5) / 256)) (sym pc) sites.1 in
+  let one = lda Board bus c d site (grind_qf only (pc, eq, code.0)) (grind_qf only (pc, eq, code.1))
+        (grind_qf only (pc, eq, code.2)) in
+  absurd (grind_qf only (path.2.0, pc, ap (λ r. r.0.pc) one))
+poll rom anchor end live code finish (suc (suc n)) c d eq pc active paid path =
+  let r = go c d in
+  let t = go r.0 r.1 in
+  let both = shift c d path.0 1 path.1 ∙ shift r.0 r.1 path.2.0 0 path.2.1 in
+  let turn = poll-turn c d pc (subst Poll33 (sym eq) code) in
+  let done = sym both ∙ ap (λ z. (z.0, z.1)) turn in
+  let choices : (value d ≡ 0) ⊎ (0 < value d) = omega in
+  elim choices [
+    inl hit ↦
+      let next = jump (load_a c (value d)) 0xF28A in
+      let p : (t.0, t.1) ≡ (next, polled d) = done ∙ grind_qf only hit in
+      let rest = subst (λ z. Ending n z.0 z.1 end) p path.2.2 in
+      let fresh = (live-at n next (polled d) end rest live).0 in
+      finish n next (polled d) eq refl (keep anchor d active fresh) (late anchor d active fresh hit) rest
+  | inr miss ↦
+      let next = jump (load_a c (value d)) 0xF285 in
+      let p : (t.0, t.1) ≡ (next, again d) = done ∙ grind_qf only miss in
+      let rest = subst (λ z. Ending n z.0 z.1 end) p path.2.2 in
+      let fresh = (live-at n next (again d) end rest live).0 in
+      let valid = (laws anchor).0 (polled d) 0xF28A (keep anchor d active) fresh in
+      poll rom anchor end live code finish n next (again d) eq refl valid omega rest
+  ]
+
+-- The three non-strobe instructions in the vertical sync sequence.
+abbrev pub SyncCode : List ℕ → Type 0
+SyncCode rom =
+  (decode (byte rom 0xF28A) ≡ Some (ReadImm Ldy)) ×
+  Direct rom 0xF28C RegY 2 × Direct rom 0xF28E RegY 1 × Direct rom 0xF290 RegY 0 ×
+  Direct rom 0xF292 RegY 2 × Direct rom 0xF294 RegY 2 × Direct rom 0xF296 RegY 2 ×
+  Direct rom 0xF2C3 RegA 2
+
+plain : (rom : List ℕ) (anchor p limit a : ℕ) →
+  Direct rom p RegY a → Clear a → 0xF000 ≤ p → p ≤ 0xF7FD →
+  One rom anchor p (p + 2) limit limit
+plain rom anchor p limit a code clear lo hi c d eq pc active paid live =
+  let b = sent d p a (register RegY c) in
+  let step = sent-step rom p RegY a code lo hi c d eq pc in
+  let fresh : now b < 100000000 = subst (λ u. now u < 100000000) (ap (λ r. r.1) step) live in
+  let next : Active anchor b =
+        (laws anchor).1 (bus.after_read (bus.after_read d p) (p + 1)) a (register RegY c)
+          ((laws anchor).0 (bus.after_read d p) (p + 1) ((laws anchor).0 d p (λ _. active))) clear fresh in
+  let bound : limit ≤ fetch b = grind_qf only (fresh, paid) in
+  (ap (λ r. r.0.pc) step,
+   subst (Active anchor) (sym (ap (λ r. r.1) step)) next,
+   subst (λ u. limit ≤ fetch u) (sym (ap (λ r. r.1) step)) bound)
+
+ldy : (rom : List ℕ) (anchor limit : ℕ) → SyncCode rom → One rom anchor 0xF28A 0xF28C limit limit
+ldy rom anchor limit code c d eq pc active paid live =
+  let b = bus.after_read (bus.after_read d 0xF28A) 0xF28B in
+  let op : bus.value d c.pc ≡ byte rom 0xF28A = grind_qf only (eq, pc) in
+  let step = fetched Board bus c d (ReadImm Ldy) (ap decode op ∙ code.0) in
+  let out : (go c d).1 ≡ b = ap (λ z. z.1) step ∙ grind_qf only pc in
+  let fresh : now b < 100000000 = subst (λ u. now u < 100000000) out live in
+  let next : Active anchor b = (laws anchor).0 (bus.after_read d 0xF28A) 0xF28B
+        ((laws anchor).0 d 0xF28A (λ _. active)) fresh in
+  let bound : limit ≤ fetch b = grind_qf only (fresh, paid) in
+  (ap (λ z. z.0.pc) step ∙ grind_qf only pc, subst (Active anchor) (sym out) next,
+    subst (λ u. limit ≤ fetch u) (sym out) bound)
+
+abbrev pub TailCode : List ℕ → (Cpu → Type 0) → (Cpu → Type 0) → Type 0
+TailCode rom R S = TimerCode rom × Poll33 rom × SyncCode rom ×
+  Corridor rom 0xF226 0xF285 R × Corridor rom 0xF298 0xF2C3 S
+
+after-load : (rom : List ℕ) (R S : Cpu → Type 0) (anchor : ℕ) (end : Board) →
+  TailCode rom R S → now end < 100000000 → Finish rom anchor 0xF226 0 end
+after-load rom R S a end code live =
+  let sync = code.2 in
+  let done : Finish rom a 0xF2C5 (a + 262 * 76) end =
+        λ n c d eq pc valid paid path. omega only (paid, (live-at n c d end path live).1) in
+  let f2c3 = then-step rom a 0xF2C3 0xF2C5 (a + 261 * 76) (a + 262 * 76) end live omega
+        (strobe rom a 0xF2C3 261 RegA sync.7 omega omega) done in
+  let f298 = cross rom a 0xF298 0xF2C3 (a + 261 * 76) end S code.4 live f2c3 in
+  let f296 = then-step rom a 0xF296 0xF298 (a + 260 * 76) (a + 261 * 76) end live omega
+        (strobe rom a 0xF296 260 RegY sync.6 omega omega) f298 in
+  let f294 = then-step rom a 0xF294 0xF296 (a + 259 * 76) (a + 260 * 76) end live omega
+        (strobe rom a 0xF294 259 RegY sync.5 omega omega) f296 in
+  let f292 = then-step rom a 0xF292 0xF294 (a + 258 * 76) (a + 259 * 76) end live omega
+        (strobe rom a 0xF292 258 RegY sync.4 omega omega) f294 in
+  let f290 = then-step rom a 0xF290 0xF292 (a + 258 * 76) (a + 258 * 76) end live omega
+        (plain rom a 0xF290 (a + 258 * 76) 0 sync.3 (omega, refl) omega omega) f292 in
+  let f28e = then-step rom a 0xF28E 0xF290 (a + 258 * 76) (a + 258 * 76) end live omega
+        (plain rom a 0xF28E (a + 258 * 76) 1 sync.2 (omega, refl) omega omega) f290 in
+  let f28c = then-step rom a 0xF28C 0xF28E (a + 257 * 76) (a + 258 * 76) end live omega
+        (strobe rom a 0xF28C 257 RegY sync.1 omega omega) f28e in
+  let f28a = then-step rom a 0xF28A 0xF28C (a + 257 * 76) (a + 257 * 76) end live omega
+        (ldy rom a (a + 257 * 76) sync) f28c in
+  cross rom a 0xF226 0xF285 0 end R code.3 live (poll rom a end live code.1 f28a)
+
+closing : (rom : List ℕ) (R S : Cpu → Type 0) (anchor n : ℕ) (c : Cpu) (d end : Board) →
+  TailCode rom R S → d.rom ≡ rom → StoreAt anchor c d → Ending n c d end →
+  now end < 100000000 → Goal anchor end
+closing rom R S anchor zero c d end code eq at path live = absurd (omega only (at.0, path.0))
+closing rom R S anchor (suc n) c d end code eq at path live =
+  let r = go c d in
+  let fresh = (live-at n r.0 r.1 end path.2 live).0 in
+  let next = load rom anchor c d code.0 eq at fresh in
+  after-load rom R S anchor end code live n r.0 r.1 ((same c d).0 ∙ eq) next.0 next.1 omega path.2
+
+rom-fixed : (n : ℕ) (c : Cpu) (d : Board) → (run Board bus n c d).1.rom ≡ d.rom
+rom-fixed n c d =
+  let eq = run-same Board Board (pins13 Board (fixed d.rom)) bus (plug d.rom)
+        (pins-map Board Board (fixed d.rom) board (plug d.rom) (maps d.rom)) n c d in
+  ap (λ u. u.rom) eq.1
+
+-- No timing observations are required on the path from $F046 to
+-- the next $F2C5. The two control-flow certificates cover the sound
+-- and switch code. All polls and all five trailing holds are derived.
+pub minimum : (R S : Cpu → Type 0) (anchor n : ℕ) (c : Cpu) (d : Board) (cycles : ℕ) →
+  DrawTime d.rom → PollCode d.rom → TailCode d.rom R S →
+  c.pc ≡ 0xF046 → c.s ≡ 255 → c.x < 256 → c.y < 256 → Loaded anchor d →
+  let r = run Board (pins13 Board board) n c d in
+  r.2 ≡ Some cycles → r.0.pc ≡ 0xF2C5 → r.1.beam.now < 100000000 →
+  anchor + 262 * 76 ≤ fetch r.1
+minimum R S anchor n c d cycles checked code tail pc sp x y active fine target live =
+  let end = (run Board bus n c d).1 in
+  let path = ends n c d end (path-of n c d end cycles fine (inr target) refl) target in
+  let hit = poll-draw anchor n c d cycles checked code pc sp x y active fine (inr target) live in
+  let t = run Board bus hit.0 c d in
+  closing d.rom R S anchor (n - hit.0) t.0 t.1 end tail (rom-fixed hit.0 c d) hit.2
+    (suffix hit.0 n c d end hit.1 path) live

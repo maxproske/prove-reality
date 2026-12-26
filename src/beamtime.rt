@@ -1,7 +1,7 @@
 //! Minimum elapsed time from the opcode fetch after the first WSYNC
 //! to the opcode fetch at $F223. An independent verifier checks the
 //! labels against every possible successor of each abstract state.
-use crate::lift::{a_step, search, under, Cell, Next, State};
+use crate::lift::{branch_target, starts_word, a_step, search, under, Cell, Next, State};
 use cpu::{decode, Instr, Mode};
 ghost { from native.List use get_or };
 ghost { from Rattle.dragster.specs.BeamTime use address_cost, bus_cost, opcode_cost, strobe, next_tick };
@@ -296,4 +296,155 @@ pub fn minimum(rom: &[u8]) -> bool
     search(rom, start, start, 0xF223, 60000, false, &mut seen, &mut first, &mut second);
     let ds = propose(rom, &seen, &first, &second);
     certified(rom, &seen, &ds, &first, &second)
+}
+
+ghost { from Rattle.dragster.specs.BeamTime use member, tiny, pair, writes, indexed, branches, edge, octet, Edge, Region };
+
+#[total]
+fn member(lo: u16, hi: u16, p: u16) -> bool
+    ensures { result ≡ member lo hi p }
+{
+    let w = starts_word((p % 2048 / 32) as usize);
+    lo <= p && p <= hi && (w >> (p % 32)) % 2 == 1
+}
+
+#[total]
+fn tiny(op: u8) -> bool
+    ensures { result ≡ tiny op }
+{
+    op == 0x0A || op == 0x38 || op == 0x98 || op == 0xA8
+}
+
+#[total]
+fn pair(op: u8) -> bool
+    ensures { result ≡ pair op }
+{
+    op == 0x15 || op == 0x24 || op == 0x29 || op == 0x49 || op == 0xA0 ||
+        op == 0xA5 || op == 0xA9 || op == 0xB5 || op == 0xC9
+}
+
+#[total]
+fn writes(op: u8) -> bool
+    ensures { result ≡ writes op }
+{
+    op == 0x66 || op == 0x84 || op == 0x85 || op == 0x86 || op == 0xE6
+}
+
+#[total]
+fn indexed(op: u8) -> bool
+    ensures { result ≡ indexed op }
+{
+    op == 0x94 || op == 0x95 || op == 0xD6
+}
+
+#[total]
+fn branches(op: u8) -> bool
+    ensures { result ≡ branches op }
+{
+    op == 0x10 || op == 0x30 || op == 0x90 || op == 0xD0 || op == 0xF0
+}
+
+#[total]
+fn edge(lo: u16, hi: u16, p: u16, op: u8, a: u8, b: u8) -> bool
+    requires { p ≤ 0xF7FD }
+    ensures { result ≡ edge lo hi p op a b }
+{
+    if tiny(op) { return member(lo, hi, p + 1); }
+    if pair(op) { return member(lo, hi, p + 2); }
+    if writes(op) { return away(a as u16) && member(lo, hi, p + 2); }
+    if indexed(op) {
+        return lo == 0xF22B && away(a as u16) && away(a as u16 + 1) && member(lo, hi, p + 2);
+    }
+    if branches(op) {
+        return member(lo, hi, p + 2) && member(lo, hi, branch_target(p + 2, a));
+    }
+    if op == 0xAD { return member(lo, hi, p + 3); }
+    op == 0x4C && member(lo, hi, b as u16 * 256 + a as u16)
+}
+
+#[total]
+fn octet(rom: &[u8], p: u16) -> u8
+    ensures { result ≡ octet rom.now p }
+{
+    read(rom, (p % 2048) as usize)
+}
+
+#[total]
+fn at(rom: &[u8], lo: u16, hi: u16, p: u16) -> bool
+    requires { p ≤ 0xF7FD }
+    ensures { result ≡ true → Edge rom.now lo hi p }
+{
+    !member(lo, hi, p) || edge(lo, hi, p, octet(rom, p), octet(rom, p + 1), octet(rom, p + 2))
+}
+
+#[total]
+fn region(rom: &[u8], lo: u16, hi: u16) -> bool
+    ensures { result ≡ true → Region rom.now lo hi }
+{
+    if hi > 0xF7FD { return false; }
+    let mut k = lo;
+    while k < hi {
+        if !at(rom, lo, hi, k) { return false; }
+        k += 1;
+    }
+    true
+}
+
+ghost { from Rattle.dragster.specs.BeamTime use Poll25, Program, Poll33, Vblank, Last_sync, Timing };
+
+#[total]
+fn poll25(rom: &[u8]) -> bool
+    ensures { result ≡ true → Poll25 rom.now }
+{
+    octet(rom, 0xF046) == 0xAD && octet(rom, 0xF047) == 0x84 &&
+    octet(rom, 0xF048) == 0x02 && octet(rom, 0xF049) == 0xD0 &&
+    octet(rom, 0xF04A) == 0xFB && octet(rom, 0xF04B) == 0x85 &&
+    octet(rom, 0xF04C) == 0x02
+}
+
+#[total]
+fn program(rom: &[u8]) -> bool
+    ensures { result ≡ true → Program rom.now }
+{
+    octet(rom, 0xF223) == 0x8D && octet(rom, 0xF224) == 0x96 &&
+    octet(rom, 0xF225) == 0x02 && octet(rom, 0xF226) == 0xA5 &&
+    octet(rom, 0xF227) == 0x81 && octet(rom, 0xF228) == 0x29 &&
+    octet(rom, 0xF229) == 0x01 && octet(rom, 0xF22A) == 0xAA
+}
+
+#[total]
+fn poll33(rom: &[u8]) -> bool
+    ensures { result ≡ true → Poll33 rom.now }
+{
+    octet(rom, 0xF285) == 0xAD && octet(rom, 0xF286) == 0x84 &&
+    octet(rom, 0xF287) == 0x02 && octet(rom, 0xF288) == 0xD0 &&
+    octet(rom, 0xF289) == 0xFB && octet(rom, 0xF28A) == 0xA0 &&
+    octet(rom, 0xF28B) == 0x82
+}
+
+#[total]
+fn vblank(rom: &[u8]) -> bool
+    ensures { result ≡ true → Vblank rom.now }
+{
+    octet(rom, 0xF28C) == 0x84 && octet(rom, 0xF28D) == 0x02 &&
+    octet(rom, 0xF28E) == 0x84 && octet(rom, 0xF28F) == 0x01 &&
+    octet(rom, 0xF290) == 0x84 && octet(rom, 0xF291) == 0x00 &&
+    octet(rom, 0xF292) == 0x84 && octet(rom, 0xF293) == 0x02 &&
+    octet(rom, 0xF294) == 0x84 && octet(rom, 0xF295) == 0x02 &&
+    octet(rom, 0xF296) == 0x84 && octet(rom, 0xF297) == 0x02
+}
+
+#[total]
+fn last_sync(rom: &[u8]) -> bool
+    ensures { result ≡ true → Last_sync rom.now }
+{
+    octet(rom, 0xF2C3) == 0x85 && octet(rom, 0xF2C4) == 0x02
+}
+
+#[total]
+pub fn picture(rom: &[u8]) -> bool
+    ensures { result ≡ true → Timing rom.now }
+{
+    poll25(rom) && program(rom) && poll33(rom) && vblank(rom) && last_sync(rom)
+        && region(rom, 0xF22B, 0xF285) && region(rom, 0xF298, 0xF2C3) && minimum(rom)
 }

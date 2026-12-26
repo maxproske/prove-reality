@@ -2,18 +2,18 @@
 -- against a_step, and does not trust the search or the proposed labels.
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, Option, None, Some, cond, eqb, false, not, true, ℕ, ◌⊎◌,
+    Bool, List, leb, ◌^◌, Option, None, Some, cond, eqb, false, not, true, ℕ, ◌⊎◌,
     ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌&&◌, ◌||◌
 from native.List use get_elem?, get_or
 from Rattle.cpu.types use
     Cpu, Instr, ReadImm, ReadMem, Store, ModifyMem, ModifyA, OneByte, Branch, Pha, Php, Pla, Plp, Jmp, JmpInd, Jsr,
     Rts, Rti, Brk, Mode, Zp, ZpX, ZpY, Abs, AbsX, AbsY, IndX, IndY
-from Rattle.cpu.specs.Step use step
+from Rattle.cpu.specs.Step use step, target, word
 from Rattle.cpu.specs.Decode use decode
 from Rattle.dragster.types use lift-State as State, lift-Next as Next, Stuck, One, Two
 from Rattle.dragster.specs.Abstract use Under, a_step, blank, Holds
 from Rattle.dragster.specs.Atari use Atari
-from Rattle.dragster.specs.Bound use machine
+from Rattle.dragster.specs.Bound use machine, starts_word
 
 abbrev pub address_cost : Bool → Mode → ℕ
 address_cost w Zp = 1
@@ -166,3 +166,80 @@ DrawTime rom =
   c.pc ≡ 0xF04D → c.a ≡ 0 → c.s ≡ 255 → c.x < 256 → c.y < 256 →
   (ticks : ℕ) (last : Cpu) (flag : Bool) →
   DrawSegment rom n c mem 0 ticks last flag → Arrival ticks last flag
+
+-- Static checks for the sound and switch code between timer anchors.
+-- The whitelist is sufficient for these two regions. Unknown opcodes
+-- are rejected. Only the first region may write indexed by X.
+abbrev pub member : ℕ → ℕ → ℕ → Bool
+member lo hi p =
+  leb lo p && leb p hi && eqb (starts_word (p % 2048 / 32) / (2 ^ (p % 32)) % 2) 1
+
+abbrev pub tiny : ℕ → Bool
+tiny op = eqb op 0x0A || eqb op 0x38 || eqb op 0x98 || eqb op 0xA8
+
+abbrev pub pair : ℕ → Bool
+pair op = eqb op 0x15 || eqb op 0x24 || eqb op 0x29 || eqb op 0x49 || eqb op 0xA0 ||
+  eqb op 0xA5 || eqb op 0xA9 || eqb op 0xB5 || eqb op 0xC9
+
+abbrev pub writes : ℕ → Bool
+writes op = eqb op 0x66 || eqb op 0x84 || eqb op 0x85 || eqb op 0x86 || eqb op 0xE6
+
+abbrev pub indexed : ℕ → Bool
+indexed op = eqb op 0x94 || eqb op 0x95 || eqb op 0xD6
+
+abbrev pub branches : ℕ → Bool
+branches op = eqb op 0x10 || eqb op 0x30 || eqb op 0x90 || eqb op 0xD0 || eqb op 0xF0
+
+abbrev pub edge_for : (ℕ → Bool) → Bool → ℕ → ℕ → ℕ → ℕ → Bool
+edge_for f idx p op a b =
+  cond (tiny op) (f (p + 1))
+  (cond (pair op) (f (p + 2))
+  (cond (writes op) (away a && f (p + 2))
+  (cond (indexed op) (idx && away a && away (a + 1) && f (p + 2))
+  (cond (branches op) (f (p + 2) && f (target (p + 2) a))
+  (cond (eqb op 0xAD) (f (p + 3))
+  (eqb op 0x4C && f (word a b)))))))
+
+abbrev pub edge : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Bool
+edge lo hi p op a b = edge_for (member lo hi) (eqb lo 0xF22B) p op a b
+
+abbrev pub octet : List ℕ → ℕ → ℕ
+octet rom p = get_or rom (p % 2048) 0 % 256
+
+abbrev pub Edge : List ℕ → ℕ → ℕ → ℕ → Type 0
+Edge rom lo hi p = member lo hi p ≡ true →
+  edge lo hi p (octet rom p) (octet rom (p + 1)) (octet rom (p + 2)) ≡ true
+
+abbrev pub Region : List ℕ → ℕ → ℕ → Type 0
+Region rom lo hi = (p : ℕ) → lo ≤ p → p < hi → Edge rom lo hi p
+
+-- Literal operands at the polling, timer and sync instructions.
+abbrev pub Poll25 : List ℕ → Type 0
+Poll25 rom =
+  (octet rom 0xF046 ≡ 0xAD) × (octet rom 0xF047 ≡ 0x84) × (octet rom 0xF048 ≡ 0x02) ×
+  (octet rom 0xF049 ≡ 0xD0) × (octet rom 0xF04A ≡ 0xFB) × (octet rom 0xF04B ≡ 0x85) ×
+  (octet rom 0xF04C ≡ 0x02)
+abbrev pub Program : List ℕ → Type 0
+Program rom =
+  (octet rom 0xF223 ≡ 0x8D) × (octet rom 0xF224 ≡ 0x96) × (octet rom 0xF225 ≡ 0x02) ×
+  (octet rom 0xF226 ≡ 0xA5) × (octet rom 0xF227 ≡ 0x81) × (octet rom 0xF228 ≡ 0x29) ×
+  (octet rom 0xF229 ≡ 0x01) × (octet rom 0xF22A ≡ 0xAA)
+abbrev pub Poll33 : List ℕ → Type 0
+Poll33 rom =
+  (octet rom 0xF285 ≡ 0xAD) × (octet rom 0xF286 ≡ 0x84) × (octet rom 0xF287 ≡ 0x02) ×
+  (octet rom 0xF288 ≡ 0xD0) × (octet rom 0xF289 ≡ 0xFB) × (octet rom 0xF28A ≡ 0xA0) ×
+  (octet rom 0xF28B ≡ 0x82)
+abbrev pub Vblank : List ℕ → Type 0
+Vblank rom =
+  (octet rom 0xF28C ≡ 0x84) × (octet rom 0xF28D ≡ 0x02) × (octet rom 0xF28E ≡ 0x84) ×
+  (octet rom 0xF28F ≡ 0x01) × (octet rom 0xF290 ≡ 0x84) × (octet rom 0xF291 ≡ 0x00) ×
+  (octet rom 0xF292 ≡ 0x84) × (octet rom 0xF293 ≡ 0x02) × (octet rom 0xF294 ≡ 0x84) ×
+  (octet rom 0xF295 ≡ 0x02) × (octet rom 0xF296 ≡ 0x84) × (octet rom 0xF297 ≡ 0x02)
+abbrev pub Last_sync : List ℕ → Type 0
+Last_sync rom =
+  (octet rom 0xF2C3 ≡ 0x85) × (octet rom 0xF2C4 ≡ 0x02)
+
+abbrev pub Timing : List ℕ → Type 0
+Timing rom =
+  DrawTime rom × Poll25 rom × Program rom × Poll33 rom × Vblank rom × Last_sync rom ×
+  Region rom 0xF22B 0xF285 × Region rom 0xF298 0xF2C3
