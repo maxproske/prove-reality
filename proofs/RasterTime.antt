@@ -4,9 +4,13 @@ from RattleGenerated.Prelude use
   Bool, List, None, Some, [], cond, eqb, false, length, refl, true, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌
 from std.Path use ap, sym, subst, ◌∙◌
 from Rattle.dragster.types use ntsc-Beam as Beam, video-Store as Store
-from Rattle.dragster.specs.Ntsc use on_read, on_write, sample_time, stall
+from Rattle.dragster.specs.Ntsc use Board, on_read, on_write, sample_time, stall
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use Bus, run, pins13
+from Rattle.dragster.crate.proofs.Bridge use fixed
+from Rattle.dragster.crate.proofs.Tape use run-same
 from Rattle.dragster.crate.proofs.Period use aligned, boundary
-from Rattle.dragster.crate.proofs.Observe use History, Schedule, schedule, emit, port, allowed, put
+from Rattle.dragster.crate.proofs.Observe use Observed, empty, tap, unchanged, History, Schedule, schedule, emit, port, allowed, put
 
 abbrev pub play : Beam → (ℕ → ℕ) → History → Beam × List Store
 play b addr [] = (b, [])
@@ -62,3 +66,38 @@ synchronized o b start addr (Some (a, v) ∷ xs) ok live =
 -- phase, timer or controller state is needed.
 pub pending : (b : Beam) → b.hold ≡ true → Start (sample_time b) b
 pending b held = (refl, grind only held)
+
+-- Couple the reconstruction to the actual board, including dummy reads.
+-- The address choice can change the timer but never the beam or the hold.
+abbrev Plain : List ℕ → Bus (Observed Board)
+Plain rom = tap Board (pins13 Board (fixed rom))
+
+abbrev Agrees : Beam → (ℕ → ℕ) → Observed Board → Type 0
+Agrees b addr s =
+  let u = (play b addr s.history).0 in
+  let v = s.console.beam in
+  (v.now ≡ u.now) × (v.phase ≡ u.phase) × (v.hold ≡ u.hold)
+
+abbrev Paired : Beam → (ℕ → ℕ) → Type 0
+Paired b addr = (s : Observed Board) × Agrees b addr s
+
+abbrev shadow : List ℕ → (b : Beam) → (addr : ℕ → ℕ) → Bus (Paired b addr)
+shadow rom b addr = record {
+  value = λ p a. (Plain rom).value p.0 a;
+  after_read = λ p a. ((Plain rom).after_read p.0 a,
+    (grind_qf only (p.1.0, p.1.1, p.1.2), grind_qf only (p.1.1, p.1.2), refl));
+  after_write = λ p a v. ((Plain rom).after_write p.0 a v,
+    (grind_qf only p.1.0, grind_qf only p.1.1, grind_qf only (p.1.1, p.1.2)));
+}
+
+pub actual : (rom : List ℕ) (c : Cpu) (d : Board) (n : ℕ) (addr : ℕ → ℕ) →
+  let r = run Board (pins13 Board (fixed rom)) n c d in
+  let hist = (run (Observed Board) (Plain rom) n c (empty d)).1.history in
+  r.1.beam.now ≡ (play d.beam addr hist).0.now
+actual rom c d n addr =
+  let s : Paired d.beam addr = (empty d, (refl, refl, refl)) in
+  let dev = shadow rom d.beam addr in
+  let m = run-same (Paired d.beam addr) (Observed Board) dev (Plain rom) (λ p. p.0)
+    (λ p a. refl, λ p a. refl, λ p a v. refl) n c s in
+  let h = subst (Agrees d.beam addr) (sym m.1) (run (Paired d.beam addr) dev n c s).1.1 in
+  ap (λ q. q.beam.now) (unchanged Board (pins13 Board (fixed rom)) n c d).1 ∙ h.0
