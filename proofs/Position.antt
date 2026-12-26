@@ -1,0 +1,290 @@
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, None, cond, eqb, false, true, inl, inr, refl, ℕ,
+    ◌%◌, ◌-◌, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_or, get_or-replicate, length-replicate
+from std.Path use ap, fun_ext, subst, sym, ◌∙◌
+from Rattle.cpu.specs.Step use Bus, pins13, run, step, ahead, exec
+from Rattle.cpu.specs.Decode use decode
+from Rattle.cpu.types use Cpu
+from Rattle.dragster.types use position-Pulse as Pulse, lift-State as State, Lost, Kept, One
+from Rattle.dragster.specs.Atari use Atari, in_rom
+from Rattle.dragster.specs.Abstract use Holds, Keeps, Fits, Agrees, a_step
+from Rattle.dragster.specs.Bound use Lift, Wired, Panel, Screens, At, vector, TOP, machine, ran
+from Rattle.dragster.specs.Position use Initialized, DelayCode, Positioned, Position, Marked, Ready, pulse
+from Rattle.dragster.crate.proofs.Sound use Steps, step-sound
+from Rattle.dragster.crate.proofs.Tape use more
+from Rattle.dragster.crate.proofs.Display use lanes, Entry, after-entry
+from Rattle.dragster.specs.Scope use Stages, Visit, Kernel, AtRow, icon
+from Rattle.dragster.specs.Frame use view, car
+from Rattle.dragster.specs.Video use layout
+from Rattle.dragster.specs.Rules use Fastest
+from Rattle.dragster.crate.proofs.Bound use join, power, slow
+from Rattle.dragster.crate.proofs.Console use Wiring, replay, replay-all
+
+pub advance : (rom : List ℕ) (boot : Bool) (base : State) (n : ℕ) (s t : State) → Positioned rom boot base n s →
+  s.pc ≢ 0xF226 → s.pc ≢ 0xF1DC → Marked rom boot n s → a_step rom s ≡ One t → Positioned rom boot base (suc n) t
+advance rom boot base n s t checked away early-row marked one world c b h k =
+  let r = checked world c b h k in
+  let mid = ran rom world n c b in
+  let next = step Atari (machine rom world) mid.0 mid.1 in
+  let lands = subst (λ v. Steps b.ram v next) one (step-sound rom world b.ram s mid.0 mid.1 r.1 r.2) in
+  let ok = more Atari (machine rom world) n c b mid.0 mid.1 r.0.0
+    (ap (λ o. (mid.0, mid.1, o)) r.0.1) next.0 next.1 lands.1.0
+    (ap (λ o. (next.0, next.1, o)) lands.1.1) in
+  ((ok.0, ap (λ z. z.2) ok.1),
+   subst (λ d. Holds t d) (sym (ap (λ z. z.0) ok.1)) lands.0.0,
+   subst (λ e. Keeps b.ram t e.ram) (sym (ap (λ z. z.1) ok.1)) lands.0.1,
+   λ j end.
+     let diff : n ≢ j = λ e. away (sym r.1.0 ∙ ap (λ i. (ran rom world i c b).0.pc) e ∙ end) in
+     omega only (diff, r.3 j end),
+   λ i lt p hit.
+     let cases : (i < n) ⊎ (i ≡ n) = omega only lt in
+     elim cases [
+       inl early ↦ r.4 i early p hit
+     | inr now ↦
+       let m = marked p (sym (ap (pulse boot) now) ∙ hit) in
+       subst (λ j. Ready rom p (ran rom world j c b).0) (sym now)
+         (m.0, r.1.0 ∙ m.1, subst (λ o. Fits o mid.0.a) m.2 r.1.1,
+           subst (λ o. Fits o mid.0.x) m.3 r.1.2, λ needed. subst (λ o. Fits o mid.0.y) (m.4 needed) r.1.3)
+     ],
+   λ j end.
+     let diff : n ≢ j = λ e. early-row (sym r.1.0 ∙ ap (λ i. (ran rom world i c b).0.pc) e ∙ end) in
+     omega only (diff, r.5 j end))
+
+-- Apply the real instruction to the device. Indexed stores include a
+-- dummy read from the unindexed address before driving the write.
+abbrev pub strobe : (D : Type 0) → Bus D → D → Bool → ℕ → ℕ → ℕ → D × Option ℕ
+strobe D bus d indexed base x v =
+  cond indexed (bus.after_write (bus.after_read d base) ((base + x) % 256) v, Some 4)
+    (bus.after_write d base v, Some 3)
+
+abbrev pub Emitted : (D : Type 0) → Bus D → Cpu → D → Pulse → Type 0
+Emitted D bus c d p =
+  let r = step D bus c d in
+  let arg = bus.after_read (bus.after_read d p.pc) (ahead p.pc 1) in
+  (c.pc ≡ p.pc) × (c.a ≡ p.value) × (c.x ≡ p.x) × (p.pc ≢ 0xF006 → c.y ≡ p.y)
+    × ((r.1, r.2) ≡ strobe D bus arg p.indexed p.base p.x p.value)
+
+fetch : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) → Wiring D rom dev ram →
+  (d : D) (a : ℕ) → 0xF000 ≤ a → a < 0xF800 →
+  (pins13 D dev).value d a ≡ get_or rom (a % 2048) 0 % 256
+fetch D rom dev ram wire d a lo hi =
+  let page : a % 8192 % 2048 ≡ a % 2048 = omega in
+  let inside : in_rom (a % 8192) ≡ true = grind only (lo, hi) in
+  wire.reads d (a % 8192) omega ∙ grind_qf only (page, inside)
+
+store : (D : Type 0) (bus : Bus D) (c : Cpu) (d : D) (indexed : Bool) →
+  bus.value d c.pc ≡ cond indexed 0x95 0x85 →
+  let r = step D bus c d in
+  let b = bus.after_read d c.pc in
+  (r.1, r.2) ≡ strobe D bus (bus.after_read b (ahead c.pc 1)) indexed (bus.value b (ahead c.pc 1)) c.x c.a
+store D bus c d true op =
+  let b = bus.after_read d c.pc in
+  ap (λ v. let r : Cpu × D × Option ℕ = elim (decode v) [
+    None ↦ (c, b, None)
+  | Some instr ↦ let f = exec bus instr c b in (f.cpu, f.bus, Some f.cycles) ] in (r.1, r.2)) op
+store D bus c d false op =
+  let b = bus.after_read d c.pc in
+  ap (λ v. let r : Cpu × D × Option ℕ = elim (decode v) [
+    None ↦ (c, b, None)
+  | Some instr ↦ let f = exec bus instr c b in (f.cpu, f.bus, Some f.cycles) ] in (r.1, r.2)) op
+
+pub emit : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) → Wiring D rom dev ram →
+  (c : Cpu) (d : D) (p : Pulse) → Ready rom p c → Emitted D (pins13 D dev) c d p
+emit D rom dev ram wire c d p h =
+  let bus = pins13 D dev in
+  let arg = bus.after_read d c.pc in
+  let lo = h.0.0 in
+  let hi = h.0.1 in
+  let op = ap (bus.value d) h.1 ∙ fetch D rom dev ram wire d p.pc lo (omega only hi) ∙ h.0.2 in
+  let next : ahead c.pc 1 ≡ p.pc + 1 = omega only (h.1, hi) in
+  let base = ap (bus.value arg) next ∙ fetch D rom dev ram wire arg (p.pc + 1)
+    (omega only lo) (omega only hi) ∙ h.0.3 in
+  let s = store D bus c d p.indexed op in
+  (h.1, h.2, h.3, h.4, s ∙ grind_qf only (base, h.1, h.2, h.3))
+
+-- The 296-instruction interval starts at the selector for lane x.
+-- The device state is taken from the same run as the CPU at every store.
+abbrev pub SetupAt : (D : Type 0) → Bus D → (D → ℕ → ℕ) → Cpu → D → ℕ → ℕ → Type 0
+SetupAt D bus ram c d n x =
+  (j : ℕ) × (j + 296 ≤ n) × ((run D bus j c d).0.pc ≡ 0xF10C) × (ram (run D bus j c d).1 42 % 256 ≡ x)
+  × ((i : ℕ) → i < 296 → (p : Pulse) → pulse false i ≡ Some p →
+      let r = run D bus (j + i) c d in Emitted D bus r.0 r.1 p)
+
+-- The row visits use this same lane entry. The first 296 instructions
+-- exclude $F1DC, so every one of the row witnesses comes after setup.
+abbrev pub Followed : (D : Type 0) → List ℕ → Bus D → (D → ℕ → ℕ) → Cpu → D → ℕ → ℕ → Type 0
+Followed D rom bus ram c d n x =
+  let a = car (ram d) x in
+  (s : SetupAt D bus ram c d n x) × (Kernel rom → a.out ≡ 0 → 0x61 ≤ a.far → (origin y : ℕ) → y < 8 →
+    (i : ℕ) × (s.0 + 296 ≤ i) × (i ≤ n) × (let r = run D bus i c d in
+      ((cycles : ℕ) × (r.2 ≡ Some cycles))
+      × AtRow (layout origin (icon a.gear) 0 a) a.mid y r.0 (record { ram = ram r.1; heard = 0 })))
+
+pub console-setup : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) →
+  Wiring D rom dev ram → Lift rom → Fastest 167 → Stages rom → Position rom →
+  (d0 : D) (c0 : Cpu) → c0.pc ≡ vector rom → Wired c0 → (k n : ℕ) →
+  let bus = pins13 D dev in
+  let start = run D bus k c0 d0 in
+  start.0.pc ≡ TOP → (run D bus n start.0 start.1).0.pc ≡ 0xF226 →
+  Followed D rom bus ram start.0 start.1 n 0 × Followed D rom bus ram start.0 start.1 n 1
+console-setup D rom dev ram wire lift fastest checks position d0 c0 reset wired k n top end =
+  let bus = pins13 D dev in
+  let start = run D (pins13 D dev) k c0 d0 in
+  let c = start.0 in
+  let d = start.1 in
+  let b : Atari = record { ram = ram d; heard = 0 } in
+  let reached = replay D rom dev ram wire k c0 d0 in
+  let here = (power (slow fastest) rom lift reached.0 (ram d0) c0 reset wired k).2
+    (ap (λ cpu. cpu.pc) reached.1.0 ∙ top) in
+  let at : At c b =
+    subst (λ cpu. At cpu b) reached.1.0
+      (subst (λ mem. At (ran rom reached.0 k c0 (record { ram = ram d0; heard = 0 })).0
+        (record { ram = mem; heard = 0 })) reached.1.1 here.0) in
+  let along = replay-all D rom dev ram wire n c d in
+  let world = along.0 in
+  let done = ap (λ cpu. cpu.pc) (along.1 n omega).0 ∙ end in
+  let both = lanes rom checks world c b n at done in
+  let transfer : (x : ℕ) → x < 2 → Visit rom world c b n (Entry 0xF10C 42 x (view b.ram)) → Panel (b.ram 13 % 256) (car b.ram x) → Followed D rom bus ram c d n x =
+    λ x lane visit panel.
+      let j = visit.0 in
+      let first = along.1 j visit.1 in
+      let mid = ran rom world j c b in
+      let h = visit.3 in
+      let r = position.1 world mid.0 mid.1
+        (h.0, tt, tt, tt, h.1, tt, tt, h.2, tt, tt, h.3.0, h.3.1, h.3.2, h.3.3)
+        (length-replicate 128 Kept, λ i lt. subst (λ cell. Agrees cell (mid.1.ram i) (mid.1.ram i))
+          (sym (get_or-replicate Kept Lost 128 lt)) refl) in
+      let cut = join Atari (machine rom world) j (n - j) n c b (omega only visit.1) visit.2 in
+      let limit = r.3 (n - j) (sym (ap (λ cpu. cpu.pc) cut.0) ∙ done) in
+      let room : j + 296 ≤ n = omega only (limit, visit.1) in
+      let setup : SetupAt D bus ram c d n x = (j, room, sym (ap (λ cpu. cpu.pc) first.0) ∙ h.0, sym (ap (λ mem. mem 42 % 256) first.1) ∙ h.4,
+        λ i lt p hit.
+          let actual = run D bus (j + i) c d in
+          let whole = join Atari (machine rom world) j i (j + i) c b refl visit.2 in
+          let eq = sym whole.0 ∙ (along.1 (j + i) (omega only (room, lt))).0 in
+          emit D rom dev ram wire actual.0 actual.1 p (subst (Ready rom p) eq (r.4 i lt p hit))) in
+      (setup, λ kernel clean over origin y small.
+        let later = after-entry rom kernel world c b n x lane visit done panel clean over origin y small in
+        let v = later.0 in
+        let i = v.0 in
+        let same-run = join Atari (machine rom world) j (i - j) i c b (omega only later.1) visit.2 in
+        let gap = r.5 (i - j) (sym (ap (λ z. z.pc) same-run.0) ∙ v.3.0) in
+        let eq = along.1 i v.1 in
+        let actual = run D bus i c d in
+        let a = car b.ram x in
+        let row = AtRow (layout origin (icon a.gear) 0 a) a.mid y in
+        (i, omega only (gap, later.1), v.1, ((v.2.0, sym eq.2 ∙ v.2.1),
+          subst (λ cpu. row cpu (record { ram = ram actual.1; heard = 0 })) eq.0
+            (subst (λ mem. row (ran rom world i c b).0 (record { ram = mem; heard = 0 })) eq.1 v.3)))) in
+  let screens = subst Screens reached.1.1 here.1 in
+  (transfer 0 omega both.0 screens.0, transfer 1 omega both.1 screens.1)
+
+-- One DEY / BPL pair reads the opcode after DEY twice. A taken branch
+-- reads the byte at $F516 and discards it. All branches stay on page $F5.
+abbrev pair : (D : Type 0) → Bus D → D → D
+pair D bus d = bus.after_read (bus.after_read (bus.after_read (bus.after_read d 0xF513) 0xF514) 0xF514) 0xF515
+
+abbrev taken : (D : Type 0) → Bus D → D → D
+taken D bus d = bus.after_read (pair D bus d) 0xF516
+
+-- WSYNC is followed by 4*5 + 4 + 4 accesses through the RESP write.
+-- The device controls the WSYNC stall and the interpretation of that write.
+abbrev pub Delay : (D : Type 0) → Bus D → Cpu → D → Type 0
+Delay D bus c d =
+  let synced = bus.after_write (bus.after_read (bus.after_read d 0xF511) 0xF512) 2 c.a in
+  let loop = taken D bus in
+  let last = pair D bus (loop (loop (loop (loop synced)))) in
+  let arg = bus.after_read (bus.after_read last 0xF516) 0xF517 in
+  let result = bus.after_write (bus.after_read arg 16) ((16 + c.x) % 256) c.a in
+  let r = run D bus 12 c d in
+  (r.1 ≡ result) × (r.2 ≡ Some 31) × (r.0.pc ≡ 0xF518)
+
+-- Expose the known ROM bytes to reduction without changing a
+-- single device transition, including all the dummy reads.
+abbrev fixed : (D : Type 0) → Bus D → Bus D
+fixed D bus = record bus { value = λ d a.
+  cond (eqb a 0xF511) 0x85 (cond (eqb a 0xF512) 2 (cond (eqb a 0xF513) 0x88
+    (cond (eqb a 0xF514) 0x10 (cond (eqb a 0xF515) 0xFD (cond (eqb a 0xF516) 0x95
+      (cond (eqb a 0xF517) 16 (cond (eqb a 0xF522) 0x85 (cond (eqb a 0xF523) 2
+        (cond (eqb a 0xF524) 0x85 (cond (eqb a 0xF525) 42 (bus.value d a))))))))))) }
+
+same : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) → Wiring D rom dev ram →
+  DelayCode rom → fixed D (pins13 D dev) ≡ pins13 D dev
+same D rom dev ram wire code =
+  let bus = pins13 D dev in
+  let values : (fixed D bus).value ≡ bus.value = fun_ext (λ d. fun_ext (λ a.
+    let f = fetch D rom dev ram wire d in
+    grind only (f 0xF511 omega omega ∙ code.0, f 0xF512 omega omega ∙ code.1,
+      f 0xF513 omega omega ∙ code.2, f 0xF514 omega omega ∙ code.3,
+      f 0xF515 omega omega ∙ code.4, f 0xF516 omega omega ∙ code.5, f 0xF517 omega omega ∙ code.6,
+      f 0xF522 omega omega ∙ code.7, f 0xF523 omega omega ∙ code.8,
+      f 0xF524 omega omega ∙ code.9, f 0xF525 omega omega ∙ code.10))) in
+  ap (λ v. record bus { value = v }) values
+
+pub delay : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) → Wiring D rom dev ram →
+  DelayCode rom → (c : Cpu) (d : D) → c.pc ≡ 0xF511 → c.y ≡ 4 → Delay D (pins13 D dev) c d
+delay D rom dev ram wire code c d pc y =
+  let bus = pins13 D dev in
+  let entry = record c { pc = 0xF511; y = 4 } in
+  let eq : entry ≡ c = ap (λ k. record c { pc = k; y = 4 }) (sym pc) ∙ ap (λ k. record c { y = k }) (sym y) in
+  subst (λ cpu. Delay D bus cpu d) eq
+    (subst (λ b. Delay D b entry d) (same D rom dev ram wire code) (refl, refl, refl))
+
+-- At reset, STA $00,X clears both reflection bits through their
+-- $40 mirrors. The initialization loop later enables both delay latches.
+pub startup : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) →
+  Wiring D rom dev ram → Initialized rom → (d : D) (c : Cpu) → c.pc ≡ vector rom → Wired c →
+  (i : ℕ) → i < 1056 → (p : Pulse) → pulse true i ≡ Some p →
+  let r = run D (pins13 D dev) i c d in Emitted D (pins13 D dev) r.0 r.1 p
+startup D rom dev ram wire init d c reset wired i lt p hit =
+  let along = replay-all D rom dev ram wire 1056 c d in
+  let b : Atari = record { ram = ram d; heard = 0 } in
+  let ok = init.1 along.0 c b
+    (reset, tt, tt, tt, tt, tt, tt, tt, tt, tt, wired.0, wired.1, wired.2, wired.3)
+    (length-replicate 128 Kept, λ j small. subst (λ cell. Agrees cell (b.ram j) (b.ram j))
+      (sym (get_or-replicate Kept Lost 128 small)) refl) in
+  let r = run D (pins13 D dev) i c d in
+  emit D rom dev ram wire r.0 r.1 p (subst (Ready rom p) (along.1 i (omega only lt)).0 (ok.4 i lt p hit))
+
+-- Instantiate the delay proof on the two WSYNCs of the very same lane.
+abbrev pub AtSync : (D : Type 0) → Bus D → Cpu → D → ℕ → ℕ → ℕ → Type 0
+AtSync D bus c d n x v =
+  let r = run D bus n c d in
+  (r.0.x ≡ x) × (r.0.a ≡ v) × Delay D bus r.0 r.1
+
+pub alignment : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) →
+  Wiring D rom dev ram → DelayCode rom → (c : Cpu) (d : D) (n x : ℕ) →
+  let bus = pins13 D dev in
+  (s : SetupAt D bus ram c d n x) →
+  AtSync D bus c d (s.0 + 226) 0 0x60 × AtSync D bus c d (s.0 + 268) 1 0xE0
+alignment D rom dev ram wire code c d n x s =
+  let bus = pins13 D dev in
+  let a = run D bus (s.0 + 226) c d in
+  let b = run D bus (s.0 + 268) c d in
+  let first = s.4 226 omega (record { pc = 0xF511; indexed = false; base = 2; value = 96; x = 0; y = 4 }) refl in
+  let second = s.4 268 omega (record { pc = 0xF511; indexed = false; base = 2; value = 224; x = 1; y = 4 }) refl in
+  ((first.2, first.1, delay D rom dev ram wire code a.0 a.1 first.0 (first.3 (λ e. absurd (omega only e)))),
+   (second.2, second.1, delay D rom dev ram wire code b.0 b.1 second.0 (second.3 (λ e. absurd (omega only e)))))
+
+-- HMOVE is the third access following its own WSYNC.
+abbrev pub Move : (D : Type 0) → Bus D → Cpu → D → Type 0
+Move D bus c d =
+  let synced = bus.after_write (bus.after_read (bus.after_read d 0xF522) 0xF523) 2 c.a in
+  let moved = bus.after_write (bus.after_read (bus.after_read synced 0xF524) 0xF525) 42 c.a in
+  let r = run D bus 2 c d in
+  (r.1 ≡ moved) × (r.2 ≡ Some 6) × (r.0.pc ≡ 0xF526)
+
+pub motion : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) →
+  Wiring D rom dev ram → DelayCode rom → (c : Cpu) (d : D) (n x : ℕ) →
+  let bus = pins13 D dev in
+  (s : SetupAt D bus ram c d n x) →
+  let r = run D bus (s.0 + 286) c d in Move D bus r.0 r.1
+motion D rom dev ram wire code c d n x s =
+  let bus = pins13 D dev in
+  let r = run D bus (s.0 + 286) c d in
+  let sync = s.4 286 omega (record { pc = 0xF522; indexed = false; base = 2; value = 23; x = 2; y = 255 }) refl in
+  let entry = record r.0 { pc = 0xF522 } in
+  subst (λ k. Move D bus (record r.0 { pc = k }) r.1) (sym sync.0)
+    (subst (λ b. Move D b entry r.1) (same D rom dev ram wire code) (refl, refl, refl))

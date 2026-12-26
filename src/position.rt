@@ -1,0 +1,96 @@
+//! Instruction numbers start at the cartridge vector during reset and
+//! at LDX #9 ($F10C) during score setup.
+use crate::lift::{a_step, blank, vector, Next, State};
+use crate::play::plain;
+ghost { from native.List use get_or };
+
+#[derive(Clone, Copy)]
+pub struct Pulse {
+    pub pc: u16,
+    pub indexed: bool,
+    pub base: u8,
+    pub value: u8,
+    pub x: u8,
+    pub y: u8,
+}
+
+#[total]
+fn pulse(boot: bool, i: u16) -> Option<Pulse>
+    ensures { result ≡ specs.pulse boot i }
+{
+    if boot {
+        if i == 304 { return Some(Pulse { pc: 0xF006, indexed: true, base: 0, value: 0, x: 75, y: 0 }); }
+        if i == 308 { return Some(Pulse { pc: 0xF006, indexed: true, base: 0, value: 0, x: 76, y: 0 }); }
+        if i == 1043 { return Some(Pulse { pc: 0xF6DB, indexed: true, base: 37, value: 1, x: 1, y: 1 }); }
+        if i == 1055 { return Some(Pulse { pc: 0xF6DB, indexed: true, base: 37, value: 1, x: 0, y: 1 }); }
+        return None;
+    }
+    if i == 199 { return Some(Pulse { pc: 0xF4E9, indexed: false, base: 43, value: 15, x: 0, y: 0 }); }
+    if i == 225 { return Some(Pulse { pc: 0xF50F, indexed: true, base: 32, value: 96, x: 0, y: 4 }); }
+    if i == 226 { return Some(Pulse { pc: 0xF511, indexed: false, base: 2, value: 96, x: 0, y: 4 }); }
+    if i == 237 { return Some(Pulse { pc: 0xF516, indexed: true, base: 16, value: 96, x: 0, y: 255 }); }
+    if i == 267 { return Some(Pulse { pc: 0xF50F, indexed: true, base: 32, value: 224, x: 1, y: 4 }); }
+    if i == 268 { return Some(Pulse { pc: 0xF511, indexed: false, base: 2, value: 224, x: 1, y: 4 }); }
+    if i == 279 { return Some(Pulse { pc: 0xF516, indexed: true, base: 16, value: 224, x: 1, y: 255 }); }
+    if i == 286 { return Some(Pulse { pc: 0xF522, indexed: false, base: 2, value: 23, x: 2, y: 255 }); }
+    if i == 287 { return Some(Pulse { pc: 0xF524, indexed: false, base: 42, value: 23, x: 2, y: 255 }); }
+    if i == 293 { return Some(Pulse { pc: 0xF169, indexed: false, base: 4, value: 6, x: 2, y: 255 }); }
+    if i == 295 { return Some(Pulse { pc: 0xF16D, indexed: false, base: 5, value: 1, x: 2, y: 255 }); }
+    None
+}
+
+#[total]
+fn byte(rom: &[u8], i: usize) -> u8
+    ensures { result ≡ get_or rom.now i 0 }
+{
+    if i < rom.len() { rom[i] } else { 0 }
+}
+
+#[total]
+fn verify(rom: &[u8], boot: bool, i: u16, s: &State) -> bool
+    ensures { result ≡ true → specs.Marked rom.now boot i s.now }
+{
+    let p = match pulse(boot, i) { Some(p) => p, None => return true };
+    let pc = p.pc as usize;
+    let op = if p.indexed { 0x95 } else { 0x85 };
+    // The reset clear loop has not yet initialized Y.
+    let valid = p.pc == 0xF006 || match s.y { Some(y) => y == p.y, None => false };
+    match (s.a, s.x) {
+        (Some(a), Some(x)) =>
+            pc >= 0xF000 && pc < 0xF7FF && s.pc == p.pc && a == p.value && x == p.x && valid
+                && byte(rom, pc % 2048) == op && byte(rom, (pc + 1) % 2048) == p.base,
+        _ => false,
+    }
+}
+
+#[total]
+fn stores(rom: &[u8], boot: bool, base: State, limit: u16) -> bool
+    ensures { result ≡ true → (t : types.lift-State) × specs.Positioned rom.now boot base limit t }
+{
+    let mut s = base;
+    let mut i: u16 = 0;
+    while i < limit {
+        if s.pc == 0xF226 { return false; }
+        if s.pc == 0xF1DC { return false; }
+        if !verify(rom, boot, i, &s) { return false; }
+        match a_step(rom, s) {
+            Next::One(t) => s = t,
+            _ => return false,
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+pub fn position(rom: &[u8]) -> bool
+    ensures { result ≡ true → specs.Setup rom.now × specs.DelayCode rom.now × specs.Initialized rom.now }
+{
+    if rom.len() != 2048 { return false; }
+    if !stores(rom, true, blank(vector(rom)), 1056) { return false; }
+    stores(rom, false, plain(0xF10C, false), 296) && byte(rom, 0x511) == 0x85 && byte(rom, 0x512) == 2
+        && byte(rom, 0x513) == 0x88 && byte(rom, 0x514) == 0x10 && byte(rom, 0x515) == 0xFD
+        && byte(rom, 0x516) == 0x95 && byte(rom, 0x517) == 16
+        && byte(rom, 0x522) == 0x85 && byte(rom, 0x523) == 2
+        && byte(rom, 0x524) == 0x85 && byte(rom, 0x525) == 42
+}

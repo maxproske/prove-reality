@@ -1,0 +1,68 @@
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, None, cond, eqb, false, true, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌
+from native.List use get_or
+from Rattle.cpu.types use Cpu
+from Rattle.dragster.types use position-Pulse as Pulse, lift-State as State
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Abstract use blank, Holds, Keeps
+from Rattle.dragster.specs.Bound use vector, ran
+from Rattle.dragster.specs.Blocks use plain
+
+-- Selected stores in execution order. STA zp,X also reads the base address.
+-- Use the reset vector for pulse true and $F10C for pulse false.
+-- The TIA addresses $4B and $4C mirror REFP0 and REFP1.
+abbrev pub pulse : Bool → ℕ → Option Pulse
+pulse true i =
+  cond (eqb i 304) (Some (record { pc = 0xF006; indexed = true; base = 0; value = 0; x = 75; y = 0 })) (
+  cond (eqb i 308) (Some (record { pc = 0xF006; indexed = true; base = 0; value = 0; x = 76; y = 0 })) (
+  cond (eqb i 1043) (Some (record { pc = 0xF6DB; indexed = true; base = 37; value = 1; x = 1; y = 1 })) (
+  cond (eqb i 1055) (Some (record { pc = 0xF6DB; indexed = true; base = 37; value = 1; x = 0; y = 1 })) None)))
+pulse false i =
+  cond (eqb i 199) (Some (record { pc = 0xF4E9; indexed = false; base = 43; value = 15; x = 0; y = 0 })) (
+  cond (eqb i 225) (Some (record { pc = 0xF50F; indexed = true; base = 32; value = 96; x = 0; y = 4 })) (
+  cond (eqb i 226) (Some (record { pc = 0xF511; indexed = false; base = 2; value = 96; x = 0; y = 4 })) (
+  cond (eqb i 237) (Some (record { pc = 0xF516; indexed = true; base = 16; value = 96; x = 0; y = 255 })) (
+  cond (eqb i 267) (Some (record { pc = 0xF50F; indexed = true; base = 32; value = 224; x = 1; y = 4 })) (
+  cond (eqb i 268) (Some (record { pc = 0xF511; indexed = false; base = 2; value = 224; x = 1; y = 4 })) (
+  cond (eqb i 279) (Some (record { pc = 0xF516; indexed = true; base = 16; value = 224; x = 1; y = 255 })) (
+  cond (eqb i 286) (Some (record { pc = 0xF522; indexed = false; base = 2; value = 23; x = 2; y = 255 })) (
+  cond (eqb i 287) (Some (record { pc = 0xF524; indexed = false; base = 42; value = 23; x = 2; y = 255 })) (
+  cond (eqb i 293) (Some (record { pc = 0xF169; indexed = false; base = 4; value = 6; x = 2; y = 255 })) (
+  cond (eqb i 295) (Some (record { pc = 0xF16D; indexed = false; base = 5; value = 1; x = 2; y = 255 })) (
+  None)))))))))))
+
+abbrev pub CodeAt : List ℕ → Pulse → Type 0
+CodeAt rom p = (0xF000 ≤ p.pc) × (p.pc < 0xF7FF)
+  × (get_or rom (p.pc % 2048) 0 % 256 ≡ cond p.indexed 0x95 0x85)
+  × (get_or rom ((p.pc + 1) % 2048) 0 % 256 ≡ p.base)
+
+abbrev pub Marked : List ℕ → Bool → ℕ → State → Type 0
+Marked rom boot i s = (p : Pulse) → pulse boot i ≡ Some p → CodeAt rom p
+  × (s.pc ≡ p.pc) × (s.a ≡ Some p.value) × (s.x ≡ Some p.x) × (p.pc ≢ 0xF006 → s.y ≡ Some p.y)
+
+abbrev pub Ready : List ℕ → Pulse → Cpu → Type 0
+Ready rom p c = CodeAt rom p × (c.pc ≡ p.pc) × (c.a ≡ p.value) × (c.x ≡ p.x) × (p.pc ≢ 0xF006 → c.y ≡ p.y)
+
+abbrev pub Positioned : List ℕ → Bool → State → ℕ → State → Type 0
+Positioned rom boot base n s = (world : ℕ → ℕ) (c : Cpu) (b : Atari) →
+  Holds base c → Keeps b.ram base b.ram →
+  let r = ran rom world n c b in
+  ((cycles : ℕ) × (r.2 ≡ Some cycles)) × Holds s r.0 × Keeps b.ram s r.1.ram
+  × ((j : ℕ) → (ran rom world j c b).0.pc ≡ 0xF226 → n ≤ j)
+  × ((i : ℕ) → i < n → (p : Pulse) → pulse boot i ≡ Some p → Ready rom p (ran rom world i c b).0)
+  × ((j : ℕ) → (ran rom world j c b).0.pc ≡ 0xF1DC → n ≤ j)
+
+abbrev pub Position : List ℕ → Type 0
+Position rom = (s : State) × Positioned rom false (plain 0xF10C false) 296 s
+
+abbrev pub Initialized : List ℕ → Type 0
+Initialized rom = (s : State) × Positioned rom true (blank (vector rom)) 1056 s
+
+abbrev pub DelayCode : List ℕ → Type 0
+DelayCode rom =
+  (get_or rom 0x511 0 % 256 ≡ 0x85) × (get_or rom 0x512 0 % 256 ≡ 2)
+  × (get_or rom 0x513 0 % 256 ≡ 0x88) × (get_or rom 0x514 0 % 256 ≡ 0x10)
+  × (get_or rom 0x515 0 % 256 ≡ 0xFD) × (get_or rom 0x516 0 % 256 ≡ 0x95)
+  × (get_or rom 0x517 0 % 256 ≡ 16)
+  × (get_or rom 0x522 0 % 256 ≡ 0x85) × (get_or rom 0x523 0 % 256 ≡ 2)
+  × (get_or rom 0x524 0 % 256 ≡ 0x85) × (get_or rom 0x525 0 % 256 ≡ 42)
