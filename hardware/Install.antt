@@ -1,0 +1,89 @@
+-- The selector, setup stores, and first digit are ordered on the same
+-- run. Use the row visit returned by the setup proof throughout.
+from RattleGenerated.Prelude use Some, true, List, ℕ, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌, ◌<◌, refl
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.specs.Bound use Panel, Wired, TOP, vector, Bound, Lift
+from Rattle.dragster.specs.Rules use Fastest
+from Rattle.dragster.specs.Scope use Hardware, Kernel, Stages
+from Rattle.dragster.specs.Frame use car, byte
+from Rattle.dragster.specs.Video use Font, Program
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, device, bus, wiring, Lane, selected as timed
+from Rattle.dragster.crate.proofs.Position use SetupAt, Followed, console-setup, Emitted, startup
+from Rattle.dragster.crate.proofs.Alignment use Aligned, timed as align
+from Rattle.dragster.crate.proofs.Fetch use Checks, Coupled, continuous
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.types use position-Pulse as Pulse
+from Rattle.dragster.specs.Position use pulse, DelayCode
+from Rattle.dragster.crate.proofs.Display use DeviceRows
+from Rattle.dragster.crate.proofs.Monitor use selected as monitor
+from Rattle.dragster.crate.proofs.Glass use selected as glass
+from Rattle.dragster.crate.proofs.Provenance use cut
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.Console use console-bound
+
+abbrev pub Ordered : List ℕ → Inputs → Cpu → Machine → ℕ → ℕ → Type 0
+Ordered rom keys c d n x =
+  let a = car d.ram x in
+  (s : SetupAt Machine (bus rom keys) (λ z. z.ram) c d n x) ×
+  Aligned rom keys c d s.0 ×
+  (view : Lane rom keys c d n a) ×
+  ((clean : a.out ≡ 0) (over : 0x61 ≤ a.far) → s.0 + 296 < (view clean over).0)
+
+ordered : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (n x : ℕ) →
+  Font rom → Program rom → Kernel rom → DelayCode rom →
+  Panel (byte d.ram 0x8D) (car d.ram x) →
+  Followed Machine rom (bus rom keys) (λ z. z.ram) c d n x →
+  (run Machine (bus rom keys) n c d).0.pc ≡ 0xF226 → Ordered rom keys c d n x
+
+ordered rom keys c d n x font program kernel code panel setup end =
+  let dev = device rom keys in
+  let ram = λ (z : Machine). z.ram in
+  let a = car d.ram x in
+  let wait = byte d.ram 0x8D in
+  let rows : DeviceRows Machine dev ram c d n a =
+    λ clean over origin y row.
+      let r = setup.1 kernel clean over origin y row in (r.0, r.2, r.3) in
+  let shown = monitor Machine rom dev ram c d n wait a (wiring rom keys) font program panel rows end in
+  let signal = glass Machine dev ram (λ z. z.beam) (λ z v. refl) rom c d n wait a font panel shown.0 in
+  let view = timed rom keys c d n a signal.0 in
+  (setup.0, align rom keys code c d n x setup.0, view.0, λ clean over.
+    let r = setup.1 kernel clean over 0 7 omega in
+    let t = λ (z : Machine). release z.beam in
+    omega only (r.1, shown.1 clean over t, signal.1 clean over, view.1 clean over))
+
+pub display : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
+  Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
+  (inputs : Inputs) (d : Machine) (c : Cpu) → c.pc ≡ vector rom → Wired c →
+  (k n : ℕ) → let b = bus rom inputs in
+  let dev = device rom inputs in
+  let pc = λ (i : ℕ). (run Machine b i c d).0.pc in
+  k ≤ n → pc k ≡ TOP → pc n ≡ 0xF226 →
+  ((i : ℕ) → Checks Machine rom dev (λ z. z.beam) (Coupled Machine dev) c d i) ×
+  ((i : ℕ) → i < 1056 → (p : Pulse) → pulse true i ≡ Some p →
+    let r = run Machine b i c d in Emitted Machine b r.0 r.1 p) ×
+  (j : ℕ) × (m : ℕ) × (j ≤ m) × (m ≤ n) × (pc j ≡ TOP) × (pc m ≡ 0xF226) ×
+  ((i : ℕ) → i ≤ n → pc i ≡ TOP → i ≤ j) ×
+  ((i : ℕ) → j ≤ i → pc i ≡ 0xF226 → m ≤ i) ×
+  (let s = run Machine b j c d in
+   ((run Machine b m c d).1 ≡ (run Machine b (m - j) s.0 s.1).1) ×
+   Ordered rom inputs s.0 s.1 (m - j) 0 × Ordered rom inputs s.0 s.1 (m - j) 1)
+display rom bound lift fastest checks font program hw inputs d c reset start k n le top end =
+  let dev = device rom inputs in
+  let b = bus rom inputs in
+  let ram = λ (z : Machine). z.ram in
+  let wire = wiring rom inputs in
+  let r = cut Machine rom dev ram wire bound d c reset start k n le top end in
+  let s = run Machine b r.0 c d in
+  let len = r.1 - r.0 in
+  let seen = console-bound Machine rom dev ram wire bound d c reset start r.0 in
+  let panels = seen.1 r.4 in
+  let split = join Machine b r.0 len r.1 c d (omega only r.2) seen.0 in
+  let setup = console-setup Machine rom dev ram wire lift fastest checks.0 hw.1.0
+    d c reset start r.0 len r.4 r.8 in
+  let show = ordered rom inputs s.0 s.1 len in
+  (continuous rom inputs bound c d reset start,
+   startup Machine rom dev ram wire hw.1.2 d c reset start,
+   r.0, r.1, r.2, r.3, r.4, r.5, r.6, r.7, (split.1,
+     show 0 font program checks.1 hw.1.1 panels.0 setup.0 r.8,
+     show 1 font program checks.1 hw.1.1 panels.1 setup.1 r.8))

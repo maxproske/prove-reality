@@ -68,8 +68,10 @@ extra devices cover the two slave feedback paths and terminal NORs.
 
 For these bands, `restart0/1` derive count seven from an asserted
 reset at the previous terminal count, the release edge and an arbitrary
-number of inactive half-clocks. The reset and the correspondence
-between the idle history and the next launch remain premises.
+number of inactive half-clocks. Glass derives terminal reset for the
+inactive player from the preceding serializer sweep, except for the
+initial P1 counter value. Connecting every restart to the next launch
+remains open.
 
 This depends on retention of the slave into each low phase, retention
 of the master when reset is inactive and transfer back to the high

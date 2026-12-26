@@ -34,12 +34,13 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 
 ## What the top-level proof requires
 
-[Continuous.display](Continuous.antt) is a conditional digital result.
+[Install.display](Install.antt) is a conditional digital result.
 The cartridge checker `screen` supplies `Bound`, `Lift`, `Fastest 167`,
 `Stages`, `Kernel`, `Font` and `Program` for accepted bytes. Its
 [contract](../src/scope.rt) also returns `Screen` and `Hardware`.
-The theorem does not use the extra `Hardware` certificate to establish
-the setup of the transistor beam. The cartridge identity is checked
+The theorem uses the position, delay and initialization parts of
+`Hardware`. [Continuous.display](Continuous.antt) still provides
+the strip result without that certificate. The cartridge identity is checked
 outside Rattle. The local 2,048-byte dump with the SHA-1 in the
 [main README](../README.md) was accepted. A 2,047-byte prefix was refused.
 
@@ -82,7 +83,17 @@ conditions for internal pixels, then inactive gaps, object and
 colour inputs and settled latch networks for luminance. Neither a
 physical witness of all these conditions nor uniqueness of a strip
 has been proved. The two lanes can use one absolute beam, but their
-setup histories before entry have not been obtained from CPU execution.
+physical setup histories before entry still require a link to the CPU.
+
+`Install.Ordered` retains the selector and eleven setup stores for
+each lane. Its row comes from the same `Position.Followed` witness.
+The selector plus 296 instructions strictly precedes the strip entry.
+[Alignment.timed](Alignment.antt) proves both RESP stores finish at
+phase 28 and HMOVE at phase 3 after their respective WSYNC releases.
+The line counts between releases and the offset to the strip remain
+open. Four startup stores and the conditional [Fetch](Fetch.antt)
+checks use this same machine from reset. The fetch checks still need
+the processor state, switch conditions and response on the data bus.
 
 ## Circuit details
 
@@ -171,9 +182,10 @@ half-clocks later encode the corresponding bit of the ROM glyph.
 The other player's disable signal follows from its terminal reset,
 no fresh trigger during the gap, the latch gates and retention.
 The first gap begins on the preceding line. The beam supplies both
-players' clock levels
-at all digit pixels and the preceding high phases. The selector,
-terminal reset and absence of fresh triggers remain premises.
+players' clock levels at all digit pixels and the preceding high phases.
+The last serializer count now supplies terminal reset within the strip.
+Only the P1 gap before row zero needs an initial counter value.
+The selector, inactive stop signals and absence of fresh triggers remain premises.
 The field still assumes the specified colour bits, quiet competing
 objects and inactive blanking input. Latch retention is assumed.
 [Capture.separator](Capture.antt) reads the internal byte when node 682
@@ -251,6 +263,9 @@ In separate generated copies the checker rejected these changes.
 | Replace gate 1232 with 1233 on transistor 2257 | `reduceBlankOutput` |
 | Replace gate 1765 with 1766 on transistor 648 | `reduceBallPort` |
 | Move P0's residue 15 to 14 | The 40-state decode table |
+| Require one more instruction of separation after setup | `Install.ordered` |
+| Change a RESP delay to 27 ticks | `Alignment.timed` |
+| Shift the P1 gap by one half-clock | Previous row's terminal count |
 
 A separate, shortened switch trace put the two strip origins 97 lines
 apart. Both strips had 452 reads and 71 writes each. At all 1,046
