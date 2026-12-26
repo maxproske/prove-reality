@@ -121,6 +121,8 @@ Followed D rom bus ram c d n x =
     (i : ℕ) × (s.0 + 296 ≤ i) × (i ≤ n) × (let r = run D bus i c d in
       ((cycles : ℕ) × (r.2 ≡ Some cycles))
       × AtRow (layout origin (icon a.gear) 0 a) a.mid y r.0 (record { ram = ram r.1; heard = 0 })))
+  × ((i : ℕ) → i < 296 → (p : Pulse) → pulse false i ≡ Some p →
+      Ready rom p (run D bus (s.0 + i) c d).0)
 
 pub console-setup : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) →
   Wiring D rom dev ram → Lift rom → Fastest 167 → Stages rom → Position rom →
@@ -159,12 +161,16 @@ console-setup D rom dev ram wire lift fastest checks position d0 c0 reset wired 
       let cut = join Atari (machine rom world) j (n - j) n c b (omega only visit.1) visit.2 in
       let limit = r.3 (n - j) (sym (ap (λ cpu. cpu.pc) cut.0) ∙ done) in
       let room : j + 296 ≤ n = omega only (limit, visit.1) in
+      let ready : (i : ℕ) → i < 296 → (p : Pulse) → pulse false i ≡ Some p →
+          Ready rom p (run D bus (j + i) c d).0 =
+        λ i lt p hit.
+          let whole = join Atari (machine rom world) j i (j + i) c b refl visit.2 in
+          let eq = sym whole.0 ∙ (along.1 (j + i) (omega only (room, lt))).0 in
+          subst (Ready rom p) eq (r.4 i lt p hit) in
       let setup : SetupAt D bus ram c d n x = (j, room, sym (ap (λ cpu. cpu.pc) first.0) ∙ h.0, sym (ap (λ mem. mem 42 % 256) first.1) ∙ h.4,
         λ i lt p hit.
           let actual = run D bus (j + i) c d in
-          let whole = join Atari (machine rom world) j i (j + i) c b refl visit.2 in
-          let eq = sym whole.0 ∙ (along.1 (j + i) (omega only (room, lt))).0 in
-          emit D rom dev ram wire actual.0 actual.1 p (subst (Ready rom p) eq (r.4 i lt p hit))) in
+          emit D rom dev ram wire actual.0 actual.1 p (ready i lt p hit)) in
       (setup, λ kernel clean over origin y small.
         let later = after-entry rom kernel world c b n x lane visit done panel clean over origin y small in
         let v = later.0 in
@@ -177,7 +183,7 @@ console-setup D rom dev ram wire lift fastest checks position d0 c0 reset wired 
         let row = AtRow (layout origin (icon a.gear) 0 a) a.mid y in
         (i, omega only (gap, later.1), v.1, ((v.2.0, sym eq.2 ∙ v.2.1),
           subst (λ cpu. row cpu (record { ram = ram actual.1; heard = 0 })) eq.0
-            (subst (λ mem. row (ran rom world i c b).0 (record { ram = mem; heard = 0 })) eq.1 v.3)))) in
+            (subst (λ mem. row (ran rom world i c b).0 (record { ram = mem; heard = 0 })) eq.1 v.3))), ready) in
   let screens = subst Screens reached.1.1 here.1 in
   (transfer 0 omega both.0 screens.0, transfer 1 omega both.1 screens.1)
 
@@ -234,19 +240,26 @@ delay D rom dev ram wire code c d pc y =
 
 -- At reset, STA $00,X clears both reflection bits through their
 -- $40 mirrors. The initialization loop later enables both delay latches.
-pub startup : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) →
+pub boot-ready : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) →
   Wiring D rom dev ram → Initialized rom → (d : D) (c : Cpu) → c.pc ≡ vector rom → Wired c →
   (i : ℕ) → i < 1056 → (p : Pulse) → pulse true i ≡ Some p →
-  let r = run D (pins13 D dev) i c d in Emitted D (pins13 D dev) r.0 r.1 p
-startup D rom dev ram wire init d c reset wired i lt p hit =
+  Ready rom p (run D (pins13 D dev) i c d).0
+boot-ready D rom dev ram wire init d c reset wired i lt p hit =
   let along = replay-all D rom dev ram wire 1056 c d in
   let b : Atari = record { ram = ram d; heard = 0 } in
   let ok = init.1 along.0 c b
     (reset, tt, tt, tt, tt, tt, tt, tt, tt, tt, wired.0, wired.1, wired.2, wired.3)
     (length-replicate 128 Kept, λ j small. subst (λ cell. Agrees cell (b.ram j) (b.ram j))
       (sym (get_or-replicate Kept Lost 128 small)) refl) in
+  subst (Ready rom p) (along.1 i (omega only lt)).0 (ok.4 i lt p hit)
+
+pub startup : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) →
+  Wiring D rom dev ram → Initialized rom → (d : D) (c : Cpu) → c.pc ≡ vector rom → Wired c →
+  (i : ℕ) → i < 1056 → (p : Pulse) → pulse true i ≡ Some p →
+  let r = run D (pins13 D dev) i c d in Emitted D (pins13 D dev) r.0 r.1 p
+startup D rom dev ram wire init d c reset wired i lt p hit =
   let r = run D (pins13 D dev) i c d in
-  emit D rom dev ram wire r.0 r.1 p (subst (Ready rom p) (along.1 i (omega only lt)).0 (ok.4 i lt p hit))
+  emit D rom dev ram wire r.0 r.1 p (boot-ready D rom dev ram wire init d c reset wired i lt p hit)
 
 -- Instantiate the delay proof on the two WSYNCs of the very same lane.
 abbrev pub AtSync : (D : Type 0) → Bus D → Cpu → D → ℕ → ℕ → ℕ → Type 0

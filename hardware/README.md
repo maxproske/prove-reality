@@ -95,6 +95,24 @@ open. Four startup stores and the conditional [Fetch](Fetch.antt)
 checks use this same machine from reset. The fetch checks still need
 the processor state, switch conditions and response on the data bus.
 
+`Install.Installed` indexes the setup stores from reset. The passive
+observer in [Contact](Contact.antt) proves the full per-instruction
+access log, including each indexed dummy read. `Install.precedes`
+bounds the two pad samples before the first digit decode, at offset
+159. Physical correspondence is separate. `Contact` requires every
+instruction-final TIA write to satisfy the pad equations at offsets
+1 and 2 after its machine tick. It does not cover earlier accesses
+within the instruction or derive the chip inputs from CPU switches.
+
+Given that correspondence, `Install.row` supplies the two NUSIZ
+writes for all five copy starts from instructions 293 and 295 of
+this selector. It uses the selected strip's absolute beam and removes
+the choice of unrelated write samples in `Mode0` and `Mode1`.
+The remaining `Configured` conditions include storage from those exact
+samples, settled decoders, the RESP and motion streams and the raster.
+The result supplies the `Row` argument of `Image`. The other arguments
+of `Image` still have to hold simultaneously.
+
 ## Circuit details
 
 [Fetch.instruction](Fetch.antt) uses the cartridge proof at an arbitrary
@@ -266,6 +284,8 @@ In separate generated copies the checker rejected these changes.
 | Require one more instruction of separation after setup | `Install.ordered` |
 | Change a RESP delay to 27 ticks | `Alignment.timed` |
 | Shift the P1 gap by one half-clock | Previous row's terminal count |
+| Remove the indexed dummy read from the expected log | `Contact.recorded` |
+| Change NUSIZ0 data from 6 to 7 | `Install.row` |
 
 A separate, shortened switch trace put the two strip origins 97 lines
 apart. Both strips had 452 reads and 71 writes each. At all 1,046
@@ -275,3 +295,10 @@ phases and blank control checks. The glyphs read 5.57 and 5.54.
 This is a check for incompatible sample requirements on one capture.
 It neither establishes every premise jointly nor supplies evidence
 that the second lane had finished.
+
+The same capture matched all 80 NUSIZ retention samples. Six half-clock
+offsets per row (164, 175, 181, 212, 223, 229) coincide with both a bus
+sample and a decode, launch or enable sample. Across both lanes, the
+switch checks for the overlapping cones, bus edges and write selection
+agreed at all 96 coincidences, including 16 writes. Flipping node 90 at
+the first coincidence broke the launch equation for node 1163.

@@ -1,0 +1,75 @@
+-- Recover the physical address and data of the final access of each
+-- selected instruction. The observer starts empty at that instruction,
+-- while the CPU, timer and beam continue from the global run.
+from RattleGenerated.Prelude use
+  List, ℕ, Some, None, [], true, false, cond, refl, ◌∷◌, ◌≡◌, ◌+◌, ◌*◌, ◌%◌, ◌<◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use step, run, pins13
+from Rattle.dragster.types use position-Pulse as Pulse
+from Rattle.dragster.specs.Ntsc use tia
+from Rattle.dragster.specs.Position use Ready, pulse
+from Rattle.dragster.crate.proofs.Position use emit
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, device, bus, wiring
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Pads use Write
+from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty, History
+from Rattle.dragster.crate.proofs.Console use Wiring
+
+abbrev pub address : Pulse → ℕ
+address p = (cond p.indexed ((p.base + p.x) % 256) p.base) % 8192
+
+abbrev pub events : List ℕ → Inputs → Cpu → Machine → History
+events rom keys c d =
+  let b = pins13 (Observed Machine) (tap Machine (device rom keys)) in
+  (step (Observed Machine) b c (empty d)).1.history
+
+abbrev pub Log : Pulse → History
+Log p = Some (address p, p.value) ∷ cond p.indexed [ None, None, None ] [ None, None ]
+
+pub recorded : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (p : Pulse) →
+  Ready rom p c → events rom keys c d ≡ Log p
+recorded rom keys c d p ready =
+  let dev = tap Machine (device rom keys) in
+  let ram = λ (z : Observed Machine). z.console.ram in
+  let base = wiring rom keys in
+  let wire : Wiring (Observed Machine) rom dev ram = record {
+    reads = λ z. base.reads z.console;
+    keeps = λ z. base.keeps z.console;
+    writes = λ z. base.writes z.console;
+  } in
+  let h = emit (Observed Machine) rom dev ram wire c (empty d) p ready in
+  ap (λ z. z.0.history) h.4 ∙ grind only
+
+-- A physical premise for instruction-final TIA writes. Only the bus tap
+-- decides which addresses and data have to appear, never the pulse table.
+abbrev pub Contact : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → Type 0
+Contact rom keys c d beam =
+  (i a v : ℕ) (xs : History) →
+  let b = bus rom keys in
+  let r = run Machine b i c d in
+  let t = 6 * (step Machine b r.0 r.1).1.beam.now in
+  events rom keys r.0 r.1 ≡ Some (a, v) ∷ xs → tia a ≡ true →
+  Write (beam (t + 1)) (beam (t + 2)) a v
+
+abbrev pub Receipt : List ℕ → Inputs → Cpu → Machine → ℕ → Pulse → Type 0
+Receipt rom keys c d i p =
+  let b = bus rom keys in
+  let r = run Machine b i c d in
+  let t = 6 * (step Machine b r.0 r.1).1.beam.now in
+  (events rom keys r.0 r.1 ≡ Log p) ×
+  ((beam : ℕ → Wire) → Contact rom keys c d beam → tia (address p) ≡ true →
+    Write (beam (t + 1)) (beam (t + 2)) (address p) p.value)
+
+pub receipt : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (i : ℕ) (p : Pulse) →
+  Ready rom p (run Machine (bus rom keys) i c d).0 → Receipt rom keys c d i p
+receipt rom keys c d i p ready =
+  let r = run Machine (bus rom keys) i c d in
+  let log = recorded rom keys r.0 r.1 p ready in
+  (log, λ beam link. link i (address p) p.value (cond p.indexed [ None, None, None ] [ None, None ]) log)
+
+abbrev pub tick : List ℕ → Inputs → Cpu → Machine → ℕ → ℕ
+tick rom keys c d i =
+  let b = bus rom keys in
+  let r = run Machine b i c d in
+  6 * (step Machine b r.0 r.1).1.beam.now
