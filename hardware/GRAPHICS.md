@@ -45,9 +45,26 @@ path must supply the value. The proof assumes retention on inactive storage
 nodes, disabled counter masters and intervening phases. It omits analog
 charge sharing, delays, races and any general network convergence argument.
 
-Captured address rails, the effective write time, the data bus, VDEL enabled
+For `serial-digits`, captured address rails, write time, data bus, VDEL enabled
 (444 and 389), reflection off (186 and 1607), player enables, initial
 alignment and clock edges are inputs. Each pixel has a seven-event history
 for its sampling time. The counter steps link adjacent columns, but the
 histories need not come from a single continuous chip execution. The proof
 stops before player priority, color mixing, sync and composite output.
+
+## From a copy start to eight pixels
+
+`Glass.outputs` uses the more specific `band0` and `band1` at clock 83.
+The high phases come from the row used by `Positioning.starts`. Each
+low sample uses the final state of the corresponding graphics history.
+`sustain0/1` prove counter position and master state together. At counts
+seven through one the terminal NOR stays low, so the master retains
+its value. At count zero, `lit0/1` use the slave latch to obtain the
+last pixel without requiring another master transfer. The twelve
+extra devices cover the two slave feedback paths and terminal NORs.
+
+This depends on retention of the slave into each low phase, retention
+of the master when reset is inactive and transfer back to the high
+phase. Separate graphics histories still need a continuous derivation.
+The local witnesses for `serial-digits` do not establish that stronger
+premise.

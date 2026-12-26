@@ -956,3 +956,79 @@ cone("MotionLatch1", [1334, 2449, 1148, 66])
 cone("MotionGate0", [1502, 2407, 2233])
 cone("MotionGate1", [505, 1944, 1326])
 print(f"-- {len(used)-start} additional transistor records for horizontal motion")
+
+start = len(used)
+cone("Keep0", [1400, 179])
+cone("Keep1", [434, 2282])
+print(f"-- {len(used)-start} additional transistor records for enable retention")
+
+# The master may reset on the last low phase. The slave still holds that pixel.
+for j, (clk, blank, stop, ref, carry, mux, stages) in enumerate(players):
+    master, other, keep, reset, terminal = [
+        (1126, 2517, 1400, 1884, 179), (1250, 42, 434, 650, 2282)
+    ][j]
+    same = product([f"hi (suc i) {n} ≡ lo (suc i) {n}" for n, *_ in stages])
+    print(f"""
+abbrev pub Sweep{j} : (ℕ → Wire) → (ℕ → Wire) → Type 0
+Sweep{j} lo hi =
+  Position{j} (lo 0) 0 ×
+  ((i : ℕ) → i < 8 →
+    Count{j} (lo i) × (lo i {clk} ≡ false) × (lo i {ref} ≡ false) ×
+    Launch{j} (hi i) × Enable{j} (hi i) × Keep{j} (hi i) × (hi i {clk} ≡ true) ×
+    Enable{j} (lo i) × (lo i {keep} ≡ hi i {keep})) ×
+  ((i : ℕ) → suc i < 8 →
+    (lo i {blank} ≡ false → Edge{j} (lo i) (hi (suc i))) ×
+    Launch{j} (lo i) × Keep{j} (lo i) ×
+    (lo i {reset} ≡ false → lo i {other} ≡ hi i {other}) ×
+    (hi (suc i) {master} ≡ lo i {master}) ×
+    {same})
+
+lit{j} : (lo hi : ℕ → Wire) → Sweep{j} lo hi → (i : ℕ) → i < 8 →
+  hi i {master} ≡ true → lo i {blank} ≡ false
+lit{j} lo hi s i small on =
+  let h = s.1 i small in
+  let l = reduceLaunch{j} (hi i) h.3 in
+  let a = reduceEnable{j} (hi i) h.4 in
+  let k = reduceKeep{j} (hi i) h.5 in
+  let b = reduceEnable{j} (lo i) h.7 in
+  let stored : hi i {keep} ≡ true = grind_qf only (a, k.0, l.5, h.6, on) in
+  grind_qf only (b, stored, h.8)
+
+sustain{j} : (lo hi : ℕ → Wire) → Sweep{j} lo hi → hi 0 {master} ≡ true →
+  (i : ℕ) → i < 8 → Position{j} (lo i) i × (hi i {master} ≡ true)
+sustain{j} lo hi s start zero small = (s.0, start)
+sustain{j} lo hi s start (suc i) small =
+  let prev = sustain{j} lo hi s start i omega in
+  let p = prev.0 in
+  let h = s.2 i small in
+  let e = h.0 (lit{j} lo hi s i omega prev.1) in
+  let r = advance{j} i (lo i) (hi (suc i)) small p (count{j} (lo i) (hi (suc i)) e) in
+  let k = reduceKeep{j} (lo i) h.2 in
+  let more : lo i {terminal} ≡ false = grind only (k.1, p.0, p.1, p.2, small) in
+  let l = reduceLaunch{j} (lo i) h.1 in
+  let hold : lo i {reset} ≡ false = grind_qf only (more, l.3, l.4) in
+  let prior = reduceLaunch{j} (hi i) (s.1 i omega).3 in
+  ((sym h.5 ∙ r.0, sym h.6 ∙ r.1, sym h.7 ∙ r.2),
+   grind_qf only (prior.5, prev.1, h.3 hold, hold, l.6, h.4))
+
+abbrev pub Band{j} : Face → List Store → (ℕ → Latches) → ℕ → ℕ → Trace →
+  (ℕ → ℕ → Wire) → Type 0
+Band{j} face log before lag offset h hi = (y : ℕ) → y < 8 →
+  Sweep{j} (λ i. h y i 7) (hi y) ×
+  ((i : ℕ) → i < 8 →
+   Run (h y i) i (before y) (stores log y) (pulse face y (83 + offset + i)) lag ×
+   Selector{j} (h y i 7) × (h y i 7 {selector_nodes[j][2]} ≡ true))
+
+pub band{j} : (face : Face) (log : List Store) (before : ℕ → Latches)
+  (lag offset : ℕ) (h : Trace) (hi : ℕ → ℕ → Wire) →
+  Band{j} face log before lag offset h hi → ((y : ℕ) → y < 8 → hi y 0 {master} ≡ true) →
+  Streaming{j} face log before 83 lag offset h (λ y i. hi y (suc i))
+band{j} face log before lag offset h hi samples start y row =
+  let s = (samples y row).0 in
+  let lo : ℕ → Wire = λ i. h y i 7 in
+  let active : (i : ℕ) → i < 8 → lo i {blank} ≡ false =
+    λ i ok. lit{j} lo (hi y) s i ok (sustain{j} lo (hi y) s (start y row) i ok).1 in
+  ((s.0, λ i ok. let t = s.1 i ok in (t.0, t.1, t.2),
+    λ i ok. let e = s.2 i ok in (e.0 (active i omega), e.5, e.6, e.7)),
+   λ i ok. let t = (samples y row).1 i ok in (t.0, t.1, active i ok, t.2))
+""")

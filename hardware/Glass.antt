@@ -1,6 +1,7 @@
 -- The numbered output nodes, given the sampled switch constraints.
 -- The 151-instruction trace, its entry point and the GRP log are outputs.
-from RattleGenerated.Prelude use List, false, true, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use ◌*◌, List, false, true, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌
 from std.Path use subst, sym
 from Rattle.cpu.types use Cpu
 from Rattle.cpu.specs.Step use Bus, pins13, run
@@ -18,9 +19,15 @@ from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty
 from Rattle.dragster.specs.Ntsc use Board, sample_time
 from Rattle.dragster.crate.proofs.Bridge use fixed, wired as wiring
 from Rattle.dragster.crate.proofs.Pads use Coupled, replay, collect
-from Rattle.dragster.crate.proofs.Graphics use Trace, Wire, Streaming0, Streaming1, Pixels, serial-digits
+from Rattle.dragster.crate.proofs.Graphics use Trace, Wire, Band0, Band1, band0, band1, Pixels, serial-digits
+from Rattle.dragster.crate.proofs.Positioning use Setup, Row, starts
 
 from Rattle.dragster.crate.proofs.Luma use Visible, dark, digit
+
+-- Each digit uses alternating phases of the same scanline. The first
+-- high sample is the last half-clock before the first low pixel.
+abbrev highAt : (ℕ → ℕ → Wire) → ℕ → ℕ → ℕ → Wire
+highAt w t y i = w y (t + 2 * i)
 
 abbrev pub Signal : List ℕ → Cpu → Board → ℕ → Car → Type 0
 Signal rom cpu state n racer = racer.out ≡ 0 → 0x61 ≤ racer.far →
@@ -34,10 +41,11 @@ Signal rom cpu state n racer = racer.out ≡ 0 → 0x61 ≤ racer.far →
     let hist = (run (Observed Board) (tap Board bus) 151 entry.0 (empty entry.1)).1.history in
     (high low : ℕ → Wire) → Coupled high low hist →
     let log = collect beam addr low hist in
-    (before : ℕ → Latches) (x lag : ℕ) → 81 ≤ x → x ≤ 84 → lag ≤ 2 →
-    (a b c d : Trace) (ra rb rc rd : ℕ → ℕ → Wire) →
-    Streaming0 face log before x lag 0 a ra → Streaming1 face log before x lag 8 b rb →
-    Streaming1 face log before x lag 24 c rc → Streaming0 face log before x lag 32 d rd →
+    (before : ℕ → Latches) (lag : ℕ) → lag ≤ 2 →
+    (a b c d : Trace) (setup : Setup) (w : ℕ → ℕ → Wire) →
+    ((y : ℕ) → y < 8 → Row setup y (w y)) →
+    Band0 face log before lag 0 a (highAt w 165) → Band1 face log before lag 8 b (highAt w 181) →
+    Band1 face log before lag 24 c (highAt w 213) → Band0 face log before lag 32 d (highAt w 229) →
     Result racer (readout (Pixels a 1790)) (readout (Pixels b 2115))
       (readout (Pixels c 2115)) (readout (Pixels d 1790)) ×
     ((p q r s : Trace) → Visible false a p → Visible true b q → Visible true c r → Visible false d s →
@@ -56,12 +64,19 @@ lane rom cpu state n wait racer font panel shown clean over =
   let safe = subst (λ w. Panel w racer) (panel clean over).0 panel in
   let claim = clock origin (icon racer.gear) 0 racer safe clean over in
   let hist = (run (Observed Board) (tap Board bus) 151 entry.0 (empty entry.1)).1.history in
-  (hit.0, hit.1, (hit.2.0, λ addr live high low coupled before x lag left right delay a b c d ra rb rc rd s t u v.
+  (hit.0, hit.1, (hit.2.0, λ addr live high low coupled before lag delay a b c d setup w rows s t u v.
     let log = collect beam addr low hist in
     let events = subst (λ xs. Sequence face xs rom) (sym (replay beam addr high low hist coupled))
       (hit.2.1 addr live).1 in
+    let first = λ (y : ℕ) (ok : y < 8). starts setup y (w y) (rows y ok) in
     let digits = serial-digits face rom log font events claim.0.0 claim.0.1 claim.0.2 claim.0.3
-      before x lag left right delay a b c d ra rb rc rd s t u v in
+      before 83 lag omega omega delay a b c d
+      (λ y i. highAt w 165 y (suc i)) (λ y i. highAt w 181 y (suc i))
+      (λ y i. highAt w 213 y (suc i)) (λ y i. highAt w 229 y (suc i))
+      (band0 face log before lag 0 a (highAt w 165) s (λ y ok. (first y ok).0.1))
+      (band1 face log before lag 8 b (highAt w 181) t (λ y ok. (first y ok).1.1))
+      (band1 face log before lag 24 c (highAt w 213) u (λ y ok. (first y ok).2.1))
+      (band0 face log before lag 32 d (highAt w 229) v (λ y ok. (first y ok).3.1)) in
     let internal : Result racer (readout (Pixels a 1790)) (readout (Pixels b 2115))
           (readout (Pixels c 2115)) (readout (Pixels d 1790)) =
           grind only (digits.0, digits.1, digits.2, digits.3, claim.1) in

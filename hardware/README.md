@@ -23,6 +23,7 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 | [Graphics](GRAPHICS.md) | 430 | Player latches, delay, reflection and serial output |
 | [Luma](Luma.antt) | 118 additional | Player priority, palette selection and three luminance controls |
 | [Positioning](Positioning.antt) | 272 additional | Player resets, counters, copy modes and enables |
+| [Graphics](GRAPHICS.md) | 12 additional | Eight-pixel enable retention |
 | [Motion](Motion.antt) | 82 additional | HMOVE comparators and extra player pulses |
 | [Pads](PADS.md) | 74 | Graphics write strobes and internal data |
 
@@ -31,7 +32,8 @@ as Monitor. For an eligible lane it locates the strip and uses the actual
 timed board's post-WSYNC phase. Under the pad coupling, retention, player
 configuration, timing and position hypotheses, four readouts on internal
 nodes 1790 and 2115 give blanks or the recorded clock of at least 5.57.
-No score log or glyph choices are supplied by the caller.
+The caller supplies neither a score log nor glyph choices. The four
+digit enables follow from the shared setup and sampled latch circuits.
 
 The same theorem also reads the clock from unblanked luminance controls
 663, 1541 and 2464. [Luma](Luma.antt) follows four settled samples per
@@ -53,22 +55,30 @@ that supplies the decimal point is outside those cells.
 `Positioning.starts` follows both six-bit counters for a finite interval
 after RESP. A write on the pads to $10 or $11 clears the corresponding
 counter on the next transfer, regardless of its previous state. Writes
-to $04 and $05 supply the three retained NUSIZ bits for each decode. The two-phase switch equations imply the shift and feedback
-on each transfer. Forty transfers bring the cleared state back to zero.
+to $04 and $05 supply the three retained NUSIZ bits for each decode.
+The two-phase switch equations imply the shift and feedback on each
+transfer. Forty transfers bring the cleared state back to zero.
 With RESP at access 28, a four-clock start delay, 160 ordinary clocks
 and one 152-clock HMOVE line, the two comparators and their
 latches give 14 and 6 extra pulses. The upper bit compares with
-opposite polarity. The matching slot still produces a pulse. The copy decodes and master/slave latches then give
-active-low enables just before clocks 83, 91, 107, 115 and 147 in
-the kernel coordinates. The last copy is the gear.
+opposite polarity. The matching slot still produces a pulse. The copy
+decodes and master/slave latches then give active-low enables just
+before clocks 83, 91, 107, 115 and 147 in the kernel coordinates.
+The last copy is the gear.
+
+All eight rows use the same two counter streams and motion line. For
+each digit the launch latch starts the serializer. On the first seven
+low phases its three-bit down-counter prevents a reset. On the last
+low phase the output holds the pixel even if the launch latch releases.
+The initial serializer count of seven remains a premise.
 
 This assumes the phase schedule, transfer and retention, the sequence
 of common motion counter values, stored HMP bits, stretch setting,
 and correspondence between sampled writes and the execution. It
 counts extra pulses on 2407 and 1944 before the player clock drivers.
-It does not rule out other starts or derive the full eight-pixel windows
-assumed by Glass. Changing gate 1444 to 1445 on device 654 in generated
-Graphics breaks the Feedback0 reduction.
+The proof does not exclude other starts. In generated Graphics, changing
+gate 1444 to 1445 on device 654 breaks the Feedback0 reduction. Changing
+gate 1657 to 614 on device 850 breaks Compare0.
 
 The local switch properties are separate from the
 [continuous replay](replay/README.md). The proof does not generate a
