@@ -475,7 +475,7 @@ one select, feedback gate, storage node, inverter or output at a time
 failed in all twelve trials. Rattle also rejected pairing node 361
 with column 5 instead of 6. Toggling bit zero in each of
 the 24 added ROM checks separately caused `position` to refuse in
-all cases. At 97c6bc6 the standalone `position` check refused only
+all cases. An earlier standalone `position` check refused only
 the changes at $F15C and $F526. This comparison concerns one
 subcommand and says nothing about acceptance by `screen` on the
 mutated cartridges.
@@ -591,7 +591,7 @@ Lane one read 5.54 with BCD $055444, distance 0, stop 0 and out 0.
 The latter fails the finish test. Both had the same ENABL pattern.
 The local switch capture used a spliced tape. Its final segment agrees
 with the full CPU log from TOP through $F226. This is a consistency
-check only. The scripts live on the separate `proof-search` branch.
+check only. The [cold replay](replay/README.md) runs the two chips together from startup.
 
 `Positioning.starts` follows both six-bit counters for a finite interval
 after RESP. A write on the pads to $10 or $11 clears the corresponding
@@ -670,9 +670,17 @@ lanes gave 9,164 differences. On the last picture the first lane
 finished at 5.57 with distance 24,929 and no disqualification. The
 second showed 5.54 with distance zero. The two simulations used
 separate CPU reset and TIA warmup, and supply no universal reset proof.
-Earlier capture checks below refer to the old convention.
+The [cold replay](replay/README.md) instead starts both simulations
+together and reproduces the same score samples. Earlier capture
+checks below refer to the old convention.
 
 ## Adversarial checks
+
+Replacing the two NOPs at $F024 with STA zero page and varying
+only the operand gives seven tests. The standalone `palette` check
+refuses $86, $89 and $8C and accepts $87, $88, $8A and $8B.
+Flipping bit zero separately at each of the 17 palette instruction
+and table offsets makes `position` refuse all 17 modified cartridges.
 
 In separate generated copies the checker rejected these changes.
 

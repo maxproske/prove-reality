@@ -147,7 +147,12 @@ any device satisfying [Wiring](proofs/Console.antt). For a picture that
 reaches $F226, a lane over the line without disqualification has a score
 loop entry after WSYNC. The proof derives this entry and the glyph
 pointers from the game state. It follows 151 instructions to $F200.
-The eight rows use 523 active CPU clocks and 70 held clocks. Each row
+[Span.complete](proofs/Span.antt) proves that all 151 instructions
+finish strictly before the selected $F226 endpoint. This excludes
+a strip truncated at the end of the picture.
+The relative schedule has 523 active CPU clocks and 70 held clocks.
+`Monitor.Shown` gives the 56 graphics writes and proves that no WSYNC
+remains pending at the end of this schedule, for any time origin. Each row
 writes graphics at offsets 10, 18, 26, 34, 37, 45 and 48. On the timed
 board `Monitor.timed` derives the initial phase from the strobe and
 checks 593 elapsed clocks, subject to the board limit.

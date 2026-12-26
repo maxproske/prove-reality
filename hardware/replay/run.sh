@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Run in an empty output directory. All five inputs are local paths.
 set -euo pipefail
+if [[ $# != 5 || -n $(ls -A) ]]; then
+    echo "Run from an empty directory with ROM, project, perfect6502, Sim2600 and Gopher2600 paths." >&2
+    exit 2
+fi
 src=$(dirname "$(realpath "$0")")
 rom=$(realpath "$1")
 project=$(realpath "$2")
@@ -11,9 +15,7 @@ gopher=$(realpath "$5")
 [[ $(git -C "$cpu" rev-parse HEAD) == 09fc542877a84318291aa42dab143a3e2c3db974 ]]
 [[ $(git -C "$gopher" rev-parse HEAD) == b0ed48a385d1148fb77b982c275ddb648f63a86e ]]
 uv run --no-project python "$src/prepare.py" "$cpu" "$tia"
-flags=(-O3)
-if [[ ${6:-} == free-running ]]; then flags+=(-DFREE_RUNNING); fi
-cc "${flags[@]}" -Wno-macro-redefined -I"$cpu" -I. solver.c "$src/link.c" -o link
+cc -O3 -Wno-macro-redefined -I"$cpu" -I. solver.c "$src/link.c" -o link
 printf '#!/bin/sh\ntail -n 508\n' >inputs.sh
 chmod +x inputs.sh
 bash "$project/tools/timing.sh" "$rom" ./inputs.sh >keys
@@ -23,4 +25,5 @@ out=$PWD
 ./link "$rom" <keys >events 2>run.log
 tail -8 events
 if grep -q 'max iterations' run.log; then cat run.log; exit 1; fi
+uv run --no-project python "$src/startup.py" "$rom" boot.bin
 uv run --no-project python "$src/compare.py" "$rom"

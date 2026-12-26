@@ -3,6 +3,8 @@ from pathlib import Path
 import re
 import sys
 
+if not __debug__:
+    raise SystemExit("enable assertions")
 rom = Path(sys.argv[1]).read_bytes()
 font = {rom[0x700+8*d:0x708+8*d][::-1]: c
         for d, c in enumerate("0123456789_??G") if c != "?"}
@@ -35,11 +37,11 @@ def clocks():
 hits = list(clocks())
 assert len(hits) == 666
 # Measure the phase against the TIA blanking output on every row.
-# In this capture the first glyph starts 81 clocks from the leading edge.
+# In this capture the first glyph starts 83 clocks from the leading edge.
 for start, _ in hits:
     for y in range(8):
         i = start + 228*y
-        assert data[i-82] < 128 and data[i-81:i-13] == b"\x80"*68 and data[i-13] < 128
+        assert data[i-84] < 128 and data[i-83:i-15] == b"\x80"*68 and data[i-15] < 128
 states = [r for r in map(str.split, Path("events").read_text().splitlines()) if r[0] == "frame"]
 assert [int(r[1]) for r in states] == list(range(176, 509))
 total = 0
