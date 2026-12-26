@@ -1,0 +1,99 @@
+-- The terminal INY wraps $FF to zero. Three STYs leave Y intact
+-- for the fourth, which clears the ball before any $F226 endpoint.
+from RattleGenerated.Prelude use List, false, Some, None, [], ◌∷◌, refl, ℕ, ◌+◌, ◌*◌, ◌%◌, ◌≡◌, ◌≢◌, ◌<◌, ◌≤◌
+from native.List use get_or
+from Rattle.dragster.specs.Position use DelayCode
+from Rattle.dragster.crate.proofs.StripTime use release
+from std.Path use ap, sym, ◌∙◌
+from Rattle.cpu.types use Cpu, Instr, OneByte, Iny, Store, RegY, Zp
+from Rattle.cpu.specs.Step use Bus, run, exec, step, pins13, ahead
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.crate.proofs.Period use fetched
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, wiring, device
+from Rattle.dragster.crate.proofs.Console use console-bound
+from Rattle.dragster.crate.proofs.Bound use join, Fine
+from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty
+from Rattle.dragster.specs.Bound use Bound, vector, Wired
+from Rattle.dragster.specs.Video use Program
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Pads use Write
+from Rattle.dragster.crate.proofs.Contact use tick, Contact
+
+advance : (b : Bus Machine) (c : Cpu) (d : Machine) (i j : ℕ) →
+  j ≡ i + 1 → Fine (run Machine b i c d).2 →
+  (p q : ℕ) (op : Instr) → ((m : Machine) → decode (b.value m p) ≡ Some op) →
+  let r = run Machine b i c d in
+  r.0.pc ≡ p →
+  let z = exec b op r.0 (b.after_read r.1 r.0.pc) in
+  z.cpu.pc ≡ q → z.cpu.y ≡ 0 →
+  let s = run Machine b j c d in
+  (s.0.pc ≡ q) × (s.0.y ≡ 0) × (s.1 ≡ z.bus)
+advance b c d i j sum fine p q op code pc next y =
+  let r = run Machine b i c d in
+  let z = exec b op r.0 (b.after_read r.1 r.0.pc) in
+  let eq = fetched Machine b r.0 r.1 op (ap decode (ap (b.value r.1) pc) ∙ code r.1) in
+  let a : (run Machine b 1 r.0 r.1).0 ≡ z.cpu = grind only eq in
+  let same = (join Machine b i 1 j c d sum fine).0 ∙ a in
+  let memory : (run Machine b 1 r.0 r.1).1 ≡ z.bus = grind only eq in
+  (ap (λ u. u.pc) same ∙ next, ap (λ u. u.y) same ∙ y, (join Machine b i 1 j c d sum fine).1 ∙ memory)
+
+skip : (pc : ℕ → ℕ) (i m p : ℕ) → i ≤ m → pc m ≡ 0xF226 →
+  pc i ≡ p → p < 0xF226 → i < m
+skip pc i m p earlier end here small =
+  let different = λ (same : m ≡ i). sym end ∙ ap pc same ∙ here in
+  let ne : m ≢ i = λ same. omega only (different same, small) in
+  omega only (earlier, ne)
+
+pub clear : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Program rom →
+  get_or rom 0x208 0 % 256 ≡ 31 → (k : ℕ) →
+  let b = bus rom keys in
+  (run Machine b k c d).0.pc ≡ 0xF200 → (run Machine b k c d).0.y ≡ 255 →
+  let t = tick rom keys c d (k + 4) in
+  ((beam : ℕ → Wire) → Contact rom keys c d beam → Write (beam (t + 4)) (beam (t + 5)) 31 0) ×
+  ((m : ℕ) → k ≤ m → (run Machine b m c d).0.pc ≡ 0xF226 → k + 4 < m) ×
+  (DelayCode rom → t ≡ 6 * (release (run Machine b k c d).1.beam + 14))
+clear rom keys c d bound reset wired program arg k pc y =
+  let b = bus rom keys in
+  let rd = (wiring rom keys).reads in
+  let l = (program (λ _. 0)).1 in
+  let fine = λ (m : ℕ). (console-bound Machine rom (device rom keys) (λ z. z.ram)
+    (wiring rom keys) bound d c reset wired m).0 in
+  let a = advance b c d k (k + 1) refl (fine k) 0xF200 0xF201 (OneByte Iny)
+    (λ m. ap decode (rd m (0xF200 % 8192) omega ∙ l.22)) pc (grind only pc) (grind only y) in
+  let u = advance b c d (k + 1) (k + 2) omega (fine (k + 1)) 0xF201 0xF203 (Store RegY Zp)
+    (λ m. ap decode (rd m (0xF201 % 8192) omega ∙ l.23)) a.0 (grind only a.0) a.1 in
+  let v = advance b c d (k + 2) (k + 3) omega (fine (k + 2)) 0xF203 0xF205 (Store RegY Zp)
+    (λ m. ap decode (rd m (0xF203 % 8192) omega ∙ l.24)) u.0 (grind only u.0) u.1 in
+  let w = advance b c d (k + 3) (k + 4) omega (fine (k + 3)) 0xF205 0xF207 (Store RegY Zp)
+    (λ m. ap decode (rd m (0xF205 % 8192) omega ∙ l.25)) v.0 (grind only v.0) v.1 in
+  let r = run Machine b (k + 4) c d in
+  let obs = pins13 (Observed Machine) (tap Machine (device rom keys)) in
+  let hit = fetched (Observed Machine) obs r.0 (empty r.1) (Store RegY Zp)
+    (ap decode (ap (b.value r.1) w.0 ∙ rd r.1 (0xF207 % 8192) omega ∙ l.26)) in
+  let addr = ap (λ z. b.value (b.after_read r.1 r.0.pc) (ahead z 1)) w.0 ∙ arg in
+  (λ beam link. link (k + 4) 31 0 [ None, None ]
+    (ap (λ z. z.1.history) hit ∙ grind only (addr, w.1)) refl,
+   λ m le end.
+    let at = skip (λ i. (run Machine b i c d).0.pc) in
+    let s = at k m 0xF200 le end pc omega in
+    let t = at (k + 1) m 0xF201 (omega only s) end a.0 omega in
+    let x = at (k + 2) m 0xF203 (omega only t) end u.0 omega in
+    let z = at (k + 3) m 0xF205 (omega only x) end v.0 omega in
+    at (k + 4) m 0xF207 (omega only z) end w.0 omega,
+   λ code.
+     let at = λ (i : ℕ). run Machine b i c d in
+     let time = λ (s : Machine). release s.beam in
+     let t = λ (i : ℕ). time (at i).1 in
+     let first : t (k + 1) ≡ t k + 2 = ap time a.2 ∙ omega in
+     let dest = λ (i : ℕ). b.value (b.after_read (at i).1 (at i).0.pc) in
+     let d1 = ap (λ z. dest (k + 1) (ahead z 1)) a.0 ∙ code.62 in
+     let d2 = ap (λ z. dest (k + 2) (ahead z 1)) u.0 ∙ code.63 in
+     let d3 = ap (λ z. dest (k + 3) (ahead z 1)) v.0 ∙ code.64 in
+     let m : t (k + 2) ≡ t (k + 1) + 3 = ap time u.2 ∙ grind only d1 in
+     let n : t (k + 3) ≡ t (k + 2) + 3 = ap time v.2 ∙ grind only d2 in
+     let p : t (k + 4) ≡ t (k + 3) + 3 = ap time w.2 ∙ grind only d3 in
+     let last = fetched Machine b r.0 r.1 (Store RegY Zp)
+       (ap decode (ap (b.value r.1) w.0 ∙ rd r.1 (0xF207 % 8192) omega ∙ l.26)) in
+     let finish : (step Machine b r.0 r.1).1.beam.now ≡ t (k + 4) + 3 = ap (λ z. z.1.beam.now) last ∙ omega in
+     omega only (first,m,n,p,finish))

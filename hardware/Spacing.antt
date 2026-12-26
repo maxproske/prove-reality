@@ -1,0 +1,124 @@
+from RattleGenerated.Prelude use Bool, List, ℕ, Some, true, false, refl, ◌+◌, ◌≡◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use Bus, run
+from Rattle.dragster.specs.Position use DelayCode
+from Rattle.dragster.crate.proofs.Position use SetupAt
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Alignment use advanced, timed
+from Rattle.dragster.crate.proofs.Overlay use fixed, same
+
+abbrev route : List ℕ → Inputs → Bus Machine
+route rom keys = fixed Machine (bus rom keys)
+
+-- From the first RESP at phase 28, INX and CPX force the branch back
+-- across the page boundary. STY WSYNC lands at phase 49.
+abbrev First : Bus Machine → Cpu → Machine → Type 0
+First b c d =
+  let r = run Machine b 8 c d in
+  (r.0.pc ≡ 0xF4EF) × (r.0.x ≡ 1) × (r.1.beam.phase ≡ 49) × (r.1.beam.hold ≡ true) ×
+  (r.1.beam.now ≡ d.beam.now + 21) × (r.2 ≡ Some 21)
+
+first : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (dec : Bool) →
+  First (route rom keys) (record c { pc = 0xF518; x = 0; decimal = dec })
+    (record d { beam = record d.beam { phase = 28; hold = false } })
+first rom keys c d true = (refl, refl, refl, refl, omega, refl)
+first rom keys c d false = (refl, refl, refl, refl, omega, refl)
+
+-- Resume after the 27-tick wait. The next compare is at the end
+-- of 33 ordinary cycles. Neither pass assumes an initial decimal flag.
+abbrev Body : Bus Machine → Cpu → Machine → Type 0
+Body b c d =
+  let r = run Machine b 15 c d in
+  (r.0.pc ≡ 0xF504) × (r.0.x ≡ 1) × (r.1.beam.phase ≡ 33) × (r.1.beam.hold ≡ false) ×
+  (r.1.beam.now ≡ d.beam.now + 60) × (r.2 ≡ Some 33)
+
+body : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (dec : Bool) →
+  Body (route rom keys) (record c { pc = 0xF4EF; x = 1; decimal = dec })
+    (record d { beam = record d.beam { phase = 49; hold = true } })
+body rom keys c d true = (refl, refl, refl, refl, omega, refl)
+body rom keys c d false = (refl, refl, refl, refl, omega, refl)
+
+-- A fall-through at $F504 would still be at $F50D at instruction 267.
+-- The actual setup reaches $F50F there, leaving 20 cycles to WSYNC
+-- and 23 ticks until the next release.
+abbrev Last : Bus Machine → Cpu → Machine → Type 0
+Last b c d =
+  let r = run Machine b 8 c d in
+  (run Machine b 6 c d).0.pc ≡ 0xF50F →
+  release r.1.beam ≡ d.beam.now + 43
+
+last : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Last (route rom keys) (record c { pc = 0xF504; x = 1 })
+    (record d { beam = record d.beam { phase = 33; hold = false } })
+last rom keys c d = go c.carry
+  where
+    go : (carry : Bool) →
+      Last (route rom keys) (record c { pc = 0xF504; x = 1; carry = carry })
+        (record d { beam = record d.beam { phase = 33; hold = false } })
+    go true pc = let bad : 0xF50D ≡ 0xF50F = pc in absurd (omega only bad)
+    go false pc = omega
+
+entry : (rom : List ℕ) (keys : Inputs) (code : DelayCode rom) (c : Cpu) (d : Machine)
+  (pc x phase : ℕ) (hold : Bool) (R : Bus Machine → Cpu → Machine → Type 0) →
+  c.pc ≡ pc → c.x ≡ x → d.beam.phase ≡ phase → d.beam.hold ≡ hold →
+  R (route rom keys) (record c { pc = pc; x = x })
+    (record d { beam = record d.beam { phase = phase; hold = hold } }) →
+  R (bus rom keys) c d
+entry rom keys code c d pc x phase hold R op index at stop h =
+  let cpu : record c { pc = pc; x = x } ≡ c =
+    ap (λ k. record c { pc = k; x = x }) (sym op) ∙ ap (λ k. record c { x = k }) (sym index) in
+  let machine : record d { beam = record d.beam { phase = phase; hold = hold } } ≡ d =
+    ap (λ k. record d { beam = record d.beam { phase = k; hold = hold } }) (sym at) ∙
+    ap (λ k. record d { beam = record d.beam { hold = k } }) (sym stop) in
+  let overlay = same Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) code in
+  subst (λ b. R b c d) overlay
+    (subst (R (route rom keys) c) machine
+      (subst (λ u. R (route rom keys) u (record d { beam = record d.beam { phase = phase; hold = hold } })) cpu h))
+
+-- The indexed store at instruction 237 preserves X.
+abbrev Next : Bus Machine → Cpu → Machine → Type 0
+Next b c d =
+  let r = run Machine b 1 c d in
+  (r.0.pc ≡ 0xF518) × (r.0.x ≡ 0) × (r.2 ≡ Some 4)
+
+pub releases : (rom : List ℕ) (keys : Inputs) → DelayCode rom →
+  (c : Cpu) (d : Machine) (n x : ℕ) →
+  let b = bus rom keys in
+  (s : SetupAt Machine b (λ z. z.ram) c d n x) →
+  let at = λ (i : ℕ). (run Machine b (s.0 + i) c d).1.beam in
+  release (at 269) ≡ release (at 227) + 152
+releases rom keys code c d n x s =
+  let b = bus rom keys in
+  let j = s.0 in
+  let a = λ (i : ℕ). run Machine b (j + i) c d in
+  let stamp = (timed rom keys code c d n x s).0 in
+  let p = s.4 237 omega (record { pc = 0xF516; indexed = true; base = 16; value = 96; x = 0; y = 255 }) refl in
+  let q = s.4 267 omega (record { pc = 0xF50F; indexed = true; base = 32; value = 224; x = 1; y = 4 }) refl in
+  let fine = advanced Machine b (j + 237) (j + 267) c d omega (λ e. absurd (omega only (e, p.0, q.0))) in
+  let go = entry rom keys code in
+  let step = go (a 237).0 (a 237).1 0xF516 0 (a 237).1.beam.phase (a 237).1.beam.hold Next
+    p.0 p.2 refl refl (refl,refl,refl) in
+  let shift = λ (i k l : ℕ). join Machine b (j + i) k (j + l) c d in
+  let start = shift 237 1 238 omega fine in
+  let one = go (a 238).0 (a 238).1 0xF518 0 28 false First
+    (ap (λ v. v.pc) start.0 ∙ step.0) (ap (λ v. v.x) start.0 ∙ step.1)
+    stamp.2 stamp.3 (first rom keys (a 238).0 (a 238).1 (a 238).0.decimal) in
+  let mid = shift 238 8 246 omega (start.2 (4, step.2)) in
+  let two = go (a 246).0 (a 246).1 0xF4EF 1 49 true Body
+    (ap (λ v. v.pc) mid.0 ∙ one.0) (ap (λ v. v.x) mid.0 ∙ one.1)
+    (ap (λ v. v.beam.phase) mid.1 ∙ one.2) (ap (λ v. v.beam.hold) mid.1 ∙ one.3)
+    (body rom keys (a 246).0 (a 246).1 (a 246).0.decimal) in
+  let check = shift 246 15 261 omega (mid.2 (21, one.5)) in
+  let ok = check.2 (33, two.5) in
+  let third = go (a 261).0 (a 261).1 0xF504 1 33 false Last
+    (ap (λ v. v.pc) check.0 ∙ two.0) (ap (λ v. v.x) check.0 ∙ two.1)
+    (ap (λ v. v.beam.phase) check.1 ∙ two.2) (ap (λ v. v.beam.hold) check.1 ∙ two.3)
+    (last rom keys (a 261).0 (a 261).1) in
+  let hit = third (sym (ap (λ v. v.pc) (shift 261 6 267 omega ok).0) ∙ q.0) in
+  let done = ap (λ v. release v.beam) (shift 261 8 269 omega ok).1 ∙ hit in
+  let f = ap (λ v. v.beam.now) mid.1 ∙ one.4 in
+  let g = ap (λ v. v.beam.now) check.1 ∙ two.4 in
+  omega only (done, f, g, stamp.1)

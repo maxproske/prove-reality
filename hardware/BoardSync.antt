@@ -1,0 +1,131 @@
+-- PHI2 reaches the TIA one half-colour-clock after the CPU sample.
+-- At +4 the old bus is still present. At +5 only the retained storage
+-- nodes need to agree with +4, even if the external address has changed.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  eqb, true, false, not, ◌&&◌, ◌||◌, inl, inr, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌≤◌, ◌<◌, ◌≡◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use
+  Wire, Trace, Stable, advance, clear, Captured, capture, writing, other-colors, at-color, slot
+from Rattle.dragster.crate.proofs.Pads use Write, Lanes, Held, Address, Byte, Edge
+from Rattle.dragster.crate.proofs.Ready use Timing
+from Rattle.dragster.crate.proofs.ClockPad use Phi2Links, Physical, phi2-fall, edge
+from Rattle.dragster.crate.proofs.WsEdge use asserted
+
+abbrev pub line : (ℕ → Wire) → ℕ → ℕ → Wire
+line beam o n = beam (o + 8 * n)
+
+abbrev pub middle : (ℕ → Wire) → ℕ → ℕ → ℕ → Wire
+middle beam o n j = beam (o + 8 * n + 1 + j)
+
+index : (beam : ℕ → Wire) (o : ℕ) (n j : ℕ) → j < 4 →
+  slot (line beam o) (middle beam o) n j ≡ beam (o + 8 * n + 2 * j)
+index beam o n j lt =
+  let eq : (j ≡ 0) ⊎ ((j ≡ 1) ⊎ ((j ≡ 2) ⊎ (j ≡ 3))) = omega only lt in
+  let claim = λ (k : ℕ). slot (line beam o) (middle beam o) n k ≡ beam (o + 8 * n + 2 * k) in
+  let z : claim 0 = ap beam (omega) in
+  let x : claim 1 = ap beam (omega) in
+  let y : claim 2 = ap beam (omega) in
+  let t : claim 3 = ap beam (omega) in
+  elim eq [
+    inl e ↦ subst claim (sym e) z
+  | inr r ↦ elim r [
+      inl e ↦ subst claim (sym e) x
+    | inr v ↦ elim v [
+        inl e ↦ subst claim (sym e) y
+      | inr e ↦ subst claim (sym e) t ] ] ]
+
+slot-low : (b : ℕ → Wire) (w : ℕ → ℕ → Wire) (n i : ℕ) →
+  Trace b w → slot b w n i 2461 ≡ false
+slot-low b w n zero tr = (tr n).0.0.1
+slot-low b w n (suc zero) tr = (tr n).1.0.1
+slot-low b w n (suc (suc zero)) tr = (tr n).2.0.1
+slot-low b w n (suc (suc (suc i))) tr =
+  let a : eqb (suc (suc (suc i))) 0 ≡ false = grind_qf in
+  let c : eqb (suc (suc (suc i))) 1 ≡ false = grind_qf in
+  let e : eqb (suc (suc (suc i))) 2 ≡ false = grind_qf in
+  grind_qf only (a, c, e, (tr n).3.0.1)
+
+-- At phase one the qualifier is still high (Tia.second-sample).
+interior : (beam : ℕ → Wire) (o i k : ℕ) →
+  Timing (line beam o) (middle beam o) 0 → 2 ≤ i → i < 76 →
+  k + 5 ≡ o + 6 * i → beam (k + 5) 406 ≡ false
+interior beam o i k t phase bound exact =
+  let b = line beam o in let w = middle beam o in
+  let j = 3 * i in
+  let low = slot-low b w (0 + j / 4) (j % 4) t.0 in
+  let off = other-colors b w 0 j t.0 t.2 (omega only phase) (omega only bound) in
+  let no : at-color b w 0 j 406 ≡ false = grind_qf only (off, low) in
+  let pin : at-color b w 0 j ≡ beam (k + 5) =
+    index beam o (0 + j / 4) (j % 4) omega ∙ ap beam (omega only exact) in
+  ap (λ z. z 406) (sym pin) ∙ no
+
+abbrev pub Store : (ℕ → Wire) → ℕ → ℕ → Type 0
+Store beam k value =
+  let p = beam (k + 4) in let v = beam (k + 5) in
+  Physical beam (k + 3) × Lanes p × Lanes v × Held p v ×
+  (writing p ≡ true) × (Address p ≡ 2) × (Byte p ≡ value)
+
+pub pulse : (beam cpu : ℕ → Wire) (o i k value : ℕ) →
+  Timing (line beam o) (middle beam o) 0 → 2 ≤ i → i < 76 → k + 5 ≡ o + 6 * i →
+  Phi2Links beam cpu (k + 3) (k + 3) → Store beam k value →
+  let p = beam (k + 4) in let v = beam (k + 5) in
+  Write p v 2 value × (v 332 ≡ true) × (v 1482 ≡ true) × (v 769 ≡ false)
+pulse beam cpu o i k value timing phase bound exact links store =
+  let p = beam (k + 4) in let v = beam (k + 5) in
+  let f = phi2-fall beam cpu o (i - 1) k (k + 3) timing (omega only bound)
+    (omega only (exact,phase)) links in
+  let e : Edge p v = subst (λ j. Edge p (beam j)) omega
+    (subst (λ j. Edge (beam j) (beam (k + 3 + 2))) omega (edge beam (k + 3) store.0 f)) in
+  let write : Write p v 2 value = (e,store.1,store.2,store.3,store.4,store.5,store.6) in
+  let a = capture p e.0 e.2 in
+  let held = e.4 in
+  let h : Captured p v =
+    (held.0 ∙ a.0, held.1 ∙ a.1, held.2 ∙ a.2, held.3 ∙ a.3,
+     held.4 ∙ a.4, held.5 ∙ a.5, held.6 ∙ a.6) in
+  let s = asserted p v v value write e.1 h e.3 (interior beam o i k timing phase bound exact) in
+  (write, s.0, s.1, s.2)
+
+-- Between the write and the first read, each high phase masks clear.
+high : (beam : ℕ → Wire) (o n r k : ℕ) → Trace (line beam o) (middle beam o) →
+  r < 4 → k ≡ o + 8 * n + 1 + 2 * r → beam k 2461 ≡ true
+high beam o n zero k tr lt eq = ap (λ t. beam t 2461) (omega only eq) ∙ (tr n).0.2
+high beam o n (suc zero) k tr lt eq = ap (λ t. beam t 2461) (omega only eq) ∙ (tr n).1.2
+high beam o n (suc (suc zero)) k tr lt eq = ap (λ t. beam t 2461) (omega only eq) ∙ (tr n).2.2
+high beam o n (suc (suc (suc zero))) k tr lt eq = ap (λ t. beam t 2461) (omega only eq) ∙ (tr n).3.2
+high beam o n (suc (suc (suc (suc r)))) k tr lt eq = absurd (omega only lt)
+
+abbrev pub Update : Wire → Wire → Type 0
+Update p v = Stable v × (v 1482 ≡ advance v (p 1482))
+
+abbrev pub Updates : (ℕ → Wire) → ℕ → Type 0
+Updates beam k =
+  Update (beam (k + 5)) (beam (k + 6)) × Update (beam (k + 6)) (beam (k + 7)) ×
+  Update (beam (k + 7)) (beam (k + 8)) × Update (beam (k + 8)) (beam (k + 9))
+
+carry : (p v : Wire) → Update p v → p 1482 ≡ true → clear v ≡ false → v 1482 ≡ true
+carry p v u prev off =
+  let a : v 1267 ≡ not (v 406) = u.0.8 in
+  let b : v 232 ≡ not ((v 1267) || ((v 2057) && false)) = u.0.10 in
+  let c : v 2337 ≡ not (v 1132) = u.0.6 in
+  let d : v 1132 ≡ not (v 1942) = u.0.7 in
+  let e : v 1942 ≡ not (v 2461) = u.0.4 in
+  let q : v 1482 ≡ not (not (p 1482 || v 332) || v 2337 && v 232) = u.1 in
+  grind_qf only (a,b,c,d,e,q,prev,off)
+
+pub first-read : (beam : ℕ → Wire) (o i k : ℕ) →
+  Timing (line beam o) (middle beam o) 0 → 2 ≤ i → i < 76 → k + 5 ≡ o + 6 * i →
+  beam (k + 5) 1482 ≡ true → Updates beam k →
+  beam (k + 9) 1482 ≡ advance (beam (k + 9)) (beam (k + 5) 1482)
+first-read beam o i k t phase bound exact set steps =
+  let j = 3 * i + 1 in
+  let h = high beam o ((3 * i) / 4) ((3 * i) % 4) (k + 6) t.0 omega (omega only exact) in
+  let g = high beam o (j / 4) (j % 4) (k + 8) t.0 omega (omega only exact) in
+  let b = line beam o in let w = middle beam o in
+  let pin : at-color b w 0 j ≡ beam (k + 7) =
+    index beam o (0 + j / 4) (j % 4) omega ∙ ap beam (omega only exact) in
+  let off = ap clear (sym pin) ∙ other-colors b w 0 j t.0 t.2 (omega only phase) (omega only bound) in
+  let x = carry (beam (k + 5)) (beam (k + 6)) steps.0 set (grind_qf only h) in
+  let y = carry (beam (k + 6)) (beam (k + 7)) steps.1 x off in
+  let z = carry (beam (k + 7)) (beam (k + 8)) steps.2 y (grind_qf only g) in
+  steps.3.1 ∙ ap (advance (beam (k + 9))) (z ∙ sym set)

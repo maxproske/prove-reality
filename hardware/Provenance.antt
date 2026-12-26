@@ -1,0 +1,57 @@
+-- Anchor both strips to the latest picture before an observed draw.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  List, inl, inr, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use Bus, pins13, run
+from Rattle.dragster.specs.Bound use Bound, TOP, Wired, vector
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Console use Wiring, console-bound
+
+pub last : (f : ℕ → ℕ) (x k n : ℕ) → k ≤ n → f k ≡ x →
+  (j : ℕ) × (j ≤ n) × (f j ≡ x) × ((i : ℕ) → i ≤ n → f i ≡ x → i ≤ j)
+last f x k zero le hit =
+  let eq : 0 ≡ k = omega only le in
+  (0, omega, ap f eq ∙ hit, λ i bound at. bound)
+last f x k (suc n) le hit =
+  let cases : (f (suc n) ≡ x) ⊎ ((f (suc n) < x) ⊎ (x < f (suc n))) = omega in
+  elim cases [
+    inl here ↦ (suc n, omega, here, λ i bound at. bound)
+  | inr away ↦
+    let earlier : (i : ℕ) → i ≤ suc n → f i ≡ x → i ≤ n =
+      λ i bound at. grind_qf only (bound, at, away) in
+    let r = last f x k n (earlier k le hit) hit in
+    (r.0, omega only r.1, r.2, λ i bound at. r.3 i (earlier i bound at) at)
+  ]
+
+pub cut : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) →
+  Wiring D rom dev ram → Bound rom →
+  (d : D) (c : Cpu) → c.pc ≡ vector rom → Wired c → (k n : ℕ) →
+  let pc = λ (i : ℕ). (run D (pins13 D dev) i c d).0.pc in
+  k ≤ n → pc k ≡ TOP → pc n ≡ 0xF226 →
+  (j : ℕ) × (m : ℕ) × (j ≤ m) × (m ≤ n) × (pc j ≡ TOP) × (pc m ≡ 0xF226) ×
+  ((i : ℕ) → i ≤ n → pc i ≡ TOP → i ≤ j) ×
+  ((i : ℕ) → j ≤ i → pc i ≡ 0xF226 → m ≤ i) ×
+  (let s = run D (pins13 D dev) j c d in
+   (run D (pins13 D dev) (m - j) s.0 s.1).0.pc ≡ 0xF226)
+cut D rom dev ram wire bound d c reset wired k n le top end =
+  let bus = pins13 D dev in
+  let pc = λ (i : ℕ). (run D bus i c d).0.pc in
+  let j = last pc TOP k n le top in
+  let eq : n - 0 ≡ n = omega in
+  let h = last (λ i. pc (n - i)) 0xF226 0 (n - j.0) omega (ap pc eq ∙ end) in
+  let m = n - h.0 in
+  let low : j.0 ≤ m = omega only (j.1, h.1) in
+  let first : (i : ℕ) → j.0 ≤ i → pc i ≡ 0xF226 → m ≤ i =
+    λ i ok at.
+      let cases : (i ≤ n) ⊎ (n < i) = omega in
+      elim cases [
+        inl before ↦
+          let same : n - (n - i) ≡ i = omega only before in
+          omega only (before, h.3 (n - i) (omega only ok) (ap pc same ∙ at))
+      | inr later ↦ omega only later ] in
+  let split = join D bus j.0 (m - j.0) m c d (omega only low)
+    (console-bound D rom dev ram wire bound d c reset wired j.0).0 in
+  (j.0, m, low, omega, j.2, h.2, j.3, first,
+   sym (ap (λ cpu. cpu.pc) split.0) ∙ h.2)

@@ -1,0 +1,49 @@
+-- First $F046 poll on the reset tape. Allow any initial phase and byte
+-- of the 1024-clock timer. The first access is at t=3669 (zero-based).
+from RattleGenerated.Prelude use
+  false, refl, ℕ, ◌<◌, ◌≤◌, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌
+from Rattle.dragster.types use ntsc-Beam as Beam
+from Rattle.dragster.specs.Ntsc use counter, on_read
+
+abbrev poll : Beam → ℕ → Beam
+poll b t = on_read (record b { now = t; hold = false }) 0x284
+
+-- Even when the first read hits $ff and does not restore the divider,
+-- a second sample seven clocks later sees $f8 and restores it.
+abbrev pub twice : Beam → Beam
+twice b = poll (poll b 3669) 3676
+
+pub restored : (b : Beam) → b.loaded ≡ false → b.due ≤ 262144 → 0 < counter b 3669 →
+  let n = twice b in
+  (3676 < n.due) × (n.due ≤ 263766) × (counter (poll b 3669) 3676 ≡ counter n 3676)
+restored b off bound busy =
+  (grind_qf only (off, bound, busy), grind_qf only (off, bound, busy), grind_qf only (off, bound, busy))
+
+abbrev pub stop : Beam → ℕ
+stop b = 3676 + 7 * (((twice b).due - 1024 - 3676 + 6) / 7)
+
+pub startup : (b : Beam) → b.loaded ≡ false → b.due ≤ 262144 → 0 < counter b 3669 →
+  let n = twice b in let z = stop b in
+  (z ≤ 262746) × (counter n z ≡ 0) ×
+  ((k : ℕ) → 3676 + 7 * k < z → 0 < counter n (3676 + 7 * k)) ×
+  ((t : ℕ) → t ≤ z → (poll n t).due ≡ n.due)
+startup b off bound busy =
+  let r = restored b off bound busy in
+  let n = twice b in
+  let valid : n.loaded ≡ false = off in
+  let last : stop b < n.due = omega only r.0 in
+  (omega only r.1, grind_qf only (valid, last, r.0),
+   λ k prev. grind_qf only (valid, prev, last, r.0, r.1),
+   λ t le. grind_qf only (last, le, r.1))
+
+pub normal : (b : Beam) → b.loaded ≡ false → b.due ≡ 1024 →
+  (counter b 3669 ≡ 170) × ((twice b).due ≡ 177750) × (stop b ≡ 176730)
+normal b off initial = (grind_qf, grind_qf, grind_qf)
+
+pub worst : (b : Beam) → b.loaded ≡ false → b.due ≡ 84 →
+  (counter b 3669 ≡ 254) × (stop b ≡ 262746)
+worst b off initial = (grind_qf, grind_qf)
+
+pub bypass : (b : Beam) → b.loaded ≡ false → b.due ≤ 3669 → counter b 3669 ≡ 255 →
+  ((poll b 3669).due ≡ b.due) × (counter (poll b 3669) 3676 ≡ 248) × ((twice b).due ≡ 257629)
+bypass b off late ff = (grind_qf, grind_qf, grind_qf)

@@ -1,0 +1,185 @@
+-- Unbounded digital clock. Inputs may change on every colour-clock
+-- triplet. INTIM is supplied by the tick machine, never by the input.
+from RattleGenerated.Prelude use
+  List, Some, true, false, cond, refl, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌≤◌, ◌<◌, ◌≡◌
+from native.List use get_or
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use Bus, pins13, run
+from Rattle.dragster.types use ntsc-Beam as Beam, frame-Car as Car
+from Rattle.dragster.specs.Ntsc use stall, on_write
+from Rattle.dragster.specs.Riot use reads_intim, writes_tim64t
+from Rattle.dragster.specs.Atari use in_rom, in_ram, written
+from Rattle.dragster.crate.proofs.Timer use Timer, tick, idle
+from Rattle.dragster.crate.proofs.Console use Wiring, console-bound
+from Rattle.dragster.crate.proofs.StripTime use Clock, release
+from Rattle.dragster.crate.proofs.Tape use run-same
+from Rattle.dragster.crate.proofs.Bound use Fine, join
+
+from Rattle.dragster.crate.proofs.Glass use Image, Signal, latest, light
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.specs.Bound use Bound, Lift, TOP, Wired, vector
+from Rattle.dragster.specs.Rules use Fastest
+from Rattle.dragster.specs.Video use Font, Program
+from Rattle.dragster.specs.Scope use Kernel, Stages
+from Rattle.dragster.specs.Frame use car
+
+-- Only now, phase and hold of Beam are used. The finite board's
+-- deadline, frame count and recording buffers play no role.
+pub record Machine : Type 0 where
+  pub ram : ℕ → ℕ
+  pub beam : Beam
+  pub timer : Timer
+
+abbrev pub power : (ℕ → ℕ) → Machine
+power ram = record {
+  ram = ram; timer = (0, 1023, false, false);
+  beam = record { now = 0; phase = 0; hold = false; due = 0; loaded = false; pass = 0 };
+}
+
+abbrev pub Inputs : Type 0
+Inputs = ℕ → ℕ → ℕ
+
+abbrev pub device : List ℕ → Inputs → Bus Machine
+device rom inputs = record {
+  value = λ d a.
+    let b = d.beam in
+    cond (in_rom a) (get_or rom (a % 2048) 0 % 256)
+      (cond (in_ram a) (d.ram (a % 128) % 256)
+        (cond (reads_intim a) (idle d.timer (stall b)).0 (inputs (release b) a) % 256));
+  after_read = λ d a.
+    let b = d.beam in
+    record d {
+      timer = tick (reads_intim a) (idle d.timer (stall b));
+      beam = record b { now = release b + 1; phase = (b.phase + stall b + 1) % 76; hold = false };
+    };
+  after_write = λ d a v.
+    let b = d.beam in
+    let next = on_write b a v in
+    record {
+      ram = cond (in_ram a) (written d.ram (a % 128) v) d.ram;
+      timer = tick false (cond (writes_tim64t a) (v, 0, false, true) d.timer);
+      beam = record b { now = b.now + 1; phase = next.phase; hold = next.hold };
+    };
+}
+
+abbrev pub bus : List ℕ → Inputs → Bus Machine
+bus rom inputs = pins13 Machine (device rom inputs)
+
+pub wiring : (rom : List ℕ) (inputs : Inputs) →
+  Wiring Machine rom (device rom inputs) (λ d. d.ram)
+wiring rom inputs = record {
+  reads = λ d a small. grind_qf;
+  keeps = λ d a small. refl;
+  writes = λ d a v small. refl;
+}
+
+pub clock : (rom : List ℕ) (inputs : Inputs) (o : ℕ) →
+  Clock Machine (bus rom inputs) (λ d. d.beam) o
+clock rom inputs o = record {
+  read = λ d a low high. (refl, refl, refl);
+  write = λ d a v port free low high. (refl, grind only port, grind only (port, free));
+}
+
+abbrev Later : ℕ → Type 0
+Later t = (d : Machine) × (t ≤ d.beam.now)
+
+pub forward : (rom : List ℕ) (inputs : Inputs) (n : ℕ) (c : Cpu) (d : Machine) →
+  d.beam.now ≤ (run Machine (bus rom inputs) n c d).1.beam.now
+forward rom inputs n c d =
+  let t = d.beam.now in
+  let b = bus rom inputs in
+  let follow : Bus (Later t) = record {
+    value = λ p a. b.value p.0 a;
+    after_read = λ p a. (b.after_read p.0 a, omega only p.1);
+    after_write = λ p a v. (b.after_write p.0 a v, omega only p.1);
+  } in
+  let p : Later t = (d, omega) in
+  let same = run-same (Later t) Machine follow b (λ x. x.0)
+    (λ x a. refl, λ x a. refl, λ x a v. refl) n c p in
+  subst (λ z. t ≤ z.beam.now) (sym same.1) (run (Later t) follow n c p).1.1
+
+-- Index both lanes on one absolute half-clock axis, including samples
+-- that cross the line boundary. Pad and pixel reads share this slice.
+abbrev pub slice : (ℕ → Wire) → ℕ → ℕ → ℕ → Wire
+slice beam o y t = beam (6 * o + 456 * y + t)
+
+-- Offsets are half colour clocks from the entry release. Include the
+-- third output latch phase, even on the last column of the last row.
+abbrev pub Lane : List ℕ → Inputs → Cpu → Machine → ℕ → Car → Type 0
+Lane rom inputs c d n racer = racer.out ≡ 0 → 0x61 ≤ racer.far →
+  let b = bus rom inputs in
+  (i : ℕ) × (i + 151 < n) × (let entry = run Machine b i c d in
+    let o = release entry.1.beam in
+    let stop = run Machine b (i + 151) c d in
+    let end = run Machine b n c d in
+    (entry.0.pc ≡ 0xF1DE) × (stop.0.pc ≡ 0xF200) ×
+    (stop.1.beam.now ≡ o + 593) × (stop.1.beam.now ≤ end.1.beam.now) ×
+    ((beam : ℕ → Wire) →
+      let w = slice beam o in
+      ((y x i t : ℕ) → y < 8 → x ≤ 117 → i < 8 → t ≤ 3 →
+        let k = 6 * o + 456 * y + 2 * x + 2 * i + t in
+        (k < 6 * stop.1.beam.now) × (k < 6 * end.1.beam.now) ×
+        (light w (2 * x) y i t ≡ beam k)) ×
+      Image Machine b rom entry.0 entry.1 o racer w) × (stop.0.y ≡ 255) × (stop.1.beam.hold ≡ false))
+
+unfoldable lane : (rom : List ℕ) (inputs : Inputs) (c : Cpu) (d : Machine) (n : ℕ) (a : Car) →
+  Signal Machine (device rom inputs) (λ z. z.beam) rom c d n a → Lane rom inputs c d n a
+lane rom inputs c d n a signal clean over =
+  let h = signal clean over in
+  let i = h.0 in
+  let b = bus rom inputs in
+  let entry = run Machine b i c d in
+  let stop = run Machine b (i + 151) c d in
+  let end = run Machine b n c d in
+  let o = release entry.1.beam in
+  let first = join Machine b i 151 (i + 151) c d refl h.2.0 in
+  let rest = n - (i + 151) in
+  let second = join Machine b (i + 151) rest n c d (omega only h.1) (first.2 h.2.1) in
+  let stamp : stop.1.beam.now ≡ o + 593 =
+    ap (λ z. z.beam.now) first.1 ∙ (h.2.4 (clock rom inputs o)).0 in
+  let later : stop.1.beam.now ≤ end.1.beam.now =
+    subst (λ z. stop.1.beam.now ≤ z.beam.now) (sym second.1)
+      (forward rom inputs rest stop.0 stop.1) in
+  (i, h.1, (h.2.2, ap (λ z. z.pc) first.0 ∙ h.2.3, stamp, later,
+    λ beam. (λ y x j t row right col phase.
+       (omega only (stamp, row, right, col, phase),
+        omega only (stamp, later, row, right, col, phase), ap beam omega),
+      h.2.5 (slice beam o)), ap (λ z. z.y) first.0 ∙ h.2.6,
+    ap (λ z. z.beam.hold) first.1 ∙ (h.2.4 (clock rom inputs o)).2))
+
+-- No graphics trace, strip origin, game state, stall count or clock law
+-- is required. Device state at CPU reset is arbitrary, including the
+-- timer and horizontal phase. The normalized instance is power ram.
+pub display : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
+  Stages rom × Kernel rom → Font rom → Program rom →
+  (inputs : Inputs) (d : Machine) (c : Cpu) → c.pc ≡ vector rom → Wired c →
+  (k n : ℕ) → let b = bus rom inputs in
+  let pc = λ (i : ℕ). (run Machine b i c d).0.pc in
+  k ≤ n → pc k ≡ TOP → pc n ≡ 0xF226 →
+  (j : ℕ) × (m : ℕ) × (j ≤ m) × (m ≤ n) × (pc j ≡ TOP) × (pc m ≡ 0xF226) ×
+  ((i : ℕ) → i ≤ n → pc i ≡ TOP → i ≤ j) ×
+  ((i : ℕ) → j ≤ i → pc i ≡ 0xF226 → m ≤ i) ×
+  (let s = run Machine b j c d in
+   ((run Machine b m c d).1 ≡ (run Machine b (m - j) s.0 s.1).1) ×
+   Lane rom inputs s.0 s.1 (m - j) (car s.1.ram 0) ×
+   Lane rom inputs s.0 s.1 (m - j) (car s.1.ram 1))
+display rom bound lift fastest checks font program inputs d c reset start k n le top end =
+  let dev = device rom inputs in
+  let b = bus rom inputs in
+  let wire = wiring rom inputs in
+  let r = latest Machine dev (λ z. z.ram) (λ z. z.beam) (λ z v. refl)
+    rom wire bound lift fastest checks font program d c reset start k n le top end in
+  let s = run Machine b r.0 c d in
+  let show = lane rom inputs s.0 s.1 (r.1 - r.0) in
+  let fine = (console-bound Machine rom dev (λ z. z.ram) wire bound d c reset start r.0).0 in
+  let split = join Machine b r.0 (r.1 - r.0) r.1 c d (omega only r.2) fine in
+  (r.0, r.1, r.2, r.3, r.4, r.5, r.6, r.7,
+    (split.1, show (car s.1.ram 0) r.8.0, show (car s.1.ram 1) r.8.1))
+
+pub selected : (rom : List ℕ) (inputs : Inputs) (c : Cpu) (d : Machine) (n : ℕ) (a : Car) →
+  (signal : Signal Machine (device rom inputs) (λ z. z.beam) rom c d n a) →
+  (view : Lane rom inputs c d n a) ×
+  ((clean : a.out ≡ 0) (over : 0x61 ≤ a.far) → (view clean over).0 ≡ (signal clean over).0)
+unfolding lane
+selected rom inputs c d n a signal = (lane rom inputs c d n a signal, λ clean over. refl)

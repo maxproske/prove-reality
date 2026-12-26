@@ -1,0 +1,589 @@
+-- Sample both chips on the strip's half-colour-clock axis.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  List, Some, ◌&&◌, ◌||◌, eqb, true, false, not, ltb, inl, inr, refl, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌≤◌, ◌<◌, ◌≡◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu, OneByte, Nop
+from Rattle.cpu.specs.Step use run, step, jump
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.crate.proofs.Period use fetched
+from Rattle.dragster.crate.proofs.Timer use tick as timer-tick, idle
+from Rattle.dragster.types use ntsc-Beam as Beam
+from Rattle.dragster.specs.Ntsc use stall
+from Rattle.dragster.specs.Bound use Bound, Wired, vector
+from Rattle.dragster.specs.Video use Program
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, device, bus, wiring
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.Fetch use Socket, ir, check
+from Rattle.dragster.crate.proofs.Tia use Wire, Trace, Stable, Captured, advance, behavior, other-colors, at-color, cpu-sample, slot, ph0-line
+from Rattle.dragster.crate.proofs.Ready use ReadTrace, Link, Trigger, Timing, Cycle, sampled, Phi1, Phi2, before, tick, phases, Core, Origin, Buffers, Wait, pads,
+  Load, pc-storage, stall-law, pad-byte
+from Rattle.dragster.crate.proofs.Pla use Settled
+from Rattle.dragster.crate.proofs.Pads use Write
+from Rattle.dragster.crate.proofs.WsEdge use asserted
+from Rattle.dragster.crate.proofs.BoardSync use Store, Update, Updates, pulse, first-read
+from Rattle.dragster.crate.proofs.ClockPad use Phi2Links
+from Rattle.dragster.crate.proofs.NextPc use Next, second, Request, request, Edge, entry, Predecode, Start, initial
+from Rattle.dragster.crate.proofs.BoardContact use Pins as BusPins, store as connected, incompatible
+
+abbrev start : Beam → ℕ
+start a = 6 * (a.now - a.phase % 76) + 5
+
+abbrev line : (ℕ → Wire) → Beam → ℕ → Wire
+line beam a n = beam (start a + 8 * n)
+
+abbrev middle : (ℕ → Wire) → Beam → ℕ → ℕ → Wire
+middle beam a n j = beam (start a + 8 * n + 1 + j)
+
+index : (beam : ℕ → Wire) (a : Beam) (n j : ℕ) → j < 4 →
+  slot (line beam a) (middle beam a) n j ≡ beam (start a + 8 * n + 2 * j)
+index beam a n j lt =
+  let eq : (j ≡ 0) ⊎ ((j ≡ 1) ⊎ ((j ≡ 2) ⊎ (j ≡ 3))) = omega only lt in
+  let claim = λ (k : ℕ). slot (line beam a) (middle beam a) n k ≡ beam (start a + 8 * n + 2 * k) in
+  let z : claim 0 = ap beam (omega) in
+  let x : claim 1 = ap beam (omega) in
+  let y : claim 2 = ap beam (omega) in
+  let t : claim 3 = ap beam (omega) in
+  elim eq [
+    inl e ↦ subst claim (sym e) z
+  | inr r ↦ elim r [
+      inl e ↦ subst claim (sym e) x
+    | inr v ↦ elim v [
+        inl e ↦ subst claim (sym e) y
+      | inr e ↦ subst claim (sym e) t ] ] ]
+
+sample : (beam : ℕ → Wire) (a : Beam) (i p : ℕ) → a.phase % 76 ≤ a.now →
+  cpu-sample (line beam a) (middle beam a) 0 p (a.phase % 76 + i) ≡
+    beam (6 * (a.now + i) + 5 + 2 * p)
+sample beam a i p le =
+  let k = 3 * (a.phase % 76 + i) + p in
+  index beam a (0 + k / 4) (k % 4) omega ∙ ap beam (omega only le)
+
+-- The release cycle has index 0 or 76 relative to this line. The
+-- following cycle supplies the CPU phase that transfers the opcode.
+next : (b : ℕ → Wire) (w : ℕ → ℕ → Wire) (j : ℕ) → Timing b w 0 → j ≤ 77 →
+  cpu-sample b w 0 0 j 1123 ≡ false
+next b w j h le =
+  let cases : (j ≤ 76) ⊎ (j ≡ 77) = omega only le in
+  elim cases [
+    inl low ↦ (phases b w 0 j h low).0
+  | inr end ↦
+    let z = ph0-line b w 0 h.0 h.1 h.2 h.3 in
+    ap (λ k. cpu-sample b w 0 0 k 1123) end ∙ (phases b w 57 1 (h.0,h.1,z.2,z.1) omega).0 ]
+
+-- The next opcode read follows one dummy cycle. This is the actual
+-- post-NOP state of the unbounded machine, including peripheral time.
+abbrev pub after : Beam → Beam
+after a = record a { now = release a + 2; phase = 2; hold = false }
+
+pub nop : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Program rom → c.pc ≡ 0xF1DE → d.beam.hold ≡ true →
+  let b = bus rom keys in let r = step Machine b c d in
+  (r.0 ≡ jump c 0xF1DF) × (r.1.beam ≡ after d.beam) × (r.2 ≡ Some 2) ×
+  (r.1.ram ≡ d.ram) × (r.1.timer ≡ timer-tick false (timer-tick false (idle d.timer (stall d.beam))))
+nop rom keys c d program pc held =
+  let b = bus rom keys in
+  let byte : b.value d c.pc ≡ 0xEA = ap (b.value d) pc ∙ (program (λ _. 0)).0.0 in
+  let e = fetched Machine b c d (OneByte Nop) (ap decode byte) in
+  let phase : ((d.beam.phase + stall d.beam + 1) % 76 + 0 + 1) % 76 ≡ 2 = grind only held in
+  (ap (λ z. z.0) e ∙ grind only pc,
+   ap (λ z. z.1.beam) e ∙ grind only (pc,phase),
+   ap (λ z. z.2) e, ap (λ z. z.1.ram) e,
+   ap (λ z. z.1.timer) e ∙ grind only pc)
+
+abbrev pub Second : List ℕ → Cpu → Beam → (ℕ → Wire) → (ℕ → Wire) → Type 0
+Second rom c a beam cpu =
+  let b = line beam a in let w = middle beam a in
+  let j = suc (stall a) in
+  let q = cpu (6 * (a.now + j) + 5) in let s = cpu (6 * (a.now + j) + 9) in
+  let p = λ (i : ℕ). cpu (6 * (a.now + (suc j + i)) + 5) in
+  let v = λ (i : ℕ). cpu (6 * (a.now + (suc j + i)) + 9) in
+  let u = λ (i : ℕ). beam (6 * (a.now + (suc j + i)) + 7) in
+  let x = v 0 in let y = p 1 in
+  2 ≤ a.phase % 76 → Cycle q s → Next q s (p 0) x →
+  ReadTrace b w 57 (after a) p v u →
+  (Trigger s → Origin q s (p 0) x) → Buffers x →
+  Socket rom x (pads x) → Core y → y 558 ≡ false →
+  y 1171 ≡ beam (6 * (a.now + (suc j + 1)) + 5) 1123 →
+  y 197 ≡ x 197 → y 1350 ≡ false → y 926 ≡ false → Load x y → Settled y (jump c 0xF1DF) →
+  (s 1536 ≡ false) × (x 539 ≡ true) × (pads x ≡ 0x11DF) ×
+  (pad-byte x ≡ 0xB1) × (y 879 ≡ true) × (ir y ≡ 0xB1)
+
+abbrev pub Access : List ℕ → Cpu → Beam → Type 0
+Access rom c a =
+  (beam cpu : ℕ → Wire) →
+  let b = line beam a in let w = middle beam a in
+  let p = λ (i : ℕ). cpu (6 * (a.now + i) + 5) in
+  let v = λ (i : ℕ). cpu (6 * (a.now + i) + 9) in
+  let u = λ (i : ℕ). beam (6 * (a.now + i) + 7) in
+  let x = v (stall a) in let q = cpu (6 * release a + 11) in
+  ReadTrace b w 0 a p v u →
+  ((i : ℕ) → i ≤ stall a → Buffers (v i)) →
+  ((i : ℕ) → i < stall a → Wait (v i) (p (suc i)) (v (suc i))) →
+  Origin (cpu (6 * a.now - 1)) (cpu (6 * a.now + 3)) (p 0) (v 0) →
+  pc-storage (p 0) ≡ c.pc % 8192 → Socket rom x (pads x) →
+  Core q → q 558 ≡ false → q 1171 ≡ beam (6 * release a + 11) 1123 →
+  q 197 ≡ x 197 → x 539 ≡ true → q 1350 ≡ false → q 926 ≡ false → Load x q → Settled q c →
+  (q 879 ≡ true) × (ir q ≡ 0xEA) × (pad-byte x ≡ 0xEA) ×
+  ((i : ℕ) → i ≤ stall a →
+    let z = beam (6 * (a.now + i) + 9) in
+    (pads (v i) ≡ 0x11DE) × (v i 1156 ≡ true) × (z 769 ≡ not (ltb i (stall a))) ×
+    (v i 248 ≡ ltb i (stall a)) × (i < stall a → v i 879 ≡ false) ×
+    (beam (6 * (a.now + i) + 5) 1123 ≡ false) × (z 1123 ≡ true)) ×
+  (let j = suc (stall a) in
+    ((i : ℕ) → i ≤ j → Edge (p i) (v i) (p (suc i))) →
+    p 0 832 ≡ false → p 0 248 ≡ false → p 0 1019 ≡ false → Predecode (p j) →
+    (pc-storage (p j) ≡ 0x11DF) × (pc-storage (p (suc j)) ≡ 0x11DF) ×
+    Second rom c a beam cpu)
+
+pub access : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Program rom → (k : ℕ) →
+  let s = run Machine (bus rom keys) k c d in
+  s.0.pc ≡ 0xF1DE → s.1.beam.hold ≡ true → 231 ≤ release s.1.beam →
+  Access rom s.0 s.1.beam
+access rom keys c d bound reset wired program k pc held space
+    beam cpu trace buffers waits origin stored socket core ground link keep sync irq rst load settled =
+  let s = run Machine (bus rom keys) k c d in
+  let a = s.1.beam in
+  let b = line beam a in let w = middle beam a in
+  let p = λ (i : ℕ). cpu (6 * (a.now + i) + 5) in
+  let v = λ (i : ℕ). cpu (6 * (a.now + i) + 9) in
+  let u = λ (i : ℕ). beam (6 * (a.now + i) + 7) in
+  let x = v (stall a) in let q = cpu (6 * release a + 11) in
+  let ready : a.phase % 76 + stall a ≤ 76 = grind only held in
+  let room : a.phase % 76 ≤ a.now = omega only (ready, space) in
+  let pin : cpu-sample b w 0 0 (a.phase % 76 + (stall a + 1)) ≡ beam (6 * release a + 11) =
+    sample beam a (stall a + 1) 0 room ∙ ap beam omega in
+  let low = link ∙ ap (λ z. z 1123) (sym pin) ∙ next b w (a.phase % 76 + (stall a + 1)) trace.0 (omega only ready) in
+  let dev = device rom keys in
+  let bus-check = check Machine rom dev (λ z. z.ram) (λ z. z.beam) (wiring rom keys) bound c d reset wired k
+    (λ z v. Socket rom v (pads v)) (λ z v h high small value. h high ∙ sym value)
+    b w 0 p v u q trace buffers waits (cpu (6 * a.now - 1)) (cpu (6 * a.now + 3))
+      origin stored socket core ground low keep sync irq rst load settled in
+  let byte = ap ((bus rom keys).value s.1) pc ∙ (program (λ _. 0)).0.0 in
+  let data-pin = socket bus-check.0 ∙ sym bus-check.4 ∙ byte in
+  (bus-check.1, bus-check.2 ∙ byte, data-pin,
+   (λ i le.
+     let f = stall-law b w 0 a p v u i trace le in
+     let clocks = phases b w 0 (a.phase % 76 + i) trace.0 (omega only (ready,le)) in
+     let hi : cpu-sample b w 0 2 (a.phase % 76 + i) ≡ beam (6 * (a.now + i) + 9) =
+       sample beam a i 2 room ∙ ap beam omega in
+     let lo : cpu-sample b w 0 0 (a.phase % 76 + i) ≡ beam (6 * (a.now + i) + 5) =
+       sample beam a i 0 room ∙ ap beam omega in
+     (bus-check.5 i le ∙ ap (λ n. n % 8192) pc, f.0,
+      ap (λ z. z 769) (sym hi) ∙ sym (trace.2 i le).10 ∙ f.1, f.2, f.3,
+      ap (λ z. z 1123) (sym lo) ∙ clocks.0, ap (λ z. z 1123) (sym hi) ∙ clocks.1)),
+   λ edges s0 s1 s2 pre.
+     let j = suc (stall a) in
+     let same : q ≡ p j = ap cpu omega in
+     let addr : pc-storage (p 0) ≡ 0x11DE = stored ∙ ap (λ n. n % 8192) pc in
+     let transferred = subst (Load x) same load in
+     let enabled = ap (λ z. z 879) (sym same) ∙ bus-check.1 in
+     let nop-byte = ap ir (sym same) ∙ bus-check.2 ∙ byte in
+     let move = entry b w 0 a p v u trace edges addr s0 s1 s2 pre transferred enabled nop-byte in
+     (move.0,move.1,λ phase cycle control read trigger drive cart cy gnd ph retain high clear pd decoder.
+       let a0 = λ (i : ℕ). p (suc j + i) in
+       let a1 = λ (i : ℕ). v (suc j + i) in
+       let a2 = λ (i : ℕ). u (suc j + i) in
+       let y = a0 1 in
+       let line-end : a.phase % 76 + stall a ≡ 76 = grind only (phase,held) in
+       let at : cpu-sample b w 57 0 3 ≡ beam (6 * (a.now + (suc j + 1)) + 5) =
+         index beam a (57 + 9 / 4) (9 % 4) omega ∙ ap beam (omega only (room,line-end)) in
+       let low = ph ∙ ap (λ z. z 1123) (sym at) ∙ (phases b w 57 3 read.0 omega).0 in
+       let low0 : a0 0 ≡ p (suc j) = ap p omega in
+       second rom (jump s.0 0xF1DF) x (p j) (v j) b w 57 (after a) a0 a1 a2 y program
+         transferred enabled nop-byte pre cycle (ap (λ z. z 710) low0 ∙ (edges j omega).6)
+         control read refl trigger drive (ap pc-storage low0 ∙ move.1)
+         cart cy gnd low retain high clear pd decoder))
+
+-- During this sample the write is still on the TIA pins. It precedes
+-- the first held read by exactly one CPU period.
+slot-low : (b : ℕ → Wire) (w : ℕ → ℕ → Wire) (n i : ℕ) →
+  Trace b w → slot b w n i 2461 ≡ false
+slot-low b w n zero tr = (tr n).0.0.1
+slot-low b w n (suc zero) tr = (tr n).1.0.1
+slot-low b w n (suc (suc zero)) tr = (tr n).2.0.1
+slot-low b w n (suc (suc (suc i))) tr =
+  let a : eqb (suc (suc (suc i))) 0 ≡ false = grind_qf in
+  let c : eqb (suc (suc (suc i))) 1 ≡ false = grind_qf in
+  let e : eqb (suc (suc (suc i))) 2 ≡ false = grind_qf in
+  grind_qf only (a, c, e, (tr n).3.0.1)
+
+interior : (beam : ℕ → Wire) (a : Beam) → Timing (line beam a) (middle beam a) 0 →
+  a.phase % 76 ≤ a.now → 2 ≤ a.phase % 76 → beam (6 * a.now + 3) 406 ≡ false
+interior beam a h room phase =
+  let b = line beam a in let w = middle beam a in
+  let i = 3 * (a.phase % 76) - 1 in
+  let low = slot-low b w (0 + i / 4) (i % 4) h.0 in
+  let off = other-colors b w 0 i h.0 h.2 (omega only phase) omega in
+  let no : at-color b w 0 i 406 ≡ false = grind_qf only (off, low) in
+  let pin : at-color b w 0 i ≡ beam (6 * a.now + 3) =
+    index beam a (0 + i / 4) (i % 4) omega ∙ ap beam (omega only (room,phase)) in
+  ap (λ z. z 406) (sym pin) ∙ no
+
+-- The previous physical RDY latch, including the STA cycle at i = 0.
+abbrev prior : (ℕ → Wire) → Beam → ℕ → Wire
+prior beam a i = beam (6 * (a.now + i) + 3)
+
+abbrev pub Signals : (ℕ → Wire) → (ℕ → Wire) → Beam → ℕ → Type 0
+Signals beam cpu a i =
+  let k = 6 * (a.now + i) in
+  let p = cpu (k + 5) in let v = cpu (k + 9) in
+  let u = beam (k + 7) in let t = beam (k + 9) in
+  Core p × Core v × Phi1 p × Phi2 v × (p 558 ≡ false) × (v 558 ≡ false) ×
+  (p 1171 ≡ beam (k + 5) 1123) × (v 1171 ≡ t 1123) ×
+  (v 402 ≡ p 402) × (v 759 ≡ p 759) × (v 89 ≡ t 769) ×
+  Stable t × Captured u t × (u 646 ≡ v 1156)
+
+abbrev pub Pins : (ℕ → Wire) → (ℕ → Wire) → Beam → ℕ → Type 0
+Pins beam cpu a i =
+  let t = beam (6 * (a.now + i) + 9) in
+  Signals beam cpu a i × (t 1482 ≡ advance t (prior beam a i 1482))
+
+
+-- The same switch and connection requirements apply to the STA and
+-- the first read. No clock values are supplied at the CPU input.
+cycle : (beam cpu : ℕ → Wire) (a : Beam) (i : ℕ) →
+  let k = 6 * (a.now + i) in
+  Signals beam cpu a i → beam (k + 5) 1123 ≡ false → beam (k + 9) 1123 ≡ true →
+  Cycle (cpu (k + 5)) (cpu (k + 9))
+cycle beam cpu a i r lo hi =
+  (r.0,r.1,r.2,r.3,r.4,r.5,r.6 ∙ lo,r.7 ∙ hi,r.8,r.9)
+
+requested : (p v : Wire) → Cycle p v → p 1131 ≡ true → v 1156 ≡ true
+requested p v c read =
+  let gate : p 187 ≡ not (((((((p 710) && false) || (p 1131)) || (p 248)) ||
+    ((p 710) && false)) || ((p 710) && false)) || (p 926)) = c.0.14 in
+  grind_qf only (gate,read,(sampled p v c).0)
+
+abbrev prev : Beam → Beam
+prev a = record a { now = a.now - 1 }
+
+transfer : (beam cpu : ℕ → Wire) (a : Beam) →
+  let k = 6 * a.now in
+  a.phase % 76 ≤ a.now → 2 ≤ a.phase % 76 → Timing (line beam a) (middle beam a) 0 →
+  cpu (k + 3) 1156 ≡ false → Signals beam cpu (prev a) 0 →
+  (cpu (k + 3) 1156 ≡ false) × (cpu (k + 3) 248 ≡ false) ×
+  (cpu (k + 3) 89 ≡ beam (k + 3) 769) × Cycle (cpu (k - 1)) (cpu (k + 3))
+transfer beam cpu a room phase h write r =
+  let k = 6 * ((prev a).now + 0) in
+  let b = line beam a in let w = middle beam a in
+  let j = a.phase % 76 - 1 in
+  let clocks = phases b w 0 j h omega in
+  let exact = λ (p : ℕ).
+    let z = 3 * j + p in
+    let e : cpu-sample b w 0 p j ≡ beam (k + 5 + 2 * p) =
+      index beam a (0 + z / 4) (z % 4) omega ∙ ap beam (omega only (room,phase)) in e in
+  let lo : cpu-sample b w 0 0 j ≡ beam (k + 5) = exact 0 ∙ ap beam omega in
+  let hi : cpu-sample b w 0 2 j ≡ beam (k + 9) = exact 2 ∙ ap beam omega in
+  let c = cycle beam cpu (prev a) 0 r (ap (λ z. z 1123) (sym lo) ∙ clocks.0)
+    (ap (λ z. z 1123) (sym hi) ∙ clocks.1) in
+  let rw : cpu (k + 9) 1156 ≡ false =
+    ap (λ i. cpu i 1156) (omega only (room,phase)) ∙ write in
+  let pass : cpu (k + 9) 248 ≡ false = grind_qf only ((sampled (cpu (k + 5)) (cpu (k + 9)) c).1,rw) in
+  let low : Cycle (cpu (6 * a.now - 1)) (cpu (k + 9)) =
+    subst (λ i. Cycle (cpu i) (cpu (k + 9))) (omega only (room,phase)) c in
+  subst (λ i. (cpu i 1156 ≡ false) × (cpu i 248 ≡ false) × (cpu i 89 ≡ beam i 769) ×
+    Cycle (cpu (6 * a.now - 1)) (cpu i)) (omega only (room,phase)) (rw,pass,r.10,low)
+
+abbrev pub Chain : Beam → (ℕ → Wire) → Type 0
+Chain a beam =
+  (cpu : ℕ → Wire) →
+  let k = 6 * a.now in let s = beam (k + 3) in
+  let b = line beam a in let w = middle beam a in
+  let p = λ (i : ℕ). cpu (6 * (a.now + i) + 5) in
+  let v = λ (i : ℕ). cpu (6 * (a.now + i) + 9) in
+  let u = λ (i : ℕ). beam (6 * (a.now + i) + 7) in
+  2 ≤ a.phase % 76 → Timing b w 0 → Stable s → Captured (beam (k + 1)) s → s 124 ≡ false →
+  Pins beam cpu (prev a) 0 → p 0 1131 ≡ true → ((i : ℕ) → i ≤ stall a → Pins beam cpu a i) →
+  ((i : ℕ) → i < stall a → p (suc i) 197 ≡ v i 197) →
+  (s 332 ≡ true) × (s 1482 ≡ true) × (s 769 ≡ false) ×
+  (cpu (k + 3) 1156 ≡ false) × (cpu (k + 3) 248 ≡ false) × (cpu (k + 3) 89 ≡ false) ×
+  ReadTrace b w 0 a p v u
+
+carry : (beam : ℕ → Wire) (a : Beam) → a.phase % 76 ≤ a.now →
+  beam (6 * a.now + 3) 1482 ≡ true → a.hold ≡ true → (i : ℕ) →
+  prior beam a i 1482 ≡ before (line beam a) (middle beam a) 0 a i
+carry beam a room set held zero =
+  ap (λ k. beam k 1482) omega ∙ set ∙ sym held
+carry beam a room set held (suc i) =
+  let e : tick (line beam a) (middle beam a) 0 a i ≡ prior beam a (suc i) =
+    sample beam a i 2 room ∙ ap beam omega in
+  ap (λ z. z 1482) (sym e)
+
+pub chain : (a : Beam) (beam : ℕ → Wire) (value : ℕ) →
+  a.hold ≡ true → 231 ≤ release a →
+  Write (beam (6 * a.now + 1)) (beam (6 * a.now + 2)) 2 value → Chain a beam
+chain a beam value held space write cpu phase timing stable captured low sta req pins keep =
+  let ready : a.phase % 76 + stall a ≤ 76 = grind only held in
+  let room : a.phase % 76 ≤ a.now = omega only (ready, space) in
+  let k = 6 * a.now in
+  let set = asserted (beam (k + 1)) (beam (k + 2)) (beam (k + 3)) value
+    write stable captured low (interior beam a timing room phase) in
+  let b = line beam a in let w = middle beam a in
+  let drive : beam (k + 1) 646 ≡ false = grind_qf only write.4 in
+  let rw : cpu (k + 3) 1156 ≡ false =
+    ap (λ i. cpu i 1156) (omega only (room,phase)) ∙ sym sta.0.13 ∙
+    ap (λ i. beam i 646) (omega only (room,phase)) ∙ drive in
+  let send = transfer beam cpu a room phase timing rw sta.0 in
+  let clocks = phases b w 0 (a.phase % 76 + 0) timing omega in
+  let lo : cpu-sample b w 0 0 (a.phase % 76 + 0) ≡ beam (6 * (a.now + 0) + 5) =
+    sample beam a 0 0 room ∙ ap beam omega in
+  let hi : cpu-sample b w 0 2 (a.phase % 76 + 0) ≡ beam (6 * (a.now + 0) + 9) =
+    sample beam a 0 2 room ∙ ap beam omega in
+  let first = cycle beam cpu a 0 (pins 0 omega).0 (ap (λ z. z 1123) (sym lo) ∙ clocks.0)
+    (ap (λ z. z 1123) (sym hi) ∙ clocks.1) in
+  let read = requested (cpu (6 * (a.now + 0) + 5)) (cpu (6 * (a.now + 0) + 9)) first req in
+  (set.0, set.1, set.2, send.0, send.1, send.2 ∙ set.2, (timing, read, (λ i le.
+    let r = (pins i le).0 in
+    let hi : tick b w 0 a i ≡ beam (6 * (a.now + i) + 9) =
+      sample beam a i 2 room ∙ ap beam omega in
+    let lo : cpu-sample b w 0 0 (a.phase % 76 + i) ≡ beam (6 * (a.now + i) + 5) =
+      sample beam a i 0 room ∙ ap beam omega in
+    let u = beam (6 * (a.now + i) + 7) in
+    let old = carry beam a room set.1 held i in
+    (r.0,r.1,r.2,r.3,r.4,r.5,r.6 ∙ ap (λ z. z 1123) (sym lo),
+     r.7 ∙ ap (λ z. z 1123) (sym hi),r.8,r.9,r.10 ∙ ap (λ z. z 769) (sym hi),
+     subst Stable (sym hi) r.11, subst (Captured u) (sym hi) r.12,
+     (λ rw. grind_qf only (r.13,rw)),
+     ap (λ z. z 1482) hi ∙ (pins i le).1 ∙ ap (λ z. advance z (prior beam a i 1482)) (sym hi) ∙
+       ap (advance (tick b w 0 a i)) old)), keep))
+
+-- PHI2 variant. The STA samples RDY before the TIA captures the
+-- write. The actual latch update between +5 and +9 starts the wait.
+abbrev Later : (ℕ → Wire) → Beam → ℕ → Type 0
+Later beam a i =
+  let t = beam (6 * (a.now + i) + 9) in
+  t 1482 ≡ advance t (prior beam a i 1482)
+
+updates : (beam : ℕ → Wire) (a : Beam) →
+  a.phase % 76 ≤ a.now → a.hold ≡ true →
+  beam (6 * a.now + 5) 1482 ≡ true →
+  beam (6 * a.now + 9) 1482 ≡ advance (beam (6 * a.now + 9)) (beam (6 * a.now + 5) 1482) →
+  ((i : ℕ) → 0 < i → i ≤ stall a → Later beam a i) →
+  (i : ℕ) → i ≤ stall a →
+  let t = beam (6 * (a.now + i) + 9) in
+  t 1482 ≡ advance t (before (line beam a) (middle beam a) 0 a i)
+updates beam a room held set first later zero le =
+  subst (λ k. beam k 1482 ≡ advance (beam k) a.hold) omega
+    (first ∙ ap (advance (beam (6 * a.now + 9))) (set ∙ sym held))
+updates beam a room held set first later (suc i) le =
+  let e : tick (line beam a) (middle beam a) 0 a i ≡ prior beam a (suc i) =
+    sample beam a i 2 room ∙ ap beam omega in
+  later (suc i) omega le ∙ ap (advance (beam (6 * (a.now + suc i) + 9))) (ap (λ z. z 1482) (sym e))
+
+abbrev pub Board : Beam → ℕ → Type 0
+Board a value =
+  (beam cpu : ℕ → Wire) →
+  let k = 6 * a.now in let s = beam (k + 5) in
+  let b = line beam a in let w = middle beam a in
+  let p = λ (i : ℕ). cpu (6 * (a.now + i) + 5) in
+  let v = λ (i : ℕ). cpu (6 * (a.now + i) + 9) in
+  let u = λ (i : ℕ). beam (6 * (a.now + i) + 7) in
+  2 ≤ a.phase % 76 → Timing b w 0 →
+  Phi2Links beam cpu (k + 3) (k + 3) → BusPins beam cpu k 2 value →
+  Signals beam cpu (prev a) 0 →
+  Request (cpu (k - 1)) (cpu (k + 3)) (p 0) →
+  ((i : ℕ) → i ≤ stall a → Signals beam cpu a i) →
+  Updates beam k → ((i : ℕ) → 0 < i → i ≤ stall a → Later beam a i) →
+  ((i : ℕ) → i < stall a → p (suc i) 197 ≡ v i 197) →
+  Write (beam (k + 4)) s 2 value × (s 332 ≡ true) × (s 1482 ≡ true) × (s 769 ≡ false) ×
+  (cpu (k + 3) 1156 ≡ false) × (cpu (k + 3) 248 ≡ false) × (p 0 248 ≡ false) ×
+  ReadTrace b w 0 a p v u ×
+  (Origin (cpu (k - 1)) (cpu (k + 3)) (p 0) (v 0) →
+    Start (cpu (k - 1)) (cpu (k + 3)) (p 0) → (p 0 832 ≡ false) × (p 0 1019 ≡ false)) ×
+  (Phi2Links beam cpu k k → Write (beam (k + 1)) (beam (k + 2)) 2 value → ⊥)
+
+pub board : (a : Beam) (value : ℕ) → a.hold ≡ true → 231 ≤ release a → Board a value
+board a value held space beam cpu phase timing links bus-pins sta req pins steps later keep =
+  let ready : a.phase % 76 + stall a ≤ 76 = grind only held in
+  let room : a.phase % 76 ≤ a.now = omega only (ready, space) in
+  let k = 6 * a.now in let i = a.phase % 76 in
+  let exact : k + 5 ≡ start a + 6 * i = omega only room in
+  let store = connected beam cpu k 2 value refl refl bus-pins in
+  let set = pulse beam cpu (start a) i k value timing phase omega exact links store in
+  let update = first-read beam (start a) i k timing phase omega exact set.2 steps in
+  let mov = updates beam a room held set.2 update later in
+  let b = line beam a in let w = middle beam a in
+  let send = transfer beam cpu a room phase timing bus-pins.7 sta in
+  let clocks = phases b w 0 (a.phase % 76 + 0) timing omega in
+  let lo : cpu-sample b w 0 0 (a.phase % 76 + 0) ≡ beam (6 * (a.now + 0) + 5) =
+    sample beam a 0 0 room ∙ ap beam omega in
+  let hi : cpu-sample b w 0 2 (a.phase % 76 + 0) ≡ beam (6 * (a.now + 0) + 9) =
+    sample beam a 0 2 room ∙ ap beam omega in
+  let first = cycle beam cpu a 0 (pins 0 omega) (ap (λ z. z 1123) (sym lo) ∙ clocks.0)
+    (ap (λ z. z 1123) (sym hi) ∙ clocks.1) in
+  let low = cpu (6 * (a.now + 0) + 5) in
+  let control = request (cpu (k - 1)) (cpu (k + 3)) low send.3 send.0 first.0 req in
+  let read = requested low (cpu (6 * (a.now + 0) + 9)) first control.0 in
+  (set.0, set.1, set.2, set.3, send.0, send.1, control.1, (timing, read, (λ j le.
+    let r = pins j le in
+    let hi : tick b w 0 a j ≡ beam (6 * (a.now + j) + 9) =
+      sample beam a j 2 room ∙ ap beam omega in
+    let lo : cpu-sample b w 0 0 (a.phase % 76 + j) ≡ beam (6 * (a.now + j) + 5) =
+      sample beam a j 0 room ∙ ap beam omega in
+    let u = beam (6 * (a.now + j) + 7) in
+    (r.0,r.1,r.2,r.3,r.4,r.5,r.6 ∙ ap (λ z. z 1123) (sym lo),
+     r.7 ∙ ap (λ z. z 1123) (sym hi),r.8,r.9,r.10 ∙ ap (λ z. z 769) (sym hi),
+     subst Stable (sym hi) r.11, subst (Captured u) (sym hi) r.12,
+     (λ read-pin. grind_qf only (r.13,read-pin)),
+     ap (λ z. z 1482) hi ∙ mov j le ∙ ap (λ z. advance z (before b w 0 a j)) (sym hi))), keep),
+   λ origin. initial (cpu (k - 1)) (cpu (k + 3)) low send.3 first.0 req origin.0,
+   incompatible beam cpu (start a) (i - 1) k 2 value timing omega (omega only (phase,exact)))
+
+-- Release has cleared the latch. During the dummy access and the
+-- following fetch, the retained write-select is inactive.
+abbrev pub Idle : (ℕ → Wire) → ℕ → Type 0
+Idle beam t = (i : ℕ) → i < 12 →
+  Update (beam (t + i)) (beam (t + suc i)) × (beam (t + suc i) 1813 ≡ true)
+
+inactive : (p v : Wire) → Update p v → v 1813 ≡ true → p 1482 ≡ false → v 1482 ≡ false
+inactive p v h off low =
+  let f : v 1563 ≡ not (v 1813) = h.0.53 in
+  let g : v 947 ≡ not (v 1563) = h.0.52 in
+  let fall : v 332 ≡ not (((((((((v 232) || (v 465)) || (v 2099)) || (v 2454)) ||
+      (v 30)) || (v 947)) || (v 2304)) || (v 1817)) || (v 2659)) = h.0.54 in
+  let q : v 1482 ≡ not (not (p 1482 || v 332) || v 2337 && v 232) = h.1 in
+  grind_qf only (low,off,f,g,fall,q)
+
+quiet : (beam : ℕ → Wire) (t : ℕ) → Idle beam t → beam t 1482 ≡ false →
+  (i : ℕ) → i ≤ 12 → beam (t + i) 1482 ≡ false
+quiet beam t updates clear zero le = ap (λ k. beam k 1482) omega ∙ clear
+quiet beam t updates clear (suc i) le =
+  let h = updates i (omega only le) in
+  inactive (beam (t + i)) (beam (t + suc i)) h.0 h.1
+    (quiet beam t updates clear i (omega only le))
+
+-- Use the next line of the same trace. The two CPU accesses are
+-- at phases 1 and 2, and a read at phase 2 cannot itself stall.
+abbrev pub Following : Beam → (ℕ → Wire) → (ℕ → Wire) → Type 0
+Following a beam cpu =
+  let b = line beam a in let w = middle beam a in
+  let j = suc (stall a) in
+  let p = λ (i : ℕ). cpu (6 * (a.now + (suc j + i)) + 5) in
+  let v = λ (i : ℕ). cpu (6 * (a.now + (suc j + i)) + 9) in
+  let u = λ (i : ℕ). beam (6 * (a.now + (suc j + i)) + 7) in
+  Signals beam cpu a j → Signals beam cpu a (suc j + 0) →
+  Idle beam (6 * (a.now + stall a) + 9) → p 0 1131 ≡ true →
+  Cycle (cpu (6 * (a.now + j) + 5)) (cpu (6 * (a.now + j) + 9)) ×
+  ReadTrace b w 57 (after a) p v u
+
+pub following : (a : Beam) (beam cpu : ℕ → Wire) →
+  a.hold ≡ true → 231 ≤ release a → 2 ≤ a.phase % 76 →
+  Timing (line beam a) (middle beam a) 0 →
+  Signals beam cpu a (stall a) → beam (6 * (a.now + stall a) + 9) 769 ≡ true →
+  Following a beam cpu
+following a beam cpu held space phase timing release-pins ready dummy pins rests req =
+  let b = line beam a in let w = middle beam a in
+  let j = suc (stall a) in let m = suc j + 0 in
+  let carry = ph0-line b w 0 timing.0 timing.1 timing.2 timing.3 in
+  let t : Timing b w 57 = (timing.0,timing.1,carry.2,carry.1) in
+  let wraps : a.phase % 76 + stall a ≡ 76 = grind only (phase,held) in
+  let a1 : cpu-sample b w 57 0 1 ≡ beam (6 * (a.now + j) + 5) =
+    index beam a (57 + 3 / 4) (3 % 4) omega ∙ ap beam (omega only (space,wraps)) in
+  let a2 : cpu-sample b w 57 2 1 ≡ beam (6 * (a.now + j) + 9) =
+    index beam a (57 + 5 / 4) (5 % 4) omega ∙ ap beam (omega only (space,wraps)) in
+  let one = phases b w 57 1 t omega in
+  let dc = cycle beam cpu a j dummy (ap (λ z. z 1123) (sym a1) ∙ one.0)
+    (ap (λ z. z 1123) (sym a2) ∙ one.1) in
+  let k = 6 * (a.now + m) in
+  let lo : cpu-sample b w 57 0 2 ≡ beam (k + 5) =
+    index beam a (57 + 6 / 4) (6 % 4) omega ∙ ap beam (omega only (space,wraps)) in
+  let hi : cpu-sample b w 57 2 2 ≡ beam (k + 9) =
+    index beam a (57 + 8 / 4) (8 % 4) omega ∙ ap beam (omega only (space,wraps)) in
+  let two = phases b w 57 2 t omega in
+  let fc = cycle beam cpu a m pins (ap (λ z. z 1123) (sym lo) ∙ two.0)
+    (ap (λ z. z 1123) (sym hi) ∙ two.1) in
+  let read = requested (cpu (k + 5)) (cpu (k + 9)) fc req in
+  let e = 6 * (a.now + stall a) + 9 in
+  let back = (behavior (beam (6 * (a.now + stall a) + 7)) (beam e) release-pins.11 release-pins.12).3 in
+  let last : beam (e + 11) 1482 ≡ false =
+    quiet beam e rests (grind_qf only (back,ready)) 11 omega in
+  let update : beam (k + 9) 1482 ≡ advance (beam (k + 9)) false =
+    ap (λ i. beam i 1482) omega ∙ (rests 11 omega).0.1 ∙
+      ap (advance (beam (e + suc 11))) last ∙ ap (λ i. advance (beam i) false) omega in
+  let u = beam (k + 7) in
+  (dc,(t,read,λ i le.
+    let eq : i ≡ 0 = omega only le in
+    subst (λ z. Link b w 57 (after a) z (cpu (6 * (a.now + (suc j + z)) + 5))
+      (cpu (6 * (a.now + (suc j + z)) + 9)) (beam (6 * (a.now + (suc j + z)) + 7)))
+      (sym eq) (pins.0,pins.1,pins.2,pins.3,pins.4,pins.5,pins.6 ∙ ap (λ z. z 1123) (sym lo),
+      pins.7 ∙ ap (λ z. z 1123) (sym hi),pins.8,pins.9,pins.10 ∙ ap (λ z. z 769) (sym hi),
+      subst Stable (sym hi) pins.11, subst (Captured u) (sym hi) pins.12,
+      λ rw. grind_qf only (pins.13,rw),
+      ap (λ z. z 1482) hi ∙ update ∙ ap (λ z. advance z false) (sym hi)),
+    λ i lt. absurd (omega only lt)))
+
+abbrev pub FollowingFetch : List ℕ → Cpu → Beam → (ℕ → Wire) → (ℕ → Wire) → Type 0
+FollowingFetch rom c a beam cpu =
+  let b = line beam a in let w = middle beam a in
+  let j = suc (stall a) in
+  let q = cpu (6 * (a.now + j) + 5) in let s = cpu (6 * (a.now + j) + 9) in
+  let p = λ (i : ℕ). cpu (6 * (a.now + (suc j + i)) + 5) in
+  let v = λ (i : ℕ). cpu (6 * (a.now + (suc j + i)) + 9) in
+  let u = λ (i : ℕ). beam (6 * (a.now + (suc j + i)) + 7) in
+  let x = v 0 in let y = p 1 in
+  Signals beam cpu a j → Signals beam cpu a (suc j + 0) →
+  Idle beam (6 * (a.now + stall a) + 9) → p 0 1131 ≡ true →
+  Next q s (p 0) x →
+  (Trigger s → Origin q s (p 0) x) → Buffers x →
+  Socket rom x (pads x) → Core y → y 558 ≡ false →
+  y 1171 ≡ beam (6 * (a.now + (suc j + 1)) + 5) 1123 →
+  y 197 ≡ x 197 → y 1350 ≡ false → y 926 ≡ false → Load x y → Settled y (jump c 0xF1DF) →
+  (s 1536 ≡ false) × (x 539 ≡ true) × (pads x ≡ 0x11DF) ×
+  (pad-byte x ≡ 0xB1) × (y 879 ≡ true) × (ir y ≡ 0xB1)
+
+-- One pair of histories. The write supplies the initial RDY transition,
+-- the read trace and the three initial PC-control facts used by Access.
+abbrev pub Joint : List ℕ → Cpu → Beam → ℕ → Type 0
+Joint rom c a value =
+  (beam cpu : ℕ → Wire) →
+  let k = 6 * a.now in let s = beam (k + 5) in
+  let b = line beam a in let w = middle beam a in
+  let p = λ (i : ℕ). cpu (6 * (a.now + i) + 5) in
+  let v = λ (i : ℕ). cpu (6 * (a.now + i) + 9) in
+  let u = λ (i : ℕ). beam (6 * (a.now + i) + 7) in
+  2 ≤ a.phase % 76 → Timing b w 0 →
+  Phi2Links beam cpu (k + 3) (k + 3) → BusPins beam cpu k 2 value →
+  Signals beam cpu (prev a) 0 →
+  Request (cpu (k - 1)) (cpu (k + 3)) (p 0) →
+  ((i : ℕ) → i ≤ stall a → Signals beam cpu a i) →
+  Updates beam k → ((i : ℕ) → 0 < i → i ≤ stall a → Later beam a i) →
+  ((i : ℕ) → i < stall a → p (suc i) 197 ≡ v i 197) →
+  let x = v (stall a) in let q = cpu (6 * release a + 11) in
+  ((i : ℕ) → i ≤ stall a → Buffers (v i)) →
+  ((i : ℕ) → i < stall a → Wait (v i) (p (suc i)) (v (suc i))) →
+  Origin (cpu (6 * a.now - 1)) (cpu (6 * a.now + 3)) (p 0) (v 0) →
+  Start (cpu (k - 1)) (cpu (k + 3)) (p 0) →
+  pc-storage (p 0) ≡ c.pc % 8192 → Socket rom x (pads x) →
+  Core q → q 558 ≡ false → q 1171 ≡ beam (6 * release a + 11) 1123 →
+  q 197 ≡ x 197 → x 539 ≡ true → q 1350 ≡ false → q 926 ≡ false → Load x q → Settled q c →
+  Write (beam (k + 4)) s 2 value × (s 769 ≡ false) ×
+  (q 879 ≡ true) × (ir q ≡ 0xEA) × (pad-byte x ≡ 0xEA) ×
+  ((i : ℕ) → i ≤ stall a →
+    let z = beam (6 * (a.now + i) + 9) in
+    (pads (v i) ≡ 0x11DE) × (v i 1156 ≡ true) × (z 769 ≡ not (ltb i (stall a))) ×
+    (v i 248 ≡ ltb i (stall a)) × (i < stall a → v i 879 ≡ false) ×
+    (beam (6 * (a.now + i) + 5) 1123 ≡ false) × (z 1123 ≡ true)) ×
+  (let j = suc (stall a) in
+    ((i : ℕ) → i ≤ j → Edge (p i) (v i) (p (suc i))) →
+    Predecode (p j) →
+    (pc-storage (p j) ≡ 0x11DF) × (pc-storage (p (suc j)) ≡ 0x11DF) ×
+    Second rom c a beam cpu × FollowingFetch rom c a beam cpu)
+
+pub join-board : (rom : List ℕ) (c : Cpu) (a : Beam) (value : ℕ) →
+  a.hold ≡ true → 231 ≤ release a → Board a value → Access rom c a → Joint rom c a value
+join-board rom c a value held space link fetch beam cpu phase timing links pins sta req signals steps later keep
+    buffers waits origin start-state stored socket core ground wire same sync irq rst load settled =
+  let contact = link beam cpu phase timing links pins sta req signals steps later keep in
+  let initial-pc = contact.8 origin start-state in
+  let reads = fetch beam cpu contact.7 buffers waits origin stored socket core ground wire same sync irq rst load settled in
+  let rdy : beam (6 * (a.now + stall a) + 9) 769 ≡ true =
+    (reads.3 (stall a) omega).2 ∙ grind_qf in
+  let next-pins = following a beam cpu held space phase timing (signals (stall a) omega) rdy in
+  (contact.0, contact.3, reads.0, reads.1, reads.2, reads.3,
+    λ edges predecode.
+      let pc = reads.4 edges initial-pc.0 contact.6 initial-pc.1 predecode in
+      (pc.0,pc.1,pc.2,λ dummy read rest request control.
+        let next = next-pins dummy read rest request in
+        pc.2 phase next.0 control next.1))

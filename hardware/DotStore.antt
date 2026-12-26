@@ -1,0 +1,67 @@
+-- Link ENABL's elapsed ticks and values using the same access history.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use List, ℕ, None, Some, [], true, false, eqb, cond, ltb, length,
+  refl, inl, inr, ◌+◌, ◌*◌, ◌-◌, ◌%◌, ◌/◌, ◌∷◌, ◌≡◌, ◌<◌
+from native.List use get_or
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Observe use History, schedule
+from Rattle.dragster.crate.proofs.Monitor use enables
+from Rattle.dragster.crate.proofs.Strip use marks, ticks, balls
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Pads use Write, Coupled, elapsed-at
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+
+abbrev Hits : (ℕ → Wire) → (ℕ → Wire) → List ℕ → List ℕ → Type 0
+Hits p v ts vs = (i : ℕ) → i < length ts →
+  let t = get_or ts i 0 in
+  Write (p t) (v t) 31 (get_or vs i 0)
+
+push : (p v : ℕ → Wire) (ts vs : List ℕ) (t z : ℕ) →
+  Write (p t) (v t) 31 z → Hits p v ts vs → Hits p v (t ∷ ts) (z ∷ vs)
+push p v ts vs t z first later zero lt = first
+push p v ts vs t z first later (suc i) lt = later i (omega only lt)
+
+hits : (p v : ℕ → Wire) (o : ℕ) (xs : History) → Coupled p v xs →
+  Hits p v (marks o xs) (balls xs)
+hits p v o [] h = λ i lt. absurd (omega only lt)
+hits p v o (None ∷ xs) h = hits p v o xs h.0
+hits p v o (Some (a, z) ∷ xs) h =
+  let ts = marks o xs in
+  let vs = balls xs in
+  let t = (schedule o xs).tick in
+  let prev = hits p v o xs h.0 in
+  let move : (us ws : List ℕ) → marks o (Some (a, z) ∷ xs) ≡ us →
+      balls (Some (a, z) ∷ xs) ≡ ws → Hits p v us ws → Hits p v (marks o (Some (a, z) ∷ xs)) (balls (Some (a, z) ∷ xs)) =
+    λ us ws e f ok. subst (λ l. Hits p v l (balls (Some (a, z) ∷ xs))) (sym e) (subst (Hits p v us) (sym f) ok) in
+  elim (either (eqb a 31)) [
+    inl selected ↦
+      let addr : a ≡ 31 = grind only selected in
+      let pin = subst (λ i. Write (p i) (v i) a z) (elapsed-at o xs) h.1 in
+      move (t ∷ ts) (z ∷ vs) (taken (eqb a 31) (t ∷ ts) ts selected) (taken (eqb a 31) (z ∷ vs) vs selected)
+        (push p v ts vs t z (subst (λ b. Write (p t) (v t) b z) addr pin) prev)
+  | inr off ↦ move ts vs (skipped (eqb a 31) (t ∷ ts) ts off) (skipped (eqb a 31) (z ∷ vs) vs off) prev
+  ]
+
+abbrev pub dot : ℕ → ℕ → ℕ
+dot m y = cond (eqb m 170) (cond (ltb y 7) 0 2) (cond (ltb y 4) 0 2)
+
+abbrev pad : (ℕ → ℕ → Wire) → ℕ → ℕ → Wire
+pad w phase i = w (i / 76) (6 * (i % 76 + 1) + phase)
+
+pub writes : (w : ℕ → ℕ → Wire) (o m : ℕ) (xs : History) → Coupled (pad w 4) (pad w 5) xs →
+  marks o xs ≡ ticks 7 0 [] → balls xs ≡ enables m →
+  (y : ℕ) → y < 8 → Write (w y 334) (w y 335) 31 (dot m y)
+writes w o m xs h slots values y small =
+  let p = pad w 4 in
+  let v = pad w 5 in
+  let all = subst (Hits p v (marks o xs)) values (hits p v o xs h) in
+  let pairs = subst (λ ts. Hits p v ts (enables m)) slots all in
+  let t = get_or (ticks 7 0 []) (7 - y) 0 in
+  let eq : t ≡ 76 * y + 54 = grind only small in
+  let value : get_or (enables m) (7 - y) 0 ≡ dot m y = grind only small in
+  let raw = pairs (7 - y) (omega only small) in
+  let at : (phase n : ℕ) → n ≡ 330 + phase → pad w phase t ≡ w y n =
+    λ phase n add. ap (λ i. w i (6 * (t % 76 + 1) + phase)) (omega only eq) ∙ ap (w y) (omega only (eq, add)) in
+  subst (λ b. Write (w y 334) (w y 335) 31 b) value
+    (subst (λ b. Write (w y 334) b 31 (get_or (enables m) (7 - y) 0)) (at 5 335 omega)
+      (subst (λ a. Write a (v t) 31 (get_or (enables m) (7 - y) 0)) (at 4 334 omega) raw))

@@ -1,0 +1,118 @@
+-- Follow one ball counter across the eight score rows. At the start
+-- of a line the counter holds through horizontal blank until the
+-- master at 140. The last slave transfer is on the line boundary.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, cond, eqb, true, false, not, refl, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌≡◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use
+  Wire, BallInputs, BallDecode, BallTransfer, BallSize, BallShift, BallCopy,
+  reduceBallInputs, reduceBallDecode, reduceBallShift, reduceBallCopy, reduceBallSize
+from Rattle.dragster.crate.proofs.Positioning use Bits, step, stop
+from Rattle.dragster.crate.proofs.DotWidth use Counter
+from Rattle.dragster.crate.proofs.Point use Chain
+
+abbrev state : Wire → Bits
+state a = (a 2047, a 140, a 649, a 204, a 896, a 1101)
+
+abbrev Cycle : Wire → Wire → Type 0
+Cycle a b =
+  BallInputs a × BallDecode a × BallShift b × BallCopy b × BallSize b ×
+  (a 1702 ≡ true) × (a 1000 ≡ true) × (b 540 ≡ true) ×
+  (a 1000 ≡ true → b 540 ≡ true → BallTransfer a b)
+
+pub tick : (a b : Wire) → Cycle a b → state b ≡ step (state a)
+tick a b h =
+  let f = reduceBallInputs a h.0 in
+  let d = reduceBallDecode a h.1 in
+  let s = reduceBallShift b h.2 in
+  let copy = reduceBallCopy b h.3 in
+  let size = reduceBallSize b h.4 in
+  let t = h.8 h.6 h.7 in
+  let cleared : a 2342 ≡ not (stop (state a)) =
+    grind_qf only (h.5, d.0, d.1, d.2, d.3, f.0, f.1, f.2, f.3, f.4, f.5) in
+  let z : b 2189 ≡ stop (state a) =
+    grind_qf only (cleared, copy, t.12, t.13, size.2, s.6) in
+  let p0 : (state b).0 ≡ (step (state a)).0 = grind_qf only (z, t.0, t.1, s.0, s.7) in
+  let p1 : (state b).1 ≡ (step (state a)).1 = grind_qf only (z, t.2, t.3, s.1, s.8) in
+  let p2 : (state b).2 ≡ (step (state a)).2 =
+    grind_qf only (z, t.4, t.5, s.2, s.9, f.1, f.6, f.7) in
+  let p3 : (state b).3 ≡ (step (state a)).3 = grind_qf only (z, t.6, t.7, s.3, s.10) in
+  let p4 : (state b).4 ≡ (step (state a)).4 = grind_qf only (z, t.8, t.9, s.4, s.11) in
+  let p5 : (state b).5 ≡ (step (state a)).5 = grind_qf only (z, t.10, t.11, s.5, s.12) in
+  grind only (p0, p1, p2, p3, p4, p5)
+
+-- At lap end the slave holds across blank until the next master.
+abbrev pub at : ℕ → ℕ
+at i = cond (eqb i 40) (456 + 140) (140 + 8 * i)
+
+abbrev expected : ℕ → Bits
+expected zero = (true, false, false, false, true, true)
+expected (suc i) = step (expected i)
+
+lap : expected 40 ≡ expected 0
+lap = refl
+
+-- Nine steps suffice on the final row. No transfer past the strip
+-- stop (593 CPU ticks) is consumed.
+abbrev pub Stream : (ℕ → ℕ → Wire) → Type 0
+Stream w =
+  (state (w 0 0) ≡ expected 0) ×
+  ((y i : ℕ) → y < 8 → i < 40 → 40 * y + i < 289 →
+    let a = w y (at i) in let b = w y (at i + 4) in
+    Cycle a b × (state (w y (at (suc i))) ≡ state b)) ×
+  ((y : ℕ) → y < 8 → BallInputs (w y 212) × (w y 212 1702 ≡ true)) ×
+  (state (w 0 140) ≡ state (w 0 0))
+
+walk : (w : ℕ → ℕ → Wire) → Stream w → (y : ℕ) → y < 8 → state (w y 140) ≡ expected 0 →
+  (i : ℕ) → i ≤ 40 → 40 * y + i ≤ 289 → state (w y (at i)) ≡ expected i
+walk w h y row start zero small bound = start
+walk w h y row start (suc i) small bound =
+  let r = h.1 y i row (omega only small) (omega only bound) in
+  r.1 ∙ tick (w y (at i)) (w y (at i + 4)) r.0 ∙
+    ap step (walk w h y row start i (omega only small) (omega only bound))
+
+begin : (w : ℕ → ℕ → Wire) → Stream w → Chain w → (y : ℕ) → y < 8 →
+  state (w y 140) ≡ expected 0
+begin w h chain zero row = h.3 ∙ h.0
+begin w h chain (suc y) row =
+  let e = walk w h y (omega only row) (begin w h chain y (omega only row)) 40 omega (omega only row) in
+  sym (ap state (chain y 140)) ∙ e ∙ lap
+
+pub samples : (w : ℕ → ℕ → Wire) → Stream w → Chain w → (y : ℕ) → y < 8 →
+  Counter (w y 196) false × Counter (w y 204) true × Counter (w y 212) false
+samples w h chain y row =
+  let reach = walk w h y row (begin w h chain y row) in
+  let a = h.1 y 7 row omega (omega only row) in
+  let b = h.1 y 8 row omega (omega only row) in
+  let c = h.2 y row in
+  let p = reach 7 omega (omega only row) in
+  let q = reach 8 omega (omega only row) in
+  let r = reach 9 omega (omega only row) in
+  let x = reduceBallInputs (w y 196) a.0.0 in
+  let z = reduceBallInputs (w y 204) b.0.0 in
+  let u = reduceBallInputs (w y 212) c.0 in
+  ((a.0.5, grind only (p, x.0), λ eq. absurd (grind only eq)),
+   (b.0.5, grind only (q, z.0), λ eq. (grind only (q, z.1), grind only (q, z.2),
+     grind only (q, z.3), grind only q, grind only q)),
+   (c.1, grind only (r, u.0), λ eq. absurd (grind only eq)))
+
+abbrev pub Channels : (ℕ → ℕ → Wire) → Type 0
+Channels w =
+  (state (w 0 0) ≡ expected 0) ×
+  ((y i : ℕ) → y < 8 → i < 40 → 40 * y + i < 289 →
+    let a = w y (at i) in let b = w y (at i + 4) in
+    BallInputs a × BallDecode a × BallShift b × BallCopy b × BallSize b ×
+    (a 1702 ≡ true) × (a 1000 ≡ true → b 540 ≡ true → BallTransfer a b) ×
+    (state (w y (at (suc i))) ≡ state b)) ×
+  ((y : ℕ) → y < 8 → BallInputs (w y 212) × (w y 212 1702 ≡ true)) ×
+  (state (w 0 140) ≡ state (w 0 0))
+
+pub connect : (w : ℕ → ℕ → Wire) → Channels w →
+  ((y i : ℕ) → y < 8 → i < 40 → 40 * y + i < 289 →
+    (w y (at i) 1000 ≡ true) × (w y (at i + 4) 540 ≡ true)) → Stream w
+connect w channels phases =
+  (channels.0, λ y i row lt bound.
+    let pair = phases y i row lt bound in
+    let h = channels.1 y i row lt bound in
+    ((h.0, h.1, h.2, h.3, h.4, h.5, pair.0, pair.1, h.6), h.7), channels.2, channels.3)

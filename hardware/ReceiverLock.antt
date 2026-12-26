@@ -1,0 +1,112 @@
+-- Recover the horizontal origin from one buffered scalar stream.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, not, cond, eqb, refl, inl, inr,
+  ◌⊎◌, ◌≡◌, ◌<◌, ◌≤◌, ◌+◌, ◌-◌, ◌*◌, ◌&&◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Composite use Received, Signal, Pulses, sync, mask, score
+
+abbrev pub Stream : Type 0
+Stream = ℕ → ℕ
+
+abbrev pub lines : Stream → ℕ → Signal
+lines a start y t = a (start + 456 * y + t)
+
+-- A transition into sync. The candidate time is the first low sample.
+abbrev pub edge : Stream → ℕ → Bool
+edge a t = not (sync (a (t - 1))) && sync (a t)
+
+pub seek : (ℕ → Bool) → ℕ → ℕ → ℕ
+seek f i zero = i
+seek f i (suc n) = cond (f i) i (seek f (suc i) n)
+
+first : (f : ℕ → Bool) (i n j : ℕ) → i ≤ j → j < i + n →
+  ((k : ℕ) → i ≤ k → k < j → f k ≡ false) → f j ≡ true → seek f i n ≡ j
+unfolding seek
+first f i zero j lo hi before hit = absurd (omega only (lo,hi))
+first f i (suc n) j lo hi before hit =
+  let test : (i ≡ j) ⊎ (i < j) = omega only lo in
+  elim test [
+    inl now ↦ grind_qf only (now,hit)
+  | inr later ↦
+    let rest = first f (suc i) n j later (omega only hi)
+      (λ k l h. before k (omega only l) h) hit in
+    grind_qf only (before i omega later,rest)
+  ]
+
+-- Any one sample of row zero supplies the vertical anchor. From
+-- anchor+45, row zero's edge is past and row one's is still ahead
+-- or exactly here, even at the two extreme anchor positions.
+abbrev pub Anchor : ℕ → ℕ → Type 0
+Anchor start anchor = (start ≤ anchor) × (anchor < start + 456)
+
+abbrev pub detect : Stream → ℕ → ℕ
+detect a anchor = seek (edge a) (anchor + 45) 456
+
+abbrev pub predicted : Stream → ℕ → ℕ → ℕ
+predicted a anchor y = detect a anchor - 456 + 456 * y
+
+abbrev pub raster : Stream → ℕ → Signal
+raster a anchor = lines a (detect a anchor - 500)
+
+-- The full pulse description excludes every other leading edge.
+pub unique : (a : Stream) (start : ℕ) → Pulses (lines a start) →
+  (y t : ℕ) → y < 8 → t < 456 →
+  edge a (start + 456 * y + t) ≡ eqb t 44
+unique a start h y zero row small = grind only (h y 0 row omega)
+unique a start h y (suc t) row small =
+  let e : start + 456 * y + suc t - 1 ≡ start + 456 * y + t = omega in
+  let prev = ap a e in
+  grind only (prev, h y t row (omega only small), h y (suc t) row small)
+
+pub acquire : (a : Stream) (start anchor : ℕ) → Anchor start anchor →
+  Pulses (lines a start) → detect a anchor ≡ start + 500
+acquire a start anchor bound h =
+  let seen = unique a start h in
+  let before : (k : ℕ) → anchor + 45 ≤ k → k < start + 500 → edge a k ≡ false =
+    λ k l r.
+      let test : (k < start + 456) ⊎ (start + 456 ≤ k) = omega in
+      elim test [
+        inl early ↦
+          let p : k ≡ start + 456 * 0 + (k - start) = omega only (l,bound.0) in
+          ap (edge a) p ∙ seen 0 (k - start) omega (omega only early) ∙ grind only (l,bound.0)
+      | inr late ↦
+          let p : k ≡ start + 456 * 1 + (k - (start + 456)) = omega only late in
+          ap (edge a) p ∙ seen 1 (k - (start + 456)) omega (omega only r) ∙ grind only r
+      ] in
+  let p : start + 500 ≡ start + 456 * 1 + 44 = omega in
+  first (edge a) (anchor + 45) 456 (start + 500)
+    (omega only bound.1) (omega only bound.0) before
+    (ap (edge a) p ∙ seen 1 44 omega omega)
+
+abbrev pub Locked : Stream → ℕ → ℕ → Type 0
+Locked a start anchor =
+  (detect a anchor ≡ start + 500) ×
+  ((y : ℕ) → y < 8 → (predicted a anchor y ≡ start + 456 * y + 44) ×
+    (edge a (predicted a anchor y) ≡ true)) ×
+  (raster a anchor ≡ lines a start) ×
+  ((k : ℕ) → mask (raster a anchor) k ≡ mask (lines a start) k) ×
+  (score (raster a anchor) ≡ score (lines a start))
+
+align : (j start : ℕ) → j ≡ start + 500 →
+  (j - 500 ≡ start) × ((y : ℕ) → j - 456 + 456 * y ≡ start + 456 * y + 44)
+align j start hit = (omega only hit, λ y. omega only hit)
+
+pub lock : (a : Stream) (start anchor : ℕ) → Anchor start anchor →
+  Pulses (lines a start) → Locked a start anchor
+lock a start anchor bound h =
+  let found = acquire a start anchor bound h in
+  let offsets = align (detect a anchor) start found in
+  let same = ap (lines a) offsets.0 in
+  (found, λ y row. (offsets.1 y, ap (edge a) (offsets.1 y) ∙ unique a start h y 44 row omega),
+   same, λ k. ap (λ s. mask s k) same, ap score same)
+
+-- The only clock input to the receiver is anchor. The proof mentions
+-- start to relate the signal to the original lane on the board clock.
+pub retime : (w : ℕ → ℕ → Wire) (a : Stream) (start anchor : ℕ) →
+  Anchor start anchor → Received w (lines a start) →
+  Locked a start anchor × Received w (raster a anchor)
+retime w a start anchor bound got =
+  let result = lock a start anchor bound got.0 in
+  (result, subst (Received w) (sym result.2) got)

@@ -1,0 +1,118 @@
+-- A strip starts at release o. Each observed CPU access occupies a
+-- physical slot. WSYNC can also insert read slots absent from the tap.
+from RattleGenerated.Prelude use
+  None, Some, [], false, true, refl, ℕ, ◌∷◌, ◌≡◌, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from std.Path use ap, subst, ◌∙◌
+from Rattle.dragster.specs.Ntsc use tia
+from Rattle.dragster.crate.proofs.Observe use History, schedule
+from Rattle.dragster.crate.proofs.Period use boundary
+from Rattle.dragster.crate.proofs.Tia use Wire, writing, falling
+from Rattle.dragster.crate.proofs.Ready use Timing
+from Rattle.dragster.crate.proofs.Pads use Coupled, Edge, Write, strobes
+from Rattle.dragster.crate.proofs.Glass use pad
+from Rattle.dragster.crate.proofs.Continuous use slice
+from Rattle.dragster.crate.proofs.BoardSync use line, middle
+from Rattle.dragster.crate.proofs.BoardContact use Pins, write
+from Rattle.dragster.crate.proofs.ClockPad use Physical, Phi2Links, phi2-fall, edge
+
+abbrev tick : History → ℕ
+tick xs = (schedule 0 xs).tick
+
+abbrev time : ℕ → ℕ → ℕ
+time o i = 6 * (o + i + 1)
+
+abbrev start : ℕ → ℕ → ℕ
+start o y = 6 * o + 456 * y + 5
+
+abbrev pub Read : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
+Read beam cpu k =
+  Physical beam (k + 3) × (beam (k + 4) 646 ≡ cpu (k + 3) 1156) ×
+  (cpu (k + 3) 1156 ≡ true)
+
+-- Newest first. A wait begins after the write itself and stops before
+-- the next scheduled transfer. For an ordinary store that range is empty.
+abbrev pub Samples : (ℕ → Wire) → (ℕ → Wire) → ℕ → History → Type 0
+Samples beam cpu o [] = true ≡ true
+Samples beam cpu o (None ∷ xs) =
+  Samples beam cpu o xs × Read beam cpu (time o (tick xs))
+Samples beam cpu o (Some (a, value) ∷ xs) =
+  Samples beam cpu o xs × (tia a ≡ true) × Pins beam cpu (time o (tick xs)) a value ×
+  ((j : ℕ) → tick xs < j → j < tick (Some (a, value) ∷ xs) → Read beam cpu (time o j))
+
+abbrev pub Board : (ℕ → Wire) → (ℕ → Wire) → ℕ → History → Type 0
+Board beam cpu o xs =
+  ((y : ℕ) → 76 * y < tick xs → Timing (line beam (start o y)) (middle beam (start o y)) 0) ×
+  ((i : ℕ) → i < tick xs → Phi2Links beam cpu (time o i + 3) (time o i + 3)) ×
+  Samples beam cpu o xs
+
+abbrev pub Quiet : Wire → Wire → Type 0
+Quiet p v = Edge p v × (writing p ≡ false) ×
+  (v 332 ≡ false) × (v 2060 ≡ false) × (v 902 ≡ false)
+
+abbrev pub Gaps : (ℕ → Wire) → (ℕ → Wire) → History → Type 0
+Gaps p v [] = true ≡ true
+Gaps p v (None ∷ xs) = Gaps p v xs × Quiet (p (tick xs)) (v (tick xs))
+Gaps p v (Some (a, value) ∷ xs) =
+  Gaps p v xs × ((j : ℕ) → tick xs < j → j < tick (Some (a, value) ∷ xs) → Quiet (p j) (v j))
+
+-- At the line boundary the final slot belongs to the previous slice.
+sample : (beam : ℕ → Wire) (o i phase : ℕ) →
+  beam (time o i + phase) ≡ pad (slice beam o) phase i
+sample beam o i phase = ap beam omega
+
+idle : (beam cpu : ℕ → Wire) (o i : ℕ) (xs : History) →
+  Board beam cpu o xs → i < tick xs → Read beam cpu (time o i) →
+  Quiet (pad (slice beam o) 4 i) (pad (slice beam o) 5 i)
+idle beam cpu o i xs h lt r =
+  let k = time o i in
+  let t = h.0 (i / 76) (omega only lt) in
+  let f = phi2-fall beam cpu (start o (i / 76)) (i % 76) k (k + 3) t omega omega (h.1 i lt) in
+  let p = beam (k + 4) in let v = beam (k + 5) in
+  let e : Edge p v = subst (λ j. Edge p (beam j)) omega
+    (subst (λ j. Edge (beam j) (beam (k + 3 + 2))) omega (edge beam (k + 3) r.0 f)) in
+  let rw : writing p ≡ false = grind_qf only (r.1,r.2) in
+  let stop = (falling p v e.0 e.1 e.2 e.3 e.4).0 in
+  let grp = (strobes p v e).0 in
+  let q : Quiet p v =
+    (e,rw,grind_qf only (rw,stop),grind_qf only (rw,grp.0),grind_qf only (rw,grp.1)) in
+  subst (Quiet (pad (slice beam o) 4 i)) (sample beam o i 5)
+    (subst (λ z. Quiet z v) (sample beam o i 4) q)
+
+paid : (a value : ℕ) (xs : History) → tick xs < tick (Some (a, value) ∷ xs)
+paid a value xs = grind only (boundary (tick xs + 1)).0
+
+prefix : (beam cpu : ℕ → Wire) (o : ℕ) (xs ys : History) →
+  Board beam cpu o xs → tick ys ≤ tick xs → Samples beam cpu o ys → Board beam cpu o ys
+prefix beam cpu o xs ys h le s =
+  (λ y lt. h.0 y (omega only (lt,le)), λ i lt. h.1 i (omega only (lt,le)), s)
+
+pub coupled : (beam cpu : ℕ → Wire) (o : ℕ) (xs : History) → Board beam cpu o xs →
+  Coupled (pad (slice beam o) 4) (pad (slice beam o) 5) xs
+coupled beam cpu o [] h = refl
+coupled beam cpu o (None ∷ xs) h =
+  let ys = None ∷ xs in
+  let r = idle beam cpu o (tick xs) ys h omega h.2.1 in
+  (coupled beam cpu o xs (prefix beam cpu o ys xs h omega h.2.0), r.0, r.1)
+coupled beam cpu o (Some (a, value) ∷ xs) h =
+  let ys = Some (a, value) ∷ xs in
+  let lt = paid a value xs in
+  let i = tick xs in
+  let t = h.0 (i / 76) (omega only lt) in
+  let w = write beam cpu (start o (i / 76)) (i % 76) (time o i) a value t omega omega
+    (h.1 i lt) h.2.1 h.2.2 in
+  let hit = subst (λ z. Write (pad (slice beam o) 4 i) z a value) (sample beam o i 5)
+    (subst (λ z. Write z (beam (time o i + 5)) a value) (sample beam o i 4) w) in
+  (coupled beam cpu o xs (prefix beam cpu o ys xs h (omega only lt) h.2.0), hit)
+
+pub silent : (beam cpu : ℕ → Wire) (o : ℕ) (xs : History) → Board beam cpu o xs →
+  Gaps (pad (slice beam o) 4) (pad (slice beam o) 5) xs
+silent beam cpu o [] h = refl
+silent beam cpu o (None ∷ xs) h =
+  let ys = None ∷ xs in
+  (silent beam cpu o xs (prefix beam cpu o ys xs h omega h.2.0),
+   idle beam cpu o (tick xs) ys h omega h.2.1)
+silent beam cpu o (Some (a, value) ∷ xs) h =
+  let ys = Some (a, value) ∷ xs in
+  let lt = paid a value xs in
+  (silent beam cpu o xs (prefix beam cpu o ys xs h (omega only lt) h.2.0),
+   λ j after before. idle beam cpu o j ys h before (h.2.3 j after before))

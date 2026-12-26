@@ -1,0 +1,74 @@
+-- The X=1 pass through RESP increments X to two. CPX makes BCC
+-- fall through to WSYNC, regardless of RAM, ADC flags or decimal mode.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  List, ℕ, Bool, true, false, refl, ◌+◌, ◌%◌, ◌≡◌, ◌≤◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use Bus, run
+from Rattle.dragster.types use ntsc-Beam as Beam
+from Rattle.dragster.specs.Position use DelayCode
+from Rattle.dragster.specs.Ntsc use stall
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring
+from Rattle.dragster.crate.proofs.Position use SetupAt
+from Rattle.dragster.crate.proofs.Alignment use advanced, Aligned
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Overlay use fixed, same
+from Rattle.dragster.crate.proofs.StripTime use release
+
+abbrev inc : Beam → ℕ → Beam
+inc b zero = b
+inc b (suc n) =
+  let a = inc b n in record a { now = release a + 1; phase = (a.phase + stall a + 1) % 76; hold = false }
+
+abbrev sync : Beam → Beam
+sync b =
+  let a = inc b 15 in record a { now = a.now + 1; phase = (a.phase + 1) % 76; hold = true }
+
+-- LDA zp, CLC, ADC #8, INX, CPX #2, BCC and STA WSYNC.
+abbrev Pass : Bus Machine → Cpu → Machine → Type 0
+Pass b c d =
+  let r = run Machine b 8 c d in
+  (r.0.pc ≡ 0xF524) × (r.1.beam ≡ sync (run Machine b 1 c d).1.beam)
+
+fall : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (dec : Bool) →
+  Pass (fixed Machine (bus rom keys)) (record c { pc = 0xF516; x = 1; decimal = dec }) d
+fall rom keys c d false = (refl, refl)
+fall rom keys c d true = (refl, refl)
+
+interval : (b : Beam) → b.phase ≡ 28 → b.hold ≡ false → release (sync b) ≡ b.now + 48
+interval b phase free =
+  let start = record b { phase = 28; hold = false } in
+  let e : b ≡ start = ap (λ p. record b { phase = p }) phase ∙
+    ap (λ h. record b { phase = 28; hold = h }) free in
+  ap (λ a. release (sync a)) e ∙ omega
+
+-- Both endpoints of the interval are suffixes of the same run.
+pub following : (rom : List ℕ) (keys : Inputs) → DelayCode rom →
+  (c : Cpu) (d : Machine) (n x : ℕ) →
+  let b = bus rom keys in
+  (s : SetupAt Machine b (λ z. z.ram) c d n x) → Aligned rom keys c d s.0 →
+  let at = λ (i : ℕ). (run Machine b (s.0 + i) c d).1.beam in
+  release (at 287) ≡ release (at 269) + 76
+following rom keys code c d n x s aligned =
+  let b = bus rom keys in
+  let k = s.0 in
+  let r = run Machine b (k + 279) c d in
+  let pulse = s.4 279 omega (record { pc = 0xF516; indexed = true; base = 16; value = 224; x = 1; y = 255 }) refl in
+  let move = s.4 287 omega (record { pc = 0xF524; indexed = false; base = 42; value = 23; x = 2; y = 255 }) refl in
+  let fine = advanced Machine b (k + 279) (k + 287) c d omega
+    (λ eq. absurd (omega only (pulse.0, move.0, eq))) in
+  let entry = record r.0 { pc = 0xF516; x = 1 } in
+  let eq : entry ≡ r.0 = ap (λ pc. record r.0 { pc = pc; x = 1 }) (sym pulse.0) ∙
+    ap (λ i. record r.0 { x = i }) (sym pulse.2) in
+  let pass = subst (λ cpu. Pass b cpu r.1) eq
+    (subst (λ dev. Pass dev entry r.1)
+      (same Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) code)
+      (fall rom keys r.0 r.1 r.0.decimal)) in
+  let first = join Machine b (k + 279) 1 (k + 280) c d omega fine in
+  let last = join Machine b (k + 279) 8 (k + 287) c d omega fine in
+  let a = (run Machine b (k + 280) c d).1.beam in
+  let phase = aligned.1 in
+  ap (λ z. release z.beam) last.1 ∙ ap release pass.1 ∙
+    ap (λ z. release (sync z.beam)) (sym first.1) ∙
+    interval a phase.2 phase.3 ∙ (omega only phase.1)

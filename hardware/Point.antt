@@ -1,0 +1,99 @@
+-- Eight colour clocks between the ones and tenths columns.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, cond, eqb, ltb, false, true, not, refl, ℕ, ◌+◌, ◌*◌, ◌/◌, ◌≤◌, ◌<◌, ◌≡◌, ◌&&◌, ◌||◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire, bit, asNat
+from Rattle.dragster.crate.proofs.Ball use Initial, leading, Saved, held, Pipeline, output
+from Rattle.dragster.crate.proofs.Glass use light
+from Rattle.dragster.crate.proofs.DotStore use dot as enable
+from Rattle.dragster.crate.proofs.Luma use Levels, UncolouredDot, fill-dot, Separator, Mixer, dark, dot, Polarity
+from Rattle.dragster.crate.proofs.Pads use Write
+from Rattle.dragster.crate.proofs.Positioning use Setup, Row, carrier, active as displayed
+
+abbrev pub Window : (ℕ → Wire) → Type 0
+Window w = (i : ℕ) → i < 8 → let v = w (202 + 2 * i) in
+  ((v 2157 || v 1638) ≡ not (eqb i 3 || eqb i 4)) × ((v 1053 || v 720 || v 1764) ≡ true)
+
+abbrev pub Circuit : (ℕ → ℕ → Wire) → Type 0
+Circuit w =
+  Initial (w 0) × ((y : ℕ) → y < 7 → Saved (w y)) ×
+  ((y i : ℕ) → y < 8 → i < 8 → let t = light w 202 y i in
+    Pipeline (t 0) (t 1) (t 2) × Separator (t 0) (t 1) (t 2) (t 3))
+
+abbrev pub Stores : (ℕ → ℕ → Wire) → ℕ → Type 0
+Stores w m = (y : ℕ) → y < 8 → Write (w y 334) (w y 335) 31 (enable m y)
+
+abbrev pub Chain : (ℕ → ℕ → Wire) → Type 0
+Chain w = (y t : ℕ) → w y (456 + t) ≡ w (suc y) t
+
+abbrev pub level : Bool → ℕ → Bool
+level first zero = first
+level first (suc y) = not (ltb y 4)
+
+live : (w : ℕ → ℕ → Wire) (m : ℕ) → m / 16 ≤ 9 → Chain w → Stores w m → Circuit w →
+  (y i : ℕ) → y < 8 → i < 8 → w y (202 + 2 * i) 2078 ≡ level (not (w 0 0 1683)) y
+live w m bcd chain stores gates zero i row col =
+  let eq : 202 + 2 * i ≡ suc (201 + 2 * i) = omega in
+  ap (λ t. w 0 t 2078) eq ∙ (leading (w 0) gates.0 (201 + 2 * i) (omega only col)).0
+live w m bcd chain stores gates (suc y) i row col =
+  let eq : 456 + (202 + 2 * i) ≡ 335 + (323 + 2 * i) = omega in
+  let old = held (w y) (enable m y) (stores y (omega only row)) (gates.1 y (omega only row))
+    (323 + 2 * i) (omega only col) in
+  let high : bit (enable m y) 6 ≡ not (ltb y 4) = grind only bcd in
+  sym (ap (λ (p : Wire). p 2078) (chain y (202 + 2 * i))) ∙
+    ap (λ t. w y t 2078) eq ∙ old ∙ high
+
+abbrev pub Shape : (ℕ → ℕ → Wire) → Type 0
+Shape w = (y i : ℕ) → y < 8 → i < 8 →
+  dark (light w 202) y i ≡ asNat ((eqb i 3 || eqb i 4) && level (not (w 0 0 1683)) y)
+
+pub render : (w : ℕ → ℕ → Wire) (m : ℕ) → m / 16 ≤ 9 → Chain w → Stores w m →
+  (s : Setup) → ((y : ℕ) → y < 8 → Row s y (w y)) →
+  Circuit w → ((y : ℕ) → y < 8 → Window (w y)) → Shape w
+render w m bcd chain stores s rows gates windows y i row col =
+  let t = light w 202 y i in
+  let sample = λ (j : ℕ) (small : j < 4).
+    carrier s y (w y) (rows y row) (202 + 2 * i + j) omega (omega only (col, small)) in
+  let phase : Polarity (t 0) (t 1) (t 2) (t 3) =
+    (sample 0 omega ∙ grind, sample 1 omega ∙ grind,
+     sample 2 omega ∙ grind, sample 3 omega ∙ grind,
+     displayed s y (w y) (rows y row) (202 + 2 * i + 0) omega (omega only col)) in
+  let path = gates.2 y i row col in
+  let size = windows y row i col in
+  let active = eqb i 3 || eqb i 4 in
+  let eq : t 0 ≡ w y (202 + 2 * i) = ap (w y) omega in
+  let mask = ap (λ (v : Wire). v 2157 || v 1638) eq ∙ size.0 in
+  let extra = ap (λ (v : Wire). v 1053 || v 720 || v 1764) eq ∙ size.1 in
+  let mark = output (t 0) (t 1) (t 2) active path.0 phase.0 phase.1 phase.2 mask extra in
+  let input = ap (λ (v : Wire). v 2078) eq ∙ live w m bcd chain stores gates y i row col in
+  dot (light w 202) y i path.1 phase ∙ ap asNat (mark ∙ ap (λ v. active && v) input)
+
+abbrev pub Network : (ℕ → ℕ → Wire) → Type 0
+Network w =
+  Initial (w 0) × ((y : ℕ) → y < 7 → Saved (w y)) ×
+  ((y i : ℕ) → y < 8 → i < 8 → let t = light w 202 y i in
+    Pipeline (t 0) (t 1) (t 2) × Mixer (t 0) (t 1) (t 2) (t 3))
+
+pub connect : (w : ℕ → ℕ → Wire) → Network w →
+  ((y i : ℕ) → y < 8 → i < 8 →
+    let v = light w 202 y i 0 in (v 1790 ≡ false) × (v 2115 ≡ false)) → Circuit w
+connect w net idle =
+  (net.0, net.1, λ y i row col.
+    let g = net.2 y i row col in
+    let q = idle y i row col in
+    (g.0, (g.1, q.0, q.1)))
+
+abbrev pub PlainNetwork : (ℕ → ℕ → Wire) → Type 0
+PlainNetwork w =
+  Initial (w 0) × ((y : ℕ) → y < 7 → Saved (w y)) ×
+  ((y i : ℕ) → y < 8 → i < 8 → let t = light w 202 y i in
+    Pipeline (t 0) (t 1) (t 2) × UncolouredDot (t 0) (t 1) (t 2) (t 3))
+
+pub colour-dot : (w : ℕ → ℕ → Wire) → PlainNetwork w →
+  ((y i : ℕ) → y < 8 → i < 8 → Levels (light w 202 y i 2)) → Network w
+colour-dot w plain levels =
+  (plain.0, plain.1, λ y i small lt.
+    let t = light w 202 y i in
+    let h = plain.2 y i small lt in
+    (h.0, fill-dot (t 0) (t 1) (t 2) (t 3) h.1 (levels y i small lt)))

@@ -1,0 +1,167 @@
+-- Address decoding on the thirteen 6507 pads. A7 selects RIOT when
+-- A12 is low. A9 then separates the RIOT register file from its RAM.
+from RattleGenerated.Prelude use
+  Bool, List, false, true, cond, eqb, not, refl, ℕ, ◌&&◌, ◌||◌, ◌≡◌, ◌+◌, ◌*◌, ◌%◌, ◌/◌, ◌<◌, ◌≤◌
+from native.List use get_or
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.specs.Atari use in_rom, in_ram, written
+from Rattle.dragster.specs.Riot use io, reads_intim, writes_tim64t
+from Rattle.dragster.specs.Ntsc use tia, stall, peripheral
+from Rattle.dragster.types use ntsc-Beam as Beam
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Ready use pads, pad-byte
+from Rattle.dragster.crate.proofs.Fetch use Socket, Coupled
+from Rattle.dragster.crate.proofs.Timer use idle, tick
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, device
+
+abbrev pub riot : Wire → Bool
+riot v = not (v 1237) && v 1493
+
+abbrev pub ram : Wire → Bool
+ram v = riot v && not (v 148)
+
+abbrev pub registers : Wire → Bool
+registers v = riot v && v 148
+
+-- A1 and A3 do not affect the counter byte. A3's interrupt enable is
+-- outside this model. Read and write selects share some addresses.
+abbrev pub intim : Wire → Bool
+intim v = registers v && v 1340 && not (v 268)
+
+abbrev pub tim64t : Wire → Bool
+tim64t v = registers v && v 435 && v 1340 && v 451 && not (v 268)
+
+abbrev pub cell : Wire → ℕ
+cell v = cond (v 268) 1 0 + cond (v 451) 2 0 + cond (v 1340) 4 0 +
+  cond (v 211) 8 0 + cond (v 435) 16 0 + cond (v 736) 32 0 + cond (v 887) 64 0
+
+abbrev pub offset : Wire → ℕ
+offset v = cell v + cond (v 1493) 128 0 + cond (v 230) 256 0 +
+  cond (v 148) 512 0 + cond (v 1443) 1024 0
+
+pub address : (v : Wire) →
+  (pads v < 8192) × (pads v % 128 ≡ cell v) × (pads v % 2048 ≡ offset v) ×
+  (4096 ≤ pads v → v 1237 ≡ true)
+address v =
+  let c : cell v < 128 = grind_qf in
+  let a : offset v < 2048 = grind_qf only c in
+  let low : offset v % 128 ≡ cell v = grind_qf only c in
+  let rom : pads v % 2048 ≡ offset v = grind_qf only a in
+  let reduce : pads v % 128 ≡ offset v % 128 = omega only rom in
+  (grind_qf only a, reduce ∙ low,
+   rom, λ hi. grind_qf only (hi,a))
+
+pub chips : (v : Wire) →
+  (in_rom (pads v) ≡ v 1237) × (tia (pads v) ≡ (not (v 1237) && not (v 1493))) ×
+  (in_ram (pads v) ≡ ram v) × (io (pads v) ≡ registers v)
+chips v =
+  (grind_qf, grind_qf, grind_qf, grind_qf)
+
+pub timer : (v : Wire) →
+  (reads_intim (pads v) ≡ intim v) × (writes_tim64t (pads v) ≡ tim64t v)
+timer v =
+  let io-pin = (chips v).3 in
+  (grind_qf only io-pin, grind_qf only io-pin)
+
+pub aliases : (reads_intim 0x286 ≡ true) × (reads_intim 0x296 ≡ true) ×
+  (writes_tim64t 0x29E ≡ true) × (writes_tim64t 0x286 ≡ false) ×
+  (writes_tim64t 0x294 ≡ false) × (writes_tim64t 0x295 ≡ false) × (writes_tim64t 0x297 ≡ false)
+aliases = (refl,refl,refl,refl,refl,refl,refl)
+
+-- Finite NTSC inputs only recognize the canonical switch and trigger
+-- addresses. Record the different values returned for register mirrors.
+pub peripheral-mirrors : (b : Beam) →
+  (peripheral b 0 0x280 ≡ 255) × (peripheral b 0 0x288 ≡ 8) ×
+  (peripheral b 0 0x282 ≡ 255) × (peripheral b 0 0x28A ≡ 10) ×
+  (peripheral b 0 0x0C ≡ 140) × (peripheral b 0 0x1C ≡ 28) ×
+  (peripheral b 0 0x0D ≡ 140) × (peripheral b 0 0x1D ≡ 29)
+peripheral-mirrors b = (refl,refl,refl,refl,refl,refl,refl,refl)
+
+-- Predicted data from the board. Inputs are indexed by the full pad
+-- address at release, so the external source controls any port mirrors.
+abbrev pub response : List ℕ → Inputs → Machine → Wire → ℕ
+response rom keys d v =
+  let b = d.beam in
+  cond (v 1237) (get_or rom (offset v) 0 % 256)
+    (cond (ram v) (d.ram (cell v) % 256)
+      (cond (intim v) (idle d.timer (stall b)).0 (keys (release b) (pads v)) % 256))
+
+pub value : (rom : List ℕ) (keys : Inputs) (d : Machine) (v : Wire) →
+  (device rom keys).value d (pads v) ≡ response rom keys d v
+value rom keys d v =
+  let a = address v in
+  let h = chips v in
+  let b = d.beam in
+  let other = λ (x : Bool). cond x (idle d.timer (stall b)).0 (keys (release b) (pads v)) % 256 in
+  let mem = λ (x : ℕ) (y z : Bool). cond y (d.ram x % 256) (other z) in
+  let cart = λ (x : ℕ) (y : Bool) (z : ℕ). cond y (get_or rom x 0 % 256) z in
+  let lower = ap (λ x. mem x (in_ram (pads v)) (reads_intim (pads v))) a.1 ∙
+    ap (λ x. mem (cell v) x (reads_intim (pads v))) h.2 ∙
+    ap (mem (cell v) (ram v)) (timer v).0 in
+  let rest = mem (cell v) (ram v) (intim v) in
+  ap (cart (pads v % 2048) (in_rom (pads v))) lower ∙
+  ap (λ x. cart x (in_rom (pads v)) rest) a.2 ∙ ap (λ x. cart (offset v) x rest) h.0
+
+pub socket : (rom : List ℕ) (v : Wire) →
+  (v 1237 ≡ true → pad-byte v ≡ get_or rom (offset v) 0 % 256) → Socket rom v (pads v)
+socket rom v pins hi =
+  let a = address v in
+  pins (a.3 hi) ∙ ap (λ i. get_or rom i 0 % 256) (sym a.2)
+
+-- A held read acknowledges INTIM once, after all idle timer cycles.
+pub read : (rom : List ℕ) (keys : Inputs) (d : Machine) (v : Wire) →
+  v 1156 ≡ true → pad-byte v ≡ response rom keys d v →
+  let next = (device rom keys).after_read d (pads v) in
+  Coupled Machine (device rom keys) d v × Socket rom v (pads v) ×
+  (next.beam.now ≡ release d.beam + 1) × (next.ram ≡ d.ram) ×
+  (next.timer ≡ tick (v 1156 && intim v) (idle d.timer (stall d.beam))) ×
+  (intim v ≡ true → pad-byte v ≡ (idle d.timer (stall d.beam)).0 % 256) ×
+  (ram v ≡ true → pad-byte v ≡ d.ram (cell v) % 256)
+read rom keys d v rw data-pin =
+  let timer-pin : reads_intim (pads v) ≡ (v 1156 && intim v) = grind_qf only ((timer v).0,rw) in
+  (data-pin ∙ sym (value rom keys d v),
+   socket rom v (λ hi. grind only (hi,data-pin)), refl, refl,
+   ap (λ x. tick x (idle d.timer (stall d.beam))) timer-pin,
+   λ hit. grind only (hit,data-pin), λ hit. grind only (hit,data-pin))
+
+pub write : (rom : List ℕ) (keys : Inputs) (d : Machine) (v : Wire) →
+  v 1156 ≡ false →
+  let byte = pad-byte v in
+  let next = (device rom keys).after_write d (pads v) byte in
+  (next.beam.now ≡ d.beam.now + 1) ×
+  (next.ram ≡ cond (ram v) (written d.ram (cell v) byte) d.ram) ×
+  (next.timer ≡ tick false (cond (not (v 1156) && tim64t v) (byte, 0, false, true) d.timer)) ×
+  (tim64t v ≡ true → next.timer ≡ tick false (byte, 0, false, true))
+write rom keys d v rw =
+  let byte = pad-byte v in
+  let mem = λ (x : Bool) (y : ℕ). cond x (written d.ram y byte) d.ram in
+  let run = λ (x : Bool). tick false (cond x (byte, 0, false, true) d.timer) in
+  let load : writes_tim64t (pads v) ≡ (not (v 1156) && tim64t v) = grind_qf only ((timer v).1,rw) in
+  (refl, ap (λ x. mem x (pads v % 128)) (chips v).2 ∙ ap (mem (ram v)) (address v).1,
+   ap run load, λ hit. ap run ((timer v).1 ∙ hit))
+
+-- Eight positive-logic data pads. The fetch path uses the complementary
+-- input to opcode on each wire.
+abbrev pub DataPins : Wire → ℕ → Type 0
+DataPins v n =
+  (v 1005 ≡ eqb (n % 2) 1) × (v 82 ≡ eqb (n / 2 % 2) 1) ×
+  (v 945 ≡ eqb (n / 4 % 2) 1) × (v 650 ≡ eqb (n / 8 % 2) 1) ×
+  (v 1393 ≡ eqb (n / 16 % 2) 1) × (v 175 ≡ eqb (n / 32 % 2) 1) ×
+  (v 1591 ≡ eqb (n / 64 % 2) 1) × (v 1349 ≡ eqb (n / 128 % 2) 1)
+
+pub assemble : (v : Wire) (n : ℕ) → DataPins v n → pad-byte v ≡ n % 256
+assemble v n h =
+  let a : cond (not (v 1005)) 0 1 ≡ n % 2 = grind_qf only h.0 in
+  let b : cond (not (v 82)) 0 2 ≡ 2 * (n / 2 % 2) = grind_qf only h.1 in
+  let c : cond (not (v 945)) 0 4 ≡ 4 * (n / 4 % 2) = grind_qf only h.2 in
+  let d : cond (not (v 650)) 0 8 ≡ 8 * (n / 8 % 2) = grind_qf only h.3 in
+  let e : cond (not (v 1393)) 0 16 ≡ 16 * (n / 16 % 2) = grind_qf only h.4 in
+  let f : cond (not (v 175)) 0 32 ≡ 32 * (n / 32 % 2) = grind_qf only h.5 in
+  let g : cond (not (v 1591)) 0 64 ≡ 64 * (n / 64 % 2) = grind_qf only h.6 in
+  let i : cond (not (v 1349)) 0 128 ≡ 128 * (n / 128 % 2) = grind_qf only h.7 in
+  omega only (a,b,c,d,e,f,g,i)
+
+pub cartridge : (rom : List ℕ) (v : Wire) →
+  (v 1237 ≡ true → DataPins v (get_or rom (offset v) 0)) → Socket rom v (pads v)
+cartridge rom v drive = socket rom v (λ hi. assemble v (get_or rom (offset v) 0) (drive hi))

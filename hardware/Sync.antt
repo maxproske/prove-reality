@@ -1,0 +1,106 @@
+-- Horizontal synchronisation on an ordinary score line. SYNC is an
+-- open-drain output. The assertion is conduction to VSS, not voltage.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, inl, inr, ◌⊎◌, eqb, leb, ltb, true, false, not, refl, ◌≡◌, ◌&&◌, ◌||◌,
+  ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use
+  Wire, high, SyncDecode, SyncLatch, SyncDriver, reduceSyncDecode, reduceSyncLatch,
+  reduceSyncDriver, syncOut, syncPad
+from Rattle.dragster.crate.proofs.Pads use Driven
+from Rattle.dragster.crate.proofs.Tia use sync-taps, Scan
+from Rattle.dragster.crate.proofs.Blank use aligned
+from Rattle.dragster.crate.proofs.Positioning use Setup, Row, horizontal, previous-scan, scan as beam
+
+abbrev edge : ℕ → ℕ
+edge i = 4 + 8 * i
+
+abbrev Transfer : Wire → Wire → Type 0
+Transfer a b =
+  SyncDecode a × SyncLatch b × (a 2057 ≡ true) × (b 693 ≡ true) ×
+  (b 1199 ≡ a 243) × (b 1792 ≡ a 2602) × (b 1508 ≡ a 86) ×
+  (b 2276 ≡ b 271) × (b 1314 ≡ b 388)
+
+abbrev Clock : (ℕ → Wire) → Type 0
+Clock w =
+  ((i : ℕ) → i < 57 → Transfer (w (edge i + 5)) (w (edge (suc i)))) ×
+  ((i t : ℕ) → edge i ≤ t → t < edge (suc i) → t < 460 → w t 86 ≡ w (edge i) 86)
+
+abbrev window : ℕ → Bool
+window i = leb 5 i && ltb i 9
+
+abbrev pub sink : Wire → Bool
+sink v = not (high v syncPad 9999 1782)
+
+-- Even an arbitrary incoming latch is cleared by group eight. The
+-- last transfer on the preceding line supplies group zero on this one.
+advance : (w : ℕ → Wire) → Scan (λ t. aligned w (t + 1)) → Clock w →
+  (i : ℕ) → i < 57 →
+  w (edge (suc i)) 86 ≡ (not (eqb i 8) && (eqb i 4 || w (edge i) 86))
+advance w scan h i small =
+  let a = w (edge i + 5) in let b = w (edge (suc i)) in
+  let hold = h.1 i (edge i + 5) omega omega (omega only small) in
+  let tr = h.0 i small in
+  let d = reduceSyncDecode a tr.0 in
+  let p = reduceSyncLatch b tr.1 in
+  let taps = sync-taps (λ t. aligned w (t + 1)) scan i small in
+  let eq : aligned w (8 * i + 4 + 1) ≡ a = ap w omega in
+  let start : a 243 ≡ eqb i 4 = grind only (eq, taps.0, d.0) in
+  let stop : a 2602 ≡ eqb i 8 = grind only (eq, taps.1, d.1) in
+  let out : b 86 ≡ (not (a 2602) && (a 243 || a 86)) =
+    grind_qf only (tr.4, tr.5, tr.6, tr.7, tr.8, p.0, p.1, p.2, p.3) in
+  grind only (start, stop, out, hold)
+
+cleared : (w : ℕ → Wire) → Scan (λ t. aligned w (t + 1)) → Clock w →
+  (i : ℕ) → i ≤ 57 → 9 ≤ i → w (edge i) 86 ≡ false
+cleared w scan h zero le lo = absurd (omega only lo)
+cleared w scan h (suc i) le lo =
+  let step = advance w scan h i (omega only le) in
+  let cases : (i ≡ 8) ⊎ (9 ≤ i) = omega only lo in
+  elim cases [
+    inl hit ↦ grind only (step,hit)
+  | inr late ↦ grind only (step,late,cleared w scan h i (omega only le) late)
+  ]
+
+latch : (w : ℕ → Wire) → Scan (λ t. aligned w (t + 1)) → Clock w → w 4 86 ≡ false →
+  (i : ℕ) → i < 57 → w (edge i) 86 ≡ window i
+latch w scan h init zero small = init
+latch w scan h init (suc i) small =
+  let prev = latch w scan h init i (omega only small) in
+  let step = advance w scan h i (omega only small) in
+  grind only (step, prev)
+
+abbrev pub Continuous : Setup → ℕ → (ℕ → Wire) → Type 0
+Continuous s y w = Clock (beam s (s.n + y)) × Clock w ×
+  ((t : ℕ) → t < 456 → let v = w t in
+    SyncDriver v × Driven v syncOut 1003 × (v 596 ≡ false))
+
+pub full : (s : Setup) (y : ℕ) (w : ℕ → Wire) → Row s y w → Continuous s y w →
+  (t : ℕ) → t < 456 → sink (w t) ≡ (leb 44 t && ltb t 76)
+full s y w row h t hi =
+  let old = beam s (s.n + y) in
+  let done = cleared old (previous-scan s y w row) h.0 in
+  let same : (j : ℕ) → w j 86 ≡ old (456 + j) 86 =
+    λ j. ap (λ f. f j 86) row.10 ∙ ap (λ k. s.beam k 86) omega in
+  let init : w 4 86 ≡ false = same 4 ∙ done 57 omega omega in
+  let cases : (t < 4) ⊎ (4 ≤ t) = omega in
+  let expected : w t 86 ≡ (leb 44 t && ltb t 76) =
+    elim cases [
+      inl early ↦
+        let held = h.0.1 56 (456 + t) omega (omega only early) (omega only early) in
+        let off = same t ∙ held ∙ done 56 omega omega in
+        grind only (early, off)
+    | inr late ↦
+        let i = (t - 4) / 8 in
+        let phase = latch w (horizontal s y w row) h.1 init i (omega only hi) in
+        let at = h.1.1 i t (omega only late) (omega only late) (omega only hi) ∙ phase in
+        grind only (at, late)
+    ] in
+  let v = w t in
+  let g = h.2 t hi in
+  let d = reduceSyncDriver v g.0 in
+  let low : v 1003 ≡ not (v 1652) = g.1.0 in
+  let pad : sink v ≡ not (not (v 1003)) = refl in
+  let result : sink v ≡ v 86 = grind_qf only (low, pad, d.0, d.1, d.2, g.2) in
+  result ∙ expected

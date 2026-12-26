@@ -1,0 +1,676 @@
+-- A nonblank digital result. The earlier positioning beam starts at
+-- the WSYNC release before RESP0, on the same axis as the strip.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  eqb, not, ◌||◌, ◌⊎◌, List, [], ◌∷◌, ℕ, Option, Some, None, refl, inl, inr, false, true, leb, ltb, ◌&&◌, ◌<◌, ◌≤◌, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌≡◌
+from std.Path use fun_ext, ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run, step, jump
+from Rattle.dragster.specs.Bound use Recorded, time, Bound, Lift, TOP, vector, Wired
+from Rattle.dragster.specs.Rules use Fastest
+from Rattle.dragster.specs.Position use DelayCode, Initialized
+from Rattle.dragster.specs.Scope use Hardware, Kernel, Stages
+from Rattle.dragster.specs.Video use Font, Program, tens_index
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, slice, device, wiring, forward
+from Rattle.dragster.crate.proofs.Bound use join, which
+from Rattle.dragster.crate.proofs.Console use console-bound
+from Rattle.dragster.crate.proofs.Playfield use Strip as Background, Digits as Masks, Dot, digits as pf-digits, point as pf-dot
+from Rattle.dragster.crate.proofs.Missile use Retained as Off, Four as Players, Point as Centre, plain as missile-players, point as centre
+from Rattle.dragster.crate.proofs.ClockRun use Aligned, Cable, strip as connect-strip, advance as later-line
+from Rattle.dragster.crate.proofs.StripSelect use Samples as BusSamples, samples as selected
+from Rattle.dragster.crate.proofs.StripBoard use Gaps
+from Rattle.dragster.crate.proofs.Filter use output as filtered, Bounds as FilterBounds, beam as filter-channel
+from Rattle.dragster.crate.proofs.Composite use mix
+from Rattle.dragster.crate.proofs.Contact use Contact, tick
+from Rattle.dragster.crate.proofs.Ports use Shown, nonblank, Output, face, ink, Pixel, match-pixel, same as pin-score
+from Rattle.dragster.crate.proofs.Previous use Prior, Zero, prior
+from Rattle.dragster.crate.proofs.Timer use tick as timer-tick, idle
+from Rattle.dragster.specs.Ntsc use stall
+from Rattle.dragster.crate.proofs.EntryFetch use Access, access, Board, board, nop, after, Joint, join-board
+from Rattle.dragster.crate.proofs.BoardContact use Board as Linked, contact as link-contact
+from Rattle.dragster.crate.proofs.WsStore use recorded as sync-write
+from Rattle.dragster.crate.proofs.Clear use clear
+from Rattle.dragster.crate.proofs.Ball use Carry
+from Rattle.dragster.crate.proofs.After use Through, through
+from Rattle.dragster.crate.proofs.Tint use players
+from Rattle.dragster.crate.proofs.Back use Sent, background
+from Rattle.dragster.crate.proofs.Paint use paint
+from Rattle.dragster.crate.proofs.Install use Installed, row, display, precedes
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty
+from Rattle.dragster.crate.proofs.Pads use Coupled, Write
+from Rattle.dragster.crate.proofs.Positioning use Configured, Retained0, Retained1, Setup, scan, Row, CircuitRow, supply, Port, Moving
+from Rattle.dragster.crate.proofs.Spacing use releases
+from Rattle.dragster.crate.proofs.SpacingMove use following
+from Rattle.dragster.crate.proofs.Retention use Hold, extend
+from Rattle.dragster.crate.proofs.Motion use Quiet as Idle, Slots, actual, phi, psi
+from Rattle.dragster.crate.proofs.Blank use aligned
+from Rattle.dragster.crate.proofs.Glass use PlainCell, colour-cell, Between, quiet, Cell, Strip, highAt, historyAt, light, pad
+from Rattle.dragster.crate.proofs.Graphics use Glyph, asNat, Wire, Selector0, Selector1, Drive0, Drive1
+from Rattle.dragster.crate.proofs.Capture use SettledBall, ballData
+from Rattle.dragster.crate.proofs.Strip use balls
+from Rattle.dragster.crate.proofs.Monitor use enables
+from Rattle.dragster.crate.proofs.Scan use Latches, readout
+from Rattle.dragster.crate.proofs.Luma use dark, Levels
+from Rattle.dragster.crate.proofs.Colour use Stores, Contrast, levels, retained as colour-bits
+from Rattle.dragster.crate.proofs.Picture use value
+from Rattle.dragster.crate.proofs.Point use PlainNetwork, colour-dot, Circuit, Shape, level, render, Network, connect as point-circuit
+from Rattle.dragster.crate.proofs.DotWidth use Width, width, Gates, Body, Decoder, sized, supply as size
+from Rattle.dragster.crate.proofs.Ctrl use Store, retained
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream as Wave, lines as frames, Locked as Found, Anchor, raster as tuned, retime
+from Rattle.dragster.crate.proofs.Composite use
+  Signal, Channel, Visible, Received, receive, score as decoded, mask, Timing as Locked
+from Rattle.dragster.crate.proofs.Sync use Continuous as SyncChain, full as sync-full, sink
+from Rattle.dragster.crate.proofs.BallCount use Stream, samples, Channels
+from Rattle.dragster.crate.proofs.BallClock use Raster, stream as clocked, gates as pulse-gates
+
+abbrev pub origin : (ℕ → Wire) → ℕ → ℕ → Setup
+origin beam first lines = record { beam = λ t. beam (6 * first + t); n = lines }
+
+same : (beam : ℕ → Wire) (first lines o y : ℕ) → o ≡ first + 76 * suc lines →
+  slice beam o y ≡ scan (origin beam first lines) (suc (lines + y))
+same beam first lines o y gap = fun_ext (λ t. ap beam (omega only gap))
+
+-- The pin samples are counted from reset, whereas Alignment gives
+-- phases in the suffix from TOP. Identify the clocks for every store.
+end-tick : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → (j i : ℕ) →
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  tick rom keys c d (j + i) ≡ 6 * (run Machine b (i + 1) s.0 s.1).1.beam.now
+end-tick rom keys c d bound reset wired j i =
+  let b = bus rom keys in
+  let fine = λ (m : ℕ). (console-bound Machine rom (device rom keys) (λ z. z.ram)
+    (wiring rom keys) bound d c reset wired m).0 in
+  let s = run Machine b (j + i) c d in
+  let end = j + i + 1 in
+  let a = join Machine b (j + i) 1 end c d refl (fine (j + i)) in
+  let z = join Machine b j (i + 1) end c d omega (fine j) in
+  let f = step Machine b s.0 s.1 in
+  let choose : Option ℕ → Cpu × Machine × Option ℕ =
+    λ o. elim o [ None ↦ f | Some k ↦ (f.0, f.1, Some (k + 0)) ] in
+  let out = λ (o : Option ℕ). (choose o).1 in
+  let one : f.1 ≡ (run Machine b 1 s.0 s.1).1 =
+    elim (which f.2) [ inl bad ↦ sym (ap out bad) | inr ok ↦ sym (ap out ok.1) ] in
+  ap (λ v. 6 * v.beam.now) (one ∙ sym a.1 ∙ z.1)
+
+abbrev pub Strobes : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ) →
+  Installed rom keys c d j n x → Type 0
+Strobes rom keys c d j n x h =
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let r = λ (i : ℕ). 6 * release (run Machine b (h.0.0.0 + i) s.0 s.1).1.beam in
+  (beam : ℕ → Wire) → Contact rom keys c d beam →
+  Write (beam (r 227 + 172)) (beam (r 227 + 173)) 16 96 ×
+  Write (beam (r 269 + 172)) (beam (r 269 + 173)) 17 224 ×
+  Write (beam (r 287 + 22)) (beam (r 287 + 23)) 42 23
+
+pub strobes : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → (j n x : ℕ) →
+  (h : Installed rom keys c d j n x) → Strobes rom keys c d j n x h
+strobes rom keys c d bound reset wired j n x h beam contact =
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let k = h.0.0.0 in
+  let r = λ (i : ℕ). 6 * release (run Machine b (k + i) s.0 s.1).1.beam in
+  let t = λ (i : ℕ). tick rom keys c d (j + (k + i)) in
+  let at : (i l : ℕ) → k + i + 1 ≡ k + l →
+      t i ≡ 6 * (run Machine b (k + l) s.0 s.1).1.beam.now =
+    λ i l eq. end-tick rom keys c d bound reset wired j (k + i) ∙
+      ap (λ m. 6 * (run Machine b m s.0 s.1).1.beam.now) eq in
+  let p = h.1 237 omega (record { pc = 0xF516; indexed = true; base = 16; value = 96; x = 0; y = 255 }) refl in
+  let q = h.1 279 omega (record { pc = 0xF516; indexed = true; base = 16; value = 224; x = 1; y = 255 }) refl in
+  let v = h.1 287 omega (record { pc = 0xF524; indexed = false; base = 42; value = 23; x = 2; y = 255 }) refl in
+  let move : (i u l a z : ℕ) → t i + 4 ≡ u → u + 1 ≡ l →
+      Write (beam (t i + 4)) (beam (t i + 5)) a z → Write (beam u) (beam l) a z =
+    λ i u l a z eq next w.
+      subst (λ m. Write (beam u) (beam m) a z) (omega only (eq, next))
+        (subst (λ m. Write (beam m) (beam (t i + 5)) a z) eq w) in
+  (move 237 (r 227 + 172) (r 227 + 173) 16 96 (omega only (at 237 238 omega, h.0.1.0.1)) omega (p.1.1 beam contact refl),
+   move 279 (r 269 + 172) (r 269 + 173) 17 224 (omega only (at 279 280 omega, h.0.1.1.1)) omega (q.1.1 beam contact refl),
+   move 287 (r 287 + 22) (r 287 + 23) 42 23 (omega only (at 287 288 omega, h.0.1.2.1)) omega (v.1.1 beam contact refl))
+
+-- Locating the reset and motion strobes requires no assumptions about
+-- the number of scanlines to the first digit.
+abbrev pub Located : Setup → Type 0
+Located s =
+  Write (scan s 0 172) (scan s 0 173) 16 96 ×
+  Write (scan s 2 172) (scan s 2 173) 17 224 ×
+  Write (scan s 3 22) (scan s 3 23) 42 23
+
+pub locate : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → DelayCode rom → (j n x : ℕ) →
+  (h : Installed rom keys c d j n x) →
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  (beam : ℕ → Wire) → Contact rom keys c d beam → (lines : ℕ) → Located (origin beam first lines)
+locate rom keys c d bound reset wired code j n x h beam contact lines =
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let r = λ (i : ℕ). release (run Machine b (h.0.0.0 + i) s.0 s.1).1.beam in
+  let middle = releases rom keys code s.0 s.1 n x h.0.0 in
+  let last = following rom keys code s.0 s.1 n x h.0.0 h.0.1 in
+  let w = strobes rom keys c d bound reset wired j n x h beam contact in
+  let pair = λ (l hi lo a v : ℕ). Write (beam (l + hi)) (beam (l + lo)) a v in
+  let align : (l y hi lo a v : ℕ) → l ≡ 6 * r 227 + 456 * y →
+      pair l hi lo a v → Write (scan (origin beam (r 227) lines) y hi)
+        (scan (origin beam (r 227) lines) y lo) a v =
+    λ l y hi lo a v eq hit.
+      subst (λ k. Write (beam (6 * r 227 + (456 * y + hi))) (beam k) a v) (omega only eq)
+        (subst (λ k. Write (beam k) (beam (l + lo)) a v) (omega only eq) hit) in
+  (align (6 * r 227) 0 172 173 16 96 omega w.0,
+   align (6 * r 269) 2 172 173 17 224 (omega only middle) w.1,
+   align (6 * r 287) 3 22 23 42 23 (omega only (middle, last)) w.2)
+
+abbrev pub Storage : Setup → Wire → Wire → Type 0
+Storage s v u =
+  let m = aligned (scan s 3) in
+  Hold (scan s 0 173) (scan s 0 174) (scan s 0 175) ×
+  Hold (scan s 2 173) (scan s 2 174) (scan s 2 175) ×
+  Idle (λ i. scan s 2 (368 + 8 * i)) (λ i. scan s 2 (372 + 8 * i)) ×
+  Slots (phi m) (psi m) v u (scan s 3 23) (scan s 3 24) (scan s 3 28)
+
+prepare : (s : Setup) (p v q u : Wire) → Located s → Write p v 32 96 → Write q u 33 224 →
+  Storage s v u →
+  Port (scan s 0 172) (scan s 0 175) 16 × Port (scan s 2 172) (scan s 2 175) 17 × Moving s
+prepare s p v q u pins left right hold =
+  let m = aligned (scan s 3) in
+  (extend (scan s 0 172) (scan s 0 173) (scan s 0 174) (scan s 0 175) 16 96 pins.0 hold.0,
+   extend (scan s 2 172) (scan s 2 173) (scan s 2 174) (scan s 2 175) 17 224 pins.1 hold.1,
+   actual (phi m) (psi m) p v q u (scan s 3 22) (scan s 3 23) (scan s 3 24) (scan s 3 28)
+     left right pins.2 ((λ i. scan s 2 (368 + 8 * i), λ i. scan s 2 (372 + 8 * i), hold.2, refl), hold.3))
+
+-- The first HMOVE completes three ticks into line 3, strictly before
+-- strip release. Only congruence of the two releases is needed for
+-- the entire line offset and its lower bound.
+abbrev pub distance : ℕ → ℕ → ℕ
+distance first o = (o - first) / 76 - 1
+
+pub room : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → DelayCode rom → (j n x : ℕ) →
+  (h : Installed rom keys c d j n x) →
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let o = release (run Machine b (h.0.3 clean over).0 s.0 s.1).1.beam in
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  (first + 231 ≤ o) × (o % 76 ≡ first % 76 →
+    (3 ≤ distance first o) × (o ≡ first + 76 * suc (distance first o)))
+room rom keys c d bound reset wired code j n x h clean over =
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let i = h.0.0.0 + 288 in
+  let k = (h.0.3 clean over).0 in
+  let fine = λ (m : ℕ). (console-bound Machine rom (device rom keys) (λ z. z.ram)
+    (wiring rom keys) bound d c reset wired m).0 in
+  let early = join Machine b j i (j + i) c d refl (fine j) in
+  let entry = join Machine b j k (j + k) c d refl (fine j) in
+  let bridge = join Machine b (j + i) (k - i) (j + k) c d (omega only (h.0.4 clean over)) (fine (j + i)) in
+  let r = run Machine b (j + i) c d in
+  let e = ap (λ z. z.beam.now) early.1 in
+  let f = ap (λ z. z.beam.now) (sym bridge.1 ∙ entry.1) in
+  let later = forward rom keys (k - i) r.0 r.1 in
+  let middle = releases rom keys code s.0 s.1 n x h.0.0 in
+  let last = following rom keys code s.0 s.1 n x h.0.0 h.0.1 in
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  let o = release (run Machine b k s.0 s.1).1.beam in
+  let after : first + 231 ≤ o = omega only (middle, last, h.0.1.2.1, e, f, later) in
+  (after, λ phase. (omega only (after, phase), omega only (after, phase)))
+
+pub release-phase : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  DelayCode rom → (j n x : ℕ) →
+  (h : Installed rom keys c d j n x) →
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let o = release (run Machine b (h.0.3 clean over).0 s.0 s.1).1.beam in
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  o % 76 ≡ first % 76
+release-phase rom keys c d code j n x h clean over =
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let result = (h.0.5 clean over).1 in
+  let middle = releases rom keys code s.0 s.1 n x h.0.0 in
+  let last = following rom keys code s.0 s.1 n x h.0.0 h.0.1 in
+  omega only (result, middle, last)
+
+-- All four colour writes precede the first launch sample on this lane.
+abbrev pub Colours : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ) →
+  Installed rom keys c d j n x → Type 0
+Colours rom keys c d j n x h =
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let entry = run Machine b (h.0.3 clean over).0 s.0 s.1 in
+  let first = 6 * release entry.1.beam + 163 in
+  let at = λ (i : ℕ). j + (h.0.0.0 + i) in
+  let shade = λ (i k : ℕ). (run Machine b (at i) c d).1.ram k % 256 in
+  let write = λ (i addr value : ℕ).
+    (tick rom keys c d (at i) + 5 < first) × Sent rom keys c d (at i) addr value in
+  write 193 6 (shade 192 6) × write 194 7 (shade 192 6) ×
+  write 301 8 (shade 300 12) × write 290 9 (shade 288 9)
+
+pub colours : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → DelayCode rom → (j n x : ℕ) →
+  (h : Installed rom keys c d j n x) → Colours rom keys c d j n x h
+colours rom keys c d bound reset wired code j n x h clean over =
+  let pair = players rom keys c d bound reset wired code.59 j n x h in
+  let early = precedes rom keys c d bound reset wired j n x h clean over in
+  ((early 193 omega, λ beam contact. (pair beam contact).0),
+   (early 194 omega, λ beam contact. (pair beam contact).1),
+   paint rom keys c d bound reset wired code.61 j n x h clean over (h.0.7 clean),
+   (early 290 omega, background rom keys c d bound reset wired code.60 j n x h))
+
+abbrev pub Source : (ℕ → Wire) → ℕ → (ℕ → ℕ) → (ℕ → ℕ → ℕ) → Type 0
+Source beam o t shade =
+  Stores beam t (6 * o + 456 * 7 + 250) × Contrast (shade 192 6) (shade 300 12) (shade 288 9)
+
+abbrev Four : Setup → (ℕ → ℕ → Wire) → Type 0
+Four setup w =
+  Cell false setup 232 170 (light w 170) × Cell true setup 640 186 (light w 186) ×
+  Cell true setup 640 218 (light w 218) × Cell false setup 688 234 (light w 234)
+
+abbrev pub Plain : Setup → (ℕ → ℕ → Wire) → Type 0
+Plain setup w =
+  PlainCell false setup 232 170 (light w 170) × PlainCell true setup 640 186 (light w 186) ×
+  PlainCell true setup 640 218 (light w 218) × PlainCell false setup 688 234 (light w 234)
+
+abbrev Samples : (ℕ → ℕ → Wire) → Type 0
+Samples w = (k : ℕ) → 170 ≤ k → k ≤ 234 → (y i : ℕ) → y < 8 → i < 8 → Levels (light w k y i 2)
+
+supply-four : (setup : Setup) (w : ℕ → ℕ → Wire) (source : Type 0) →
+  (source → Samples w) → Four setup w ⊎ (source × Plain setup w) → Four setup w
+supply-four setup w source sample input =
+  elim input [
+    inl h ↦ h
+  | inr pair ↦
+    let h = pair.1 in
+    let l = sample pair.0 in
+    (colour-cell false setup 232 170 (light w 170) h.0 (l 170 omega omega),
+     colour-cell true setup 640 186 (light w 186) h.1 (l 186 omega omega),
+     colour-cell true setup 640 218 (light w 218) h.2 (l 218 omega omega),
+     colour-cell false setup 688 234 (light w 234) h.3 (l 234 omega omega)) ]
+
+supply-point : (w : ℕ → ℕ → Wire) (source : Type 0) →
+  (source → Samples w) → Network w ⊎ (source × PlainNetwork w) → Network w
+supply-point w source sample input =
+  elim input [
+    inl h ↦ h
+  | inr pair ↦ colour-dot w pair.1 (sample pair.0 202 omega omega) ]
+
+-- Visibility can be established entirely from the scalar signal.
+abbrev pub Evidence : Setup → (ℕ → ℕ → Wire) → ℕ → Type 0
+Evidence setup w start = Shown w ⊎ (Output w × Locked setup w ×
+  (((z : Signal) × Channel w z × Visible z) ⊎
+   ((signal : Wave) × (anchor : ℕ) × Anchor start anchor ×
+    Channel w (frames signal start) × Visible (tuned signal anchor))))
+
+-- The scalar stream comes from a single continuous beam. Each line
+-- includes the tail of the preceding line through the causal filter.
+pub filtered-evidence : (setup : Setup) (beam : ℕ → Wire) (o anchor : ℕ) (gain noise : Wave) →
+  let w = slice beam o in
+  let signal = filtered (λ t. mix (beam t)) gain noise in
+  Output w → Locked setup w → FilterBounds gain noise → Anchor (6 * o) anchor →
+  Visible (tuned signal anchor) → Evidence setup w (6 * o)
+filtered-evidence setup beam o anchor gain noise drivers lock limits position shown =
+  let signal = filtered (λ t. mix (beam t)) gain noise in
+  inr (drivers, lock, inr (signal, anchor, position, filter-channel beam (6 * o) gain noise limits, shown))
+
+abbrev pub Digital : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ) →
+  Installed rom keys c d j n x → Type 0
+Digital rom keys c d j n x h =
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let entry = run Machine b (h.0.3 clean over).0 s.0 s.1 in
+  let o = release entry.1.beam in
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  let t = λ (i : ℕ). tick rom keys c d (j + (h.0.0.0 + i)) in
+  (beam : ℕ → Wire) → (Contact rom keys c d beam ⊎
+    ((cpu : ℕ → Wire) × (base : ℕ → ℕ) × (cycle : ℕ → ℕ) × Linked rom keys c d beam cpu base cycle)) →
+  let lines = distance first o in
+  let setup = origin beam first lines in
+  let w = slice beam o in
+  let hist = (run (Observed Machine) (tap Machine b) 151 entry.0 (empty entry.1)).1.history in
+  let pins = λ (cpu : ℕ → Wire). Aligned beam (6 * first + 5) × Cable beam cpu × BusSamples beam cpu o hist in
+  (Coupled (pad w 4) (pad w 5) hist ⊎ ((cpu : ℕ → Wire) × pins cpu)) →
+  Storage setup (beam (t 225 + 5)) (beam (t 267 + 5)) →
+  ((y : ℕ) → y < 8 → CircuitRow (Retained0 (beam (t 293 + 5))) (Retained1 (beam (t 295 + 5)))
+    setup y (scan setup (suc (lines + y)))) →
+  (before : ℕ → Latches) →
+  Strip Selector0 444 Drive0 before 85 (historyAt w 170) (highAt w 169) →
+  Strip Selector1 389 Drive1 before 93 (historyAt w 186) (highAt w 185) →
+  Strip Selector1 389 Drive1 before 109 (historyAt w 218) (highAt w 217) →
+  Strip Selector0 444 Drive0 before 117 (historyAt w 234) (highAt w 233) →
+  let shade = λ (i k : ℕ). (run Machine b (j + (h.0.0.0 + i)) c d).1.ram k % 256 in
+  let source = Source beam o t shade in
+  Four setup w ⊎ (source × (Plain setup w ⊎ (Off (w 0) × (Players setup w ⊎ (Background w × Masks setup w))))) →
+  let digit = λ (k : ℕ). readout (dark (light w k)) in
+  let score = value (digit 170) (digit 186) (digit 218) (digit 234) in
+  Evidence setup w (6 * o) →
+  ((cpu : ℕ → Wire) → pins cpu → Gaps (pad w 4) (pad w 5) hist) ×
+  (score ≡ time a / 100) × (557 ≤ score) × Recorded a × (0 < a.off) ×
+  (digit 170 ≡ tens_index a.high) × (digit 186 ≡ a.high % 16) ×
+  (digit 218 ≡ a.mid / 16) × (digit 234 ≡ a.mid % 16) ×
+  (balls hist ≡ [ 2, 2, 2, 2, 0, 0, 0, 0 ]) ×
+  (SettledBall (pad w 5) hist → ballData (pad w 5) hist ≡ [ 2, 2, 2, 2, 0, 0, 0, 0 ]) ×
+  (Circuit w → ((y : ℕ) → y < 8 → Width (w y)) → Shape w) ×
+  (Circuit w → Stream w → ((y : ℕ) → y < 8 → Gates (w y)) → Shape w) ×
+  (Circuit w → Raster w → Channels w → ((y : ℕ) → y < 8 → Body (w y)) → Shape w) ×
+  (Circuit w → Raster w → Channels w → Store beam (t 191) (6 * o + 456 * 7 + 216) →
+    ((y : ℕ) → y < 8 → Decoder (w y)) → Shape w) ×
+  (Network w ⊎ (source × (PlainNetwork w ⊎ (Off (w 0) × (Centre w ⊎ (Background w × Dot w))))) → Between setup w → Circuit w) ×
+  ((y : ℕ) → y < 8 → SyncChain setup y (w y) → (k : ℕ) → k < 456 →
+    sink (w y k) ≡ (leb 44 k && ltb k 76)) ×
+  (Output w → Locked setup w → (signal : Wave) (anchor : ℕ) → Anchor (6 * o) anchor →
+    Channel w (frames signal (6 * o)) →
+    Found signal (6 * o) anchor × Received w (tuned signal anchor) ×
+    (decoded (tuned signal anchor) ≡ time a / 100) × (557 ≤ decoded (tuned signal anchor)) ×
+    Channel w (tuned signal anchor)) ×
+  (Output w → Locked setup w → (z : Signal) → Channel w z →
+    Received w z × (decoded z ≡ time a / 100) × (557 ≤ decoded z) ×
+    Glyph rom (tens_index a.high) (mask z 170) ×
+    Glyph rom (a.high % 16) (mask z 186) ×
+    Glyph rom (a.mid / 16) (mask z 218) ×
+    Glyph rom (a.mid % 16) (mask z 234) ×
+    ((p : Prior rom keys c d (j + (h.0.0.0 + 222)) o) →
+      Carry beam (tick rom keys c d (p.0 + 4)) (6 * o) →
+      Pixel (light w 202) → Circuit w → Raster w → Channels w →
+      Store beam (t 191) (6 * o + 456 * 7 + 216) →
+      ((y : ℕ) → y < 8 → Decoder (w y)) →
+      (y i : ℕ) → y < 8 → i < 8 →
+        mask z 202 y i ≡ asNat ((eqb i 3 || eqb i 4) && level false y))) ×
+  (Output w → (face ink w ≡ time a / 100) × (557 ≤ face ink w)) ×
+  (Pixel (light w 202) → (y i : ℕ) → y < 8 → i < 8 →
+    ink (light w 202) y i ≡ dark (light w 202) y i) ×
+  (Output w →
+    Glyph rom (tens_index a.high) (ink (light w 170)) ×
+    Glyph rom (a.high % 16) (ink (light w 186)) ×
+    Glyph rom (a.mid / 16) (ink (light w 218)) ×
+    Glyph rom (a.mid % 16) (ink (light w 234))) ×
+  (Pixel (light w 202) → Circuit w → Raster w → Channels w →
+    Store beam (t 191) (6 * o + 456 * 7 + 216) →
+    ((y : ℕ) → y < 8 → Decoder (w y)) →
+    (y i : ℕ) → y < 8 → i < 8 →
+      ink (light w 202) y i ≡ asNat ((eqb i 3 || eqb i 4) && level (not (w 0 0 1683)) y)) ×
+  ((p : Prior rom keys c d (j + (h.0.0.0 + 222)) o) →
+    Carry beam (tick rom keys c d (p.0 + 4)) (6 * o) →
+    Pixel (light w 202) → Circuit w → Raster w → Channels w →
+    Store beam (t 191) (6 * o + 456 * 7 + 216) →
+    ((y : ℕ) → y < 8 → Decoder (w y)) →
+    (y i : ℕ) → y < 8 → i < 8 →
+      ink (light w 202) y i ≡ asNat ((eqb i 3 || eqb i 4) && level false y))
+
+pub digital : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → DelayCode rom → (j n x : ℕ) →
+  (h : Installed rom keys c d j n x) → Digital rom keys c d j n x h
+digital rom keys c d bound reset wired code j n x h clean over beam links events storage config before l m r u input evidence =
+  let contact : Contact rom keys c d beam = elim links [ inl direct ↦ direct | inr pins ↦
+    link-contact rom keys c d beam pins.0 pins.1 pins.2 pins.3 ] in
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let view = h.0.3 clean over in
+  let entry = run Machine b view.0 s.0 s.1 in
+  let o = release entry.1.beam in
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  let lines = distance first o in
+  let phase = release-phase rom keys c d code j n x h clean over in
+  let count = (room rom keys c d bound reset wired code j n x h clean over).1 phase in
+  let setup = origin beam first lines in
+  let t = λ (i : ℕ). tick rom keys c d (j + (h.0.0.0 + i)) in
+  let pins = locate rom keys c d bound reset wired code j n x h beam contact lines in
+  let left = h.1 225 omega (record { pc = 0xF50F; indexed = true; base = 32; value = 96; x = 0; y = 4 }) refl in
+  let right = h.1 267 omega (record { pc = 0xF50F; indexed = true; base = 32; value = 224; x = 1; y = 4 }) refl in
+  let inputs = prepare setup (beam (t 225 + 4)) (beam (t 225 + 5)) (beam (t 267 + 4)) (beam (t 267 + 5))
+    pins (left.1.1 beam contact refl) (right.1.1 beam contact refl) storage in
+  let mode0 = Retained0 (beam (t 293 + 5)) in
+  let mode1 = Retained1 (beam (t 295 + 5)) in
+  let rows : (y : ℕ) → y < 8 → Row setup y (slice beam o y) =
+    λ y small. row rom keys c d j n x h clean over beam contact setup y
+      (subst (Configured mode0 mode1 setup y) (sym (same beam first lines o y count.1))
+        (supply mode0 mode1 setup y (scan setup (suc (lines + y))) inputs.0 inputs.1 inputs.2 count.0 (config y small))) in
+  let image = (view.2.4 beam).1 in
+  let hist = (run (Observed Machine) (tap Machine b) 151 entry.0 (empty entry.1)).1.history in
+  let w = slice beam o in
+  let bus-proof : (cpu : ℕ → Wire) →
+      Aligned beam (6 * first + 5) × Cable beam cpu × BusSamples beam cpu o hist →
+      Coupled (pad w 4) (pad w 5) hist × Gaps (pad w 4) (pad w 5) hist =
+    λ cpu wires.
+      let start : 6 * first + 5 + 456 * suc lines ≡ 6 * o + 5 = omega only count.1 in
+      let phase = subst (Aligned beam) start (later-line beam (6 * first + 5) (suc lines) wires.0) in
+      connect-strip beam cpu o hist phase wires.1 (selected beam cpu o hist image.3 wires.2) in
+  let coupled : Coupled (pad w 4) (pad w 5) hist = elim events [
+    inl ready ↦ ready | inr raw ↦ (bus-proof raw.0 raw.1).0 ] in
+  let pixels = (image.1 coupled).1 before setup rows l m r u in
+  let shade = λ (i k : ℕ). (run Machine b (j + (h.0.0.0 + i)) c d).1.ram k % 256 in
+  let source = Source beam o t shade in
+  let writes = colours rom keys c d bound reset wired code j n x h clean over in
+  let sample : source → Samples (slice beam o) =
+    λ src k lo hi y i small lt.
+      let pos = 6 * o + 456 * y + (k + 2 * i + 2) in
+      let valid : 6 * o + 163 ≤ pos = omega only lo in
+      levels (beam pos) (shade 192 6) (shade 300 12) (shade 288 9) src.1
+        (colour-bits beam t (6 * o + 456 * 7 + 250) (shade 192 6) (shade 300 12) (shade 288 9)
+          (writes.0.1 beam contact) (writes.1.1 beam contact) (writes.2.1 beam contact) (writes.3.1 beam contact)
+          src.0 pos (omega only (hi, small, lt)) (omega only (writes.0.0, valid)) (omega only (writes.1.0, valid))
+          (omega only (writes.2.0, valid)) (omega only (writes.3.0, valid))) in
+  let fields : Four setup w ⊎ (source × Plain setup w) =
+    elim input [ inl all ↦ inl all | inr h ↦ inr (h.0,
+      elim h.1 [ inl plain ↦ plain | inr parts ↦ missile-players setup w rows parts.0
+        (elim parts.1 [ inl given ↦ given | inr pf ↦ pf-digits setup w rows pf.0 pf.1 ]) ]) ] in
+  let point : Network w ⊎ (source × (PlainNetwork w ⊎ (Off (w 0) × (Centre w ⊎ (Background w × Dot w))))) →
+      Network w ⊎ (source × PlainNetwork w) =
+    λ net. elim net [ inl all ↦ inl all | inr h ↦ inr (h.0,
+      elim h.1 [ inl plain ↦ plain | inr parts ↦ centre setup w rows parts.0
+        (elim parts.1 [ inl given ↦ given | inr pf ↦ pf-dot setup w rows pf.0 pf.1 ]) ]) ] in
+  let cells = supply-four setup (slice beam o) source sample fields in
+  let digits = pixels.1 cells.0 cells.1 cells.2 cells.3 in
+  let w0 = slice beam o in
+  let decode = receive setup w0 rows cells in
+  let visible : Shown w0 = elim evidence [
+    inl pin ↦ pin
+  | inr tv ↦ elim tv.2 [
+      inl one ↦ (decode tv.0 tv.1 one.0 one.1).2 one.2
+    | inr raw ↦
+      let pulses = decode tv.0 tv.1 (frames raw.0 (6 * o)) raw.3 in
+      (retime w0 raw.0 (6 * o) raw.1 raw.2 pulses).1.2 raw.4 ] ] in
+  let shown = nonblank w0 visible in
+  let record-time = digits.4.5 shown in
+  let pattern : enables (car s.1.ram x).mid ≡ [ 2, 2, 2, 2, 0, 0, 0, 0 ] =
+    grind only record-time.1.0 in
+  let w = slice beam o in
+  let chain : (y t : ℕ) → w y (456 + t) ≡ w (suc y) t = λ y t. ap beam omega in
+  let show : Circuit w → ((y : ℕ) → y < 8 → Width (w y)) → Shape w =
+    λ gates sizes. render w (car s.1.ram x).mid record-time.1.0 chain (image.2 coupled)
+      setup rows gates (λ y small. width (w y) (sizes y small)) in
+  let follow : Circuit w → Stream w → ((y : ℕ) → y < 8 → Gates (w y)) → Shape w =
+    λ gates stream sizes. show gates (λ y small.
+      size (w y) (sizes y small) (samples w stream chain y small)) in
+  let clock : Circuit w → Raster w → Channels w → ((y : ℕ) → y < 8 → Body (w y)) → Shape w =
+    λ gates raster channels sizes.
+      follow gates (clocked setup w chain raster rows channels)
+        (λ y small. pulse-gates setup w chain raster rows y small (sizes y small)) in
+  let early = precedes rom keys c d bound reset wired j n x h clean over 191 omega in
+  let separator : Circuit w → Raster w → Channels w → Store beam (t 191) (6 * o + 456 * 7 + 216) →
+      ((y : ℕ) → y < 8 → Decoder (w y)) → Shape w =
+    λ gates raster channels store decoders.
+      let cells = retained beam (t 191) (6 * o + 456 * 7 + 216) (h.2.1 beam contact refl) store in
+      clock gates raster channels (λ y small. sized (w y) (decoders y small) (λ k lo hi.
+        let bits = cells (6 * o + 456 * y + k) (omega only (early, lo)) (omega only (small, hi)) in
+        (bits.0, bits.1))) in
+  elim digits.5 [
+    inl blank ↦ absurd (shown blank)
+  | inr result ↦ (λ cpu wires. (bus-proof cpu wires).1, result.0, result.1, record-time, digits.4.4, digits.4.0, digits.4.1, digits.4.2,
+      digits.4.3, image.0 ∙ pattern, λ settled. (image.1 coupled).0 settled ∙ pattern,
+      show, follow, clock, separator,
+      λ net gap. point-circuit w (supply-point w source sample (point net)) (quiet setup w rows before l m cells.2 gap),
+      λ y small. sync-full setup y (w y) (rows y small),
+      λ drivers clock signal anchor bound ch.
+        let aligned = retime w signal (6 * o) anchor bound (decode drivers clock (frames signal (6 * o)) ch) in
+        let eq = aligned.1.1 ∙ pin-score w drivers in
+        (aligned.0, aligned.1, eq ∙ result.0, omega only (eq,result.1),
+         subst (Channel w) (sym aligned.0.2) ch),
+      λ drivers lock z channel.
+        let tv = decode drivers lock z channel in
+        let eq = tv.1 ∙ pin-score w drivers in
+        (tv, eq ∙ result.0, omega only (eq, result.1),
+         (λ y i row col. tv.3 y i row col ∙ match-pixel (light w 170) drivers.0 y i row col ∙ digits.0 y i row col),
+         (λ y i row col. tv.4 y i row col ∙ match-pixel (light w 186) drivers.1 y i row col ∙ digits.1 y i row col),
+         (λ y i row col. tv.5 y i row col ∙ match-pixel (light w 218) drivers.2 y i row col ∙ digits.2 y i row col),
+         (λ y i row col. tv.6 y i row col ∙ match-pixel (light w 234) drivers.3 y i row col ∙ digits.3 y i row col),
+         λ p carry dot gates raster channels store decoders y i row col.
+           let same : 6 * o + 456 * 0 + 0 ≡ 6 * o = omega in
+           let off : w 0 0 1683 ≡ true =
+             ap (λ k. beam k 1683) same ∙ p.4.2 beam contact carry in
+           tv.7 gates dot y i row col ∙ match-pixel (light w 202) dot y i row col ∙
+           separator gates raster channels store decoders y i row col ∙
+           ap (λ b. asNat ((eqb i 3 || eqb i 4) && level (not b) y)) off),
+      λ drivers. (pin-score w drivers ∙ result.0, omega only (pin-score w drivers, result.1)),
+      match-pixel (light w 202),
+      λ drivers.
+        ((λ y i row col. match-pixel (light w 170) drivers.0 y i row col ∙ digits.0 y i row col),
+         (λ y i row col. match-pixel (light w 186) drivers.1 y i row col ∙ digits.1 y i row col),
+         (λ y i row col. match-pixel (light w 218) drivers.2 y i row col ∙ digits.2 y i row col),
+         (λ y i row col. match-pixel (light w 234) drivers.3 y i row col ∙ digits.3 y i row col)),
+      λ drivers gates raster channels store decoders y i row col.
+        match-pixel (light w 202) drivers y i row col ∙
+        separator gates raster channels store decoders y i row col,
+      λ p carry drivers gates raster channels store decoders y i row col.
+        let same : 6 * o + 456 * 0 + 0 ≡ 6 * o = omega in
+        let off : w 0 0 1683 ≡ true =
+          ap (λ k. beam k 1683) same ∙ p.4.2 beam contact carry in
+        match-pixel (light w 202) drivers y i row col ∙
+        separator gates raster channels store decoders y i row col ∙
+        ap (λ b. asNat ((eqb i 3 || eqb i 4) && level (not b) y)) off)
+  ]
+
+-- Neither the previous clear nor this lane's terminal store depends
+-- on a caller's choice of raster, bus samples, or digit decoder.
+abbrev pub Clears : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ) →
+  Installed rom keys c d j n x → Type 0
+Clears rom keys c d j n x h =
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let view = h.0.3 clean over in
+  let o = release (run Machine b view.0 s.0 s.1).1.beam in
+  let k = j + (view.0 + 151) in
+  Prior rom keys c d (j + (h.0.0.0 + 222)) o ×
+  (k + 4 < j + n) × Zero rom keys c d (k + 4) ×
+  (tick rom keys c d (k + 4) ≡ 6 * (o + 607))
+
+pub clears : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Program rom → DelayCode rom → Initialized rom →
+  (j n : ℕ) → (run Machine (bus rom keys) (j + n) c d).0.pc ≡ 0xF226 →
+  (x : ℕ) (h : Installed rom keys c d j n x) → Clears rom keys c d j n x h
+clears rom keys c d bound reset wired program code init j n end x h clean over =
+  let view = h.0.3 clean over in
+  let b = bus rom keys in
+  let fine = (console-bound Machine rom (device rom keys) (λ z. z.ram)
+    (wiring rom keys) bound d c reset wired j).0 in
+  let k = j + (view.0 + 151) in
+  let eq = join Machine b j (view.0 + 151) k c d refl fine in
+  let here = clear rom keys c d bound reset wired program code.65 k
+    (ap (λ z. z.pc) eq.0 ∙ view.2.1) (ap (λ z. z.y) eq.0 ∙ view.2.5) in
+  let space = (room rom keys c d bound reset wired code j n x h clean over).0 in
+  let stamp = ap (λ z. z.beam.now) eq.1 ∙ view.2.2 in
+  let free = ap (λ z. z.beam.hold) eq.1 ∙ view.2.6 in
+  let time : release (run Machine b k c d).1.beam ≡ (run Machine b k c d).1.beam.now =
+    grind only free in
+  (prior rom keys c d bound reset wired program code init j n x h clean over space,
+   here.1 (j + n) (omega only view.1) end, here.0, omega only (stamp, time, here.2 code))
+
+abbrev pub Entry : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ) →
+  Installed rom keys c d j n x → Type 0
+Entry rom keys c d j n x h =
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let view = h.0.3 clean over in
+  let entry = run Machine b view.0 s.0 s.1 in
+  let prev = (h.0.5 clean over).2 in
+  let r = run Machine b (j + prev) c d in
+  let t = 6 * entry.1.beam.now in
+  let next = step Machine b entry.0 entry.1 in
+  ((next.0 ≡ jump entry.0 0xF1DF) × (next.1.beam ≡ after entry.1.beam) ×
+    (next.2 ≡ Some 2) × (next.1.ram ≡ entry.1.ram) ×
+    (next.1.timer ≡ timer-tick false (timer-tick false (idle entry.1.timer (stall entry.1.beam))))) ×
+  Access rom entry.0 entry.1.beam × Board entry.1.beam r.0.a ×
+  Joint rom entry.0 entry.1.beam r.0.a ×
+  (tick rom keys c d (j + prev) ≡ t) ×
+  ((beam : ℕ → Wire) → Contact rom keys c d beam →
+    Write (beam (t + 4)) (beam (t + 5)) 2 r.0.a )
+
+pub fetch : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Program rom → DelayCode rom →
+  (j n x : ℕ) (h : Installed rom keys c d j n x) → Entry rom keys c d j n x h
+fetch rom keys c d bound reset wired program code j n x h clean over =
+  let view = h.0.3 clean over in
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let entry = run Machine b view.0 s.0 s.1 in
+  let fine = (console-bound Machine rom (device rom keys) (λ z. z.ram)
+    (wiring rom keys) bound d c reset wired j).0 in
+  let k = j + view.0 in
+  let eq = join Machine b j view.0 k c d refl fine in
+  let pos = ap (λ z. z.pc) eq.0 ∙ view.2.0 in
+  let held = ap (λ z. z.beam.hold) eq.1 ∙ (h.0.5 clean over).0 in
+  let space = (room rom keys c d bound reset wired code j n x h clean over).0 in
+  let same = ap (λ z. release z.beam) eq.1 in
+  let got = access rom keys c d bound reset wired program k pos held (omega only (space,same)) in
+  let row = h.0.5 clean over in
+  let prev = row.2 in
+  let r = run Machine b (j + prev) c d in
+  let start = join Machine b j prev (j + prev) c d refl fine in
+  let log = sync-write rom keys r.0 r.1 program (ap (λ z. z.pc) start.0 ∙ row.4) in
+  let stamp = end-tick rom keys c d bound reset wired j prev ∙
+    ap (λ i. 6 * (run Machine b i s.0 s.1).1.beam.now) (sym row.3) in
+  let reads = subst (λ (z : Machine). Access rom entry.0 z.beam) eq.1
+    (subst (λ u. Access rom u (run Machine b k c d).1.beam) eq.0 got) in
+  let linked = board entry.1.beam r.0.a row.0 (omega only space) in
+  (nop rom keys entry.0 entry.1 program view.2.0 row.0,
+   reads, linked, join-board rom entry.0 entry.1.beam r.0.a row.0 (omega only space) linked reads, stamp,
+   λ beam contact.
+     let write = subst (λ t. Write (beam (t + 4)) (beam (t + 5)) 2 r.0.a) stamp
+       (contact (j + prev) 2 r.0.a (None ∷ None ∷ []) log refl) in
+     write)
+
+abbrev pub Lane : List ℕ → Inputs → Cpu → Machine → ℕ → ℕ → ℕ → Type 0
+Lane rom keys c d j n x =
+  (h : Installed rom keys c d j n x) × Digital rom keys c d j n x h ×
+  Through rom keys c d j n x h × Colours rom keys c d j n x h × Clears rom keys c d j n x h ×
+  Entry rom keys c d j n x h
+
+-- No caller-supplied selector, strip, or CPU state at a later start.
+pub finish : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
+  Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
+  (keys : Inputs) (d : Machine) (c : Cpu) → c.pc ≡ vector rom → Wired c →
+  (k n : ℕ) → let b = bus rom keys in
+  let pc = λ (i : ℕ). (run Machine b i c d).0.pc in
+  k ≤ n → pc k ≡ TOP → pc n ≡ 0xF226 →
+  (j : ℕ) × (m : ℕ) × (j ≤ m) × (m ≤ n) × (pc j ≡ TOP) × (pc m ≡ 0xF226) ×
+  ((i : ℕ) → i ≤ n → pc i ≡ TOP → i ≤ j) ×
+  ((i : ℕ) → j ≤ i → pc i ≡ 0xF226 → m ≤ i) ×
+  (let s = run Machine b j c d in
+   ((run Machine b m c d).1 ≡ (run Machine b (m - j) s.0 s.1).1) ×
+   Lane rom keys c d j (m - j) 0 × Lane rom keys c d j (m - j) 1)
+finish rom bound lift fastest checks font program hw keys d c reset start k n le top end =
+  let r = display rom bound lift fastest checks font program hw keys d c reset start k n le top end in
+  let show = digital rom keys c d bound reset start hw.1.1 r.2 (r.3 - r.2) in
+  let at : r.2 + (r.3 - r.2) ≡ r.3 = omega only r.4 in
+  let hit = ap (λ i. (run Machine (bus rom keys) i c d).0.pc) at ∙ r.7 in
+  let palette = colours rom keys c d bound reset start hw.1.1 r.2 (r.3 - r.2) in
+  let read = fetch rom keys c d bound reset start program hw.1.1 r.2 (r.3 - r.2) in
+  let erase = clears rom keys c d bound reset start program hw.1.1 hw.1.2 r.2 (r.3 - r.2) hit in
+  let span = through rom keys c d bound reset start program r.2 (r.3 - r.2) hit in
+  (r.2, r.3, r.4, r.5, r.6, r.7, r.8, r.9,
+    (r.10.0, (r.10.1, show 0 r.10.1, span 0 r.10.1, palette 0 r.10.1, erase 0 r.10.1, read 0 r.10.1),
+      (r.10.2, show 1 r.10.2, span 1 r.10.2, palette 1 r.10.2, erase 1 r.10.2, read 1 r.10.2)))

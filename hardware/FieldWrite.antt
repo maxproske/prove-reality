@@ -1,0 +1,82 @@
+-- The three STY zp stores preceding the CTRLPF setup. Recover each
+-- from the selected lane's actual CPU state at the original index.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use List, false, Some, None, [], ◌∷◌, refl, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌≡◌, ◌<◌, ◌≤◌
+from native.List use get_or
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.specs.Position use Field, DelayCode
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.cpu.types use Cpu, Store, RegY, Zp
+from Rattle.cpu.specs.Step use run, step, pins13, ahead
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.crate.proofs.Period use fetched
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, wiring, device
+from Rattle.dragster.crate.proofs.Console use console-bound
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty
+from Rattle.dragster.specs.Bound use Bound, vector, Wired
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Pads use Write
+from Rattle.dragster.crate.proofs.Contact use tick, Contact
+from Rattle.dragster.crate.proofs.Install use Installed, after-step
+from Rattle.dragster.crate.proofs.Readout use room
+from Rattle.dragster.specs.Frame use car
+
+read : (rom : List ℕ) (keys : Inputs) (d : Machine) (pc : ℕ) →
+  0xF000 ≤ pc → pc < 0xF800 → (bus rom keys).value d pc ≡ get_or rom (pc % 2048) 0 % 256
+read rom keys d pc lo hi =
+  let r = (wiring rom keys).reads d (pc % 8192) omega in
+  let a : (pc % 8192) % 2048 ≡ pc % 2048 = omega in
+  grind_qf only (lo,hi,r,a)
+
+pub write : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (i k address : ℕ) →
+  187 ≤ i → i ≤ 189 → address ≡ 13 + (i - 187) →
+  let b = bus rom keys in
+  Field rom i (run Machine b k c d).0 →
+  (beam : ℕ → Wire) → Contact rom keys c d beam →
+  let t = tick rom keys c d k in
+  Write (beam (t + 4)) (beam (t + 5)) address 0
+write rom keys c d i k address lo hi address-eq h beam link =
+  let b = bus rom keys in
+  let r = run Machine b k c d in
+  let p = r.0.pc in
+  let obs = pins13 (Observed Machine) (tap Machine (device rom keys)) in
+  let op = read rom keys r.1 p (omega only (lo,h.0.0)) (omega only (hi,h.0.0)) ∙ h.0.1 in
+  let hit = fetched (Observed Machine) obs r.0 (empty r.1) (Store RegY Zp) (ap decode op) in
+  let next : ahead p 1 ≡ p + 1 = omega only (hi,h.0.0) in
+  let z = b.after_read r.1 p in
+  let addr = ap (b.value z) next ∙ read rom keys z (p + 1)
+    (omega only (lo,h.0.0)) (omega only (hi,h.0.0)) ∙ h.0.2 ∙ sym address-eq in
+  let small : address ≤ 15 = omega only (hi,address-eq) in
+  link k address 0 [ None, None ]
+    (ap (λ z. z.1.history) hit ∙ grind only (addr, h.1, small)) (grind_qf only small)
+
+pub stores : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → DelayCode rom → (j n x : ℕ) →
+  (h : Installed rom keys c d j n x) →
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let o = release (run Machine b (h.0.3 clean over).0 s.0 s.1).1.beam in
+  (beam : ℕ → Wire) → Contact rom keys c d beam →
+  (i address : ℕ) → 187 ≤ i → i ≤ 189 → address ≡ 13 + (i - 187) →
+  let t = tick rom keys c d (j + (h.0.0.0 + i)) in
+  Write (beam (t + 4)) (beam (t + 5)) address 0 × (t + 5 ≤ 6 * o)
+stores rom keys c d bound reset wired code j n x h clean over beam link i address lo hi exact =
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let u = h.0.0.0 in
+  let at = j + (u + i) in
+  let fine = λ (m : ℕ). (console-bound Machine rom (device rom keys) (λ z. z.ram)
+    (wiring rom keys) bound d c reset wired m).0 in
+  let eq = join Machine b j (u + i) at c d refl (fine j) in
+  let ready = subst (Field rom i) (sym eq.0) (h.0.8 i lo hi) in
+  let first = join Machine b j (u + 227) (j + (u + 227)) c d refl (fine j) in
+  let rest = 227 - i - 1 in
+  let second = join Machine b at (suc rest) (j + (u + 227)) c d (omega only hi) (fine at) in
+  let stamp = ap (λ z. z.beam.now) (sym second.1 ∙ first.1) in
+  let space = (room rom keys c d bound reset wired code j n x h clean over).0 in
+  let r = run Machine b at c d in
+  (write rom keys c d i at address lo hi exact ready beam link,
+    omega only (space,stamp,after-step rom keys r.0 r.1 rest))

@@ -1,0 +1,102 @@
+-- The score loop exits at $F200. INY, four zero-page stores and
+-- a zero-page read must retire before a possible $F226 endpoint.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use List, Some, refl, ℕ, ◌+◌, ◌%◌, ◌*◌, ◌-◌, ◌≡◌, ◌<◌, ◌≤◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.cpu.types use Cpu, Instr, OneByte, Iny, ReadMem, Lda, Store, RegY, Zp
+from Rattle.cpu.specs.Step use Bus, run, exec
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.specs.Video use Program
+from Rattle.dragster.crate.proofs.Period use fetched
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, forward, wiring, device
+from Rattle.dragster.crate.proofs.Console use console-bound
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Install use Installed
+from Rattle.dragster.specs.Bound use Bound, vector, Wired
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.crate.proofs.StripTime use release
+
+abbrev Time : Bus Machine → ℕ → ℕ → Type 0
+Time b p ticks = (c : Cpu) (d : Machine) (n : ℕ) → c.pc ≡ p →
+  (run Machine b n c d).0.pc ≡ 0xF226 →
+  d.beam.now + ticks ≤ (run Machine b n c d).1.beam.now
+
+pay : (b : Bus Machine) (p q k m : ℕ) (op : Instr) → p < 0xF226 →
+  ((d : Machine) → decode (b.value d p) ≡ Some op) →
+  ((c : Cpu) (d : Machine) → c.pc ≡ p →
+    let r = exec b op c (b.after_read d c.pc) in
+    (r.cpu.pc ≡ q) × (d.beam.now + k ≤ r.bus.beam.now)) →
+  Time b q m → Time b p (k + m)
+pay b p q k m op small code move rest c d zero pc end =
+  absurd (grind only (pc, small, end))
+pay b p q k m op small code move rest c d (suc n) pc end =
+  let r = exec b op c (b.after_read d c.pc) in
+  let eq = fetched Machine b c d op (ap decode (ap (b.value d) pc) ∙ code d) in
+  let next = run Machine b n r.cpu r.bus in
+  let hit : next.0.pc ≡ 0xF226 = grind only (end, eq) in
+  let same : (run Machine b (suc n) c d).1 ≡ next.1 = grind only eq in
+  let h = move c d pc in
+  let later = rest r.cpu r.bus n h.0 hit in
+  omega only (ap (λ z. z.beam.now) same, later, h.1)
+
+elapsed : (rom : List ℕ) (keys : Inputs) → Program rom → Time (bus rom keys) 0xF200 17
+elapsed rom keys program =
+  let b = bus rom keys in
+  let rd = (wiring rom keys).reads in
+  let l = (program (λ _. 0)).1 in
+  let done : Time b 0xF20B 0 = λ c d n _ _. omega only (forward rom keys n c d) in
+  let a = pay b 0xF209 0xF20B 3 0 (ReadMem Lda Zp) omega
+    (λ d. ap decode (rd d (0xF209 % 8192) omega ∙ l.27))
+    (λ c d pc. (grind only pc, omega)) done in
+  let f = pay b 0xF207 0xF209 3 3 (Store RegY Zp) omega
+    (λ d. ap decode (rd d (0xF207 % 8192) omega ∙ l.26))
+    (λ c d pc. (grind only pc, omega)) a in
+  let g = pay b 0xF205 0xF207 3 6 (Store RegY Zp) omega
+    (λ d. ap decode (rd d (0xF205 % 8192) omega ∙ l.25))
+    (λ c d pc. (grind only pc, omega)) f in
+  let h = pay b 0xF203 0xF205 3 9 (Store RegY Zp) omega
+    (λ d. ap decode (rd d (0xF203 % 8192) omega ∙ l.24))
+    (λ c d pc. (grind only pc, omega)) g in
+  let j = pay b 0xF201 0xF203 3 12 (Store RegY Zp) omega
+    (λ d. ap decode (rd d (0xF201 % 8192) omega ∙ l.23))
+    (λ c d pc. (grind only pc, omega)) h in
+  pay b 0xF200 0xF201 2 15 (OneByte Iny) omega
+    (λ d. ap decode (rd d (0xF200 % 8192) omega ∙ l.22))
+    (λ c d pc. (grind only pc, omega)) j
+
+-- The sync recurrence samples the next boundary five half-clocks
+-- past the end of the last line. Include that sample as well.
+abbrev pub Through : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ) →
+  Installed rom keys c d j n x → Type 0
+Through rom keys c d j n x h =
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let o = release (run Machine b (h.0.3 clean over).0 s.0 s.1).1.beam in
+  let end = (run Machine b (j + n) c d).1.beam.now in
+  (o + 610 ≤ end) ×
+  ((y t : ℕ) → y < 8 → t ≤ 461 → 6 * o + 456 * y + t < 6 * end)
+
+pub through : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Program rom → (j n : ℕ) →
+  (run Machine (bus rom keys) (j + n) c d).0.pc ≡ 0xF226 →
+  (x : ℕ) (h : Installed rom keys c d j n x) → Through rom keys c d j n x h
+through rom keys c d bound reset wired program j n end x h clean over =
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let view = h.0.3 clean over in
+  let k = view.0 + 151 in
+  let rest = n - k in
+  let fine = λ (m : ℕ). (console-bound Machine rom (device rom keys) (λ z. z.ram)
+    (wiring rom keys) bound d c reset wired m).0 in
+  let first = join Machine b j k (j + k) c d refl (fine j) in
+  let last = join Machine b (j + k) rest (j + n) c d (omega only view.1) (fine (j + k)) in
+  let r = run Machine b (j + k) c d in
+  let pc = ap (λ z. z.pc) first.0 ∙ view.2.1 in
+  let hit = sym (ap (λ z. z.pc) last.0) ∙ end in
+  let elapsed-time = elapsed rom keys program r.0 r.1 rest pc hit in
+  let stamp = ap (λ z. z.beam.now) first.1 ∙ view.2.2 in
+  let same = ap (λ z. z.beam.now) last.1 in
+  (omega only (stamp, same, elapsed-time),
+   λ y t row small. omega only (stamp, same, elapsed-time, row, small))

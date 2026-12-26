@@ -1,0 +1,83 @@
+-- Transport the tap's relative schedule to the actual device clock.
+from RattleGenerated.Prelude use List, eqb, refl, true, false, ℕ, ◌+◌, ◌%◌, ◌≡◌, ◌<◌, ◌≤◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use Bus, pins13, run
+from Rattle.dragster.types use ntsc-Beam as Beam
+from Rattle.dragster.specs.Ntsc use Board, stall
+from Rattle.dragster.crate.proofs.Bridge use fixed
+from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty, unchanged, schedule, allowed
+from Rattle.dragster.crate.proofs.Period use boundary
+from Rattle.dragster.crate.proofs.Tape use run-same
+
+abbrev pub release : Beam → ℕ
+release b = b.now + stall b
+
+-- Only the three time fields are observed. Other device state, including
+-- all peripheral reads, can change independently at every access.
+pub record Clock (D : Type 0) (dev : Bus D) (time : D → Beam) (o : ℕ) : Type 0 where
+  pub read : (d : D) (a : ℕ) →
+    let b = time d in let z = time (dev.after_read d a) in
+    o ≤ release b → release b < o + 593 →
+    (z.now ≡ release b + 1) × (z.phase ≡ (b.phase + stall b + 1) % 76) × (z.hold ≡ false)
+  pub write : (d : D) (a v : ℕ) →
+    let b = time d in let z = time (dev.after_write d a v) in
+    allowed a ≡ true → b.hold ≡ false → o ≤ b.now → b.now < o + 593 →
+    (z.now ≡ b.now + 1) × (z.phase ≡ (b.phase + 1) % 76) × (z.hold ≡ eqb a 2)
+
+pub board-clock : (rom : List ℕ) (o : ℕ) → o + 593 < 100000000 →
+  Clock Board (pins13 Board (fixed rom)) (λ d. d.beam) o
+board-clock rom o live = record {
+  read = λ d a low high. (grind only (high, live), refl, refl);
+  write = λ d a v port free low high.
+    (grind only (high, live, port), grind only port, grind only (port, free));
+}
+
+abbrev Fits : (D : Type 0) → (D → Beam) → ℕ → Observed D → Type 0
+Fits D time o s =
+  let z = time s.console in let r = schedule o s.history in
+  r.ok ≡ true → r.tick ≤ 593 →
+  (release z ≡ o + r.tick) × ((z.phase + stall z) % 76 ≡ r.tick % 76) ×
+  (r.sync ≡ false → z.hold ≡ false)
+
+abbrev Pair : (D : Type 0) → (D → Beam) → ℕ → Type 0
+Pair D time o = (s : Observed D) × Fits D time o s
+
+abbrev shadow : (D : Type 0) (dev : Bus D) (time : D → Beam) (o : ℕ) →
+  Clock D dev time o → Bus (Pair D time o)
+shadow D dev time o clock = record {
+  value = λ p a. dev.value p.0.console a;
+  after_read = λ p a. ((tap D dev).after_read p.0 a, λ ok room.
+    let h = p.1 ok (omega only room) in
+    let r = clock.read p.0.console a (omega only h.0) (omega only (room, h.0)) in
+    (grind only (r.0, r.2, h.0), grind only (r.1, r.2, h.1), λ free. r.2));
+  after_write = λ p a v. ((tap D dev).after_write p.0 a v, λ ok room.
+    let s = schedule o p.0.history in
+    let paid = (boundary (s.tick + 1)).0 in
+    let small : s.tick < 593 = grind only (paid, room) in
+    let h = p.1 (grind only ok) (omega only small) in
+    let free = h.2 (grind only ok) in
+    let start : (time p.0.console).now ≡ o + s.tick = grind only (free, h.0) in
+    let r = clock.write p.0.console a v (grind only ok) free (omega only start) (omega only (small, start)) in
+    let phase : (time p.0.console).phase % 76 ≡ s.tick % 76 = grind only (h.1, free) in
+    (grind only (r.0, r.1, r.2, start, phase), grind only (r.1, r.2, phase),
+     λ off. r.2 ∙ off));
+}
+
+pub actual : (D : Type 0) (dev : Bus D) (time : D → Beam) (c : Cpu) (d : D) →
+  let o = release (time d) in
+  let r = schedule o (run (Observed D) (tap D dev) 151 c (empty d)).1.history in
+  (time d).hold ≡ true → r.ok ≡ true → r.tick ≡ 593 → r.sync ≡ false → Clock D dev time o →
+  let z = time (run D dev 151 c d).1 in
+  (z.now ≡ o + 593) × (z.phase % 76 ≡ 61) × (z.hold ≡ false)
+actual D dev time c d held ok tick free clock =
+  let o = release (time d) in
+  let p : Pair D time o = (empty d, λ good room. (omega, grind only held, λ no. absurd (grind only no))) in
+  let bus = shadow D dev time o clock in
+  let m = run-same (Pair D time o) (Observed D) bus (tap D dev) (λ q. q.0)
+    (λ q a. refl, λ q a. refl, λ q a v. refl) 151 c p in
+  let h = subst (Fits D time o) (sym m.1) (run (Pair D time o) bus 151 c p).1.1 ok (omega only tick) in
+  let same = ap time (unchanged D dev 151 c d).1 in
+  let end = h.2 free in
+  (grind only (h.0, tick, same, end), grind only (h.1, tick, same, end),
+    ap (λ z. z.hold) same ∙ end)

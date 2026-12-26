@@ -1,0 +1,81 @@
+-- A pin is asserted here when its open-drain transistor conducts.
+-- A released pin has no specified voltage in this model.
+from RattleGenerated.Prelude use
+  ℕ, eqb, not, refl, inl, inr, ◌⊎◌, ◌≡◌, ◌&&◌, ◌<◌, ◌≤◌
+from std.Path use ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use
+  Wire, Trace, asNat, high, reduceVideoInverters,
+  pinL0, pinL1, pinL2, pinBL
+from Rattle.dragster.crate.proofs.Luma use dark, Drivers
+from Rattle.dragster.crate.proofs.Glass use light
+from Rattle.dragster.crate.proofs.Scan use Mask, readout
+from Rattle.dragster.crate.proofs.Picture use value
+
+
+abbrev pub ink : Trace → Mask
+ink r y i =
+  let v = r y i 3 in
+  asNat (not (high v pinL0 9999 2390) && not (high v pinL1 9999 2367) &&
+    not (high v pinL2 9999 1526) && high v pinBL 9999 107)
+
+abbrev pub Pixel : Trace → Type 0
+Pixel r = (y i : ℕ) → y < 8 → i < 8 → Drivers (r y i 3)
+
+pub match-pixel : (r : Trace) → Pixel r → (y i : ℕ) → y < 8 → i < 8 →
+  ink r y i ≡ dark r y i
+match-pixel r h y i row col =
+  let v = r y i 3 in
+  let g = h y i row col in
+  let inv = reduceVideoInverters v g.0 in
+  let a : v 949 ≡ not (v 1579) = g.1.0 in
+  let b : v 1425 ≡ not (v 2577) = g.2.0 in
+  let c : v 1139 ≡ not (v 1835) = g.3.0 in
+  let d : v 2372 ≡ not (v 629) = g.4.0 in
+  let p : ink r y i ≡ asNat (not (not (v 949)) && not (not (v 1425)) &&
+    not (not (v 1139)) && not (v 2372)) = refl in
+  grind_qf only (p, a, b, c, d, inv.0, inv.1, inv.2, inv.3)
+
+digit : (r : Trace) → Pixel r → readout (ink r) ≡ readout (dark r)
+digit r h =
+  let b = match-pixel r h in
+  grind_qf only (b 1 2 omega omega, b 6 2 omega omega, b 4 3 omega omega, b 1 5 omega omega)
+
+abbrev pub Output : (ℕ → ℕ → Wire) → Type 0
+Output w = Pixel (light w 170) × Pixel (light w 186) × Pixel (light w 218) × Pixel (light w 234)
+
+abbrev pub face : (Trace → Mask) → (ℕ → ℕ → Wire) → ℕ
+face f w =
+  let d = λ (k : ℕ). readout (f (light w k)) in
+  value (d 170) (d 186) (d 218) (d 234)
+
+abbrev Blank : (Trace → Mask) → (ℕ → ℕ → Wire) → Type 0
+Blank f w =
+  let d = λ (k : ℕ). readout (f (light w k)) in
+  (d 170 ≡ 10) × (d 186 ≡ 10) × (d 218 ≡ 10) × (d 234 ≡ 10)
+
+abbrev pub Shown : (ℕ → ℕ → Wire) → Type 0
+Shown w = (Blank dark w → ⊥) ⊎ (Output w × (Blank ink w → ⊥))
+
+pub nonblank : (w : ℕ → ℕ → Wire) → Shown w → Blank dark w → ⊥
+nonblank w h blank =
+  elim h [
+    inl internal ↦ internal blank
+  | inr pins ↦ pins.1 (digit (light w 170) pins.0.0 ∙ blank.0,
+      digit (light w 186) pins.0.1 ∙ blank.1, digit (light w 218) pins.0.2 ∙ blank.2,
+      digit (light w 234) pins.0.3 ∙ blank.3)
+  ]
+
+pub same : (w : ℕ → ℕ → Wire) → Output w → face ink w ≡ face dark w
+same w h =
+  grind_qf only (digit (light w 170) h.0, digit (light w 186) h.1,
+    digit (light w 218) h.2, digit (light w 234) h.3)
+
+-- Negative control for using Shown alone. A uniformly dark mask has
+-- signature 15, so the four probes decode an eight in every cell.
+-- This witness has no chip, glyph or race hypotheses.
+pub solid : (w : ℕ → ℕ → Wire) × Shown w × (face dark w ≡ 8888) ×
+  ((k y i : ℕ) → dark (light w k) y i ≡ 1)
+solid =
+  let w : ℕ → ℕ → Wire = λ y t n. not (eqb n 10) in
+  let first : readout (dark (light w 170)) ≡ 8 = refl in
+  (w, inl (λ h. omega only (first,h.0)), refl, λ k y i. refl)

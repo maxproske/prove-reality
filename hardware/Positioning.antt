@@ -1,0 +1,674 @@
+-- One sample per transfer of the player polynomial counter.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+  ⊤, Bool, inl, inr, ◌⊎◌, cond, ltb, eqb, leb, ◌<◌, ◌≤◌, ◌%◌, false, true, not, refl, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌&&◌, ◌||◌, ◌≡◌
+from Rattle.dragster.crate.proofs.Pads use Edge, Address, strobes, Write, byte, Bus, column
+from Rattle.dragster.crate.proofs.Tia use Scan, writing, next-line, At as Horizontal, zero-six
+from Rattle.dragster.crate.proofs.Motion use Line, total, totals, phi, psi, Drive, driven, signal
+from Rattle.dragster.crate.proofs.Blank use Row as BlankRow, aligned, Sequence, distance, travelled, width, pulses, waveform, unblank
+from Rattle.dragster.crate.proofs.Divider use
+  Rise0, Rise1, state0 as pair0, state1 as pair1, Pair, Running as Counting, decode, four, two,
+  rise0, rise1, decode0, decode1, resp0, resp1, reset0 as clear0, reset1 as clear1
+from std.Path use subst, sym, ap, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use
+  Divider0, Divider1, Size0, Size1, reduceSize0, reduceSize1, bit, Resp, reduceResp, Feedback0, Feedback1, Transfer0, Transfer1, Shift0, Shift1,
+  reduceFeedback0, reduceFeedback1, reduceShift0, reduceShift1,
+  Wire, Decode0, Decode1, Launch0, Launch1, Enable0, Enable1,
+  reduceDecode0, reduceDecode1, reduceLaunch0, reduceLaunch1, reduceEnable0, reduceEnable1
+
+abbrev pub Bits : Type 0
+Bits = Bool × Bool × Bool × Bool × Bool × Bool
+
+abbrev clear : Bits
+clear = (false, false, false, false, false, false)
+
+abbrev terminal : Bits → Bool
+terminal q = not q.0 && q.1 && q.2 && not q.3 && q.4 && q.5
+
+abbrev pub stop : Bits → Bool
+stop q = terminal q || (q.0 && q.1 && q.2 && q.3 && q.4 && q.5)
+
+abbrev pub step : Bits → Bits
+step q =
+  let keep = not (stop q) in
+  (keep && q.5, keep && q.0, keep && not ((not q.0 && q.1) || (q.0 && not q.1)),
+   keep && q.2, keep && q.3, keep && q.4)
+
+abbrev orbit : ℕ → Bits
+orbit zero = clear
+orbit (suc n) = step (orbit n)
+
+lap : orbit 40 ≡ clear
+lap = refl
+
+abbrev pub Running : (ℕ → Bits) → ℕ → Type 0
+Running q end = (q 0 ≡ clear) × ((i : ℕ) → i < end → q (suc i) ≡ step (q i))
+
+walk : (q : ℕ → Bits) {end : ℕ} → Running q end → (i : ℕ) → q i ≡ clear →
+  (j : ℕ) → i + j ≤ end → q (i + j) ≡ orbit j
+walk q h i start zero bound = let e : i + 0 ≡ i = omega in ap q e ∙ start
+walk q h i start (suc j) bound =
+  let e : i + suc j ≡ suc (i + j) = omega in
+  ap q e ∙ h.1 (i + j) omega ∙ ap step (walk q h i start j omega)
+
+repeat : (q : ℕ → Bits) {end : ℕ} → Running q end → (n : ℕ) → 40 * n ≤ end → q (40 * n) ≡ clear
+repeat q h zero bound = h.0
+repeat q h (suc n) bound =
+  let e : 40 * suc n ≡ 40 * n + 40 = omega in
+  ap q e ∙ walk q h (40 * n) (repeat q h n omega) 40 omega ∙ lap
+
+-- Copy decodes with NUSIZ0=6 and NUSIZ1=1.
+abbrev fire0 : Bits → Bool
+fire0 q = terminal q || (q.0 && q.1 && q.2 && not q.3 && q.4 && q.5)
+  || (not q.0 && q.1 && q.2 && q.3 && q.4 && not q.5)
+
+abbrev fire1 : Bits → Bool
+fire1 q = terminal q || (not q.0 && not q.1 && q.2 && q.3 && q.4 && not q.5)
+
+-- n full ordinary lines plus one motion line. RESP at access 28,
+-- four clocks to the first (suppressed) start. Decode the preceding state.
+abbrev travel : ℕ → ℕ → ℕ → ℕ
+travel base h prefix = base + h + prefix - 4
+
+abbrev index : ℕ → ℕ → ℕ → ℕ
+index n h x = travel n h x / 4 - 1
+
+abbrev At : (Bits → Bool) → (ℕ → Bits) → ℕ → ℕ → ℕ → Type 0
+At fire q n h x = (travel n h x % 4 ≡ 0) × (fire (q (index n h x)) ≡ true)
+
+pub placement : (q r : ℕ → Bits) (n m u v left right : ℕ) (prefix : ℕ → ℕ) →
+  ((x : ℕ) → x ≤ 228 → prefix x ≡ x - 68) →
+  u ≡ 160 * (n - 0) + 135 → v ≡ 160 * m + 135 → left ≡ 14 → right ≡ 6 →
+  Running q (40 * suc n + 15) → Running r (40 * suc m + 3) →
+  At fire0 q u left (prefix 83) × At fire1 r v right (prefix 91) × At fire1 r v right (prefix 107) ×
+  At fire0 q u left (prefix 115) × At fire0 q u left (prefix 147)
+placement q r n m u v left right prefix spans du dv l r0 h k =
+  let width85 = spans 83 omega in
+  let width93 = spans 91 omega in
+  let width109 = spans 107 omega in
+  let width117 = spans 115 omega in
+  let width149 = spans 147 omega in
+  let a : index u left (prefix 83) ≡ 40 * n + 39 = omega in
+  let b : index v right (prefix 91) ≡ 40 * m + 39 = omega in
+  let c : index v right (prefix 107) ≡ 40 * suc m + 3 = omega in
+  let d : index u left (prefix 115) ≡ 40 * suc n + 7 = omega in
+  let e : index u left (prefix 147) ≡ 40 * suc n + 15 = omega in
+  ((omega, ap fire0 (ap q a ∙ walk q h (40 * n) (repeat q h n omega) 39 omega)),
+   (omega, ap fire1 (ap r b ∙ walk r k (40 * m) (repeat r k m omega) 39 omega)),
+   (omega, ap fire1 (ap r c ∙ walk r k (40 * suc m) (repeat r k (suc m) omega) 3 omega)),
+   (omega, ap fire0 (ap q d ∙ walk q h (40 * suc n) (repeat q h (suc n) omega) 7 omega)),
+   (omega, ap fire0 (ap q e ∙ walk q h (40 * suc n) (repeat q h (suc n) omega) 15 omega)))
+
+abbrev pub Retained0 : Wire → Wire → Type 0
+Retained0 v a = Resp v × Size0 a ×
+  (v 990 ≡ true → (a 1430 ≡ v 2538) × (a 154 ≡ v 361) × (a 1233 ≡ v 1360))
+
+abbrev pub Mode0 : Wire → Type 0
+Mode0 a = (p : Wire) × (v : Wire) × Write p v 4 6 × Retained0 v a
+
+mode0 : (a : Wire) → Mode0 a → (a 941 ≡ false) × (a 2171 ≡ false) × (a 1759 ≡ false) × (a 1999 ≡ true)
+mode0 a h =
+  let p = h.0 in
+  let v = h.1 in
+  let w = h.2 in
+  let strobe : v 990 ≡ true = grind only (((strobes p v w.0).2 h.3.0).2, w.4, w.5) in
+  let held = h.3.2 strobe in
+  let value : Bus v ≡ 6 = byte p v w.0 w.1 w.2 w.3 ∙ w.6 in
+  let d0 : v 2538 ≡ bit 6 7 = (column 7 v omega).0 ∙ ap (λ n. bit n 7) value in
+  let d1 : v 361 ≡ bit 6 6 = (column 6 v omega).0 ∙ ap (λ n. bit n 6) value in
+  let d2 : v 1360 ≡ bit 6 5 = (column 5 v omega).0 ∙ ap (λ n. bit n 5) value in
+  let r = reduceSize0 a h.3.1 in
+  (grind_qf only (r.0, held.1, d1), grind_qf only (r.1, r.2, r.3, held.2, held.0, d2, d0),
+   grind_qf only (r.2, held.2, d2), grind_qf only (r.3, held.0, d0))
+
+abbrev pub Retained1 : Wire → Wire → Type 0
+Retained1 v a = Resp v × Size1 a ×
+  (v 51 ≡ true → (a 1479 ≡ v 2538) × (a 841 ≡ v 361) × (a 1050 ≡ v 1360))
+
+abbrev pub Mode1 : Wire → Type 0
+Mode1 a = (p : Wire) × (v : Wire) × Write p v 5 1 × Retained1 v a
+
+mode1 : (a : Wire) → Mode1 a → (a 1411 ≡ true) × (a 2135 ≡ false) × (a 569 ≡ true) × (a 1359 ≡ false)
+mode1 a h =
+  let p = h.0 in
+  let v = h.1 in
+  let w = h.2 in
+  let strobe : v 51 ≡ true = grind only (((strobes p v w.0).2 h.3.0).3, w.4, w.5) in
+  let held = h.3.2 strobe in
+  let value : Bus v ≡ 1 = byte p v w.0 w.1 w.2 w.3 ∙ w.6 in
+  let d0 : v 2538 ≡ bit 1 7 = (column 7 v omega).0 ∙ ap (λ n. bit n 7) value in
+  let d1 : v 361 ≡ bit 1 6 = (column 6 v omega).0 ∙ ap (λ n. bit n 6) value in
+  let d2 : v 1360 ≡ bit 1 5 = (column 5 v omega).0 ∙ ap (λ n. bit n 5) value in
+  let r = reduceSize1 a h.3.1 in
+  (grind_qf only (r.0, held.1, d1), grind_qf only (r.1, r.2, r.3, held.2, held.0, d2, d0),
+   grind_qf only (r.2, held.2, d2), grind_qf only (r.3, held.0, d0))
+
+-- Decode, transfer, master and slave. a, b, c are sampled 3.5, 1 and
+-- 0.5 clocks before the low phase of the first pixel respectively.
+abbrev With0 : (Wire → Type 0) → Bits → Wire → Wire → Wire → Type 0
+With0 mode q a b c =
+  (q ≡ (a 1696, a 2290, a 2017, a 227, a 2604, a 1890)) ×
+  Decode0 a × mode a ×
+  (a 868 ≡ true) × (b 1125 ≡ a 2217) × (b 1480 ≡ true) × (b 2498 ≡ b 581) ×
+  Launch0 b × (b 90 ≡ false) × (b 2539 ≡ false) × (c 1126 ≡ b 1126) ×
+  (c 90 ≡ true) × Enable0 c
+
+abbrev pub Start0 : Bits → Wire → Wire → Wire → Type 0
+Start0 = With0 Mode0
+
+abbrev With1 : (Wire → Type 0) → Bits → Wire → Wire → Wire → Type 0
+With1 mode q a b c =
+  (q ≡ (a 823, a 2513, a 1061, a 1674, a 583, a 1973)) ×
+  Decode1 a × mode a ×
+  (a 739 ≡ true) × (b 2432 ≡ a 1781) × (b 1243 ≡ true) × (b 2249 ≡ b 39) ×
+  Launch1 b × (b 1219 ≡ false) × (b 2309 ≡ false) × (c 1250 ≡ b 1250) ×
+  (c 1219 ≡ true) × Enable1 c
+
+abbrev pub Start1 : Bits → Wire → Wire → Wire → Type 0
+Start1 = With1 Mode1
+
+pub enable0 : (q : Bits) (a b c : Wire) → Start0 q a b c → fire0 q ≡ true → (c 394 ≡ false) × (c 1126 ≡ true)
+enable0 q a b c h hit =
+  let d = reduceDecode0 a h.1 in
+  let m = mode0 a h.2 in
+  let f = ap fire0 h.0 in
+  let low : a 2217 ≡ false = grind_qf only (f, hit, m.0, m.1, m.2, m.3,
+    d.0, d.1, d.2, d.3, d.4, d.5, d.6, d.7, d.8, d.9, d.10, d.11, d.12) in
+  let l = reduceLaunch0 b h.7 in
+  let e = reduceEnable0 c h.12 in
+  let master : c 1126 ≡ true =
+    grind_qf only (low, h.4, h.6, l.0, l.1, l.2, l.3, l.4, l.5, l.6, h.8, h.9, h.10) in
+  (grind_qf only (master, h.11, e), master)
+
+pub enable1 : (q : Bits) (a b c : Wire) → Start1 q a b c → fire1 q ≡ true → (c 1895 ≡ false) × (c 1250 ≡ true)
+enable1 q a b c h hit =
+  let d = reduceDecode1 a h.1 in
+  let m = mode1 a h.2 in
+  let f = ap fire1 h.0 in
+  let low : a 1781 ≡ false = grind_qf only (f, hit, m.0, m.1, m.2, m.3,
+    d.0, d.1, d.2, d.3, d.4, d.5, d.6, d.7, d.8, d.9, d.10, d.11, d.12) in
+  let l = reduceLaunch1 b h.7 in
+  let e = reduceEnable1 c h.12 in
+  let master : c 1250 ≡ true =
+    grind_qf only (low, h.4, h.6, l.0, l.1, l.2, l.3, l.4, l.5, l.6, h.8, h.9, h.10) in
+  (grind_qf only (master, h.11, e), master)
+
+abbrev pub state0 : Wire → Bits
+state0 a = (a 1696, a 2290, a 2017, a 227, a 2604, a 1890)
+
+abbrev pub Cycle0 : Wire → Wire → Type 0
+Cycle0 a b =
+  Decode0 a × Feedback0 a × (a 868 ≡ true → b 1480 ≡ true → Transfer0 a b) × Shift0 b ×
+  (a 1569 ≡ false)
+
+pub tick0 : (a b : Wire) → Cycle0 a b →
+  (a 868 ≡ true) × (b 1480 ≡ true) → state0 b ≡ step (state0 a)
+tick0 a b h phase =
+  let d = reduceDecode0 a h.0 in
+  let f = reduceFeedback0 a h.1 in
+  let t = h.2 phase.0 phase.1 in
+  let s = reduceShift0 b h.3 in
+  let z : b 1329 ≡ stop (state0 a) = grind_qf only
+    (d.0, d.1, d.2, d.3, d.4, d.5, d.6, f.2, f.3, h.4, t.12, t.13, s.6, s.7, s.8) in
+  let p0 : (state0 b).0 ≡ (step (state0 a)).0 = grind_qf only (z, t.0, t.1, s.0, s.9) in
+  let p1 : (state0 b).1 ≡ (step (state0 a)).1 = grind_qf only (z, t.2, t.3, s.1, s.10) in
+  let p2 : (state0 b).2 ≡ (step (state0 a)).2 = grind_qf only (z, t.4, t.5, s.2, s.11, d.1, f.0, f.1) in
+  let p3 : (state0 b).3 ≡ (step (state0 a)).3 = grind_qf only (z, t.6, t.7, s.3, s.12) in
+  let p4 : (state0 b).4 ≡ (step (state0 a)).4 = grind_qf only (z, t.8, t.9, s.4, s.13) in
+  let p5 : (state0 b).5 ≡ (step (state0 a)).5 = grind_qf only (z, t.10, t.11, s.5, s.14) in
+  grind only (p0, p1, p2, p3, p4, p5)
+
+abbrev pub state1 : Wire → Bits
+state1 a = (a 823, a 2513, a 1061, a 1674, a 583, a 1973)
+
+abbrev pub Cycle1 : Wire → Wire → Type 0
+Cycle1 a b =
+  Decode1 a × Feedback1 a × (a 739 ≡ true → b 1243 ≡ true → Transfer1 a b) × Shift1 b ×
+  (a 827 ≡ false)
+
+pub tick1 : (a b : Wire) → Cycle1 a b →
+  (a 739 ≡ true) × (b 1243 ≡ true) → state1 b ≡ step (state1 a)
+tick1 a b h phase =
+  let d = reduceDecode1 a h.0 in
+  let f = reduceFeedback1 a h.1 in
+  let t = h.2 phase.0 phase.1 in
+  let s = reduceShift1 b h.3 in
+  let z : b 2524 ≡ stop (state1 a) = grind_qf only
+    (d.0, d.1, d.2, d.3, d.4, d.5, d.6, f.2, f.3, h.4, t.12, t.13, s.6, s.7, s.8) in
+  let p0 : (state1 b).0 ≡ (step (state1 a)).0 = grind_qf only (z, t.0, t.1, s.0, s.9) in
+  let p1 : (state1 b).1 ≡ (step (state1 a)).1 = grind_qf only (z, t.2, t.3, s.1, s.10) in
+  let p2 : (state1 b).2 ≡ (step (state1 a)).2 = grind_qf only (z, t.4, t.5, s.2, s.11, d.1, f.0, f.1) in
+  let p3 : (state1 b).3 ≡ (step (state1 a)).3 = grind_qf only (z, t.6, t.7, s.3, s.12) in
+  let p4 : (state1 b).4 ≡ (step (state1 a)).4 = grind_qf only (z, t.8, t.9, s.4, s.13) in
+  let p5 : (state1 b).5 ≡ (step (state1 a)).5 = grind_qf only (z, t.10, t.11, s.5, s.14) in
+  grind only (p0, p1, p2, p3, p4, p5)
+
+abbrev pub Port : Wire → Wire → ℕ → Type 0
+Port p a addr = Edge p a × (writing p ≡ true) × (Address p ≡ addr)
+
+abbrev Load0 : Type 0 → Wire → Wire → Wire → Wire → Type 0
+Load0 source v a b first =
+  source × Resp v × (v 185 ≡ false) ×
+  Feedback0 a × (a 868 ≡ true → b 1480 ≡ true → Transfer0 a b) × Shift0 b ×
+  (state0 first ≡ state0 b) × Divider0 v ×
+  (pair0 a ≡ pair0 v) × (a 1569 ≡ v 1569)
+
+abbrev pub Reset0 : Wire → Wire → Wire → Wire → Wire → Type 0
+Reset0 p v = Load0 (Port p v 16) v
+
+pub reset0 : (p v a b first : Wire) → Reset0 p v a b first →
+  (a 868 ≡ true) × (b 1480 ≡ true) → state0 first ≡ clear
+reset0 p v a b first h phase =
+  let r = reduceResp v h.1 in
+  let port : v 1307 ≡ true = grind only (((strobes p v h.0.0).2 h.1).0, h.0.1, h.0.2) in
+  let latch : a 1569 ≡ true = h.9 ∙ grind_qf only (port, r.2, r.3, h.2) in
+  let f = reduceFeedback0 a h.3 in
+  let t = h.4 phase.0 phase.1 in
+  let s = reduceShift0 b h.5 in
+  let z : b 1329 ≡ true = grind_qf only (latch, f.3, t.12, t.13, s.6, s.7, s.8) in
+  h.6 ∙ grind only (z, s.9, s.10, s.11, s.12, s.13, s.14)
+
+abbrev Load1 : Type 0 → Wire → Wire → Wire → Wire → Type 0
+Load1 source v a b first =
+  source × Resp v × (v 2262 ≡ false) ×
+  Feedback1 a × (a 739 ≡ true → b 1243 ≡ true → Transfer1 a b) × Shift1 b ×
+  (state1 first ≡ state1 b) × Divider1 v ×
+  (pair1 a ≡ pair1 v) × (a 827 ≡ v 827)
+
+abbrev pub Reset1 : Wire → Wire → Wire → Wire → Wire → Type 0
+Reset1 p v = Load1 (Port p v 17) v
+
+pub reset1 : (p v a b first : Wire) → Reset1 p v a b first →
+  (a 739 ≡ true) × (b 1243 ≡ true) → state1 first ≡ clear
+reset1 p v a b first h phase =
+  let r = reduceResp v h.1 in
+  let port : v 1335 ≡ true = grind only (((strobes p v h.0.0).2 h.1).1, h.0.1, h.0.2) in
+  let latch : a 827 ≡ true = h.9 ∙ grind_qf only (port, r.4, r.5, h.2) in
+  let f = reduceFeedback1 a h.3 in
+  let t = h.4 phase.0 phase.1 in
+  let s = reduceShift1 b h.5 in
+  let z : b 2524 ≡ true = grind_qf only (latch, f.3, t.12, t.13, s.6, s.7, s.8) in
+  h.6 ∙ grind only (z, s.9, s.10, s.11, s.12, s.13, s.14)
+
+-- RESP sets the pair and the feedback latch on the last high player
+-- sample under reset. Both retain their values at the next low sample.
+-- The first group clears the polynomial counter. Later groups sample at
+-- phase one and transfer it two player clock edges later.
+abbrev pub sample : (ℕ → Wire) → ℕ → Wire
+sample lo i = lo (4 * suc i)
+
+abbrev transfer : (ℕ → Wire) → ℕ → Wire
+transfer lo i = lo (4 * suc i + 2)
+
+abbrev Feed0 : Type 0 → Wire → (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
+Feed0 source v lo hi end =
+  let limit = 4 * suc end in
+  Load0 source v (lo 0) (lo 2) (sample lo 0) ×
+  ((i : ℕ) → i ≤ limit → Divider0 (lo i)) ×
+  ((i : ℕ) → i < limit → Rise0 (lo i) (hi i) ×
+    (lo (suc i) 90 ≡ false) × (pair0 (lo (suc i)) ≡ pair0 (hi i))) ×
+  ((i : ℕ) → i < end → Cycle0 (sample lo i) (transfer lo i) ×
+    (state0 (sample lo (suc i)) ≡ state0 (transfer lo i)))
+
+abbrev pub Stream0 : Wire → Wire → (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
+Stream0 p v lo = Feed0 (Port p v 16) v lo
+
+pub run0 : (p v : Wire) (lo hi : ℕ → Wire) (end : ℕ) → Stream0 p v lo hi end →
+  Running (λ i. state0 (sample lo i)) end
+run0 p v lo hi end h =
+  let r = h.0 in
+  let limit = 4 * suc end in
+  let q = λ (i : ℕ). pair0 (lo i) in
+  let pin = resp0 p v r.0.0 r.0.1 r.0.2 r.1 in
+  let clock : Counting q limit =
+    (r.8 ∙ clear0 v r.7 pin, λ i lt. let t = h.2 i lt in
+      t.2 ∙ rise0 (lo i) (hi i) t.0) in
+  let phases : (i : ℕ) → 4 * i + 2 ≤ limit →
+    (lo (4 * i) 868 ≡ true) × (lo (4 * i + 2) 1480 ≡ true) =
+    λ i ok.
+      let a = decode0 (lo (4 * i)) (h.1 (4 * i) omega) ∙ ap decode (four q limit clock i omega) in
+      let b = decode0 (lo (4 * i + 2)) (h.1 (4 * i + 2) ok) ∙ ap decode (two q limit clock i ok) in
+      (ap (λ (x : Pair). x.0) a, ap (λ (x : Pair). x.1) b) in
+  (reset0 p v (lo 0) (lo 2) (sample lo 0) r (phases 0 omega),
+   λ i lt. let e = h.3 i lt in
+     e.1 ∙ tick0 (sample lo i) (transfer lo i) e.0 (phases (suc i) omega))
+
+abbrev Feed1 : Type 0 → Wire → (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
+Feed1 source v lo hi end =
+  let limit = 4 * suc end in
+  Load1 source v (lo 0) (lo 2) (sample lo 0) ×
+  ((i : ℕ) → i ≤ limit → Divider1 (lo i)) ×
+  ((i : ℕ) → i < limit → Rise1 (lo i) (hi i) ×
+    (lo (suc i) 1219 ≡ false) × (pair1 (lo (suc i)) ≡ pair1 (hi i))) ×
+  ((i : ℕ) → i < end → Cycle1 (sample lo i) (transfer lo i) ×
+    (state1 (sample lo (suc i)) ≡ state1 (transfer lo i)))
+
+abbrev pub Stream1 : Wire → Wire → (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
+Stream1 p v lo = Feed1 (Port p v 17) v lo
+
+pub run1 : (p v : Wire) (lo hi : ℕ → Wire) (end : ℕ) → Stream1 p v lo hi end →
+  Running (λ i. state1 (sample lo i)) end
+run1 p v lo hi end h =
+  let r = h.0 in
+  let limit = 4 * suc end in
+  let q = λ (i : ℕ). pair1 (lo i) in
+  let pin = resp1 p v r.0.0 r.0.1 r.0.2 r.1 in
+  let clock : Counting q limit =
+    (r.8 ∙ clear1 v r.7 pin, λ i lt. let t = h.2 i lt in
+      t.2 ∙ rise1 (lo i) (hi i) t.0) in
+  let phases : (i : ℕ) → 4 * i + 2 ≤ limit →
+    (lo (4 * i) 739 ≡ true) × (lo (4 * i + 2) 1243 ≡ true) =
+    λ i ok.
+      let a = decode1 (lo (4 * i)) (h.1 (4 * i) omega) ∙ ap decode (four q limit clock i omega) in
+      let b = decode1 (lo (4 * i + 2)) (h.1 (4 * i + 2) ok) ∙ ap decode (two q limit clock i ok) in
+      (ap (λ (x : Pair). x.0) a, ap (λ (x : Pair). x.1) b) in
+  (reset1 p v (lo 0) (lo 2) (sample lo 0) r (phases 0 omega),
+   λ i lt. let e = h.3 i lt in
+     e.1 ∙ tick1 (sample lo i) (transfer lo i) e.0 (phases (suc i) omega))
+
+abbrev pub Samples : (Bits → Wire → Wire → Wire → Type 0) → (Wire → Bits) →
+  (ℕ → Wire) → (ℕ → Wire) → ℕ → ℕ → ℕ → Type 0
+Samples start state a w n h x =
+  let v = a (index n h (pulses (aligned w) (x - 2))) in start (state v) (w (2 * x - 7)) (w (2 * x - 2)) (w (2 * x - 1))
+
+-- The transfer streams are shared by every score row.
+pub record Setup : Type 0 where
+  pub beam : ℕ → Wire
+  pub n : ℕ
+
+-- Time of the high sample at a player clock rise, in half-clocks
+-- from the kernel origin. RESP covers rises 173 and 175.
+-- The first counting edge after release is 177.
+abbrev regular : ℕ → ℕ → ℕ
+regular line j = 456 * (line + j / 160) + 141 + 2 * (j % 160)
+
+abbrev stamp : ℕ → ℕ → ℕ → ℕ
+stamp first extra i =
+  let cut = 160 * (3 - first) - 16 in
+  cond (ltb i cut) (regular first (i + 16))
+    (cond (ltb i (cut + extra)) (1408 + 8 * (i - cut))
+       (regular 3 (i - cut - extra + 8)))
+
+-- No omitted edges. Invert the pulse number on each of the three
+-- regions: ordinary, motion burst, and the remaining visible clocks.
+pub complete : (first extra y t : ℕ) → first ≤ 2 → extra ≤ 14 →
+  t < 456 → 456 * first + 173 ≤ 456 * y + t + 4 →
+  signal (eqb y 3) t extra ≡ true → signal (eqb y 3) (t - 1) extra ≡ false →
+  (i : ℕ) × (stamp first extra i ≡ 456 * y + t + 4)
+complete first extra y t start size small after high low =
+  let cut = 160 * (3 - first) - 16 in
+  let i = cond (ltb y 3) (160 * (y - first) + (t - 137) / 2 - 16)
+            (cond (eqb y 3 && ltb t 152) (cut + (t - 36) / 8)
+              (cut + extra + 160 * (y - 3) + (t - 137) / 2 - 8)) in
+  (i, grind only (start, size, small, after, high, low))
+
+pub ordered : (first extra i : ℕ) → first ≤ 2 → extra ≤ 14 →
+  stamp first extra i < stamp first extra (suc i)
+ordered first extra i start size = grind only (start, size)
+
+-- The complete stream includes both rises during reset. Only the
+-- subsequent rises advance the pair from the state retained at 176.
+pub release-edges : (first extra : ℕ) → first ≤ 2 →
+  (stamp first extra 0 ≡ 456 * first + 173) ×
+  (stamp first extra 1 ≡ 456 * first + 175) ×
+  (stamp first extra 2 ≡ 456 * first + 177)
+release-edges first extra le = grind only le
+
+abbrev lo0 : Setup → ℕ → Wire
+lo0 s i = s.beam (stamp 0 14 (i + 2) - 1)
+
+abbrev hi0 : Setup → ℕ → Wire
+hi0 s i = s.beam (stamp 0 14 (i + 2))
+
+abbrev lo1 : Setup → ℕ → Wire
+lo1 s i = s.beam (stamp 2 6 (i + 2) - 1)
+
+abbrev hi1 : Setup → ℕ → Wire
+hi1 s i = s.beam (stamp 2 6 (i + 2))
+
+abbrev pub scan : Setup → ℕ → ℕ → Wire
+scan s i t = s.beam (456 * i + t)
+
+-- A single horizontal alignment suffices across all overlapping scans.
+abbrev Aligned : Wire → Type 0
+Aligned v = Horizontal v zero-six true
+
+abbrev pub Raster : Setup → ℕ → Type 0
+Raster s end = Aligned (s.beam 5) × ((i : ℕ) → i ≤ end →
+  Aligned (scan s i 5) → BlankRow (eqb i 3) (aligned (scan s i)))
+
+rows : (s : Setup) (end : ℕ) → Raster s end → Sequence (scan s) end
+rows s end h zero ok = h.1 0 ok h.0
+rows s end h (suc i) ok =
+  let prev = rows s end h i omega in
+  let done = next-line (λ t. aligned (scan s i) (t + 1)) prev.0.0 in
+  let same : 456 * i + 461 ≡ 456 * suc i + 5 = omega in
+  h.1 (suc i) ok (subst (λ t. Aligned (s.beam t)) same done)
+
+abbrev Components : Type 0 → Type 0 → Type 0 → Type 0 → (Wire → Type 0) → (Wire → Type 0) → Setup → ℕ → (ℕ → Wire) → Type 0
+Components p q move room left right s y w =
+  let n = s.n + y in
+  let m = n - 2 in
+  let u = distance (scan s) 0 n in
+  let v = distance (scan s) 2 n in
+  let motion = aligned (scan s 3) in
+  let l = total (phi motion) 90 15 in
+  let r = total (phi motion) 1219 15 in
+  move ×
+  Feed0 p (scan s 0 175) (lo0 s) (hi0 s) (40 * suc n + 15) ×
+  Feed1 q (scan s 2 175) (lo1 s) (hi1 s) (40 * suc m + 3) ×
+  Samples (With0 left) state0 (sample (lo0 s)) w u l 85 × Samples (With1 right) state1 (sample (lo1 s)) w v r 93 ×
+  Samples (With1 right) state1 (sample (lo1 s)) w v r 109 × Samples (With0 left) state0 (sample (lo0 s)) w u l 117 ×
+  Samples (With0 left) state0 (sample (lo0 s)) w u l 149 ×
+  room × Raster s (suc n) × (w ≡ scan s (suc n)) ×
+  ((i : ℕ) → i ≤ suc n → Drive (aligned (scan s i)))
+
+abbrev pub Moving : Setup → Type 0
+Moving s = let m = aligned (scan s 3) in Line (phi m) (psi m)
+
+abbrev pub Configured : (Wire → Type 0) → (Wire → Type 0) → Setup → ℕ → (ℕ → Wire) → Type 0
+Configured left right s = Components (Port (scan s 0 172) (scan s 0 175) 16)
+  (Port (scan s 2 172) (scan s 2 175) 17) (Moving s) (3 ≤ s.n) left right s
+
+-- Supply the two input edges and the motion line once. The transfer and decoder
+-- equations, including the rest of both reset circuits, stay in force.
+abbrev pub CircuitRow : (Wire → Type 0) → (Wire → Type 0) → Setup → ℕ → (ℕ → Wire) → Type 0
+CircuitRow = Components ⊤ ⊤ ⊤ ⊤
+
+pub supply : (left right : Wire → Type 0) (s : Setup) (y : ℕ) (w : ℕ → Wire) →
+  Port (scan s 0 172) (scan s 0 175) 16 →
+  Port (scan s 2 172) (scan s 2 175) 17 →
+  Moving s → 3 ≤ s.n → CircuitRow left right s y w → Configured left right s y w
+supply left right s y w p q move room h =
+  let a = h.1.0 in
+  let b = h.2.0 in
+  (move, ((p, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9), h.1.1, h.1.2, h.1.3),
+   ((q, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9), h.2.1, h.2.2, h.2.3),
+   h.3, h.4, h.5, h.6, h.7, room, h.9, h.10, h.11)
+
+abbrev pub Row : Setup → ℕ → (ℕ → Wire) → Type 0
+Row = Configured Mode0 Mode1
+
+pub configured : (p v q u : Wire) → Write p v 4 6 → Write q u 5 1 →
+  (s : Setup) (y : ℕ) (w : ℕ → Wire) →
+  Configured (Retained0 v) (Retained1 u) s y w → Row s y w
+configured p v q u left right s y w h =
+  let first : (a : ℕ → Wire) (n k x : ℕ) →
+        Samples (With0 (Retained0 v)) state0 a w n k x → Samples Start0 state0 a w n k x =
+    λ a n k x z. (z.0, z.1, (p, v, left, z.2), z.3, z.4, z.5, z.6, z.7, z.8, z.9, z.10, z.11, z.12) in
+  let second : (a : ℕ → Wire) (n k x : ℕ) →
+        Samples (With1 (Retained1 u)) state1 a w n k x → Samples Start1 state1 a w n k x =
+    λ a n k x z. (z.0, z.1, (q, u, right, z.2), z.3, z.4, z.5, z.6, z.7, z.8, z.9, z.10, z.11, z.12) in
+  let motion = phi (aligned (scan s 3)) in
+  let a = first (sample (lo0 s)) (distance (scan s) 0 (s.n + y)) (total motion 90 15) in
+  let b = second (sample (lo1 s)) (distance (scan s) 2 (s.n + y)) (total motion 1219 15) in
+  (h.0, h.1, h.2, a 85 h.3, b 93 h.4, b 109 h.5, a 117 h.6, a 149 h.7, h.8, h.9, h.10, h.11)
+
+-- Every rise of either player clock after its reset belongs to the
+-- ordered stream used by the divider. Tick zero is low on both pins.
+pub clocks : (s : Setup) (row : ℕ) (w : ℕ → Wire) → Row s row w →
+  (y t : ℕ) → y ≤ suc (s.n + row) → t < 456 →
+  let a = aligned (scan s y) t in
+  (a 90 ≡ signal (eqb y 3) t 14) × (a 1219 ≡ signal (eqb y 3) t 6)
+clocks s row w h y t bound small =
+  let line = rows s (suc (s.n + row)) h.9 y bound in
+  let move : eqb y 3 ≡ true →
+    Line (phi (aligned (scan s y))) (psi (aligned (scan s y))) =
+      λ on. let e : 3 ≡ y = grind only on in subst (λ i. Line (phi (aligned (scan s i))) (psi (aligned (scan s i))))
+        e h.0 in
+  driven (eqb y 3) (aligned (scan s y)) line (h.11 y bound) move t small
+
+pub edges : (s : Setup) (row : ℕ) (w : ℕ → Wire) → Row s row w →
+  (y t : ℕ) → y ≤ suc (s.n + row) → t < 456 →
+  let a = aligned (scan s y) t in
+  let b = aligned (scan s y) (t - 1) in
+  let tick = 456 * y + t + 4 in
+  (173 ≤ tick → a 90 ≡ true → b 90 ≡ false → (i : ℕ) × (stamp 0 14 i ≡ tick)) ×
+  (1085 ≤ tick → a 1219 ≡ true → b 1219 ≡ false → (i : ℕ) × (stamp 2 6 i ≡ tick))
+edges s row w h y t bound small =
+  let a = clocks s row w h y t bound small in
+  let b = clocks s row w h y (t - 1) bound omega in
+  ((λ after high low. complete 0 14 y t omega omega small after (sym a.0 ∙ high) (sym b.0 ∙ low)),
+   (λ after high low. complete 2 6 y t omega omega small after (sym a.1 ∙ high) (sym b.1 ∙ low)))
+
+pub starts : (s : Setup) (y : ℕ) (w : ℕ → Wire) → Row s y w →
+  ((w 169 394 ≡ false) × (w 169 1126 ≡ true)) × ((w 185 1895 ≡ false) × (w 185 1250 ≡ true)) × ((w 217 1895 ≡ false) × (w 217 1250 ≡ true)) ×
+  ((w 233 394 ≡ false) × (w 233 1126 ≡ true)) × ((w 297 394 ≡ false) × (w 297 1126 ≡ true))
+starts s row w h =
+  let n = s.n + row in
+  let m = n - 2 in
+  let u = distance (scan s) 0 n in
+  let v = distance (scan s) 2 n in
+  let motion = aligned (scan s 3) in
+  let l = total (phi motion) 90 15 in
+  let r = total (phi motion) 1219 15 in
+  let enough : 3 ≤ n = omega only h.8 in
+  let lines = rows s (suc n) h.9 in
+  let extra = totals motion (lines 3 omega) (h.11 3 omega) h.0 in
+  let bounds = travelled (scan s) n enough lines in
+  let prefix = pulses (aligned w) in
+  let span = width (eqb (suc n) 3) (aligned (scan s (suc n))) (lines (suc n) omega) in
+  let spans : (x : ℕ) → x ≤ 228 → prefix x ≡ x - 68 =
+    λ x ok. grind only (span x ok, h.10, enough) in
+  let p = placement (λ i. state0 (sample (lo0 s) i)) (λ i. state1 (sample (lo1 s) i)) n m u v l r prefix spans
+    (bounds 0 omega) (bounds 2 omega) extra.0 extra.1
+    (run0 (scan s 0 172) (scan s 0 175) (lo0 s) (hi0 s) (40 * suc n + 15) h.1)
+    (run1 (scan s 2 172) (scan s 2 175) (lo1 s) (hi1 s) (40 * suc m + 3) h.2) in
+  (enable0 (state0 (sample (lo0 s) (index u l (prefix 83)))) (w 163) (w 168) (w 169) h.3 p.0.1,
+   enable1 (state1 (sample (lo1 s) (index v r (prefix 91)))) (w 179) (w 184) (w 185) h.4 p.1.1,
+   enable1 (state1 (sample (lo1 s) (index v r (prefix 107)))) (w 211) (w 216) (w 217) h.5 p.2.1,
+   enable0 (state0 (sample (lo0 s) (index u l (prefix 115)))) (w 227) (w 232) (w 233) h.6 p.3.1,
+   enable0 (state0 (sample (lo0 s) (index u l (prefix 147)))) (w 291) (w 296) (w 297) h.7 p.4.1)
+
+-- The horizontal divider and both output latch drivers share node 1132.
+pub carrier : (s : Setup) (y : ℕ) (w : ℕ → Wire) → Row s y w →
+  (t : ℕ) → 4 ≤ t → t < 456 → w t 1132 ≡ eqb (t % 2) 0
+carrier s y w h t left right =
+  let n = suc (s.n + y) in
+  let line = rows s n h.9 n omega in
+  let e = line.2 (t - 4) (omega only right) in
+  let v = aligned (scan s n) (t - 4) in
+  let a : v 1942 ≡ not (v 2461) = e.0.0 in
+  let b : v 1132 ≡ not (v 1942) = e.0.2 in
+  let same : w t ≡ v = ap (λ f. f t) h.10 ∙ ap (scan s n) (omega only left) in
+  grind only (same, a, b, e.3, left)
+
+-- Exhaust the entire polynomial orbit, including the quiet states.
+-- This concerns counter decode, before the transfer and launch latches.
+abbrev copies0 : ℕ → Bool
+copies0 i = eqb i 39 || eqb i 7 || eqb i 15
+
+abbrev copies1 : ℕ → Bool
+copies1 i = eqb i 39 || eqb i 3
+
+abbrev table : ℕ → Type 0
+table zero = true ≡ true
+table (suc i) = (fire0 (orbit i) ≡ copies0 i) × (fire1 (orbit i) ≡ copies1 i) × table i
+
+lookup : (n i : ℕ) → table n → i < n →
+  (fire0 (orbit i) ≡ copies0 i) × (fire1 (orbit i) ≡ copies1 i)
+lookup zero i h small = absurd (omega only small)
+lookup (suc n) i h small =
+  let cases : (i ≡ n) ⊎ (i < n) = omega only small in
+  elim cases [
+    inl eq ↦ (ap (λ k. fire0 (orbit k)) eq ∙ h.0 ∙ sym (ap copies0 eq),
+              ap (λ k. fire1 (orbit k)) eq ∙ h.1 ∙ sym (ap copies1 eq))
+  | inr earlier ↦ lookup n i h.2 earlier ]
+
+pub decodes : (q : ℕ → Bits) (end : ℕ) → Running q end → (i : ℕ) → i ≤ end →
+  (fire0 (q i) ≡ copies0 (i % 40)) × (fire1 (q i) ≡ copies1 (i % 40))
+decodes q end running i bound =
+  let n = i / 40 in
+  let j = i % 40 in
+  let eq : i ≡ 40 * n + j = omega in
+  let at = ap q eq ∙ walk q running (40 * n) (repeat q running n (omega only bound)) j (omega only bound) in
+  let check = lookup 40 j checked omega in
+  (ap fire0 at ∙ check.0, ap fire1 at ∙ check.1)
+  where
+    checked : table 40
+    checked = grind_qf
+
+-- x is the low phase of a prospective first pixel. Only transfers
+-- reached by the supplied stream are covered. At 70..227 the ordinary
+-- pulse count through x-2 is x-70, as in placement.
+abbrev pub candidate : (Bits → Bool) → (ℕ → Bits) → ℕ → ℕ → ℕ → Bool
+candidate fire q base extra x =
+  let t = travel base extra (x - 70) in
+  eqb (t % 4) 0 && fire (q (t / 4 - 1))
+
+pub exact0 : (q : ℕ → Bits) (end n x : ℕ) → Running q end →
+  70 ≤ x → x < 228 → index (160 * n + 135) 14 (x - 70) ≤ end →
+  candidate fire0 q (160 * n + 135) 14 x ≡ (eqb x 85 || eqb x 117 || eqb x 149)
+exact0 q end n x running left right ok =
+  let z = decodes q end running (index (160 * n + 135) 14 (x - 70)) ok in
+  grind only (left, right, z.0)
+
+pub exact1 : (q : ℕ → Bits) (end n x : ℕ) → Running q end →
+  70 ≤ x → x < 228 → index (160 * n + 135) 6 (x - 70) ≤ end →
+  candidate fire1 q (160 * n + 135) 6 x ≡ (eqb x 93 || eqb x 109)
+exact1 q end n x running left right ok =
+  let z = decodes q end running (index (160 * n + 135) 6 (x - 70)) ok in
+  grind only (left, right, z.1)
+
+-- The first four half-clocks still belong to the preceding horizontal
+-- group. The last two colour clocks are visible even on an HMOVE line.
+pub ordinary : (s : Setup) (y : ℕ) (w : ℕ → Wire) → Row s y w →
+  (t : ℕ) → t < 456 → w t 2286 ≡ ((ltb t 4 || leb 140 t) && eqb (t % 2) 1)
+ordinary s y w h t small =
+  let n = s.n + y in
+  let seq = rows s (suc n) h.9 in
+  let cases : (t < 4) ⊎ (4 ≤ t) = omega in
+  elim cases [
+    inl early ↦
+      let eq : w t ≡ aligned (scan s n) (452 + t) =
+        ap (λ f. f t) h.10 ∙ ap s.beam omega in
+      let clk = waveform (eqb n 3) (aligned (scan s n)) (seq n omega) (452 + t) (omega only early) in
+      grind only (eq, clk, early)
+  | inr late ↦
+      let eq : w t ≡ aligned (scan s (suc n)) (t - 4) =
+        ap (λ f. f t) h.10 ∙ ap (scan s (suc n)) (omega only late) in
+      let clk = waveform (eqb (suc n) 3) (aligned (scan s (suc n))) (seq (suc n) omega)
+        (t - 4) (omega only small) in
+      grind only (eq, clk, h.8, late)
+  ]
+
+pub horizontal : (s : Setup) (y : ℕ) (w : ℕ → Wire) → Row s y w →
+  Scan (λ t. aligned w (t + 1))
+horizontal s y w h =
+  let n = suc (s.n + y) in
+  let line = rows s n h.9 n omega in
+  subst (λ f. Scan (λ t. aligned f (t + 1))) (sym h.10) line.0.0
+
+pub previous-scan : (s : Setup) (y : ℕ) (w : ℕ → Wire) → Row s y w →
+  Scan (λ t. aligned (scan s (s.n + y)) (t + 1))
+previous-scan s y w h = (rows s (suc (s.n + y)) h.9 (s.n + y) omega).0.0
+
+pub active : (s : Setup) (y : ℕ) (w : ℕ → Wire) → Row s y w →
+  (t : ℕ) → 156 ≤ t → t < 456 → w t 2379 ≡ true
+active s y w h t lo hi =
+  let n = suc (s.n + y) in
+  let line = rows s n h.9 n omega in
+  let same : w t ≡ aligned (scan s n) (t - 4) =
+    ap (λ f. f t) h.10 ∙ ap (scan s n) (omega only lo) in
+  ap (λ v. v 2379) same ∙ unblank (eqb n 3) (aligned (scan s n)) line (t - 4)
+    (omega only lo) (omega only hi)

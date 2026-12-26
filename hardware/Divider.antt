@@ -1,0 +1,201 @@
+-- TIA player Johnson dividers. Index zero is a settled low sample at RESP.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use Bool, true, false, not, refl, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌, ◌&&◌, ◌≡◌
+from std.Path use ap, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use
+  Wire, Divider0, Divider1, reduceDivider0, reduceDivider1, Resp
+from Rattle.dragster.crate.proofs.Pads use Edge, Address, strobes
+from Rattle.dragster.crate.proofs.Tia use writing
+
+abbrev pub Pair : Type 0
+Pair = Bool × Bool
+
+abbrev pub turn : Pair → Pair
+turn q = (q.1, not q.0)
+
+abbrev pub decode : Pair → Pair
+decode q = (q.0 && q.1, not q.0 && not q.1)
+
+abbrev pub Running : (ℕ → Pair) → ℕ → Type 0
+Running q end = (q 0 ≡ (true, true)) × ((n : ℕ) → n < end → q (suc n) ≡ turn (q n))
+
+pub four : (q : ℕ → Pair) (end : ℕ) → Running q end → (i : ℕ) → 4 * i ≤ end →
+  q (4 * i) ≡ (true, true)
+four q end h zero bound = h.0
+four q end h (suc i) bound =
+  let n = 4 * i in
+  let e : 4 * suc i ≡ suc (suc (suc (suc n))) = omega in
+  let a = h.1 n omega ∙ ap turn (four q end h i omega) in
+  let b = h.1 (suc n) omega ∙ ap turn a in
+  let c = h.1 (suc (suc n)) omega ∙ ap turn b in
+  ap q e ∙ h.1 (suc (suc (suc n))) omega ∙ ap turn c
+
+pub two : (q : ℕ → Pair) (end : ℕ) → Running q end → (i : ℕ) → 4 * i + 2 ≤ end →
+  q (4 * i + 2) ≡ (false, false)
+two q end h i bound =
+  let n = 4 * i in
+  let e : 4 * i + 2 ≡ suc (suc n) = omega in
+  let a = h.1 n omega ∙ ap turn (four q end h i omega) in
+  ap q e ∙ h.1 (suc n) omega ∙ ap turn a
+
+abbrev pub state0 : Wire → Pair
+state0 v = (v 13, v 685)
+
+abbrev pub phases0 : Wire → Pair
+phases0 v = (v 868, v 1480)
+
+pub reset0 : (v : Wire) → Divider0 v → v 1307 ≡ true → state0 v ≡ (true, true)
+reset0 v stable r =
+  let d = reduceDivider0 v stable in
+  let a : v 13 ≡ true = grind_qf only (r, d.0, d.1, d.3) in
+  let b : v 685 ≡ true = grind_qf only (r, d.6, d.7, d.9) in
+  grind only (a, b)
+
+pub decode0 : (v : Wire) → Divider0 v → phases0 v ≡ decode (state0 v)
+decode0 v stable =
+  let d = reduceDivider0 v stable in
+  let p : v 868 ≡ (v 13 && v 685) = grind_qf only
+    (d.0, d.1, d.2, d.3, d.4, d.5, d.6, d.7, d.8, d.9, d.10, d.11, d.12) in
+  let s : v 1480 ≡ (not (v 13) && not (v 685)) = grind_qf only (d.13) in
+  grind only (p, s)
+
+-- Retain only the true master nodes. Reset may still be active at lo.
+abbrev pub Rise0 : Wire → Wire → Type 0
+Rise0 lo hi = Divider0 lo × Divider0 hi × (lo 90 ≡ false) × (hi 90 ≡ true) ×
+  (hi 1307 ≡ false) × (hi 69 ≡ lo 69) × (hi 373 ≡ lo 373)
+
+pub rise0 : (lo hi : Wire) → Rise0 lo hi → state0 hi ≡ turn (state0 lo)
+rise0 lo hi h =
+  let l = reduceDivider0 lo h.0 in
+  let u = reduceDivider0 hi h.1 in
+  let m : lo 69 ≡ lo 685 = grind_qf only (h.2, l.2, l.3, l.4, l.5, l.6, l.7) in
+  let n : lo 373 ≡ not (lo 13) = grind_qf only (h.2, l.0, l.1, l.8, l.9, l.10, l.11) in
+  let a : hi 13 ≡ lo 685 = grind_qf only (h.3, h.4, h.5, m, u.0, u.1, u.3, u.5) in
+  let b : hi 685 ≡ not (lo 13) = grind_qf only (h.3, h.4, h.6, n, u.6, u.7, u.9, u.11) in
+  grind only (a, b)
+
+-- Each high sample is followed by a low sample retaining the slave pair.
+-- All samples through end are settled. No periodicity is assumed.
+abbrev pub Trace0 : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
+Trace0 lo hi end =
+  ((i : ℕ) → i ≤ end → Divider0 (lo i)) ×
+  (lo 0 1307 ≡ true) ×
+  ((i : ℕ) → i < end → Rise0 (lo i) (hi i) ×
+    (lo (suc i) 90 ≡ false) × (state0 (lo (suc i)) ≡ state0 (hi i)))
+
+pub run0 : (lo hi : ℕ → Wire) (end : ℕ) → Trace0 lo hi end →
+  Running (λ n. state0 (lo n)) end
+run0 lo hi end h =
+  (reset0 (lo 0) (h.0 0 omega) h.1,
+   λ i bound. let t = h.2 i bound in t.2 ∙ rise0 (lo i) (hi i) t.0)
+
+pub phi0 : (lo hi : ℕ → Wire) (end : ℕ) → Trace0 lo hi end →
+  (i : ℕ) → 4 * i ≤ end → phases0 (lo (4 * i)) ≡ (true, false)
+phi0 lo hi end h i bound =
+  decode0 (lo (4 * i)) (h.0 (4 * i) bound) ∙
+  ap decode (four (λ n. state0 (lo n)) end (run0 lo hi end h) i bound)
+
+pub psi0 : (lo hi : ℕ → Wire) (end : ℕ) → Trace0 lo hi end →
+  (i : ℕ) → 4 * i + 2 ≤ end → phases0 (lo (4 * i + 2)) ≡ (false, true)
+psi0 lo hi end h i bound =
+  decode0 (lo (4 * i + 2)) (h.0 (4 * i + 2) bound) ∙
+  ap decode (two (λ n. state0 (lo n)) end (run0 lo hi end h) i bound)
+
+-- Obtain the initial reset pin from a decoded RESP0 write.
+pub resp0 : (p v : Wire) → Edge p v → writing p ≡ true → Address p ≡ 16 →
+  Resp v → v 1307 ≡ true
+resp0 p v e w a r = grind only (((strobes p v e).2 r).0, w, a)
+
+-- The two enables needed by a polynomial-counter transfer.
+pub afterResp0 : (p : Wire) (lo hi : ℕ → Wire) (end : ℕ) →
+  Edge p (lo 0) → writing p ≡ true → Address p ≡ 16 → Resp (lo 0) →
+  ((i : ℕ) → i ≤ end → Divider0 (lo i)) →
+  ((i : ℕ) → i < end → Rise0 (lo i) (hi i) ×
+    (lo (suc i) 90 ≡ false) × (state0 (lo (suc i)) ≡ state0 (hi i))) →
+  (i : ℕ) → 4 * i + 2 ≤ end →
+  (lo (4 * i) 868 ≡ true) × (lo (4 * i + 2) 1480 ≡ true)
+afterResp0 p lo hi end e w a r stable edges i bound =
+  let h : Trace0 lo hi end = (stable, resp0 p (lo 0) e w a r, edges) in
+  (ap (λ (x : Pair). x.0) (phi0 lo hi end h i omega),
+   ap (λ (x : Pair). x.1) (psi0 lo hi end h i bound))
+
+abbrev pub state1 : Wire → Pair
+state1 v = (v 1613, v 1028)
+
+abbrev pub phases1 : Wire → Pair
+phases1 v = (v 739, v 1243)
+
+pub reset1 : (v : Wire) → Divider1 v → v 1335 ≡ true → state1 v ≡ (true, true)
+reset1 v stable r =
+  let d = reduceDivider1 v stable in
+  let a : v 1613 ≡ true = grind_qf only (r, d.0, d.1, d.3) in
+  let b : v 1028 ≡ true = grind_qf only (r, d.6, d.7, d.9) in
+  grind only (a, b)
+
+pub decode1 : (v : Wire) → Divider1 v → phases1 v ≡ decode (state1 v)
+decode1 v stable =
+  let d = reduceDivider1 v stable in
+  let p : v 739 ≡ (v 1613 && v 1028) = grind_qf only
+    (d.0, d.1, d.2, d.3, d.4, d.5, d.6, d.7, d.8, d.9, d.10, d.11, d.12) in
+  let s : v 1243 ≡ (not (v 1613) && not (v 1028)) = grind_qf only (d.13) in
+  grind only (p, s)
+
+-- Retain only the true master nodes. Reset may still be active at lo.
+abbrev pub Rise1 : Wire → Wire → Type 0
+Rise1 lo hi = Divider1 lo × Divider1 hi × (lo 1219 ≡ false) × (hi 1219 ≡ true) ×
+  (hi 1335 ≡ false) × (hi 1266 ≡ lo 1266) × (hi 1637 ≡ lo 1637)
+
+pub rise1 : (lo hi : Wire) → Rise1 lo hi → state1 hi ≡ turn (state1 lo)
+rise1 lo hi h =
+  let l = reduceDivider1 lo h.0 in
+  let u = reduceDivider1 hi h.1 in
+  let m : lo 1266 ≡ lo 1028 = grind_qf only (h.2, l.2, l.3, l.4, l.5, l.6, l.7) in
+  let n : lo 1637 ≡ not (lo 1613) = grind_qf only (h.2, l.0, l.1, l.8, l.9, l.10, l.11) in
+  let a : hi 1613 ≡ lo 1028 = grind_qf only (h.3, h.4, h.5, m, u.0, u.1, u.3, u.5) in
+  let b : hi 1028 ≡ not (lo 1613) = grind_qf only (h.3, h.4, h.6, n, u.6, u.7, u.9, u.11) in
+  grind only (a, b)
+
+-- Each high sample is followed by a low sample retaining the slave pair.
+-- All samples through end are settled. No periodicity is assumed.
+abbrev pub Trace1 : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
+Trace1 lo hi end =
+  ((i : ℕ) → i ≤ end → Divider1 (lo i)) ×
+  (lo 0 1335 ≡ true) ×
+  ((i : ℕ) → i < end → Rise1 (lo i) (hi i) ×
+    (lo (suc i) 1219 ≡ false) × (state1 (lo (suc i)) ≡ state1 (hi i)))
+
+pub run1 : (lo hi : ℕ → Wire) (end : ℕ) → Trace1 lo hi end →
+  Running (λ n. state1 (lo n)) end
+run1 lo hi end h =
+  (reset1 (lo 0) (h.0 0 omega) h.1,
+   λ i bound. let t = h.2 i bound in t.2 ∙ rise1 (lo i) (hi i) t.0)
+
+pub phi1 : (lo hi : ℕ → Wire) (end : ℕ) → Trace1 lo hi end →
+  (i : ℕ) → 4 * i ≤ end → phases1 (lo (4 * i)) ≡ (true, false)
+phi1 lo hi end h i bound =
+  decode1 (lo (4 * i)) (h.0 (4 * i) bound) ∙
+  ap decode (four (λ n. state1 (lo n)) end (run1 lo hi end h) i bound)
+
+pub psi1 : (lo hi : ℕ → Wire) (end : ℕ) → Trace1 lo hi end →
+  (i : ℕ) → 4 * i + 2 ≤ end → phases1 (lo (4 * i + 2)) ≡ (false, true)
+psi1 lo hi end h i bound =
+  decode1 (lo (4 * i + 2)) (h.0 (4 * i + 2) bound) ∙
+  ap decode (two (λ n. state1 (lo n)) end (run1 lo hi end h) i bound)
+
+-- Obtain the initial reset pin from a decoded RESP1 write.
+pub resp1 : (p v : Wire) → Edge p v → writing p ≡ true → Address p ≡ 17 →
+  Resp v → v 1335 ≡ true
+resp1 p v e w a r = grind only (((strobes p v e).2 r).1, w, a)
+
+-- The two enables needed by a polynomial-counter transfer.
+pub afterResp1 : (p : Wire) (lo hi : ℕ → Wire) (end : ℕ) →
+  Edge p (lo 0) → writing p ≡ true → Address p ≡ 17 → Resp (lo 0) →
+  ((i : ℕ) → i ≤ end → Divider1 (lo i)) →
+  ((i : ℕ) → i < end → Rise1 (lo i) (hi i) ×
+    (lo (suc i) 1219 ≡ false) × (state1 (lo (suc i)) ≡ state1 (hi i))) →
+  (i : ℕ) → 4 * i + 2 ≤ end →
+  (lo (4 * i) 739 ≡ true) × (lo (4 * i + 2) 1243 ≡ true)
+afterResp1 p lo hi end e w a r stable edges i bound =
+  let h : Trace1 lo hi end = (stable, resp1 p (lo 0) e w a r, edges) in
+  (ap (λ (x : Pair). x.0) (phi1 lo hi end h i omega),
+   ap (λ (x : Pair). x.1) (psi1 lo hi end h i bound))

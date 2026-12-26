@@ -1,0 +1,104 @@
+-- A normalised two-tap channel, without a calibration claim.
+from RattleGenerated.Prelude use
+  ℕ, true, false, cond, eqb, refl, inl, inr, ◌⊎◌, ◌||◌,
+  ◌≡◌, ◌≤◌, ◌<◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌
+from std.Path use subst, sym
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Composite use mix, mask, Channel, Received, Timing, receive
+from Rattle.dragster.crate.proofs.Glass use light, Cell
+from Rattle.dragster.crate.proofs.Ports use Output
+from Rattle.dragster.crate.proofs.Positioning use Setup, Row
+from Rattle.dragster.crate.proofs.ReceiverLock use
+  Stream, lines, Anchor, Locked, raster, retime
+
+-- Round to nearest (ties upward), then add signed noise encoded
+-- as 0..6 with centre 3. Subtraction saturates at the lower rail.
+abbrev pub fir : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+fir g h noise x prev = (g * x + h * prev + 64) / 128 + noise - 3
+
+-- One stream across line boundaries. Extend sample zero to the left.
+-- The gain of a constant signal before rounding ranges from 127/128
+-- to 129/128, with 2/128 always coming from the preceding sample.
+abbrev pub output : Stream → Stream → Stream → Stream
+output raw gain noise t = fir (gain t) 2 (noise t) (raw t) (raw (t - 1))
+
+abbrev pub Bounds : Stream → Stream → Type 0
+Bounds gain noise = (k : ℕ) → (125 ≤ gain k) × (gain k ≤ 127) × (noise k ≤ 6)
+
+abbrev pub Source : (ℕ → ℕ → Wire) → ℕ → Stream → Type 0
+Source w start raw = ((k : ℕ) → raw k ≤ 255) ×
+  ((y t : ℕ) → y < 8 → t < 456 → lines raw start y t ≡ mix (w y t))
+
+abbrev Close : ℕ → ℕ → Type 0
+Close x z = (x ≤ z + 7) × (z ≤ x + 7)
+
+-- Only the current level needs to be in the mixer's range.
+pub tolerance : (g noise x prev : ℕ) → 125 ≤ g → g ≤ 127 → noise ≤ 6 →
+  x ≤ 168 → prev ≤ 255 → Close x (fir g 2 noise x prev)
+tolerance g noise x prev lo hi small cur old =
+  let cases : (g ≡ 125) ⊎ ((g ≡ 126) ⊎ (g ≡ 127)) = omega only (lo,hi) in
+  let claim = λ (k : ℕ). Close x (fir k 2 noise x prev) in
+  elim cases [
+    inl a ↦ subst claim (sym a) (omega only cur, omega only (small,old))
+  | inr rest ↦ elim rest [
+      inl b ↦ subst claim (sym b) (omega only cur, omega only (small,old))
+    | inr c ↦ subst claim (sym c) (omega only cur, omega only (small,old))
+    ]
+  ]
+
+range : (v : Wire) → mix v ≤ 168
+range v = grind
+
+pub channel : (w : ℕ → ℕ → Wire) (start : ℕ) (raw gain noise : Stream) →
+  Source w start raw → Bounds gain noise →
+  Channel w (lines (output raw gain noise) start)
+channel w start raw gain noise src bounds y t row small =
+  let k = start + 456 * y + t in
+  let p = src.1 y t row small in
+  let h = bounds k in
+  let r = tolerance (gain k) (noise k) (raw k) (raw (k - 1)) h.0 h.1 h.2
+    (subst (λ n. n ≤ 168) (sym p) (range (w y t))) (src.0 (k - 1)) in
+  subst (λ n. Close n (output raw gain noise k)) p r
+
+pub beam : (w : ℕ → Wire) (start : ℕ) (gain noise : Stream) →
+  Bounds gain noise →
+  Channel (λ y t. w (start + 456 * y + t))
+    (lines (output (λ k. mix (w k)) gain noise) start)
+beam w start gain noise bounds =
+  channel (λ y t. w (start + 456 * y + t)) start (λ k. mix (w k)) gain noise
+    ((λ k. omega only (range (w k))), λ y t row small. refl) bounds
+
+-- Specialise the score strip's receiver theorem, carrying the
+-- horizontal search and the point comparison to the filtered stream.
+pub decode : (s : Setup) (w : ℕ → ℕ → Wire) (start anchor : ℕ) (raw gain noise : Stream) →
+  Source w start raw → Bounds gain noise → Anchor start anchor →
+  ((y : ℕ) → y < 8 → Row s y (w y)) →
+  Cell false s 232 170 (light w 170) × Cell true s 640 186 (light w 186) ×
+    Cell true s 640 218 (light w 218) × Cell false s 688 234 (light w 234) →
+  Output w → Timing s w →
+  let a = output raw gain noise in
+  Locked a start anchor × Received w (raster a anchor)
+decode s w start anchor raw gain noise src bounds mark rows cells pins timing =
+  let a = output raw gain noise in
+  let ch = channel w start raw gain noise src bounds in
+  retime w a start anchor mark (receive s w rows cells pins timing (lines a start) ch)
+
+-- Both signs attain seven counts for the scalar ranges in tolerance.
+pub tight : (fir 125 2 0 168 0 ≡ 161) × (fir 127 2 6 24 255 ≡ 31)
+tight = (refl,refl)
+
+-- A local pin-level edge, without a claim of a reachable cartridge
+-- trace. At separator column 3 the receiver samples half-clock 211.
+-- The preceding sample is a bright 6 and this sample is a dark 0.
+abbrev transition : Stream
+transition t =
+  let dark = eqb t 211 in
+  mix (λ n. eqb n 949 || cond dark (eqb n 1425 || eqb n 1139) (eqb n 2452))
+
+abbrev smear : Stream
+smear t = fir 64 64 3 (transition t) (transition (t - 1))
+
+pub counterexample :
+  (transition 210 ≡ 132) × (transition 211 ≡ 84) × (smear 211 ≡ 108) ×
+  (mask (lines transition 0) 202 0 3 ≡ 1) × (mask (lines smear 0) 202 0 3 ≡ 0)
+counterexample = (refl,refl,refl,refl,refl)

@@ -1,0 +1,160 @@
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use List, eqb, true, false, Some, refl, ℕ, ◌+◌, ◌%◌, ◌*◌, ◌-◌, ◌≡◌, ◌<◌, ◌≤◌, ◌≢◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu, Instr, ReadMem, Lda, Ldx, Ldy, Store, RegA, Zp, ZpX, Branch, Beq
+from Rattle.cpu.specs.Step use Bus, run, exec, step, ahead
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.crate.proofs.Period use fetched
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, forward, wiring, device
+from Rattle.dragster.crate.proofs.Console use console-bound
+from Rattle.dragster.crate.proofs.Bound use join, Fine
+from Rattle.dragster.crate.proofs.Install use Installed
+from Rattle.dragster.specs.Bound use Bound, vector, Wired
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.crate.proofs.StripTime use release
+from native.List use get_or
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Pads use Write
+from Rattle.dragster.crate.proofs.Contact use tick, Contact, receipt
+
+abbrev pub Code : List ℕ → Type 0
+Code rom =
+  (get_or rom 0x16F 0 % 256 ≡ 0xA6) × (get_or rom 0x170 0 % 256 ≡ 0xAA) ×
+  (get_or rom 0x171 0 % 256 ≡ 0xB4) × (get_or rom 0x172 0 % 256 ≡ 0xD4) ×
+  (get_or rom 0x173 0 % 256 ≡ 0x85) × (get_or rom 0x174 0 % 256 ≡ 0x02) ×
+  (get_or rom 0x175 0 % 256 ≡ 0xF0) × (get_or rom 0x176 0 % 256 ≡ 0x0A) ×
+  (get_or rom 0x181 0 % 256 ≡ 0xA5) × (get_or rom 0x182 0 % 256 ≡ 0x8C) ×
+  (get_or rom 0x183 0 % 256 ≡ 0x85) × (get_or rom 0x184 0 % 256 ≡ 0x08)
+
+advance : (b : Bus Machine) (c : Cpu) (d : Machine) (i j : ℕ) →
+  j ≡ i + 1 → Fine (run Machine b i c d).2 →
+  (p : ℕ) (op : Instr) (Q : Cpu → Machine → Type 0) →
+  ((m : Machine) → decode (b.value m p) ≡ Some op) →
+  let r = run Machine b i c d in
+  r.0.pc ≡ p →
+  let z = exec b op r.0 (b.after_read r.1 r.0.pc) in
+  Q z.cpu z.bus → Q (run Machine b j c d).0 (run Machine b j c d).1
+advance b c d i j sum fine p op Q code pc done =
+  let r = run Machine b i c d in
+  let z = exec b op r.0 (b.after_read r.1 r.0.pc) in
+  let eq = fetched Machine b r.0 r.1 op (ap decode (ap (b.value r.1) pc) ∙ code r.1) in
+  let joined = join Machine b i 1 j c d sum fine in
+  let a : (run Machine b 1 r.0 r.1).0 ≡ z.cpu = grind only eq in
+  let f : (run Machine b 1 r.0 r.1).1 ≡ z.bus = grind only eq in
+  subst (λ m. Q (run Machine b j c d).0 m) (sym (joined.1 ∙ f))
+    (subst (λ u. Q u z.bus) (sym (joined.0 ∙ a)) done)
+
+lane : (rom : List ℕ) (keys : Inputs) (d : Machine) (x : ℕ) → x < 2 →
+  (bus rom keys).value d ((0xD4 + x) % 256) ≡ d.ram (84 + x) % 256
+lane rom keys d zero small = refl
+lane rom keys d (suc zero) small = refl
+lane rom keys d (suc (suc n)) small = absurd (omega only small)
+
+-- LDX $AA, LDY $D4,X, STA WSYNC, BEQ $F181, LDA $8C.
+route : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  let b = bus rom keys in
+  ((i : ℕ) → Fine (run Machine b i c d).2) → Code rom → (j u x : ℕ) →
+  let r = λ (i : ℕ). run Machine b (j + (u + i)) c d in
+  (r 296).0.pc ≡ 0xF16F → (r 296).1.ram 42 % 256 ≡ x →
+  (r 296).1.ram (84 + x) % 256 ≡ 0 → x < 2 →
+  ((r 297).0.pc ≡ 0xF171) × ((r 298).0.pc ≡ 0xF173) ×
+  ((r 299).0.pc ≡ 0xF175) × ((r 300).0.pc ≡ 0xF181) ×
+  ((r 301).0.pc ≡ 0xF183) × ((r 301).0.a ≡ (r 300).1.ram 12 % 256)
+route rom keys c d fine code j u x pc index clean small =
+  let b = bus rom keys in
+  let rd = (wiring rom keys).reads in
+  let at = λ (i : ℕ). j + (u + i) in
+  let r = λ (i : ℕ). run Machine b (at i) c d in
+  let load = λ (i : ℕ). b.after_read (r i).1 (r i).0.pc in
+  let arg = λ (i : ℕ). ahead (r i).0.pc 1 in
+  let memory = λ (i : ℕ). b.after_read (load i) (arg i) in
+  let a = ap (λ z. b.value (load 296) (ahead z 1)) pc ∙ code.1 in
+  let l = advance b c d (at 296) (at 297) omega (fine (at 296)) 0xF16F (ReadMem Ldx Zp)
+    (λ t m. (t.pc ≡ 0xF171) × (t.x ≡ x) × (m.ram (84 + x) % 256 ≡ 0))
+    (λ m. ap decode (rd m (0xF16F % 8192) omega ∙ code.0)) pc
+    (grind only pc, ap (b.value (memory 296)) a ∙ index, clean) in
+  let base = b.value (load 297) (arg 297) in
+  let addr : (base + (r 297).0.x) % 256 ≡ (0xD4 + x) % 256 =
+    grind only (l.1, ap (λ z. b.value (load 297) (ahead z 1)) l.0 ∙ code.3) in
+  let m = b.after_read (memory 297) base in
+  let y = ap (b.value m) addr ∙ lane rom keys m x small ∙ l.2 in
+  let s = advance b c d (at 297) (at 298) omega (fine (at 297)) 0xF171 (ReadMem Ldy ZpX)
+    (λ t _. (t.pc ≡ 0xF173) × (t.zero ≡ true))
+    (λ m. ap decode (rd m (0xF171 % 8192) omega ∙ code.2)) l.0
+    (grind only l.0, ap (λ z. eqb z 0) y) in
+  let w = advance b c d (at 298) (at 299) omega (fine (at 298)) 0xF173 (Store RegA Zp)
+    (λ t _. (t.pc ≡ 0xF175) × (t.zero ≡ true))
+    (λ m. ap decode (rd m (0xF173 % 8192) omega ∙ code.4)) s.0
+    (grind only s.0, s.1) in
+  let offset = ap (λ z. b.value (load 299) (ahead z 1)) w.0 ∙ code.7 in
+  let dest = advance b c d (at 299) (at 300) omega (fine (at 299)) 0xF175 (Branch Beq)
+    (λ t _. t.pc ≡ 0xF181)
+    (λ m. ap decode (rd m (0xF175 % 8192) omega ∙ code.6)) w.0
+    (grind only (w.0, w.1, offset)) in
+  let color = ap (λ z. b.value (load 300) (ahead z 1)) dest ∙ code.9 in
+  let result = advance b c d (at 300) (at 301) omega (fine (at 300)) 0xF181 (ReadMem Lda Zp)
+    (λ t _. (t.pc ≡ 0xF183) × (t.a ≡ (r 300).1.ram 12 % 256))
+    (λ m. ap decode (rd m (0xF181 % 8192) omega ∙ code.8)) dest
+    (grind only dest, ap (b.value (memory 300)) color) in
+  (l.0, s.0, w.0, dest, result.0, result.1)
+
+after-step : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (n : ℕ) →
+  let b = bus rom keys in
+  (step Machine b c d).1.beam.now ≤ (run Machine b (suc n) c d).1.beam.now
+after-step rom keys c d n =
+  let one = step Machine (bus rom keys) c d in
+  grind only (forward rom keys n one.0 one.1)
+
+skip : (pc : ℕ → ℕ) (j u k i p : ℕ) → u + i < k → pc (j + k) ≡ 0xF1DE →
+  pc (j + (u + (i + 1))) ≡ p → p < 0xF1DE → u + (i + 1) < k
+skip pc j u k i p earlier end here small =
+  let different = λ (same : j + k ≡ j + (u + (i + 1))). sym end ∙ ap pc same ∙ here in
+  let ne : j + k ≢ j + (u + (i + 1)) = λ same. omega only (different same, small) in
+  omega only (earlier, ne)
+
+-- Both times are absolute. The byte depends on the state reached by
+-- this execution of LDA, including all stalls on its opcode fetch.
+pub paint : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Code rom → (j n x : ℕ) →
+  (h : Installed rom keys c d j n x) →
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let u = h.0.0.0 in
+  let f = run Machine b (u + 296) s.0 s.1 in
+  (f.0.pc ≡ 0xF16F) × (f.1.ram 42 % 256 ≡ x) × (f.1.ram (84 + x) % 256 ≡ 0) × (x < 2) →
+  let entry = run Machine b (h.0.3 clean over).0 s.0 s.1 in
+  let t = tick rom keys c d (j + (u + 301)) in
+  let color = (run Machine b (j + (u + 300)) c d).1.ram 12 % 256 in
+  (t + 5 < 6 * release entry.1.beam + 163) ×
+  ((beam : ℕ → Wire) → Contact rom keys c d beam →
+    Write (beam (t + 4)) (beam (t + 5)) 8 color)
+paint rom keys c d bound reset wired code j n x h clean over incoming =
+  let b = bus rom keys in
+  let u = h.0.0.0 in
+  let k = (h.0.3 clean over).0 in
+  let at = j + (u + 301) in
+  let r = run Machine b at c d in
+  let rest = j + k - at - 1 in
+  let fine = λ (m : ℕ). (console-bound Machine rom (device rom keys) (λ z. z.ram)
+    (wiring rom keys) bound d c reset wired m).0 in
+  let start = join Machine b j (u + 296) (j + (u + 296)) c d refl (fine j) in
+  let path = route rom keys c d fine code j u x (ap (λ z. z.pc) start.0 ∙ incoming.0)
+    (ap (λ z. z.ram 42 % 256) start.1 ∙ incoming.1)
+    (ap (λ z. z.ram (84 + x) % 256) start.1 ∙ incoming.2) incoming.3 in
+  let first = join Machine b j k (j + k) c d refl (fine j) in
+  let end = ap (λ z. z.pc) first.0 ∙ (h.0.3 clean over).2.0 in
+  let next = skip (λ i. (run Machine b i c d).0.pc) j u k in
+  let a = next 296 0xF171 (h.0.4 clean over) end path.0 omega in
+  let f = next 297 0xF173 a end path.1 omega in
+  let g = next 298 0xF175 f end path.2 omega in
+  let m = next 299 0xF181 g end path.3 omega in
+  let early = next 300 0xF183 m end path.4 omega in
+  let second = join Machine b at (suc rest) (j + k) c d (omega only early) (fine at) in
+  let eq = ap (λ z. z.beam.now) (sym second.1 ∙ first.1) in
+  let color = (run Machine b (j + (u + 300)) c d).1.ram 12 % 256 in
+  let store = receipt rom keys c d at
+    (record { pc = 0xF183; indexed = false; base = 8; value = color; x = r.0.x; y = r.0.y })
+    ((omega, omega, code.10, code.11), path.4, path.5, refl, λ _. refl) in
+  (omega only (eq, after-step rom keys r.0 r.1 rest), λ beam contact. store.1 beam contact refl)

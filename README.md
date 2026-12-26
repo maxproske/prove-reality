@@ -79,12 +79,18 @@ After [building](#running-it), run the independent lower bounds and replay the [
     awk -f tools/buttons.awk > buttons.inputs
     tools/lowest.sh ROM "$bin" buttons.inputs
 
+## From the cartridge to the screen
+
+The [optional hardware proofs](hardware/README.md) follow a score strip through the TIA to a sampled monochrome receiver. [Broadcast.television](hardware/Broadcast.antt) uses one CPU history, one beam and one receiver stream for both lanes. For a completed, non-disqualified lane with a nonblank display, the four decoded digits give that lane's stored time truncated to hundredths, at least **5.57**. The whole strip precedes the selected `$F226` endpoint. The decimal point has separate circuit and timing conditions.
+
+**This hardware result is conditional.** The proof derives reset sequencing and the initial PC from switch equations. It still needs agreement between CPU execution and physical bus signals, TIA timing and storage conditions, and a receiver with the specified response. Full 6507 transistor equivalence, continuous chip coupling and physical NTSC decoding remain open. [The assumptions and build steps](hardware/README.md#what-the-top-level-proof-requires) describe the boundary.
+
 ## What you still have to trust
 
 - **The 6507 spec is the real chip.** Tested, not proved: all 1,510,000 [SingleStepTests](https://github.com/SingleStepTests/65x02) vectors for the 151 documented opcodes pass. An undocumented opcode stops the model, and the proof shows the game never reaches one.
 - **The wiring.** 13 address pins and no interrupts. A12 high reads the 2048-byte ROM, and writes there do nothing. A12 low, A9 low and A7 high is the 128 bytes of RAM, which gives back the byte last written and which nothing else changes. The processor starts at the reset vector, with anything in RAM, registers and flags.
 - **The peripherals.** [Console](proofs/Console.antt) transfers the bound to stateful devices with that wiring, including devices that track elapsed time during CPU stalls. They can return arbitrary bytes. The universal RAM bound needs no frame-rate assumption.
-- **The display.** [Monitor](proofs/Monitor.antt) follows both lanes through the last score row before the game resumes at `$F226`. Each strip comes from the same car whose distance, disqualification flag and clock were checked. Reading the digits still assumes [player timing and geometry](RIOT.md#from-writes-to-digits). A physical television and its sync, colour and contrast are outside the proof.
+- **The display.** [Monitor](proofs/Monitor.antt) follows both lanes through the last score row before the game resumes at `$F226`. Each strip comes from the same car whose distance, disqualification flag and clock were checked. Reading the digits still assumes [player timing and geometry](RIOT.md#from-writes-to-digits). The optional hardware proof checks horizontal sync and contrast under [additional assumptions](hardware/README.md).
 - **Input and output.** The wrappers in `src/main.rt`, `src/check.rt` and `tools/` must pass the right bytes and report the checker result faithfully.
 - **Rattle.** It's an unaudited research preview, and I ran it with a third-party build of the compiler, not one I built from source.
 

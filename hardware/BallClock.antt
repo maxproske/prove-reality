@@ -1,0 +1,122 @@
+-- Derive both transfer phases from the ordinary horizontal clock.
+-- One divider state at strip entry serves all eight rows.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, cond, eqb, leb, ltb, true, false, refl, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌≡◌, ◌||◌, ◌&&◌, ◌%◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire, BallDivider
+from Rattle.dragster.crate.proofs.Pads use BallDrive, ball-clock
+from Rattle.dragster.crate.proofs.Positioning use Setup, Row, ordinary
+from Rattle.dragster.crate.proofs.Divider use Pair, Running, turn, four, two, decode
+from Rattle.dragster.crate.proofs.DotWidth use state, Rise, rise, Divider, decoded, Gates, Body, driven
+from Rattle.dragster.crate.proofs.Point use Chain
+from Rattle.dragster.crate.proofs.BallCount use at, Channels, Stream, connect
+
+abbrev low : ℕ → ℕ
+low i = cond (ltb i 2) (2 * i) (136 + 2 * i)
+
+abbrev end : ℕ → ℕ
+end y = cond (eqb y 7) 40 160
+
+abbrev q : (ℕ → Wire) → ℕ → Pair
+q w i = state (w (low i))
+
+-- The divider starts in its slave phase. A two-step rotation puts
+-- it in the convention of Divider.Running and commutes with turn.
+abbrev rotated : (ℕ → Wire) → ℕ → Pair
+rotated w i = turn (turn (q w i))
+
+abbrev Line : (ℕ → Wire) → ℕ → Type 0
+Line w n =
+  ((t : ℕ) → t < low n → BallDrive (w t) × (w t 1047 ≡ false)) ×
+  ((i : ℕ) → i ≤ n → BallDivider (w (low i))) ×
+  ((i : ℕ) → i < n →
+    let a = w (low i) in let b = w (low i + 1) in
+    BallDivider b × (b 387 ≡ false) × (b 1351 ≡ a 1351) × (b 195 ≡ a 195) ×
+    (q w (suc i) ≡ state b)) ×
+  BallDivider (w 4) × (state (w 4) ≡ q w 2)
+
+abbrev pub Raster : (ℕ → ℕ → Wire) → Type 0
+Raster w = (q (w 0) 0 ≡ (false, false)) × ((y : ℕ) → y < 8 → Line (w y) (end y))
+
+abbrev Pulses : (ℕ → Wire) → ℕ → Type 0
+Pulses w n = (t : ℕ) → t < low n →
+  w t 1977 ≡ ((ltb t 4 || leb 140 t) && eqb (t % 2) 1)
+
+pub pulses : (s : Setup) (y : ℕ) (w : ℕ → Wire) → Row s y w → Line w (end y) → Pulses w (end y)
+pulses s y w row h t small =
+  let p = h.0 t small in
+  ball-clock (w t) p.0 ∙ grind only (p.1, ordinary s y w row t (grind only small))
+
+edge : (w : ℕ → Wire) (n : ℕ) → Line w n → Pulses w n → (i : ℕ) → i < n →
+  Rise (w (low i)) (w (low i + 1)) × (q w (suc i) ≡ state (w (low i + 1)))
+edge w n h clk i lt =
+  let e = h.2 i lt in
+  let a = clk (low i) (grind only lt) in
+  let b = clk (low i + 1) (grind only lt) in
+  ((h.1 i (omega only lt), e.0, grind only a, grind only b, e.1, e.2, e.3), e.4)
+
+run : (s : Setup) (w : ℕ → ℕ → Wire) → Chain w → Raster w →
+  ((y : ℕ) → y < 8 → Row s y (w y)) → (y : ℕ) → y < 8 → Running (rotated (w y)) (end y)
+run s w chain raster rows zero small =
+  let h = raster.1 0 small in
+  let clk = pulses s 0 (w 0) (rows 0 small) h in
+  (ap (λ z. turn (turn z)) raster.0, λ i lt.
+    let p = edge (w 0) (end 0) h clk i lt in
+    ap (λ z. turn (turn z)) (p.1 ∙ rise (w 0 (low i)) (w 0 (low i + 1)) p.0))
+run s w chain raster rows (suc y) small =
+  let prev = run s w chain raster rows y (omega only small) in
+  let lap = four (rotated (w y)) (end y) prev 40 (grind only small) in
+  let h = raster.1 (suc y) small in
+  let clk = pulses s (suc y) (w (suc y)) (rows (suc y) small) h in
+  (sym (ap (λ v. turn (turn (state v))) (chain y 0)) ∙ lap, λ i lt.
+    let p = edge (w (suc y)) (end (suc y)) h clk i lt in
+    ap (λ z. turn (turn z)) (p.1 ∙ rise (w (suc y) (low i)) (w (suc y) (low i + 1)) p.0))
+
+master : (w : ℕ → Wire) (n : ℕ) → Running (rotated w) n →
+  (i : ℕ) → 4 * i + 2 ≤ n → q w (4 * i + 2) ≡ (true, true)
+master w n h i le = grind only (two (rotated w) n h i le)
+
+pair : (w : ℕ → Wire) (n : ℕ) → Line w n → Running (rotated w) n →
+  (i : ℕ) → i < 40 → 4 * i + 4 ≤ n → (w (at i) 1000 ≡ true) × (w (at i + 4) 540 ≡ true)
+pair w n h clocks i lt le =
+  let j = 4 * i + 2 in
+  let a = decoded (w (low j)) (h.1 j (omega only le)) ∙
+    ap decode (master w n clocks i (omega only le)) in
+  let slave : q w (j + 2) ≡ (false, false) =
+    grind only (four (rotated w) n clocks (suc i) (omega only le)) in
+  let b = decoded (w (low (j + 2))) (h.1 (j + 2) (omega only le)) ∙ ap decode slave in
+  (ap (λ t. w t 1000) (grind only lt) ∙ ap (λ p. p.0) a,
+   ap (λ t. w t 540) (grind only lt) ∙ ap (λ p. p.1) b)
+
+pub stream : (s : Setup) (w : ℕ → ℕ → Wire) → Chain w → Raster w →
+  ((y : ℕ) → y < 8 → Row s y (w y)) → Channels w → Stream w
+stream s w chain raster rows h =
+  connect w h (λ y i small lt ok.
+    pair (w y) (end y) (raster.1 y small) (run s w chain raster rows y small)
+      i lt (grind only (small, lt, ok)))
+
+-- Colour clocks 30 through 40 are the three decoder samples and the
+-- intervening rises. Their levels are not additional inputs.
+local-divider : (w : ℕ → Wire) (n : ℕ) → 40 ≤ n → Line w n →
+  Pulses w n → Running (rotated w) n → Divider w
+local-divider w n bound h clk clocks =
+  let start = master w n clocks 7 (omega only bound) in
+  let fit : (i : ℕ) → low (30 + i) ≡ 196 + 2 * i = λ i. grind in
+  (start,
+   λ i le. subst (λ t. BallDivider (w t)) (fit i) (h.1 (30 + i) (omega only (bound, le))),
+   λ i lt.
+     let e = edge w n h clk (30 + i) (omega only (bound, lt)) in
+     let a : w (low (30 + i)) ≡ w (196 + 2 * i) = ap w (fit i) in
+     let b : w (low (30 + i) + 1) ≡ w (197 + 2 * i) = ap w (omega only (fit i)) in
+     let c : w (low (suc (30 + i))) ≡ w (196 + 2 * suc i) = ap w (grind) in
+     (subst (Rise (w (196 + 2 * i))) b (subst (λ v. Rise v (w (low (30 + i) + 1))) a e.0),
+      sym (ap state c) ∙ e.1 ∙ ap state b))
+
+pub gates : (s : Setup) (w : ℕ → ℕ → Wire) → Chain w → Raster w →
+  ((y : ℕ) → y < 8 → Row s y (w y)) → (y : ℕ) → y < 8 → Body (w y) → Gates (w y)
+gates s w chain raster rows y small rest =
+  let h = raster.1 y small in
+  let c = pulses s y (w y) (rows y small) h in
+  let d = run s w chain raster rows y small in
+  driven (w y) (local-divider (w y) (end y) (grind only small) h c d) rest

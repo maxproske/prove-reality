@@ -1,0 +1,108 @@
+-- PH0 from the CPU divider alone, including the two startup RSYNC
+-- writes. No horizontal scan phase or condition on node 826 is needed.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  true, false, not, ℕ, ◌≡◌, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌&&◌, ◌||◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire, CpuTrace, CpuEdge, CpuNet, third, cpu-low, cpu-edge
+from Rattle.dragster.crate.proofs.BoardSync use line, middle
+
+abbrev lo : (ℕ → Wire) → ℕ → Wire
+lo beam i = beam (3 + 2 * i)
+
+abbrev hi : (ℕ → Wire) → ℕ → Wire
+hi beam i = beam (4 + 2 * i)
+
+-- Require only that a divider sync pulse persists through the following
+-- low sample. The power-on reference is a pulse at half-clock four.
+abbrev pub Clock : (ℕ → Wire) → Type 0
+Clock beam =
+  CpuTrace (line beam 3) (middle beam 3) ×
+  ((i : ℕ) → (lo beam i 2461 ≡ false) × (hi beam i 2461 ≡ true) ×
+    (hi beam i 1849 ≡ true → lo beam (suc i) 1849 ≡ true)) ×
+  (beam 4 1849 ≡ true)
+
+move : (beam : ℕ → Wire) (i a b c : ℕ) →
+  a ≡ 3 + 2 * i → b ≡ 4 + 2 * i → c ≡ 3 + 2 * suc i →
+  CpuEdge (beam a) (beam b) (beam c) → CpuEdge (lo beam i) (hi beam i) (lo beam (suc i))
+move beam i a b c x y z e =
+  subst (λ j. CpuEdge (lo beam i) (hi beam i) (beam j)) z
+    (subst (λ j. CpuEdge (lo beam i) (beam j) (beam c)) y
+      (subst (λ j. CpuEdge (beam j) (beam b) (beam c)) x e))
+
+pick : (beam : ℕ → Wire) (i n r : ℕ) → Clock beam → i ≡ 4 * n + r → r < 4 →
+  CpuEdge (lo beam i) (hi beam i) (lo beam (suc i))
+pick beam i n zero h eq lt =
+  move beam i (3 + 8 * n) (3 + 8 * n + 1 + 0) (3 + 8 * n + 1 + 1)
+    omega omega omega (h.0 n).0
+pick beam i n (suc zero) h eq lt =
+  move beam i (3 + 8 * n + 1 + 1) (3 + 8 * n + 1 + 2) (3 + 8 * n + 1 + 3)
+    omega omega omega (h.0 n).1
+pick beam i n (suc (suc zero)) h eq lt =
+  move beam i (3 + 8 * n + 1 + 3) (3 + 8 * n + 1 + 4) (3 + 8 * n + 1 + 5)
+    omega omega omega (h.0 n).2
+pick beam i n (suc (suc (suc zero))) h eq lt =
+  move beam i (3 + 8 * n + 1 + 5) (3 + 8 * n + 1 + 6) (3 + 8 * suc n)
+    omega omega omega (h.0 n).3
+pick beam i n (suc (suc (suc (suc r)))) h eq lt = absurd (omega only lt)
+
+edge : (beam : ℕ → Wire) (i : ℕ) → Clock beam →
+  CpuEdge (lo beam i) (hi beam i) (lo beam (suc i))
+edge beam i h = pick beam i (i / 4) (i % 4) h omega omega
+
+-- On CLK0 low, sync forces 1465 low and therefore 846 high. The
+-- preceding high sample retains that 846 level. Its 174 input must
+-- then be low, identifying the precise state of the preceding latch.
+pub aligned : (u v t : Wire) → CpuEdge u v t → CpuNet t →
+  u 2461 ≡ false → v 2461 ≡ true → t 2461 ≡ false →
+  (v 1849 ≡ true → t 1849 ≡ true) → v 1849 ≡ true → third u ≡ true
+aligned u v t e s low high next hold pulse =
+  let a : t 1942 ≡ not (t 2461) = s.0 in
+  let b : t 1132 ≡ not (t 1942) = s.1 in
+  let c : t 846 ≡ not (t 174 && t 1132 || t 1465) = s.10 in
+  let d : t 1465 ≡ not (t 109 && t 1132 || t 1849 || t 846) = s.11 in
+  let set : t 846 ≡ true = grind_qf only (a,b,c,d,next,hold pulse) in
+  let f : v 1942 ≡ not (v 2461) = e.1.0 in
+  let g : v 1132 ≡ not (v 1942) = e.1.1 in
+  let j : v 846 ≡ not (v 174 && v 1132 || v 1465) = e.1.10 in
+  grind_qf only (f,g,j,set,high,e.6,e.2,(cpu-low u e.0 low).0)
+
+safe : (beam : ℕ → Wire) (i : ℕ) → Clock beam →
+  hi beam i 1849 ≡ true → third (lo beam i) ≡ true
+safe beam i h =
+  let p = h.1 i in
+  aligned (lo beam i) (hi beam i) (lo beam (suc i)) (edge beam i h)
+    (edge beam (suc i) h).0 p.0 p.1 (h.1 (suc i)).0 p.2
+
+pub advance : (beam : ℕ → Wire) (i : ℕ) → Clock beam →
+  let u = lo beam i in let v = hi beam i in let t = lo beam (suc i) in
+  (t 846 ≡ third u) × (t 1968 ≡ u 846) × (u 1123 ≡ not (u 846)) × (v 1123 ≡ not (u 846 || third u))
+advance beam i h = cpu-edge (lo beam i) (hi beam i) (lo beam (suc i))
+  (edge beam i h) (h.1 i).0 (h.1 i).1 (safe beam i h)
+
+cycle : (beam : ℕ → Wire) (n : ℕ) → Clock beam → third (lo beam (3 * n)) ≡ true
+cycle beam zero h = safe beam 0 h h.2
+cycle beam (suc n) h =
+  let i = 3 * n in
+  let p = cycle beam n h in
+  let a = advance beam i h in
+  let b = advance beam (suc i) h in
+  let c = advance beam (suc (suc i)) h in
+  let r : third (lo beam (suc (suc (suc i)))) ≡ true =
+    grind_qf only (p,a.0,a.1,b.0,b.1,c.0,c.1) in
+  ap (λ j. third (lo beam j)) omega ∙ r
+
+pub levels : (beam : ℕ → Wire) (n : ℕ) → Clock beam →
+  let k = 6 * n in
+  (beam (k + 3) 1123 ≡ true) × (beam (k + 4) 1123 ≡ false) × (beam (k + 5) 1123 ≡ false)
+levels beam n h =
+  let i = 3 * n in
+  let p = cycle beam n h in
+  let a = advance beam i h in
+  let b = advance beam (suc i) h in
+  let x : lo beam i 1123 ≡ true = grind_qf only (p,a.2) in
+  let y : hi beam i 1123 ≡ false = grind_qf only (p,a.3) in
+  let z : lo beam (suc i) 1123 ≡ false = grind_qf only (p,a.0,b.2) in
+  (ap (λ j. beam j 1123) omega ∙ x,
+   ap (λ j. beam j 1123) omega ∙ y,
+   ap (λ j. beam j 1123) omega ∙ z)
