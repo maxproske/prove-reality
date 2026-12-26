@@ -1,7 +1,7 @@
 -- One sample per transfer of the player polynomial counter.
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-  Bool, cond, ltb, eqb, ◌<◌, ◌≤◌, ◌%◌, false, true, not, refl, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌&&◌, ◌||◌, ◌≡◌
+  Bool, inl, inr, ◌⊎◌, cond, ltb, eqb, ◌<◌, ◌≤◌, ◌%◌, false, true, not, refl, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌&&◌, ◌||◌, ◌≡◌
 from Rattle.dragster.crate.proofs.Pads use Edge, Address, strobes, Write, byte, Bus, column
 from Rattle.dragster.crate.proofs.Tia use writing, next-line, At as Horizontal, zero-six
 from Rattle.dragster.crate.proofs.Motion use Line, total, totals, phi, psi, Drive, driven, signal
@@ -468,3 +468,60 @@ carrier s y w h t left right =
   let b : v 1132 ≡ not (v 1942) = e.0.2 in
   let same : w t ≡ v = ap (λ f. f t) h.10 ∙ ap (scan s n) (omega only left) in
   grind only (same, a, b, e.3, left)
+
+-- Exhaust the entire polynomial orbit, including the quiet states.
+-- This concerns counter decode, before the transfer and launch latches.
+abbrev copies0 : ℕ → Bool
+copies0 i = eqb i 39 || eqb i 7 || eqb i 15
+
+abbrev copies1 : ℕ → Bool
+copies1 i = eqb i 39 || eqb i 3
+
+abbrev table : ℕ → Type 0
+table zero = true ≡ true
+table (suc i) = (fire0 (orbit i) ≡ copies0 i) × (fire1 (orbit i) ≡ copies1 i) × table i
+
+lookup : (n i : ℕ) → table n → i < n →
+  (fire0 (orbit i) ≡ copies0 i) × (fire1 (orbit i) ≡ copies1 i)
+lookup zero i h small = absurd (omega only small)
+lookup (suc n) i h small =
+  let cases : (i ≡ n) ⊎ (i < n) = omega only small in
+  elim cases [
+    inl eq ↦ (ap (λ k. fire0 (orbit k)) eq ∙ h.0 ∙ sym (ap copies0 eq),
+              ap (λ k. fire1 (orbit k)) eq ∙ h.1 ∙ sym (ap copies1 eq))
+  | inr earlier ↦ lookup n i h.2 earlier ]
+
+pub decodes : (q : ℕ → Bits) (end : ℕ) → Running q end → (i : ℕ) → i ≤ end →
+  (fire0 (q i) ≡ copies0 (i % 40)) × (fire1 (q i) ≡ copies1 (i % 40))
+decodes q end running i bound =
+  let n = i / 40 in
+  let j = i % 40 in
+  let eq : i ≡ 40 * n + j = omega in
+  let at = ap q eq ∙ walk q running (40 * n) (repeat q running n (omega only bound)) j (omega only bound) in
+  let check = lookup 40 j checked omega in
+  (ap fire0 at ∙ check.0, ap fire1 at ∙ check.1)
+  where
+    checked : table 40
+    checked = grind_qf
+
+-- x is the low phase of a prospective first pixel. Only transfers
+-- reached by the supplied stream are covered. At 70..227 the ordinary
+-- pulse count through x-2 is x-70, as in placement.
+abbrev pub candidate : (Bits → Bool) → (ℕ → Bits) → ℕ → ℕ → ℕ → Bool
+candidate fire q base extra x =
+  let t = travel base extra (x - 70) in
+  eqb (t % 4) 0 && fire (q (t / 4 - 1))
+
+pub exact0 : (q : ℕ → Bits) (end n x : ℕ) → Running q end →
+  70 ≤ x → x < 228 → index (160 * n + 137) 14 (x - 70) ≤ end →
+  candidate fire0 q (160 * n + 137) 14 x ≡ (eqb x 83 || eqb x 115 || eqb x 147)
+exact0 q end n x running left right ok =
+  let z = decodes q end running (index (160 * n + 137) 14 (x - 70)) ok in
+  grind only (left, right, z.0)
+
+pub exact1 : (q : ℕ → Bits) (end n x : ℕ) → Running q end →
+  70 ≤ x → x < 228 → index (160 * n + 137) 6 (x - 70) ≤ end →
+  candidate fire1 q (160 * n + 137) 6 x ≡ (eqb x 91 || eqb x 107)
+exact1 q end n x running left right ok =
+  let z = decodes q end running (index (160 * n + 137) 6 (x - 70)) ok in
+  grind only (left, right, z.1)
