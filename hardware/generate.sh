@@ -2,7 +2,7 @@
 # Run once in a disposable checkout, then build normally.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-modules=(Pla Tia Ready Fetch Timer Startup Graphics Luma Ball Divider Blank Motion Positioning Provenance Capture StripTime DotStore Glass Continuous Alignment Overlay Spacing SpacingMove Retention Contact Install Tint Back Paint Overlap Phase DotWidth Point BallCount BallClock Ctrl Sync After Ports Colour Readout Pads)
+modules=(Pla Tia Ready Fetch Timer Startup Graphics Luma Ball Divider Blank Motion Positioning Provenance Capture StripTime DotStore Glass Continuous Alignment Overlay Spacing SpacingMove Retention Contact Install Tint Back Paint Overlap Phase DotWidth Point BallCount BallClock Ctrl Sync After Ports Colour Swatch Readout Pads)
 for module in "${modules[@]}"; do
     if [[ -e proofs/$module.antt ]] || grep -qx "pub mod $module" proofs/Lib.antt; then
         echo "Use a clean checkout. Found $module" >&2

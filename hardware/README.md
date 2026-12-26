@@ -323,8 +323,8 @@ playfield at 2508. In the digit cells it derives 595 from the
 playfield and the inactive ball at 2043, then 735 from 595.
 These four node values are no longer inputs. Both captures matched
 the expanded priority circuit at all 640 sampled positions.
-The direct field path assumes the specified colour bits, quiet competing
-objects and inactive vertical blank. Latch retention is assumed.
+The direct field path assumes the specified colour bits, quiet
+competing objects and inactive vertical blank. Latch retention is assumed.
 
 ### Colour writes and storage
 
@@ -365,6 +365,16 @@ failed in all twelve trials. Rattle also rejected pairing node 361
 with column 5 instead of 6. Changing one byte at any of $F15D, $F52B,
 $F184 and $F176 by toggling bit zero caused `position` to refuse.
 
+[Swatch.possible](Swatch.antt) constructs one wire function with all
+four pad writes, their decoded selects, the storage intervals up to
+any end time and the twelve resulting colour bits. It uses the
+captured time differences between writes, starting at a local origin.
+The witness starts with the target levels already present. It checks
+compatibility of the shared samples and feedback, without modelling
+an entire CPU run or the intervening bus and clock transitions.
+
+### Decimal point
+
 [Capture.separator](Capture.antt) reads the internal byte when node 682
 selects ENABL. Under the ball decoder equations and pad coupling this
 gives the eight CPU writes in newest-first order. The last write is
@@ -386,7 +396,8 @@ derives both inactive player outputs at the separator. P0 uses the
 prefix of the gap already required at x = 107. P1 uses the terminal
 count at x = 98. Both use the actual row clocks and serializer starts.
 Selectors, dynamic retention, absence of new triggers, other inactive
-objects and the ball and background colours remain inputs.
+objects and the ball and background colours remain inputs to the
+direct path. The alternative uses the same colour stores as the digits.
 
 The mask covers all eight rows and columns 99 through 106. Its only
 dark pixels on rows 1 through 7 are at x = 102 and 103 on rows 5, 6
