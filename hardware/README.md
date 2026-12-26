@@ -51,14 +51,19 @@ nodes. The tick count starts at zero. The initial RIOT model state,
 RAM and beam phase are arbitrary.
 
 * [FreeClock](FreeClock.antt) starts from the TIA divider equations,
-  alternating clock, retained pulses and a reference pulse at sample 10.
+  alternating clock and retained pulses. For all four clock phases and
+  all 64 initial counter values, the divider reaches a terminal count
+  within 62 shifts after alignment. This uses normal scanning only until
+  that group, allowing later RSYNC writes. Given the pulse circuit
+  equations, `Broadcast.first-pulse` derives a reference pulse by sample
+  512. Both histories shift by the same computed offset, placing the
+  pulse at sample 10 in the reset window.
   `Broadcast.settle` uses that pulse, the horizontal divider and latch
   equations to clear WSYNC at sample 15. The CPU starts three
   half-clocks after the TIA origin. With RES held low the first
   complete cycle loads reset node 1036 and the second discharges
   direction node 402. This requires the sampled reset pin, transistor
-  equations, charge retention and clock wiring. The existence of the
-  reference pulse during reset is still a premise.
+  equations, charge retention and clock wiring.
 * Any number of additional reset cycles may follow. `unblocked`
   propagates the clear through each of them. The final reset window
   uses the same two histories shifted by `6 * (extra + 2)` half-clocks.

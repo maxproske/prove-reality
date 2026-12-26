@@ -564,6 +564,31 @@ for i in range(57):
 for i in reversed(range(57)):
     print(f"link{i} : Certificate {six(states[i])} {56-i}")
     print(f"link{i} = (refl, " + ("refl)" if i==56 else f"link{i+1})"))
+# The ordinary line covers 57 of 64 possible power-up words. Six
+# transient states lead into zero; all ones is itself terminal.
+def cover_counter():
+    links = {word: (56-i, f"link{i}") for i, word in enumerate(states)}
+    for i, word in enumerate((32, 16, 40, 20, 42, 21), 57):
+        nxt = (2*word % 64) + (1 ^ (word>>5) ^ ((word>>4)&1))
+        prev, proof = links[nxt]
+        assert prev + 1 == i
+        print(f"tail{i} : Certificate {six(word)} {i}")
+        print(f"tail{i} = (refl, {proof})")
+        links[word] = (i, f"tail{i}")
+    links[63] = (0, "(refl, refl)")
+    print("""
+    -- Every initial count reaches a terminal group in at most 62 shifts.
+arrival : (a b c d e f : Bool) → (k : ℕ) × (k ≤ 62) × Certificate (a,b,c,d,e,f) k""")
+    for word in range(64):
+        k, proof = links[word]
+        bits = six(word)[1:-1].replace(", ", " ")
+        print(f"arrival {bits} = ({k}, omega, {proof})")
+    print("""
+pub until-clear : (x : Six) → (k : ℕ) × (k ≤ 62) × Certificate x k
+until-clear x = arrival x.0 x.1 x.2 x.3 x.4 x.5
+    """)
+
+cover_counter()
 print("""
 pub line : (b : ℕ → Wire) (w : ℕ → ℕ → Wire) (n : ℕ) →
   Trace b w → At (b n) zero-six true →

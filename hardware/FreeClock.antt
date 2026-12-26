@@ -2,9 +2,9 @@
 -- writes. No horizontal scan phase or condition on node 826 is needed.
 from Prim.Native.Nat use zero, suc
 from RattleGenerated.Prelude use
-  true, false, not, ℕ, ◌≡◌, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌&&◌, ◌||◌
+  Bool, refl, true, false, not, ℕ, ◌≤◌, ◌≡◌, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌&&◌, ◌||◌
 from std.Path use ap, subst, sym, ◌∙◌
-from Rattle.dragster.crate.proofs.Tia use Wire, CpuEdge, CpuNet, third, cpu-low, cpu-edge
+from Rattle.dragster.crate.proofs.Tia use Color, color, Four, four, CpuFour, Phase, count, Certificate, terminal, until-clear, divider-low, Wire, CpuEdge, CpuNet, third, cpu-low, cpu-edge
 
 abbrev lo : (ℕ → Wire) → ℕ → Wire
 lo beam i = beam (3 + 2 * i)
@@ -147,3 +147,87 @@ wave beam n h =
   let z : hi beam (suc (suc i)) 1123 ≡ true = grind_qf only (p,a.0,b.0,b.1,c.3) in
   (l.0,l.1,l.2,ap (λ j. beam j 1123) omega ∙ x,
    ap (λ j. beam j 1123) omega ∙ y,ap (λ j. beam j 1123) omega ∙ z)
+
+-- Start with arbitrary values of the two divider bits. Their next
+-- state is (y, not x), so the next phase 00 is at most three steps away.
+abbrev offset : Bool → Bool → ℕ
+offset false false = 0
+offset true false = 2
+offset true true = 4
+offset false true = 6
+
+abbrev lead : (ℕ → Wire) → ℕ
+lead b = offset (b 3 56) (b 3 398)
+
+abbrev Colors : (ℕ → Wire) → Type 0
+Colors b = Color (b 3) (b 4) (b 5) × Color (b 5) (b 6) (b 7) × Color (b 7) (b 8) (b 9)
+
+select : (b : ℕ → Wire) (x y : Bool) → b 3 56 ≡ x → b 3 398 ≡ y → Colors b →
+  (offset x y ≤ 6) × Phase (b (offset x y + 3))
+select b false false a d h = (omega,(a,d))
+select b true false a d h =
+  let p = color (b 3) (b 4) (b 5) h.0 in
+  (omega,(p.0 ∙ d,p.1 ∙ ap not a))
+select b true true a d h =
+  let p = color (b 3) (b 4) (b 5) h.0 in
+  let q = color (b 5) (b 6) (b 7) h.1 in
+  (omega,(q.0 ∙ p.1 ∙ ap not a,q.1 ∙ ap not (p.0 ∙ d)))
+select b false true a d h =
+  let p = color (b 3) (b 4) (b 5) h.0 in
+  let q = color (b 5) (b 6) (b 7) h.1 in
+  let r = color (b 7) (b 8) (b 9) h.2 in
+  (omega,(r.0 ∙ q.1 ∙ ap not (p.0 ∙ d),r.1 ∙ ap not (q.0 ∙ p.1 ∙ ap not a)))
+
+abbrev Group : (ℕ → Wire) → ℕ → Type 0
+Group b i = Four (b (i + 3)) (b (i + 4)) (b (i + 5)) (b (i + 6)) (b (i + 7))
+  (b (i + 8)) (b (i + 9)) (b (i + 10)) (b (i + 8 + 3))
+
+-- Require normal scanning only up to the selected group. A global
+-- horizontal trace would contradict the program's later RSYNC writes.
+abbrev Groups : (ℕ → Wire) → ℕ → ℕ → Type 0
+Groups b i zero = true ≡ true
+Groups b i (suc n) = Group b i × Groups b (i + 8) n
+
+abbrev pub Hit : Wire → Type 0
+Hit v = Phase v × (terminal (count v) ≡ true)
+
+seek : (b : ℕ → Wire) (i n : ℕ) → Phase (b (i + 3)) →
+  Certificate (count (b (i + 3))) n → Groups b i n → Hit (b (i + 8 * n + 3))
+seek b i zero phase cert steps =
+  let eq : i + 3 ≡ i + 8 * 0 + 3 = omega in
+  subst (λ j. Hit (b j)) eq (phase,cert.0)
+seek b i (suc n) phase cert steps =
+  let q = four (b (i + 3)) (b (i + 4)) (b (i + 5)) (b (i + 6)) (b (i + 7))
+    (b (i + 8)) (b (i + 9)) (b (i + 10)) (b (i + 8 + 3)) steps.0 phase in
+  let tail = subst (λ x. Certificate x n) (sym q.1) cert.1 in
+  subst (λ j. Hit (b j)) omega (seek b (i + 8) n q.0 tail steps.1)
+
+abbrev distance : (ℕ → Wire) → ℕ
+distance b = (until-clear (count (b (lead b + 3)))).0
+
+abbrev pub origin : (ℕ → Wire) → ℕ
+origin b = lead b + 8 * distance b
+
+abbrev pub Before : (ℕ → Wire) → Type 0
+Before b = Colors b × Groups b (lead b) (distance b)
+
+pub found : (b : ℕ → Wire) → Before b → (origin b ≤ 502) × Hit (b (origin b + 3))
+found b h =
+  let a = select b (b 3 56) (b 3 398) refl refl h.0 in
+  let c = until-clear (count (b (lead b + 3))) in
+  (omega only (a.0,c.1),seek b (lead b) (distance b) a.1 c.2 h.1)
+
+-- The terminal word drives 406 on the low sample. Follow the slave
+-- transfer and the preceding high sample's decoder back to pin 1849.
+pub reference : (p h q i r j s k t : Wire) → Four p h q i r j s k t →
+  CpuFour p h q i r j s k t → Hit p → k 1849 ≡ true
+reference p h q i r j s k t f c hit =
+  let step = four p h q i r j s k t f hit.0 in
+  let clear = step.2 ∙ hit.1 in
+  let gate : t 406 ≡ not (t 693 && t 1899) = f.8.6 in
+  let on : k 693 ≡ not (k 56 || k 398) = f.3.1.17 in
+  let mask : k 1131 ≡ not (k 1899 || k 693 && false) = c.4 in
+  let a : k 2371 ≡ not (k 693 && k 1131) = c.3.1.2 in
+  let b : k 1849 ≡ not (k 2371) = c.3.1.3 in
+  let low : t 693 ≡ true = grind_qf only ((divider-low t f.3.8).2,step.0.0,step.0.1) in
+  grind_qf only (low,clear,gate,on,mask,a,b,c.5,f.3.6,f.3.7,step.0.0,step.0.1)

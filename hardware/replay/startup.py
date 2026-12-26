@@ -92,8 +92,34 @@ def warm(samples, extra):
         assert not v[332] and not v[1482] and v[769] and c[i+1][89]
 
 
-extra = 64
-history = [(bytearray(row(i)[6]), bytearray(row(i)[7])) for i in range(186, 586)]
+def pulse_origin():
+    nodes = [2408, 1011, 1103, 1275, 226, 2339]
+    for lead in range(0, 7, 2):
+        v = row(lead+3)[7]
+        if not (v[56] or v[398]):
+            break
+        after = row(lead+5)[7]
+        assert (after[56], after[398]) == (v[398], not v[56])
+    else:
+        raise AssertionError("divider phase")
+    for step in range(63):
+        start = lead + 8*step
+        v = row(start+3)[7]
+        assert not v[56] and not v[398]
+        x = byte(v, nodes)
+        if x in (10, 63):
+            assert start+10 <= 512 and row(start+10)[7][1849]
+            return start
+        feedback = 1 ^ (x >> 5) ^ ((x >> 4) & 1)
+        assert byte(row(start+11)[7], nodes) == (2*x % 64) + feedback
+    raise AssertionError("no reference pulse")
+
+
+origin = pulse_origin()
+extra, remainder = divmod(582-origin, 6)
+assert not remainder and extra >= 2
+extra -= 2
+history = [(bytearray(row(i)[6]), bytearray(row(i)[7])) for i in range(origin, 586)]
 warm(history, extra)
 for i, chip, node in ((10, 1, 1849), (15, 1, 1482), (3, 0, 159), (9, 0, 1036),
                       (15, 0, 402), (200, 1, 332), (399, 0, 1036), (399, 0, 402)):
@@ -106,7 +132,7 @@ for i, chip, node in ((10, 1, 1849), (15, 1, 1482), (3, 0, 159), (9, 0, 1036),
         raise AssertionError((i, chip, node))
     finally:
         history[i][chip][node] ^= 1
-print("warm reset cycles", extra+2, "from TIA sample 186")
+print("warm reset cycles", extra+2, "from TIA sample", origin)
 
 
 # Check Broadcast.ResetWires independently, including the half-clock
