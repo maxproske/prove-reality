@@ -1,6 +1,7 @@
--- Pass every access through to the device. Record GRP writes while
--- counting active clocks and rounding the next WSYNC fetch to a line.
-from RattleGenerated.Prelude use List, [], cond, eqb, refl, ℕ, ◌%◌, ◌+◌, ◌≡◌, ◌++◌, ◌||◌, ◌∷◌
+-- A passive bus tap. The newest access goes at the front. Read data
+-- comes from the original device and never from the observer.
+from RattleGenerated.Prelude use
+  Bool, List, None, Option, Some, [], cond, eqb, false, refl, true, ℕ, ◌%◌, ◌+◌, ◌≡◌, ◌++◌, ◌||◌, ◌∷◌
 from Rattle.dragster.types use video-Store as Store
 from Rattle.cpu.types use Cpu
 from Rattle.cpu.specs.Step use Bus, pins13, run
@@ -8,39 +9,65 @@ from Rattle.dragster.specs.Atari use Atari, atari
 from Rattle.dragster.crate.proofs.Period use aligned
 from Rattle.dragster.crate.proofs.Tape use Same, run-same
 
+abbrev pub History : Type 0
+History = List (Option (ℕ × ℕ))
+
 pub record Observed (D : Type 0) : Type 0 where
   pub console : D
-  pub tick : ℕ
-  pub log : List Store
+  pub history : History
 
 abbrev pub empty : {D : Type 0} → D → Observed D
-empty d = record { console = d; tick = 0; log = [] }
+empty d = record { console = d; history = [] }
 
 abbrev pub emit : List Store → ℕ → ℕ → ℕ → List Store
 emit xs t a v = xs ++ [ record { tick = t; port = a; value = v } ]
 
-abbrev pub update : {D : Type 0} → ℕ → Observed D → ℕ → ℕ → D → Observed D
-update origin s a v d = record {
-  console = d;
+pub record Schedule : Type 0 where
+  pub tick : ℕ
+  pub log : List Store
+  pub sync : Bool
+  pub ok : Bool
+
+abbrev pub port : ℕ → Bool
+port a = eqb a 27 || eqb a 28
+
+abbrev pub allowed : ℕ → Bool
+allowed a = eqb a 2 || (eqb a 31 || port a)
+
+abbrev pub put : ℕ → Schedule → ℕ → ℕ → Schedule
+put origin s a v = record {
   tick = cond (eqb a 2) (aligned (s.tick + 1)) (s.tick + 1);
-  log = cond (eqb a 27 || eqb a 28) (emit s.log (origin + (s.tick + 1)) a v) s.log;
+  log = cond (port a) (emit s.log (origin + (s.tick + 1)) a v) s.log;
+  sync = eqb a 2;
+  ok = cond s.sync false (cond (allowed a) s.ok false);
 }
 
-abbrev pub tap : (D : Type 0) → ℕ → Bus D → Bus (Observed D)
-tap D origin bus = record {
+abbrev pub schedule : ℕ → History → Schedule
+schedule origin [] = record { tick = 0; log = []; sync = true; ok = true }
+schedule origin (None ∷ xs) =
+  let s = schedule origin xs in
+  record s { tick = s.tick + 1; sync = false }
+schedule origin (Some (a, v) ∷ xs) =
+  put origin (schedule origin xs) a v
+
+abbrev pub update : {D : Type 0} → Observed D → ℕ → ℕ → D → Observed D
+update s a v d = record { console = d; history = Some (a, v) ∷ s.history }
+
+abbrev pub tap : (D : Type 0) → Bus D → Bus (Observed D)
+tap D bus = record {
   value = λ s a. bus.value s.console a;
-  after_read = λ s a. record s { console = bus.after_read s.console a; tick = s.tick + 1 };
-  after_write = λ s a v. update origin s a v (bus.after_write s.console a v);
+  after_read = λ s a. record { console = bus.after_read s.console a; history = None ∷ s.history };
+  after_write = λ s a v. update s a v (bus.after_write s.console a v);
 }
 
 abbrev pub Probe : Type 0
 Probe = Observed Atari
 
-abbrev pub probe : ℕ → List ℕ → (ℕ → ℕ) → Bus Probe
-probe origin rom w = tap Atari origin (pins13 Atari (atari rom w))
+abbrev pub probe : List ℕ → (ℕ → ℕ) → Bus Probe
+probe rom w = tap Atari (pins13 Atari (atari rom w))
 
-pub unchanged : (D : Type 0) (origin : ℕ) (bus : Bus D) (n : ℕ) (c : Cpu) (d : D) →
-  Same (λ s. s.console) (run (Observed D) (tap D origin bus) n c (empty d)) (run D bus n c d)
-unchanged D origin bus n c d =
-  run-same (Observed D) D (tap D origin bus) bus (λ s. s.console)
+pub unchanged : (D : Type 0) (bus : Bus D) (n : ℕ) (c : Cpu) (d : D) →
+  Same (λ s. s.console) (run (Observed D) (tap D bus) n c (empty d)) (run D bus n c d)
+unchanged D bus n c d =
+  run-same (Observed D) D (tap D bus) bus (λ s. s.console)
     (λ s a. refl, λ s a. refl, λ s a v. refl) n c (empty d)
