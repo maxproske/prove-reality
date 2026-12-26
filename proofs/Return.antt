@@ -1,0 +1,103 @@
+-- From the last GRP1 write to the next row's WSYNC. The backward
+-- branch crosses a page, including a dummy read at F2DC.
+from Rattle.dragster.specs.Video use Loop
+from RattleGenerated.Prelude use
+  Some, cond, eqb, inr, refl, false, true, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.specs.Step use Bus, jump, run, step
+from Rattle.cpu.types use Cpu, OneByte, ReadMem, Lda, AbsX, Implied, Dex, Dey, Branch, Bpl
+from Rattle.cpu.specs.Ops use implied, load_a
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.crate.proofs.Period use fetched
+from Rattle.dragster.crate.proofs.Burst use Memory, Stable, chain, store, send
+
+abbrev four : {D : Type 0} → (D → D) → D → D
+four r b = r (r (r (r b)))
+
+ball : {D : Type 0} {bus : Bus D} {mem : D → Memory} {r : D → D} → Stable D bus mem r →
+  (c : Cpu) (b : D) → c.pc ≡ 0xF1F7 → c.x ≤ 10 → Loop (mem b) →
+  step D bus c b ≡ (jump (load_a c (mem b (0xF56A + c.x))) 0xF1FA, four r b, Some 4)
+ball {D} {bus} {mem} {r} st c b pc small code =
+  let op = st.reads b c.pc (inr (omega, omega)) ∙ ap (mem b) pc ∙ code.0 in
+  let inst : decode (bus.value b c.pc) ≡ Some (ReadMem Lda AbsX) = ap decode op in
+  let f = st.next b c.pc (inr (omega, omega)) in
+  let g = st.next (r b) 0xF1F8 (inr (omega, omega)) in
+  let h = st.next (r (r b)) 0xF1F9 (inr (omega, omega)) in
+  let a = 0xF56A + c.x in
+  let i = st.next (r (r (r b))) a (inr (omega, omega)) in
+  let lo = st.reads (r b) 0xF1F8 (inr (omega, omega)) ∙ ap (λ m. m 0xF1F8) (st.same b) ∙ code.1 in
+  let hi = st.reads (r (r b)) 0xF1F9 (inr (omega, omega)) ∙ ap (λ m. m 0xF1F9) (st.same (r b) ∙ st.same b) ∙ code.2 in
+  let v = st.reads (r (r (r b))) a (inr (omega, omega)) ∙ ap (λ m. m a) (st.same (r (r b)) ∙ st.same (r b) ∙ st.same b) in
+  fetched D bus c b (ReadMem Lda AbsX) inst ∙ grind only (pc, small, f, g, h, i, lo, hi, v)
+
+dec : {D : Type 0} {bus : Bus D} {mem : D → Memory} {r : D → D} → Stable D bus mem r →
+  (c : Cpu) (b : D) (op : Implied) → 0xF1FC ≤ c.pc → c.pc ≤ 0xF1FD →
+  decode (mem b c.pc) ≡ Some (OneByte op) →
+  step D bus c b ≡ (jump (implied op c) (c.pc + 1), r (r b), Some 2)
+dec {D} {bus} {mem} {r} st c b op lo hi code =
+  let inst = ap decode (st.reads b c.pc (inr (omega, omega))) ∙ code in
+  let f = st.next b c.pc (inr (omega, omega)) in
+  let g = st.next (r b) (c.pc + 1) (inr (omega, omega)) in
+  fetched D bus c b (OneByte op) inst ∙ grind only (lo, hi, f, g)
+
+back : {D : Type 0} {bus : Bus D} {mem : D → Memory} {r : D → D} → Stable D bus mem r →
+  (c : Cpu) (b : D) → c.pc ≡ 0xF1FE → mem b 0xF1FE ≡ 0x10 → mem b 0xF1FF ≡ 0xDC →
+  step D bus c b ≡ cond c.negative (jump c 0xF200, r (r b), Some 2) (jump c 0xF1DC, four r b, Some 4)
+back {D} {bus} {mem} {r} st c b pc op arg =
+  let inst : decode (bus.value b c.pc) ≡ Some (Branch Bpl) =
+    ap decode (st.reads b c.pc (inr (omega, omega)) ∙ ap (mem b) pc ∙ op) in
+  let f = st.next b c.pc (inr (omega, omega)) in
+  let g = st.next (r b) 0xF1FF (inr (omega, omega)) in
+  let h = st.next (r (r b)) 0xF200 (inr (omega, omega)) in
+  let i = st.next (r (r (r b))) 0xF2DC (inr (omega, omega)) in
+  let off = st.reads (r b) 0xF1FF (inr (omega, omega)) ∙ ap (λ m. m 0xF1FF) (st.same b) ∙ arg in
+  fetched D bus c b (Branch Bpl) inst ∙ grind only (pc, off, f, g, h, i)
+
+abbrev pub down : Cpu → ℕ → Cpu
+down c v = implied Dey (implied Dex (load_a c v))
+
+abbrev pub tail : {D : Type 0} → Bus D → (D → D) → D → ℕ → D
+tail bus r b v = four r (send bus r (four r b) 31 v)
+
+same4 : {D : Type 0} {bus : Bus D} {mem : D → Memory} {r : D → D} → Stable D bus mem r →
+  (b : D) → mem (four r b) ≡ mem b
+same4 {D} {bus} {mem} {r} st b = st.same (r (r (r b))) ∙ st.same (r (r b)) ∙ st.same (r b) ∙ st.same b
+
+pub finish : {D : Type 0} {bus : Bus D} {mem : D → Memory} {r : D → D} → Stable D bus mem r →
+  (c : Cpu) (b : D) → c.pc ≡ 0xF1F7 → c.x ≤ 10 → Loop (mem b) →
+  let v = mem b (0xF56A + c.x) in
+  let d = down c v in
+  let z = tail bus r b v in
+  (mem z ≡ mem b) ×
+  (d.negative ≡ true → run D bus 5 c b ≡ (jump d 0xF200, r (r z), Some 13)) ×
+  (d.negative ≡ false → run D bus 5 c b ≡ (jump d 0xF1DC, four r z, Some 15))
+finish {D} {bus} {mem} {r} st c b pc small code =
+  let v = mem b (0xF56A + c.x) in
+  let p = four r b in
+  let cp = jump (load_a c v) 0xF1FA in
+  let a = ball st c b pc small code in
+  let pe = same4 st b in
+  let w = store st cp p 31 (omega, omega)
+    (ap (λ m. m 0xF1FA) pe ∙ code.3) (ap (λ m. m 0xF1FB) pe ∙ code.4) in
+  let q = send bus r p 31 v in
+  let cq = jump cp 0xF1FC in
+  let qe = st.grp (r (r p)) 31 v omega omega ∙ st.same (r p) ∙ st.same p ∙ pe in
+  let x = dec st cq q Dex omega omega (ap decode (ap (λ m. m 0xF1FC) qe ∙ code.5)) in
+  let u = r (r q) in
+  let cu = jump (implied Dex cq) 0xF1FD in
+  let ue = st.same (r q) ∙ st.same q ∙ qe in
+  let y = dec st cu u Dey omega omega (ap decode (ap (λ m. m 0xF1FD) ue ∙ code.6)) in
+  let z = four r q in
+  let cz = jump (implied Dey cu) 0xF1FE in
+  let ze = same4 st q ∙ qe in
+  let j = back st cz z refl (ap (λ m. m 0xF1FE) ze ∙ code.7) (ap (λ m. m 0xF1FF) ze ∙ code.8) in
+  let wrap : (cpu : Cpu) (state : D) (clocks : ℕ) → step D bus cz z ≡ (cpu, state, Some clocks) →
+      run D bus 5 c b ≡ (cpu, state, Some (4 + (3 + (2 + (2 + (clocks + 0)))))) =
+    λ cpu state clocks last.
+      chain {D = D} {bus = bus} {n = 4} a (
+      chain {D = D} {bus = bus} {n = 3} w (
+      chain {D = D} {bus = bus} {n = 2} x (
+      chain {D = D} {bus = bus} {n = 1} y (
+      chain {D = D} {bus = bus} {n = 0} last refl)))) in
+  (ze, λ end. wrap (jump cz 0xF200) (r (r z)) 2 (j ∙ grind only end),
+       λ more. wrap (jump cz 0xF1DC) (four r z) 4 (j ∙ grind only more))
