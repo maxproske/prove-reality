@@ -1,12 +1,12 @@
 # rattle-dragster
 
-5.57 is the fastest time Dragster (Activision, Atari 2600, 1980) can show. This is a machine-checked proof of that, for the actual 2048 bytes on the NTSC cartridge, written in [Rattle](https://github.com/anthropics/rattle).
+**5.57 is the fastest legitimate finish in Dragster** (Activision, Atari 2600, 1980). The running clock really does show 5.51 before the car crosses the line. This is a machine-checked proof of that, for the actual 2048 bytes on the NTSC cartridge, written in [Rattle](https://github.com/anthropics/rattle).
 
     pictures: 1614
     instructions: 6738479
     bytes from the rest of the console: 48523
     player: 1
-    5.57 is the lowest time that this cartridge can show: proved
+    5.57 is the fastest legitimate finish on this cartridge: proved
 
 The answer isn't new. The old 5.51 record has been argued over for years, and several searches and models already landed on 5.57 (credits below). What I wanted was the version with no "trust my model of the game" step in it. As far as I can find, this is the first one that's finished.
 
@@ -14,7 +14,7 @@ The answer isn't new. The old 5.51 record has been argued over for years, and se
 
 `Lowest rom = Bound rom × Met rom`, in [specs/Bound.antt](specs/Bound.antt). That is, two things:
 
-- **Nothing beats it.** Start the processor with any junk in RAM and registers, let the joysticks, switches, timer and video chip return any bytes they like, and run for as long as you want. At the top of the game's main loop, a car that is over the line and not disqualified shows either blanks or 5.5778 and up (the screen drops the last two digits).
+- **Nothing beats it.** Start the processor with any junk in RAM and registers, let the joysticks, switches, timer and video chip return any bytes they like, and run for as long as you want. At the top of the game's main loop, a car over the line without a disqualification has either a blank clock or a stored time of at least 5.5778. The score code drops the last two digits.
 - **5.57 happens.** There is a run from power-on that gets there. The inputs are in [tools/557.inputs](tools/557.inputs).
 
 How it gets there:
@@ -34,7 +34,7 @@ You can check the address list by starting at the reset vector, following both p
 
 ## Can anything cheat it?
 
-No, and each way I could think of has its own lemma. They all feed into `game-half` in [proofs/Bound.antt](proofs/Bound.antt), so this is one theorem and not a checklist.
+These routes are covered by the game proof. They all feed into `game-half` in [proofs/Bound.antt](proofs/Bound.antt), so this is one theorem and not a checklist.
 
 | Route | Why it doesn't help | Lemma |
 | --- | --- | --- |
@@ -84,15 +84,15 @@ After [building](#running-it), run the independent lower bounds and replay the [
 - **The 6507 spec is the real chip.** Tested, not proved: all 1,510,000 [SingleStepTests](https://github.com/SingleStepTests/65x02) vectors for the 151 documented opcodes pass. An undocumented opcode stops the model, and the proof shows the game never reaches one.
 - **The wiring.** 13 address pins and no interrupts. A12 high reads the 2048-byte ROM, and writes there do nothing. A12 low, A9 low and A7 high is the 128 bytes of RAM, which gives back the byte last written and which nothing else changes. The processor starts at the reset vector, with anything in RAM, registers and flags.
 - **The peripherals.** [Console](proofs/Console.antt) transfers the bound to stateful devices with that wiring, including devices that track elapsed time during CPU stalls. They can return arbitrary bytes. The universal RAM bound needs no frame-rate assumption.
-- **The display.** [Picture](proofs/Picture.antt) proves the player copies decode to blanks or at least 5.57 given the clock kernel's write sequence and the stated TIA geometry. Proving those conditions for every reachable picture, and taking digital output through the television, is unfinished.
-- **The code that reads your ROM file** and prints the answer (`src/main.rt`, `src/check.rt`, `tools/lowest.sh`, about 250 lines). It is proved safe, not correct. What you trust is that it hands your file's 2048 bytes to `lowest` and prints "proved" only when that returns true.
+- **The display.** [Monitor](proofs/Monitor.antt) follows the CPU through the score writes for both lanes. Reading the digits still assumes [player timing and geometry](RIOT.md#from-writes-to-digits). A physical television and its sync, colour and contrast are outside the proof.
+- **Input and output.** The wrappers in `src/main.rt`, `src/check.rt` and `tools/` must pass the right bytes and report the checker result faithfully.
 - **Rattle.** It's an unaudited research preview, and I ran it with a third-party build of the compiler, not one I built from source.
 
 ## How long is 5.57?
 
-A clean finish needs at least [332 picture intervals](proofs/Elapsed.antt) from countdown expiry. Translating this into seconds needs a lower bound on the duration of those intervals.
+From the first loop boundary after countdown expiry to one with a clean, nonblank finish, the [timed board](proofs/Pace.antt) needs at least **331 complete gaps of 19,912 CPU clocks**. That's over 5.51 seconds at nominal NTSC frequency. This is a lower bound between program points. The distance byte changes before the final loop boundary.
 
-Run `tools/timing.sh ROM BINARY` for a second witness with [NTSC bus timing](RIOT.md). It reaches the line **5.540539 seconds after countdown expiry** and **5.507008 seconds after first nonzero speed** at nominal frequency. Both splits describe the same 5.57 finish. The original `lowest.sh` uses zero timer and video reads. Neither run has been measured on a physical console here.
+In the [timed replay](RIOT.md) the car crosses **5.540539 seconds after countdown expiry** and **5.507008 seconds after first nonzero speed**. Both splits describe the same 5.57 finish. Even from first speed, over 5.51 seconds pass before the game writes the finishing digits. The original `lowest.sh` uses zero timer and video reads. Neither run has been measured on a physical console here.
 
 ## What if RAM fails?
 
@@ -107,6 +107,12 @@ You need x86-64 Linux with AVX2 (an emulated container on an Apple Silicon Mac w
 That checks every proof. Then check the cartridge (several minutes):
 
     tools/lowest.sh ROM "$(bazel info bazel-bin)/dragster"
+
+For the game bound, score code, sprite setup and NTSC timing checks on the same bytes, then a timed run with real polling loops, run
+
+    bin="$(bazel info bazel-bin)/dragster"
+    od -An -v -tu1 ROM | "$bin" screen
+    tools/timing.sh ROM "$bin"
 
 The ROM isn't included, bring your own copy (NTSC, 2048 bytes, SHA-1 `944c52de85464070a946813b050518977750e939`).
 
