@@ -1,0 +1,49 @@
+-- Schedule validity comes from the instruction monitor. It selects the
+-- permitted TIA ports independently of the switches and sampled pads.
+from RattleGenerated.Prelude use
+  None, Some, [], true, refl, ℕ, ◌∷◌, ◌≡◌, ◌+◌, ◌*◌, ◌<◌
+from Rattle.dragster.specs.Ntsc use tia
+from Rattle.dragster.crate.proofs.Observe use History, schedule, allowed
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Ready use Timing
+from Rattle.dragster.crate.proofs.BoardSync use line, middle
+from Rattle.dragster.crate.proofs.BoardContact use Pins
+from Rattle.dragster.crate.proofs.ClockPad use Phi2Links
+from Rattle.dragster.crate.proofs.StripBoard use Read, Samples as Selected, Board as Connected
+
+abbrev tick : History → ℕ
+tick xs = (schedule 0 xs).tick
+
+abbrev time : ℕ → ℕ → ℕ
+time o i = 6 * (o + i + 1)
+
+abbrev start : ℕ → ℕ → ℕ
+start o y = 6 * o + 456 * y + 5
+
+abbrev pub Samples : (ℕ → Wire) → (ℕ → Wire) → ℕ → History → Type 0
+Samples beam cpu o [] = true ≡ true
+Samples beam cpu o (None ∷ xs) =
+  Samples beam cpu o xs × Read beam cpu (time o (tick xs))
+Samples beam cpu o (Some (a, value) ∷ xs) =
+  Samples beam cpu o xs × Pins beam cpu (time o (tick xs)) a value ×
+  ((j : ℕ) → tick xs < j → j < tick (Some (a, value) ∷ xs) → Read beam cpu (time o j))
+
+abbrev pub Board : (ℕ → Wire) → (ℕ → Wire) → ℕ → History → Type 0
+Board beam cpu o xs =
+  ((y : ℕ) → 76 * y < tick xs → Timing (line beam (start o y)) (middle beam (start o y)) 0) ×
+  ((i : ℕ) → i < tick xs → Phi2Links beam cpu (time o i + 3) (time o i + 3)) ×
+  Samples beam cpu o xs
+
+pub samples : (beam cpu : ℕ → Wire) (o : ℕ) (xs : History) →
+  (schedule o xs).ok ≡ true → Samples beam cpu o xs → Selected beam cpu o xs
+samples beam cpu o [] ok h = refl
+samples beam cpu o (None ∷ xs) ok h = (samples beam cpu o xs ok h.0, h.1)
+samples beam cpu o (Some (a, value) ∷ xs) ok h =
+  let prev : (schedule o xs).ok ≡ true = grind_qf only ok in
+  let port : allowed a ≡ true = grind_qf only ok in
+  let selected : tia a ≡ true = grind_qf only port in
+  (samples beam cpu o xs prev h.0, selected, h.1, h.2)
+
+pub board : (beam cpu : ℕ → Wire) (o : ℕ) (xs : History) →
+  (schedule o xs).ok ≡ true → Board beam cpu o xs → Connected beam cpu o xs
+board beam cpu o xs ok h = (h.0, h.1, samples beam cpu o xs ok h.2)

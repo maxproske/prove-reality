@@ -69,3 +69,21 @@ time and WSYNC schedule. The graphics proof still needs player alignment,
 VDEL, reflection and counter phases. The per-store latch and log results
 meet in `Glass.derive`. The proofs leave continuous execution from
 boot and composite output open. The executable is unchanged.
+
+## Clock and gaps on the PHI2 board
+
+[ClockRun.advance](ClockRun.antt) advances the TIA horizontal counter
+and PH0 divider by any number of full scanlines from one locked state
+on one beam. The scanline spacing follows from the divider trace.
+[Readout.digital](Readout.antt) uses the phase and elapsed time from the
+setup code to apply this at the strip. It also accepts direct pad
+evidence.
+
+[StripSelect](StripSelect.antt) gets TIA selection from the schedule
+validity produced by the instruction monitor. [StripBoard](StripBoard.antt)
+recovers the edges and writes and proves WSYNC and GRP0/1 inactive
+on reads, including the gaps after WSYNC. This requires the physical
+read direction and link, switch constraints and write data at the
+scheduled slots. The seven intervening waits accounted for 70 slots
+per captured strip. The proof still needs the actual CPU to supply the
+scheduled samples and the clock trace to exist.

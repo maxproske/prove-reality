@@ -15,6 +15,11 @@ from Rattle.dragster.specs.Frame use car
 from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, slice, device, wiring, forward
 from Rattle.dragster.crate.proofs.Bound use join, which
 from Rattle.dragster.crate.proofs.Console use console-bound
+from Rattle.dragster.crate.proofs.ClockRun use Aligned, Cable, strip as connect-strip, advance as later-line
+from Rattle.dragster.crate.proofs.StripSelect use Samples as BusSamples, samples as selected
+from Rattle.dragster.crate.proofs.StripBoard use Gaps
+from Rattle.dragster.crate.proofs.Filter use output as filtered, Bounds as FilterBounds, beam as filter-channel
+from Rattle.dragster.crate.proofs.Composite use mix
 from Rattle.dragster.crate.proofs.Contact use Contact, tick
 from Rattle.dragster.crate.proofs.Ports use Shown, nonblank, Output, face, ink, Pixel, match-pixel, same as pin-score
 from Rattle.dragster.crate.proofs.Previous use Prior, Zero, prior
@@ -303,6 +308,17 @@ Evidence setup w start = Shown w ⊎ (Output w × Locked setup w ×
    ((signal : Wave) × (anchor : ℕ) × Anchor start anchor ×
     Channel w (frames signal start) × Visible (tuned signal anchor))))
 
+-- The scalar stream comes from a single continuous beam. Each line
+-- includes the tail of the preceding line through the causal filter.
+pub filtered-evidence : (setup : Setup) (beam : ℕ → Wire) (o anchor : ℕ) (gain noise : Wave) →
+  let w = slice beam o in
+  let signal = filtered (λ t. mix (beam t)) gain noise in
+  Output w → Locked setup w → FilterBounds gain noise → Anchor (6 * o) anchor →
+  Visible (tuned signal anchor) → Evidence setup w (6 * o)
+filtered-evidence setup beam o anchor gain noise drivers lock limits position shown =
+  let signal = filtered (λ t. mix (beam t)) gain noise in
+  inr (drivers, lock, inr (signal, anchor, position, filter-channel beam (6 * o) gain noise limits, shown))
+
 abbrev pub Digital : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ) →
   Installed rom keys c d j n x → Type 0
 Digital rom keys c d j n x h =
@@ -320,7 +336,8 @@ Digital rom keys c d j n x h =
   let setup = origin beam first lines in
   let w = slice beam o in
   let hist = (run (Observed Machine) (tap Machine b) 151 entry.0 (empty entry.1)).1.history in
-  Coupled (pad w 4) (pad w 5) hist →
+  let pins = λ (cpu : ℕ → Wire). Aligned beam (6 * first + 5) × Cable beam cpu × BusSamples beam cpu o hist in
+  (Coupled (pad w 4) (pad w 5) hist ⊎ ((cpu : ℕ → Wire) × pins cpu)) →
   Storage setup (beam (t 225 + 5)) (beam (t 267 + 5)) →
   ((y : ℕ) → y < 8 → CircuitRow (Retained0 (beam (t 293 + 5))) (Retained1 (beam (t 295 + 5)))
     setup y (scan setup (suc (lines + y)))) →
@@ -335,6 +352,7 @@ Digital rom keys c d j n x h =
   let digit = λ (k : ℕ). readout (dark (light w k)) in
   let score = value (digit 170) (digit 186) (digit 218) (digit 234) in
   Evidence setup w (6 * o) →
+  ((cpu : ℕ → Wire) → pins cpu → Gaps (pad w 4) (pad w 5) hist) ×
   (score ≡ time a / 100) × (557 ≤ score) × Recorded a × (0 < a.off) ×
   (digit 170 ≡ tens_index a.high) × (digit 186 ≡ a.high % 16) ×
   (digit 218 ≡ a.mid / 16) × (digit 234 ≡ a.mid % 16) ×
@@ -390,7 +408,7 @@ Digital rom keys c d j n x h =
 pub digital : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
   Bound rom → c.pc ≡ vector rom → Wired c → DelayCode rom → (j n x : ℕ) →
   (h : Installed rom keys c d j n x) → Digital rom keys c d j n x h
-digital rom keys c d bound reset wired code j n x h clean over beam links coupled storage config before l m r u input evidence =
+digital rom keys c d bound reset wired code j n x h clean over beam links events storage config before l m r u input evidence =
   let contact : Contact rom keys c d beam = elim links [ inl direct ↦ direct | inr pins ↦
     link-contact rom keys c d beam pins.0 pins.1 pins.2 pins.3 ] in
   let b = bus rom keys in
@@ -416,6 +434,17 @@ digital rom keys c d bound reset wired code j n x h clean over beam links couple
       (subst (Configured mode0 mode1 setup y) (sym (same beam first lines o y count.1))
         (supply mode0 mode1 setup y (scan setup (suc (lines + y))) inputs.0 inputs.1 inputs.2 count.0 (config y small))) in
   let image = (view.2.4 beam).1 in
+  let hist = (run (Observed Machine) (tap Machine b) 151 entry.0 (empty entry.1)).1.history in
+  let w = slice beam o in
+  let bus-proof : (cpu : ℕ → Wire) →
+      Aligned beam (6 * first + 5) × Cable beam cpu × BusSamples beam cpu o hist →
+      Coupled (pad w 4) (pad w 5) hist × Gaps (pad w 4) (pad w 5) hist =
+    λ cpu wires.
+      let start : 6 * first + 5 + 456 * suc lines ≡ 6 * o + 5 = omega only count.1 in
+      let phase = subst (Aligned beam) start (later-line beam (6 * first + 5) (suc lines) wires.0) in
+      connect-strip beam cpu o hist phase wires.1 (selected beam cpu o hist image.3 wires.2) in
+  let coupled : Coupled (pad w 4) (pad w 5) hist = elim events [
+    inl ready ↦ ready | inr raw ↦ (bus-proof raw.0 raw.1).0 ] in
   let pixels = (image.1 coupled).1 before setup rows l m r u in
   let shade = λ (i k : ℕ). (run Machine b (j + (h.0.0.0 + i)) c d).1.ram k % 256 in
   let source = Source beam o t shade in
@@ -466,7 +495,7 @@ digital rom keys c d bound reset wired code j n x h clean over beam links couple
         (bits.0, bits.1))) in
   elim digits.5 [
     inl blank ↦ absurd (shown blank)
-  | inr result ↦ (result.0, result.1, record-time, digits.4.4, digits.4.0, digits.4.1, digits.4.2,
+  | inr result ↦ (λ cpu wires. (bus-proof cpu wires).1, result.0, result.1, record-time, digits.4.4, digits.4.0, digits.4.1, digits.4.2,
       digits.4.3, image.0 ∙ pattern, λ settled. (image.1 coupled).0 settled ∙ pattern,
       show, follow, clock, separator,
       λ net gap. point-circuit w (supply-point w source sample net) (quiet setup w rows before l m cells.2 gap),

@@ -65,3 +65,17 @@ recovers the raster, preserving the masks and score. Starting one
 sample earlier can include the preceding edge and fails the proof.
 Sampling rate, the vertical anchor and the transmitter and channel
 assumptions remain necessary here.
+
+## Causal filter
+
+[Filter.beam](Filter.antt) constructs one scalar signal for a full
+beam. At each half-clock it weights the current mix by 125..127
+and the previous mix by 2, divides by 128, rounds ties up and adds
+noise in −3..3. The first sample repeats at the left boundary.
+`Filter.tolerance` proves that the difference is at most seven counts.
+`tight` checks both extremes of the bounded scalar calculation.
+`Readout.filtered-evidence` uses the resulting channel and horizontal
+acquisition to turn a nonblank receiver reading into evidence about
+the strip. `Filter.counterexample` checks the equal-weight smear at
+the point. The numbers specify a receiver design. A particular NTSC
+television would require a separate measurement or circuit argument.
