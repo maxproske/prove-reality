@@ -61,9 +61,23 @@ result derives the decimal mask on the three digital luminance controls.
 nodes or at the open-drain outputs with their switch equations.
 With `Ports.Output`, the number decoded from the four pin masks
 equals the same recorded car's time divided by 100 and is at least
-557. The separator has a separate pixel-by-pixel correspondence.
+557. For each of the 256 digit positions the pin mask equals the
+ROM bit of that car's BCD glyph, including the suppressed leading
+zero. With the separator circuits and drivers, the pin result also
+gives its 64 bits. The first row still depends on node 1683.
 For both the digits and separator, ink means all three luminance
 pull-downs conduct and the blank pull-down is off.
+
+[Ports.solid](Ports.antt) checks a negative control. A uniform
+ink mask gives signature 15 for each cell and reads as 8888. It
+satisfies `Shown` in isolation. Only the rest of the proof connects
+the full masks to glyphs and the corresponding car. The witness
+supplies no CPU or circuit history. Rattle rejected
+substituting the hundredths byte for the ones digit and changing the
+separator by moving its left pixel from column 3 to 2. On the capture,
+direct comparisons at nodes 949, 1425, 1139 and 2372 matched all 640
+pixels against RAM-selected glyphs and the separator pattern. Swapping
+lanes or moving the separator by one column failed the comparison.
 
 The caller still identifies a TOP and an endpoint. For each lane, the
 theorem constructs the earlier positioning beam by offsetting the
@@ -354,16 +368,22 @@ and `Network` remain available.
 
 `Contrast` still requires the three sampled RAM bytes to encode ink
 luminance 0 for both players and the playfield, and background 6.
-The code at $F018 combines table bytes with $84 and $85. The capture
-alone cannot justify those levels across runs or establish decoded
+The code at $F018 combines table bytes with $84 and $85. The first captured TOP used a zero mask at $85 and
+wrote zero into all three bytes. At the following 507 TOPs the mask
+was $FF and $84 was zero. The capture alone cannot justify those
+levels across runs or establish decoded
 colour or contrast on a television.
 
 On both captured lanes the loads were $00, $CC and $00 in execution
 order. The switch check matched 154,188 cell transitions. Flipping
 one select, feedback gate, storage node, inverter or output at a time
 failed in all twelve trials. Rattle also rejected pairing node 361
-with column 5 instead of 6. Changing one byte at any of $F15D, $F52B,
-$F184 and $F176 by toggling bit zero caused `position` to refuse.
+with column 5 instead of 6. Toggling bit zero in each of
+the 24 added ROM checks separately caused `position` to refuse in
+all cases. At 97c6bc6 the standalone `position` check refused only
+the changes at $F15C and $F526. This comparison concerns one
+subcommand and says nothing about acceptance by `screen` on the
+mutated cartridges.
 
 [Swatch.possible](Swatch.antt) constructs one wire function with all
 four pad writes, their decoded selects, the storage intervals up to
@@ -372,6 +392,8 @@ captured time differences between writes, starting at a local origin.
 The witness starts with the target levels already present. It checks
 compatibility of the shared samples and feedback, without modelling
 an entire CPU run or the intervening bus and clock transitions.
+Reversing the polarity of the feedback gate at node 74 failed the
+decoder check.
 
 ### Decimal point
 
