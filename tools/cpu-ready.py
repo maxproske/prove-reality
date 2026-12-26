@@ -297,7 +297,7 @@ Link b w n a i p v u =
   Core p × Core v × Phi1 p × Phi2 v × (p 558 ≡ false) × (v 558 ≡ false) ×
   (p 1171 ≡ cpu-sample b w n 0 j 1123) × (v 1171 ≡ t 1123) ×
   (v 402 ≡ p 402) × (v 759 ≡ p 759) × (v 89 ≡ t 769) ×
-  Stable t × Captured u t × (strobe u t ≡ false) × (t 1482 ≡ advance t (before b w n a i))
+  Stable t × Captured u t × (v 1156 ≡ true → strobe u t ≡ false) × (t 1482 ≡ advance t (before b w n a i))
 
 linked : (b : ℕ → Wire) (w : ℕ → ℕ → Wire) (n : ℕ) (a : Beam) (i : ℕ) (p v u : Wire) →
   Timing b w n → Link b w n a i p v u → i ≤ stall a → Cycle p v
@@ -317,7 +317,7 @@ read-tick b w n a i p v u t h le prev read =
   let clk = clear-at b w n j t ar.0 in
   let mov = (transition u y (before b w n a i) h.11 h.12).0 in
   let q : y 1482 ≡ ltb i (stall a) =
-        h.14 ∙ mov ∙ (grind_qf only (h.13, prev, clk)) ∙ ar.1 in
+        h.14 ∙ mov ∙ (grind_qf only (h.13 read, prev, clk)) ∙ ar.1 in
   let pad = h.10 ∙ (behavior u y h.11 h.12).3 ∙ ap not q in
   let c = linked b w n a i p v u t h le in
   (q, pad, grind_qf only ((sampled p v c).1, read, pad))
@@ -439,7 +439,7 @@ read-witness a =
     let phases-ok = phases (begin a) (between a) zero (a.phase % 76 + i) (timing-witness a)
                        (arithmetic a.hold (a.phase % 76) i (omega) le).0 in
     (c.0, c.1, c.2, c.3, refl, refl, sym phases-ok.0, sym phases-ok.1, refl, refl, refl,
-     ok.0, cap, off, step)), λ i lt. refl)
+     ok.0, cap, (λ _. off), step)), λ i lt. refl)
 """)
 
 print("""

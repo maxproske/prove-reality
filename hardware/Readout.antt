@@ -18,7 +18,8 @@ from Rattle.dragster.crate.proofs.Console use console-bound
 from Rattle.dragster.crate.proofs.Contact use Contact, tick
 from Rattle.dragster.crate.proofs.Ports use Shown, nonblank, Output, face, ink, Pixel, match-pixel, same as pin-score
 from Rattle.dragster.crate.proofs.Previous use Prior, Zero, prior
-from Rattle.dragster.crate.proofs.EntryFetch use Access, access
+from Rattle.dragster.crate.proofs.EntryFetch use Access, access, Chain, chain
+from Rattle.dragster.crate.proofs.WsStore use recorded as sync-write
 from Rattle.dragster.crate.proofs.Clear use clear
 from Rattle.dragster.crate.proofs.Ball use Carry
 from Rattle.dragster.crate.proofs.After use Through, through
@@ -492,7 +493,13 @@ Entry rom keys c d j n x h =
   (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
   let view = h.0.3 clean over in
   let entry = run Machine b view.0 s.0 s.1 in
-  Access rom entry.0 entry.1.beam
+  let prev = (h.0.5 clean over).2 in
+  let r = run Machine b (j + prev) c d in
+  let t = 6 * entry.1.beam.now in
+  Access rom entry.0 entry.1.beam ×
+  (tick rom keys c d (j + prev) ≡ t) ×
+  ((beam : ℕ → Wire) → Contact rom keys c d beam →
+    Write (beam (t + 1)) (beam (t + 2)) 2 r.0.a × Chain entry.1.beam beam)
 
 pub fetch : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
   Bound rom → c.pc ≡ vector rom → Wired c → Program rom → DelayCode rom →
@@ -511,8 +518,19 @@ fetch rom keys c d bound reset wired program code j n x h clean over =
   let space = (room rom keys c d bound reset wired code j n x h clean over).0 in
   let same = ap (λ z. release z.beam) eq.1 in
   let got = access rom keys c d bound reset wired program k pos held (omega only (space,same)) in
-  subst (λ (z : Machine). Access rom entry.0 z.beam) eq.1
-    (subst (λ u. Access rom u (run Machine b k c d).1.beam) eq.0 got)
+  let row = h.0.5 clean over in
+  let prev = row.2 in
+  let r = run Machine b (j + prev) c d in
+  let start = join Machine b j prev (j + prev) c d refl fine in
+  let log = sync-write rom keys r.0 r.1 program (ap (λ z. z.pc) start.0 ∙ row.4) in
+  let stamp = end-tick rom keys c d bound reset wired j prev ∙
+    ap (λ i. 6 * (run Machine b i s.0 s.1).1.beam.now) (sym row.3) in
+  (subst (λ (z : Machine). Access rom entry.0 z.beam) eq.1
+    (subst (λ u. Access rom u (run Machine b k c d).1.beam) eq.0 got), stamp,
+   λ beam contact.
+     let write = subst (λ t. Write (beam (t + 1)) (beam (t + 2)) 2 r.0.a) stamp
+       (contact (j + prev) 2 r.0.a (None ∷ None ∷ []) log refl) in
+     (write, chain entry.1.beam beam r.0.a row.0 (omega only space) write))
 
 abbrev pub Lane : List ℕ → Inputs → Cpu → Machine → ℕ → ℕ → ℕ → Type 0
 Lane rom keys c d j n x =

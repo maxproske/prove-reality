@@ -52,8 +52,9 @@ clear at index 1.
 
 `Link` assumes the physical pad connections, the specified indexing of
 the line, and an ordered TIA latch update starting with the software
-hold bit. There is no intervening WSYNC. The trace is required only
-through the candidate endpoint. Its constraints give the two local
+hold bit. It requires that a read cannot strobe WSYNC. The indexed
+read links are required only through the candidate endpoint. Timing
+still quantifies over the full suffix. Its constraints give the two local
 switch equations and latch retention, without assuming which indices
 stall or that the R/W signal stays high after the initial read. The
 witness establishes consistency, not reachability from a cartridge boot.
@@ -108,3 +109,34 @@ initial state. The flags in `Settled` must match the chosen run.
 SYNC is an internal probe. The replay tags the preceding low phase
 and uses a scheduled RDY input. It cannot witness every high-phase
 SYNC condition or prove physical coupling to the TIA.
+
+
+## Score loop entry
+
+[Readout.fetch](Readout.antt) recovers the instruction immediately
+preceding each selected $F1DE. The [tap](WsStore.antt) on that $F1DC
+STA observes two reads followed by the accumulator write to $02. Its
+end tick is exactly six times the entry clock on the global half-clock
+axis. Contact therefore supplies the two TIA write samples at offsets
+1 and 2. The [strobe proof](WsEdge.antt) checks offset 3 as well.
+
+[EntryFetch.chain](EntryFetch.antt) constructs the ReadTrace used by
+Access on the same CPU and TIA histories when entry phase modulo 76
+is at least 2. This condition is open. At phase 1 the preceding write
+would have sampled clear. Phase 0 needs the previous line's timing.
+Neither case is silently excluded from the original Access result.
+
+At offset 3 the write sees low RDY, with CPU hold false. Node 1482
+then feeds the next TIA update six half-clocks later. Each subsequent
+update uses the preceding sample. The first read now follows from the
+internal request on CPU node 1131 and the phase equations. The link
+from CPU 1156 to TIA 646 excludes WSYNC on reads. Pin timing, switch
+settling, retention, the internal request, PC storage and cartridge
+response still require justification. These are implications over wire
+histories. They do not construct a reset witness.
+
+The offsets +1/+2/+3 assume the clock convention in the overnight
+replay, which drives TIA 124 from CPU 1163 (clk1out). Visual6502
+names node 421 clk2out. The two pads have opposite phase. Connecting
+421 with one half-clock of latency moves the falling edge to +5.
+The replay result by itself cannot justify the board connection.
