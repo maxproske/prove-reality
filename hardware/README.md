@@ -34,7 +34,35 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 
 ## What the top-level proof requires
 
-[Install.display](Install.antt) is a conditional digital result.
+[Readout.finish](Readout.antt) is a conditional digital result.
+It calls [Install.display](Install.antt) on the machine at reset.
+For each of the two selected lanes, `Digital` concludes that the number
+decoded from four digital luminance masks equals that car's time divided
+by 100 and is at least 557. It takes evidence that the car finished
+without disqualification and that the four masks do not all read as
+blanks. The readout uses the ROM glyph signatures. The position of the
+decimal point is implicit in the arithmetic.
+
+The caller still identifies a TOP and an endpoint. For each lane, the
+theorem constructs the earlier positioning beam by offsetting the
+absolute beam to the WSYNC release immediately before RESP0. It needs
+the interval to the strip release to be `76 * (lines + 1)` CPU ticks.
+It derives the per-row beam equality from that interval. This removes
+the independent choice of a setup beam. It does not derive the interval,
+RESP1 and HMOVE line numbers, or a functioning TIA from the CPU alone.
+In particular the following physical conditions remain inputs.
+
+| Condition | Where used |
+|---|---|
+| Instruction-final writes on TIA pins | `Contact` |
+| Pad agreement for every access of the actual strip, including reads | `Coupled` |
+| Counter transfers, motion, raster, decode gates and retained size bits | `Configured` |
+| Latch state, held graphics, selectors and serializer drive | `Strip` |
+| Competing objects, palette, gaps, blanking and output switch conditions | `Cell` |
+
+No theorem yet connects every legitimate TV observation to these
+antecedents. In particular this is not a composite-video decoder.
+
 The cartridge checker `screen` supplies `Bound`, `Lift`, `Fastest 167`,
 `Stages`, `Kernel`, `Font` and `Program` for accepted bytes. Its
 [contract](../src/scope.rt) also returns `Screen` and `Hardware`.
@@ -286,6 +314,10 @@ In separate generated copies the checker rejected these changes.
 | Shift the P1 gap by one half-clock | Previous row's terminal count |
 | Remove the indexed dummy read from the expected log | `Contact.recorded` |
 | Change NUSIZ0 data from 6 to 7 | `Install.row` |
+| Use lane 0's setup for lane 1 | `Readout.finish` |
+| Advance the setup beam one half-clock | `Readout.same` |
+| Demand 558 instead of 557 | `Readout.digital` |
+| Treat zero in the ones column as the blank code | `Readout.digital` |
 
 A separate, shortened switch trace put the two strip origins 97 lines
 apart. Both strips had 452 reads and 71 writes each. At all 1,046
