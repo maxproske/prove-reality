@@ -11,12 +11,12 @@ from Rattle.dragster.crate.proofs.Fetch use ir
 from Rattle.dragster.crate.proofs.StartupLock use anchor as epoch, origin as restart, Reset as Local
 from Rattle.dragster.crate.proofs.Horizontal use Decode, pulses
 from Rattle.dragster.crate.proofs.BoardSync use line, middle
-from Rattle.dragster.crate.proofs.Tia use Trace, CpuTrace, At, zero-six, advance, ready as pad-ready
+from Rattle.dragster.crate.proofs.Tia use Trace, CpuTrace, At, zero-six, advance, ready as pad-ready, high
 from Rattle.dragster.crate.proofs.FieldWrite use stores
 from Rattle.dragster.crate.proofs.PfStore use Stores, retained
 from Rattle.dragster.crate.proofs.Playfield use Retained as Saved, Digits, Dot, Columns, Strip as Background
 from RattleGenerated.Prelude use
-  List, Bool, cond, ltb, true, false, not, eqb, inl, inr, ℕ, ◌||◌, ◌&&◌, ◌≡◌, ◌≤◌, ◌<◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
+  List, Bool, refl, cond, ltb, true, false, not, eqb, inl, inr, ℕ, ◌||◌, ◌&&◌, ◌≡◌, ◌≤◌, ◌<◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
 from Rattle.cpu.types use Cpu
 from Rattle.cpu.specs.Step use run
 from Rattle.dragster.specs.Bound use Recorded, time, Bound, Lift, TOP, vector, Wired
@@ -32,7 +32,7 @@ from Rattle.dragster.crate.proofs.Held use values
 from Rattle.dragster.crate.proofs.Colour use Stores as Paint
 from Rattle.dragster.crate.proofs.ResetVector use Reset, boot, word, Sequence, Strobes, Precharge, Latch, Data, Sum, Paths, Control
 from Rattle.dragster.crate.proofs.Missile use Retained, Four, Point
-from Rattle.dragster.crate.proofs.Ready use Cycle, Buffers, Select, pads
+from Rattle.dragster.crate.proofs.Ready use level as cpu-level, Cycle, Buffers, Select, pads
 from Rattle.dragster.crate.proofs.IoSelect use DataPins, offset, cartridge
 from native.List use get_or
 from Rattle.dragster.crate.proofs.Readout use Lane, finish, Storage, Source, Plain, origin, distance, filtered-evidence
@@ -226,8 +226,8 @@ prefix raw i = cond (ltb i 15)
   (raw (cond (eqb i 0) 12 (cond (eqb i 1) 15 (cond (eqb i 2) 17 (9 + 3 * i)))))
   (startup (vector-phase raw) (i - 15))
 
--- From the initial WSYNC latch through the first opcode read. The
--- no-strobe condition is still a bus obligation during reset.
+-- Intermediate result from reset-bus. The decoder suppresses WSYNC
+-- from the initial latch through the first opcode read.
 abbrev pub ResetBus : (ℕ → Wire) → (ℕ → Wire) → Type 0
 ResetBus source raw =
   (source 0 1482 ≡ false) ×
@@ -235,6 +235,102 @@ ResetBus source raw =
     let v = source (suc i) in let old = source i 1482 in
     (v 332 ≡ false) × (v 1482 ≡ advance v old) × (v 769 ≡ pad-ready v old)) ×
   ((i : ℕ) → i ≤ 72 → raw i 89 ≡ source (3 + i) 769)
+
+-- CPU direction driver. With PH1 enabled, either forced reset or the
+-- read control discharges 402. With PH1 disabled, 402 keeps its charge.
+abbrev pub Direction : Wire → Wire → Type 0
+Direction p v =
+  (v 710 ≡ true → (v 402 ≡ cpu-level v 402) × ((v 926 || v 1131) ≡ true)) ×
+  (v 710 ≡ false → v 402 ≡ p 402)
+
+by-level : (b x y : Bool) → (b ≡ true → x ≡ y) → (b ≡ false → x ≡ y) → x ≡ y
+by-level true x y on off = on refl
+by-level false x y on off = off refl
+
+read-hold : (p v : Wire) → Direction p v → p 402 ≡ false → v 402 ≡ false
+read-hold p v h old =
+  let active : v 710 ≡ true → v 402 ≡ false = λ on.
+    let gate : v 402 ≡ not (v 710 && ((v 1131 || v 248) || v 926)) = (h.0 on).0 in
+    grind_qf only (gate,on,(h.0 on).1) in
+  let held : v 710 ≡ false → v 402 ≡ false = λ off. h.1 off ∙ old in
+  by-level (v 710) (v 402) false active held
+
+abbrev pub Driver : Wire → Type 0
+Driver v = (v 834 ≡ cpu-level v 834) × (v 1696 ≡ cpu-level v 1696) × (v 1156 ≡ cpu-level v 1156)
+
+read-pin : (v : Wire) → Driver v → v 402 ≡ false → v 1156 ≡ true
+read-pin v h low =
+  let a : v 834 ≡ not (v 402) = h.0 in
+  let b : v 1696 ≡ not (v 834) = h.1 in
+  let c : v 1156 ≡ not ((((v 1696 || v 1696) || v 1696) || v 1696) || v 1696) = h.2 in
+  grind_qf only (a,b,c,low)
+
+-- 1817 enables capture of R/W. On the other half of CLK2, the
+-- feedback path at 1813 remembers the previous non-write.
+abbrev pub WriteGate : Wire → Wire → Type 0
+WriteGate p v =
+  (v 1817 ≡ false → v 1813 ≡ p 1813) ×
+  (v 801 ≡ high v 801) × (v 400 ≡ high v 400) × (v 1813 ≡ high v 1813) ×
+  (v 1563 ≡ high v 1563) × (v 947 ≡ high v 947) × (v 332 ≡ high v 332)
+
+no-write : (p v : Wire) → WriteGate p v → p 1813 ≡ true → v 646 ≡ true →
+  (v 1813 ≡ true) × (v 332 ≡ false)
+no-write p v h old read =
+  let a : v 801 ≡ not (v 1817) = h.1 in
+  let b : v 400 ≡ not (v 646) = h.2 in
+  let c : v 1813 ≡ not ((v 801 && v 1563) || (v 1817 && (v 2219 && v 400))) = h.3 in
+  let d : v 1563 ≡ not (v 1813) = h.4 in
+  let e : v 947 ≡ not (v 1563) = h.5 in
+  let f : v 332 ≡ not ((((((((v 232 || v 465) || v 2099) || v 2454) || v 30) ||
+    v 947) || v 2304) || v 1817) || v 2659) = h.6 in
+  let keep : v 1813 ≡ true = by-level (v 1817) (v 1813) true
+    (λ on. grind_qf only (a,b,c,read,on)) (λ off. h.0 off ∙ old) in
+  (keep,grind_qf only (keep,d,e,f))
+
+-- Before raw sample zero only the TIA end of the R/W wire is in view.
+-- Thereafter the TIA sees the preceding CPU sample.
+abbrev pub ResetWires : (ℕ → Wire) → (ℕ → Wire) → Type 0
+ResetWires source raw =
+  (source 0 1482 ≡ false) × (source 0 1813 ≡ true) × (raw 0 402 ≡ false) ×
+  ((i : ℕ) → i < 71 → Direction (raw i) (raw (suc i))) ×
+  ((i : ℕ) → i ≤ 71 → Driver (raw i) × (source (4 + i) 646 ≡ raw i 1156)) ×
+  ((i : ℕ) → i < 3 → source (suc i) 646 ≡ true) ×
+  ((i : ℕ) → i < 75 →
+    let v = source (suc i) in let old = source i 1482 in
+    WriteGate (source i) v × (v 1482 ≡ advance v old) × (v 769 ≡ pad-ready v old)) ×
+  ((i : ℕ) → i ≤ 72 → raw i 89 ≡ source (3 + i) 769)
+
+direction : (source raw : ℕ → Wire) → ResetWires source raw →
+  (i : ℕ) → i ≤ 71 → raw i 402 ≡ false
+direction source raw h zero le = h.2
+direction source raw h (suc i) le =
+  read-hold (raw i) (raw (suc i)) (h.3 i (omega only le)) (direction source raw h i (omega only le))
+
+read-wire : (source raw : ℕ → Wire) → ResetWires source raw →
+  (i : ℕ) → i < 75 → source (suc i) 646 ≡ true
+read-wire source raw h zero le = h.5 0 omega
+read-wire source raw h (suc zero) le = h.5 1 omega
+read-wire source raw h (suc (suc zero)) le = h.5 2 omega
+read-wire source raw h (suc (suc (suc i))) le =
+  let pins = h.4 i (omega only le) in
+  let same : suc (suc (suc (suc i))) ≡ 4 + i = omega in
+  ap (λ n. source n 646) same ∙ pins.1 ∙ read-pin (raw i) pins.0 (direction source raw h i (omega only le))
+
+nonwrite : (source raw : ℕ → Wire) → ResetWires source raw →
+  (i : ℕ) → i ≤ 75 → source i 1813 ≡ true
+nonwrite source raw h zero le = h.1
+nonwrite source raw h (suc i) le =
+  let lt : i < 75 = omega only le in
+  (no-write (source i) (source (suc i)) (h.6 i lt).0
+    (nonwrite source raw h i (omega only le)) (read-wire source raw h i lt)).0
+
+pub reset-bus : (source raw : ℕ → Wire) → ResetWires source raw → ResetBus source raw
+reset-bus source raw h =
+  (h.0,λ i lt.
+    let step = h.6 i lt in
+    let quiet = no-write (source i) (source (suc i)) step.0
+      (nonwrite source raw h i (omega only lt)) (read-wire source raw h i lt) in
+    (quiet.1,step.1,step.2),h.7)
 
 idle : (source raw : ℕ → Wire) → ResetBus source raw →
   (i : ℕ) → i ≤ 75 → source i 1482 ≡ false
@@ -342,7 +438,7 @@ pub television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   let cpu = vector-phase raw in
   let beam = later source in
   Edges source → source 70 1849 ≡ true → Link source raw →
-  ResetBus source raw → Switches (prior raw) (prefix raw) → VectorLaws rom (startup cpu) →
+  ResetWires source raw → Switches (prior raw) (prefix raw) → VectorLaws rom (startup cpu) →
   let c = registers (running cpu 5) in
   let d = record initial { beam = record initial.beam { now = 0 } } in
   Drives rom keys c d beam (running cpu) →
@@ -372,8 +468,8 @@ television rom bound lift fastest checks font program hw keys initial raw source
   let cpu = vector-phase raw in
   let beam = later source in
   let clk = oscillator source edges pulse in
-  let high = released source raw bus-reset in
-  let held : Start (prior raw) (prefix raw) = (switches,drive source raw clk wire,high.0) in
+  let release = released source raw (reset-bus source raw bus-reset) in
+  let held : Start (prior raw) (prefix raw) = (switches,drive source raw clk wire,release.0) in
   let tail = vectors rom source raw clk wire laws in
   let reset = from-pins rom raw held tail in
   let pad = cable 11 in
@@ -391,7 +487,7 @@ television rom bound lift fastest checks font program hw keys initial raw source
   let earliest = λ (i : ℕ) (lo : h.0 ≤ i) (hit : (run Machine (bus rom keys) i c d).0.pc ≡ 0xF226).
     let found : h.0 + (h.1 - h.0) ≤ i = omega only (h.2,h.7 i lo hit) in found in
   let show = screen rom keys c d h.0 (h.1 - h.0) in
-  (start, pins, first-read rom raw bound held tail fall high.1, h.0, h.1, h.2, h.3, h.4, h.5, h.6, h.7,
+  (start, pins, first-read rom raw bound held tail fall release.1, h.0, h.1, h.2, h.3, h.4, h.5, h.6, h.7,
    (h.8.0,h.8.1,h.8.2,
     show 0 h.8.1 beam (running cpu) gain noise bound start pins hw.1.1
       lift fastest hw.1.3 h.4 earliest hw.1.2 lock physical board cable limits,
