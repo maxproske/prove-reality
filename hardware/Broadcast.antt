@@ -534,10 +534,45 @@ FirstRegisters rom keys c d prior cpu =
 advance-low : (pc : ℕ) → (pc % 8192 + 2) % 8192 ≡ ahead pc 2 % 8192
 advance-low pc = omega
 
+-- The first opcode after LDA uses the device left by its operand read.
+abbrev pub Fifth : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → Type 0
+Fifth rom keys c d cpu =
+  let s = cpu 51 in let p = cpu 53 in let x = cpu 57 in let y = cpu 59 in
+  NextPath (cpu 39) (cpu 41) (cpu 45) (cpu 47) s p x y →
+  Latch s p x → Buffers x → Direction p x → Driver x → Load x y →
+  (x 1237 ≡ true → DataPins x (get_or rom (offset x) 0)) →
+  (pads x ≡ c.pc % 8192) × (x 1156 ≡ true) × (x 539 ≡ true) ×
+  (y 879 ≡ true) × (ir y ≡ pad-byte x) × (ir y ≡ (bus rom keys).value d c.pc) ×
+  (ir y ≡ get_or rom (c.pc % 2048) 0 % 256) × CartridgeRead rom keys d x
+
+fifth : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (beam cpu : ℕ → Wire) →
+  Clock beam → Cable beam cpu → cpu 51 89 ≡ true → cpu 57 89 ≡ true →
+  Reentry (cpu 39) (cpu 41) (cpu 45) (cpu 47) (cpu 51) (cpu 53) →
+  pc-storage (cpu 53) ≡ c.pc % 8192 → 4096 ≤ c.pc % 8192 →
+  Fifth rom keys c d cpu
+fifth rom keys c d beam cpu clk cable ready51 ready57 path addr high
+    laws latch buffers dir driver load socket =
+  let w = cpu 53 in let x = cpu 57 in let y = cpu 59 in
+  let hi = cable 57 in let lo = cable 59 in let phase = wave beam 9 clk in
+  let f = path x y laws (hi.0.0,hi.0.1,hi.1 ∙ phase.0)
+    (lo.0.0,lo.0.1,lo.1 ∙ phase.2) ready51 ready57 latch buffers load in
+  let pins = f.0 ∙ addr in
+  let gate : w 402 ≡ not (w 710 && ((w 1131 || w 248) || w 926)) = dir.0 f.1 in
+  let off : x 402 ≡ false = dir.1 ∙ grind_qf only (gate,f.1,f.2) in
+  let rw = read-pin x driver off in
+  let selected : 4096 ≤ pads x = omega only (pins,high) in
+  let sample = cart-read rom keys d x selected rw socket in
+  let value = f.5 ∙ sample.1 ∙ ap ((device rom keys).value d) pins in
+  let byte = f.5 ∙ cartridge rom x socket selected ∙
+    ap (λ n. get_or rom (n % 2048) 0 % 256) pins in
+  let page : c.pc % 8192 % 2048 ≡ c.pc % 2048 = omega in
+  let opcode = byte ∙ ap (λ n. get_or rom n 0 % 256) page in
+  (pins,rw,f.3,f.4,f.5,value,opcode,sample)
+
 -- The operand and opcode occupy successive addresses. Both use
 -- the same CPU stream and the same device that saw the two LDX reads.
-abbrev pub Fourth : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → Type 0
-Fourth rom keys c d cpu =
+abbrev pub Fourth : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → (ℕ → Wire) → Type 0
+Fourth rom keys c d beam cpu =
   let a = cpu 39 in let w = cpu 41 in let x = cpu 45 in let y = cpu 47 in
   NextPath (cpu 27) (cpu 29) (cpu 33) (cpu 35) a w x y →
   Latch a w x → Buffers x → Direction w x → Driver x → Load x y →
@@ -557,16 +592,21 @@ Fourth rom keys c d cpu =
     (NzPath s p → ((registers p).zero ≡ next.zero) × ((registers p).negative ≡ next.negative)) ×
     (AdvancePath x y s → Counter y s p →
      ((registers p).pc ≡ next.pc) × (pc-storage p ≡ next.pc % 8192) × AddressBus p ×
-     (ReturnPath x y s → Reentry a w x y s p))))
+     (ReturnPath x y s → Reentry a w x y s p) ×
+     (let r = λ (i : ℕ). cpu (3 + i) in
+      Six beam r 42 → Six beam r 48 →
+      (s 89 ≡ true) × (beam 51 1482 ≡ false) ×
+      (cpu 57 89 ≡ true) × (beam 57 1482 ≡ false) ×
+      (ReturnPath x y s → Fifth rom keys next (step Machine (bus rom keys) c d).1 cpu)))))
 
 fourth : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (beam cpu : ℕ → Wire) →
   Clock beam → Cable beam cpu → cpu 39 89 ≡ true → cpu 45 89 ≡ true →
   Reentry (cpu 27) (cpu 29) (cpu 33) (cpu 35) (cpu 39) (cpu 41) →
   pc-storage (cpu 41) ≡ c.pc % 8192 → 4096 ≤ c.pc % 8192 →
   cpu 39 996 ≡ true → cpu 39 1011 ≡ false → word (cpu 41) ≡ c.pc →
-  0xF000 ≤ c.pc → c.pc ≤ 0xFFFE →
-  Fourth rom keys c d cpu
-fourth rom keys c d beam cpu clk cable ready39 ready45 path addr high branch implied full lower upper
+  0xF000 ≤ c.pc → c.pc ≤ 0xFFFE → beam 45 1482 ≡ false → 4096 ≤ ahead c.pc 2 % 8192 →
+  Fourth rom keys c d beam cpu
+fourth rom keys c d beam cpu clk cable ready39 ready45 path addr high branch implied full lower upper clear selected-next
     laws latch buffers dir driver load socket =
   let w = cpu 41 in let x = cpu 45 in let y = cpu 47 in
   let hi = cable 45 in let lo = cable 47 in let phase = wave beam 7 clk in
@@ -605,14 +645,25 @@ fourth rom keys c d beam cpu clk cable ready39 ready45 path addr high branch imp
      (λ flags. let nz = run.5 flags in (nz.0 ∙ pair.2,nz.1 ∙ pair.3)),
      λ advance second.
       let post = transfer.3 advance second in
-      (post.0 ∙ ap (λ n. ahead n 2) full ∙ pair.4,
-       post.1 ∙ ap (λ n. (n + 2) % 8192) addr ∙ advance-low c.pc ∙ ap (λ n. n % 8192) pair.4,
-       post.2,post.3)))))
+      let address = post.1 ∙ ap (λ n. (n + 2) % 8192) addr ∙
+        advance-low c.pc ∙ ap (λ n. n % 8192) pair.4 in
+      (post.0 ∙ ap (λ n. ahead n 2) full ∙ pair.4,address,post.2,post.3,
+       λ seventh eighth.
+        let r = λ (i : ℕ). cpu (3 + i) in
+        let span : Span beam r 9 = λ i _. (cable (3 + i)).1 in
+        let opcode-read = six beam r 9 7 omega clk span seventh clear off in
+        let operand-read = six beam r 9 8 omega clk span eighth opcode-read.0 low in
+        (opcode-read.2,opcode-read.0,operand-read.2,operand-read.0,
+         λ back.
+          let result = step Machine (bus rom keys) c d in
+          fifth rom keys result.0 result.1 beam cpu clk cable opcode-read.2 operand-read.2
+            (post.3 back) address (subst (λ n. 4096 ≤ n % 8192) pair.4 selected-next)))))))
 
 after-load : (pc : ℕ) → 0xF000 ≤ pc → pc ≤ 0xF7FE →
   (4096 ≤ ahead (ahead pc 1) 2 % 8192) ×
-  (0xF000 ≤ ahead (ahead pc 1) 2) × (ahead (ahead pc 1) 2 ≤ 0xFFFE)
-after-load pc lo hi = (omega,omega,omega)
+  (0xF000 ≤ ahead (ahead pc 1) 2) × (ahead (ahead pc 1) 2 ≤ 0xFFFE) ×
+  (4096 ≤ ahead (ahead (ahead pc 1) 2) 2 % 8192)
+after-load pc lo hi = (omega,omega,omega,omega)
 
 -- The first address after the two flag instructions. Both reads on
 -- this address see the same data, but only the second loads the IR.
@@ -642,7 +693,7 @@ Third rom keys c d beam cpu =
      (a 89 ≡ true) × (beam 39 1482 ≡ false) ×
      (cpu 45 89 ≡ true) × (beam 45 1482 ≡ false) ×
      (AdvancePath u q a → Counter q a w → ReturnPath u q a →
-      let three = step Machine b two.0 two.1 in Fourth rom keys three.0 three.1 cpu)) ×
+      let three = step Machine b two.0 two.1 in Fourth rom keys three.0 three.1 beam cpu)) ×
     (AdvancePath u q a → Counter q a w →
      ((registers w).pc ≡ (step Machine b two.0 two.1).0.pc) ×
      (pc-storage w ≡ (step Machine b two.0 two.1).0.pc % 8192) × AddressBus w) ×
@@ -818,12 +869,12 @@ again rom keys c d prior beam cpu clk cable read phi rd path full addr selected 
                         let three = step Machine (bus rom keys) two.0 two.1 in
                         let address = post.1 ∙ ap (λ n. (n + 2) % 8192) (sym g.0 ∙ pins) ∙
                           advance-low two.0.pc ∙ ap (λ n. n % 8192) pair.4 in
-                        let bounds = subst (λ n. (4096 ≤ n % 8192) × (0xF000 ≤ n) × (n ≤ 0xFFFE))
+                        let bounds = subst (λ n. (4096 ≤ n % 8192) × (0xF000 ≤ n) × (n ≤ 0xFFFE) × (4096 ≤ ahead n 2 % 8192))
                           (ap (λ n. ahead n 2) (sym pc) ∙ pair.4) (after-load next.0.pc lower upper) in
                         let prior : word z ≡ two.0.pc = count.0 ∙ ap (λ n. ahead n 1) full ∙ sym pc in
                         let after = post.0 ∙ ap (λ n. ahead n 2) prior ∙ pair.4 in
                         fourth rom keys three.0 three.1 beam cpu clk cable opcode-read.2 operand-read.2
-                          (post.3 back) address bounds.0 post.4 post.5 after bounds.1 bounds.2)),
+                          (post.3 back) address bounds.0 post.4 post.5 after bounds.1 bounds.2 operand-read.0 bounds.3)),
                     (λ advance second.
                      let post = transfer.3 advance second in
                      let prior : word z ≡ two.0.pc = count.0 ∙ ap (λ n. ahead n 1) full ∙ sym pc in

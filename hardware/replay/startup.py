@@ -251,13 +251,13 @@ def check_reset(samples):
     print("reset wire mutations rejected", rejected)
 
 
-check_reset([(bytearray(row(i)[6]), bytearray(row(i)[7])) for i in range(582, base + 48)])
+check_reset([(bytearray(row(i)[6]), bytearray(row(i)[7])) for i in range(582, base + 60)])
 
 # The final reset window starts at 582. The CPU starts three half-clocks
-# later. Check the pre-roll through sample 47, including RES.
+# later. Check the pre-roll through sample 59, including RES.
 start = 585
 assert row(start + 67)[7][1849]
-for i in range(start, base + 48):
+for i in range(start, base + 60):
     c, t = row(i)[6:]
     assert c[1171] == t[1123] == ((i - start) % 6 in (0, 4, 5)), i
     assert c[159] == (i >= 603), i
@@ -267,8 +267,8 @@ v = row(659)[6]
 opcode = byte(v, ir) ^ 255
 assert v[879] and opcode == cart[pc % 2048]
 for shift in (-1, 1):
-    assert any(row(i)[6][1171] != row(i + shift)[7][1123] for i in range(start, base + 48))
-print("reset link samples", base + 48 - start, "first opcode", hex(opcode))
+    assert any(row(i)[6][1171] != row(i + shift)[7][1123] for i in range(start, base + 60))
+print("reset link samples", base + 60 - start, "first opcode", hex(opcode))
 
 
 # SEI and CLI share the timing path. Check the switch equations even
@@ -499,3 +499,27 @@ if second in (0xD8, 0xF8) and (byte(decimal[4], ir) ^ 255) == 0xA2 and (byte(loa
             finally:
                 sample[node] ^= 1
     print("LDA operand", hex(byte(read, db)), "A", hex(byte(write, unchanged[:8])))
+
+    fetch, loaded = (bytearray(row(base+i)[6]) for i in (57, 59))
+
+    def check_fifth():
+        assert read[89] and fetch[89] and fetch[943] and fetch[1156] and fetch[539]
+        assert byte(fetch, addr) == byte(write, counter) % 8192
+        assert byte(fetch, db) == cart[(pc + 6) % 2048]
+        assert loaded[879] and byte(loaded, ir) == (byte(fetch, db) ^ 255)
+
+    check_fifth()
+    for sample, nodes in [(read, [89]), (write, counter[:13]),
+                          (fetch, [89, 943, 1156, 539, *addr, *db]),
+                          (loaded, [879, *ir])]:
+        for node in nodes:
+            sample[node] ^= 1
+            try:
+                check_fifth()
+            except AssertionError:
+                pass
+            else:
+                raise AssertionError(node)
+            finally:
+                sample[node] ^= 1
+    print("fifth opcode", hex(byte(loaded, ir) ^ 255))

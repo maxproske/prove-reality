@@ -38,7 +38,7 @@ comparison only. Keep the cartridge, netlists and generated files local.
 CPU PHI2 reaches TIA CLK2 one half-clock later. The startup state uses
 seed 2 for the TIA, RAM cleared to zero and a behavioural RIOT timer.
 [startup.py](startup.py) checks the sampled reset levels, both vector
-reads, the first four opcode loads, the registers after SEI, CLD
+reads, the first five opcode loads, the registers after SEI, CLD
 and LDX, the LDX operand and counter signals, and both RSYNC writes.
 For LDA it checks the operand, decimal adjustment controls, accumulator,
 zero and negative flags and next PC at samples 51 and 53.

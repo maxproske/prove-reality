@@ -218,9 +218,15 @@ RAM and beam phase are arbitrary.
   straight to A. For the other six the proof shows that the decimal
   adjustment gates pass the bit unchanged. `RiotPair.load-a` relates
   both reads to one model step. With the flag and counter laws the
-  sampled A, Z, N and PC agree with that step. The remaining physical
-  registers, RDY across these reads, physical device state and general
-  execution remain open.
+  sampled A, Z, N and PC agree with that step.
+* Starting with WSYNC clear at 45 from the two LDX reads, two more
+  `Six` intervals give RDY high and WSYNC clear at 51 and 57.
+  `Broadcast.Fifth` takes the PC and device state after LDA. With the
+  return, bus and cartridge laws it gives a read with SYNC high at
+  57 and the corresponding cartridge byte in the IR at 59 ($95 at
+  $1006 on the original cartridge). The remaining physical registers
+  across LDA, execution of the indexed store, physical device state
+  and general execution remain open.
 * [StartupBus.deliver](StartupBus.antt) combines two separate obligations.
   `Output` requires the CPU address, data and direction for instruction-final
   TIA writes. `Transfer` requires the R/W wire, capture network and
