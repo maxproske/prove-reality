@@ -639,19 +639,24 @@ supplies neither a quiet history nor a line count. The previous
 Changing only the operand at $F529 from $02 to $03 or $43 makes
 `pointers` refuse the altered dump. The earlier checker accepted the
 $43 variant. This comparison concerns the pointer contract alone.
-In particular the following physical conditions remain inputs.
+The following table separates the intermediate interfaces from the
+remaining physical conditions in `Broadcast.Screen`.
 
 | Condition | Where used |
 |---|---|
-| Instruction-final writes on TIA pins | `Contact` |
-| Pad agreement for every access of the actual strip, including reads | `Coupled` |
+| Instruction-final writes on TIA pins | `Contact`, derived from the board |
+| Pad agreement for every access of the actual strip, including reads | `Coupled`, derived from the board |
 | Low-phase feedback, motion settling and gates, HMP storage | `Storage` |
 | Counter transfers, raster, decode gates and retained size bits | `CircuitRow` |
-| Latch state, held graphics, selectors and serializer drive | `Strip` |
+| Continuous live and delayed storage, selectors, VDEL and serializer drive | [PlayerStrip.Storage and Windows](PlayerStrip.antt) |
 | Competing objects, palette, gaps, blanking and output switch conditions | `Cell` |
 | Decimal storage, phases, counter seeds, isolation, decoder gates and player gaps | `Network`, `Raster`, `Channels`, `Store`, `Decoder`, `Between` |
 | Sync transfer phases, latch settling and retention, inactive vertical sync, driver switches | `Sync.Continuous` |
 | Settled inverter and output driver equations at each sampled pin | `Ports.Output`, `Ports.Pixel` |
+
+The four `Glass.Strip` histories are now conclusions. Each uses the
+same physical register bank and bus for every pixel on a line.
+[Graphics storage](GRAPHICS.md) describes the exact feedback boundary.
 
 [Composite](Composite.antt) models a scalar signal from the output
 pins. [Filter](Filter.antt) weights the preceding sample by 2/128 and

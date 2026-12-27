@@ -80,3 +80,26 @@ external bus coupling are assumed. `Glass.derive` obtains the due
 graphics inputs from pad samples on the same beam.
 The local witnesses for `serial-digits` do not establish that stronger
 premise.
+
+## The continuous display path
+
+[PlayerStrip](PlayerStrip.antt) derives the four sampled histories in
+`Broadcast.screen`. It reads all four bytes from the row's initial
+buffers. Each of the sixteen cells obeys its eight-switch bank at every
+sample. The two feedback inverter gates in the storage equations also
+use the charge from the preceding sample. These local settling and
+feedback laws remain physical assumptions.
+
+Only the first low sample of a CPU clock can change the buffers.
+The next two lows have the same address, write flag and data, so
+repeating the pulse gives the same stored bits. The other three
+samples close the write gates. `lead` handles a preceding WSYNC or
+its unlogged read retries. After release, `reported` puts every
+graphics pulse in the actual history, using quiet gaps as well as
+observed writes. The cartridge sequence fixes their times.
+
+For a pixel at half-clock `2 * (x + i)`, the induction clips all
+seven events to that sample. It needs pulse coverage only through
+half-clock 248 of each of the eight rows. This argument supplies
+both held and written samples. It still requires the serializer,
+selector and VDEL conditions in `Windows`.

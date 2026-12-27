@@ -52,8 +52,8 @@ from Rattle.dragster.specs.Atari use in_rom
 from Rattle.cpu.specs.Step use run, step, ahead
 from Rattle.dragster.specs.Bound use Recorded, time, Bound, Lift, TOP, vector, Wired, Draws
 from Rattle.dragster.specs.Rules use Fastest
-from Rattle.dragster.specs.Scope use Hardware, Kernel, Stages, RasterSafe
-from Rattle.dragster.specs.Video use Font, Program, tens_index
+from Rattle.dragster.specs.Scope use Hardware, Kernel, Stages, RasterSafe, icon
+from Rattle.dragster.specs.Video use Font, Program, tens_index, layout
 from Rattle.dragster.specs.Frame use car
 from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, slice, device, wiring
 from Rattle.dragster.crate.proofs.Console use console-bound
@@ -68,18 +68,19 @@ from Rattle.dragster.crate.proofs.Ready use Freeze, freeze, sampled, repeat-read
 from Rattle.dragster.crate.proofs.RiotPair use Indexed, indexed, PairResult, mask-step, mask-pair, Reads, read-pair, decimal-step, Operand, load-pair, LoadA, load-a, CartridgeRead, cart-read
 from Rattle.dragster.crate.proofs.IoSelect use DataPins, offset, cartridge
 from native.List use get_or
-from Rattle.dragster.crate.proofs.Readout use Lane, finish, Storage, Source, Plain, origin, distance, Evidence
-from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.Readout use Lane, finish, Storage, Source, Plain, origin, distance, Evidence, room, release-phase
+from Rattle.dragster.crate.proofs.ClockRun use Cable, Aligned, strip as connect-strip, advance as later-line
 from Rattle.dragster.crate.proofs.StartupBus use Store as CpuStore, sample as bus-sample, shift-transfer, route, capture, decoder as reset-decoder, Writes, Output as CpuOutput, Transfer, deliver, contact
 from Rattle.dragster.crate.proofs.FreeClock use levels, Before, origin as start-index, found, reference, Clock, Edges, early, skip, shifted, later, running as run-clock, wave
-from Rattle.dragster.crate.proofs.StripSelect use Reads as StripReads, Writes as StripWrites, writes as strip-writes, reads as strip-reads, combine, connect as strip-pins
+from Rattle.dragster.crate.proofs.StripSelect use Reads as StripReads, Writes as StripWrites, writes as strip-writes, reads as strip-reads, combine, connect as strip-pins, enter as enter-strip, samples as selected
 from Rattle.dragster.crate.proofs.StripBoard use Gaps
 from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty
 from Rattle.dragster.crate.proofs.StripTime use release
 from Rattle.dragster.crate.proofs.Contact use tick
-from Rattle.dragster.crate.proofs.Glass use Strip, highAt, historyAt, light, pad, Between
+from Rattle.dragster.crate.proofs.Glass use light, pad, Between
 from Rattle.dragster.crate.proofs.Graphics use Wire, Glyph, asNat, Selector0, Selector1, Drive0, Drive1
-from Rattle.dragster.crate.proofs.Scan use Latches
+from Rattle.dragster.crate.proofs.PlayerStrip use
+  Windows, Storage as PlayerBanks, before as charges, continuous, lead, strip as sample-strip
 from Rattle.dragster.crate.proofs.Positioning use CircuitRow, scan, Retained0, Retained1
 from Rattle.dragster.crate.proofs.Ports use Output, Pixel
 from Rattle.dragster.crate.proofs.Filter use output, Bounds
@@ -154,11 +155,9 @@ Screen rom keys c d j n x lane beam cpu gain noise =
   (Storage setup (beam (t 225 + 5)) (beam (t 267 + 5)) →
   (At (setup.beam 5) zero-six true → (y : ℕ) → y < 8 → CircuitRow (Retained0 (beam (t 293 + 5))) (Retained1 (beam (t 295 + 5)))
     setup y (scan setup (suc (lines + y)))) →
-  (before : ℕ → Latches) →
-  Strip Selector0 444 Drive0 before 85 (historyAt w 170) (highAt w 169) →
-  Strip Selector1 389 Drive1 before 93 (historyAt w 186) (highAt w 185) →
-  Strip Selector1 389 Drive1 before 109 (historyAt w 218) (highAt w 217) →
-  Strip Selector0 444 Drive0 before 117 (historyAt w 234) (highAt w 233) →
+  PlayerBanks beam →
+  Windows w 85 Selector0 444 Drive0 → Windows w 93 Selector1 389 Drive1 →
+  Windows w 109 Selector1 389 Drive1 → Windows w 117 Selector0 444 Drive0 →
   Paint beam t (6 * o + 456 * 7 + 250) →
   Active (s.1.ram 4 % 256) (s.1.ram 5 % 256) → Retained (w 0) →
   Stores beam t (6 * o) →
@@ -232,7 +231,7 @@ screen rom keys c d j n x lane beam cpu gain noise bound reset init code lift fa
   let rx = reception.0 in
   let now = 6 * o + 3648 in
   (exact, match-colours, driven, reads, rx, reception.1,
-   λ storage config before l m r u paint active off pf columns plain drivers.
+   λ storage config banks l m r u paint active off pf columns plain drivers.
     let a = car s.1.ram x in
     let Safe = (value : ℕ) → displayed signal now ≡ Some value →
       Recorded a × (0 < a.off) × (value ≡ time a / 100) × (557 ≤ value) in
@@ -249,13 +248,32 @@ screen rom keys c d j n x lane beam cpu gain noise bound reset init code lift fa
     let bank = retained beam t (6 * o) a.0 b0.0 z.0 pf a.1 b0.1 z.1 in
     let background : Background (slice beam o) =
       (subst (λ k. Saved (λ i. beam (k + i))) (omega) bank, columns) in
-    let proof = lane.1 clean over beam (inl (contact rom keys c d beam cpu board cable))
-      (inr (cpu,(start,cable,samples))) storage (config phase.1) before l m r u (inr (src,inr (off,inr (background,plain)))) seen in
+    let rows = room rom keys c d bound reset init code j n x h clean over in
+    let count = rows.1 (release-phase rom keys c d code j n x h clean over) in
+    let shift : 6 * first + 5 + 456 * suc (distance first o) ≡ 6 * o + 5 = omega only count.1 in
+    let at = subst (Aligned beam) shift (later-line beam (6 * first + 5) (suc (distance first o)) start) in
+    let pins = connect-strip beam cpu o history at cable (selected beam cpu o history image.3 samples) in
+    let e = enter-strip rom keys c d cpu sys fine run-live j (h.0.3 clean over).0 (omega only (clear.1,clear.2)) in
+    let contacts = contact rom keys c d beam cpu board cable in
+    let prev = (h.0.5 clean over).2 in
+    let ws = (lane.5 clean over).5 beam contacts in
+    let idle = lead rom keys beam cpu sys entry.0 entry.1 (run Machine b (j + prev) c d).0.a 151
+      e.0 e.1 board.0 cable gates wire ws image.3 (omega only image.4) in
+    let face = layout o (icon (car s.1.ram x).gear) 0 (car s.1.ram x) in
+    let saved = continuous beam cpu o history face rom board.0 cable gates banks (omega only rows.0)
+      (refl,image.6,image.3,image.4,pins.0,pins.1,idle) in
+    let proof = lane.1 clean over beam (inl contacts)
+      (inl pins.0) storage (config phase.1) (charges (slice beam o))
+      (sample-strip beam cpu o 85 Selector0 444 Drive0 saved omega l)
+      (sample-strip beam cpu o 93 Selector1 389 Drive1 saved omega m)
+      (sample-strip beam cpu o 109 Selector1 389 Drive1 saved omega r)
+      (sample-strip beam cpu o 117 Selector0 444 Drive0 saved omega u)
+      (inr (src,inr (off,inr (background,plain)))) seen in
     let picture = proof.18 drivers rx.0 (frame signal (6 * o + 3648)) rx.2 in
     let safe : Safe = λ value hit.
       let eq = (emitted signal now value hit).5 in
       (proof.3,proof.4,eq ∙ picture.1,omega only (eq,picture.2)) in
-    (safe,inr (lit,proof.3,proof.4,picture.1,picture.2,picture.0,proof.0 cpu (start,cable,samples),
+    (safe,inr (lit,proof.3,proof.4,picture.1,picture.2,picture.0,pins.1,
       picture.3,picture.4,picture.5,picture.6,(lane.2 clean over).1,
       λ carry point network gap raster channels store decoder.
         let dot = picture.7 (lane.4 clean over).0 carry point

@@ -22,7 +22,7 @@ still required of the chip histories.
 | Device state | [Release](Release.antt) derives the cold device simulation. [SocketBus](SocketBus.antt) takes data pins for selected ROM and RAM reads with RDY high. Every other return value, including INTIM, can vary arbitrarily. [Continuous.timed](Continuous.antt) keeps the deterministic timer instance. |
 | Frame and lane | A TOP and a later draw endpoint select the latest TOP and first subsequent endpoint. Each lane uses that TOP's RAM. `clean` and `over` are the qualification tests. A visible score alone cannot establish those tests. Need to relate any qualifying observation to its actual frame and lane. |
 | Strip bus | [StripSelect](StripSelect.antt) derives both write pads and read directions including the WSYNC slots for the 151 instructions. It uses the same processor and board relations. |
-| Player positions | [Storage](Readout.antt), [CircuitRow](Positioning.antt), both selector circuits at four locations and their shared latches require storage, motion, counter and pixel equations. The model supplies register writes and times, not their complete transistor history. |
+| Player positions | [Storage](Readout.antt), [CircuitRow](Positioning.antt), [PlayerStrip.Storage and Windows](PlayerStrip.antt) require motion, counter, bank feedback, selector, VDEL and serializer equations. The four sampled histories follow from these laws and the bus. |
 | Video | `Paint`, palette `Active`, missile `Retained`, field `Stores`, `Columns`, `Digits`, [Output](Ports.antt) and [Timing](Composite.antt) constrain latches, blanking, competitors, priority, switches and synchronisation. `Values` and the palette equivalence are conclusions. Attract mode matters. The optional decimal point also needs `Carry`, `Pixel`, `Dot`, `Between`, `Raster`, `Channels`, `Store` and `Decoder`. |
 | Reception | [Bounds](Filter.antt) restricts gain and noise. [Transmitter](Transmitter.antt) supplies both sync signals to [Acquisition](Acquisition.antt) using the clear, 16 boundary slots and continuous sync circuitry. The switch equations and physical NTSC justification remain. |
 | Result | Under these premises, both lanes have separate implications yielding `Recorded`, positive stop flag, glyph correspondence, timing, and `score z ≡ time a / 100` with `557 ≤ score z`. There is no end-to-end unconditional result yet. |
@@ -312,3 +312,26 @@ In parallel, investigate palette alternatives at the receiver, player
 position and continuous graphics storage. The scalar channel still
 needs calibration and the full set of chip premises still lacks a
 joint witness.
+
+### Continuous player storage
+
+Both television paths derive the four `Strip` proofs from one history.
+`Glass.Image` exports the game's store sequence. [PlayerStrip](PlayerStrip.antt)
+proves that each graphics update has a matching log entry, including
+the case of an unrecorded retry at the start of a row. Repeated low
+strobes preserve all four live and delayed bits of a column. The
+initial bytes come directly from the physical buffers. Selectors,
+VDEL, serializer drive and local electrical laws remain conditional.
+
+* Independently enumerated the 128 devices incident on the 96 cell
+  nodes in the pinned TIA data. The two recordings passed all 278,846
+  adjacent transitions. Disabling copy missed 3,424 changes and
+  inverting the input bus missed 38,880. These are falsification tests.
+* Native AnTT checked 9,438 declarations in 12.30 s. Both kernels
+  checked 21,084 items in 1.75 s. Eight mutations failed at feedback,
+  timestamp, coverage, gap, buffer, width, player and WSYNC obligations.
+  The restored source passed.
+* Stock trial 34.03 s, build 287.84 s, 198 generated input files.
+  The executable matched the previously checked screen binary.
+  Input manifest SHA-256
+  `e92331936ed05d3c3e8d8a5c4a88c0dfc6e78c0b59e63c24532fb8e8cf2f9e93`.
