@@ -1,7 +1,7 @@
 -- Index CPU samples from the high phase preceding the two vector reads.
 -- A reset-vector pair consumes two CPU cycles. The entry PC sample is
 -- at 14, corresponding to +5 on the running beam.
-from Rattle.dragster.crate.proofs.ResetStart use XIdle, x-idle, keep-a, keep-x, entry-address, StorePath, store-pins, Networks, Asserted, Inhibit, force-reset, force-read, read1, read2, read3, read4, read5, read6, read7, read8, read9, read10, read11, Start, Rest, First, Following, NextPath, Resume, AccumulatorPath, accumulator, ImmediatePath, AdvancePath, ReturnPath, Reentry, NzPath, HoldPath, CidvPath, DecimalCounter, DecimalBytes, DecimalStatus, DecimalPath, StatusPath, BytePath, Cells, PcPath, FlagPath, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
+from Rattle.dragster.crate.proofs.ResetStart use TxsTiming, txs-timing, StackHold, stack-hold, txs, TxsPath, XIdle, x-idle, keep-a, keep-x, entry-address, StorePath, store-pins, Networks, Asserted, Inhibit, force-reset, force-read, read1, read2, read3, read4, read5, read6, read7, read8, read9, read10, read11, Start, Rest, First, Following, NextPath, Resume, AccumulatorPath, accumulator, ImmediatePath, AdvancePath, ReturnPath, Reentry, NzPath, HoldPath, CidvPath, DecimalCounter, DecimalBytes, DecimalStatus, DecimalPath, StatusPath, BytePath, Cells, PcPath, FlagPath, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
 from Prim.Native.Nat use suc, zero
 from Rattle.dragster.crate.proofs.ClockPad use Phi2Pad, phi2
 from std.Path use ap, subst, sym, fun_ext, ◌∙◌
@@ -584,6 +584,54 @@ ZeroSelect u q r p v =
   (r 921 ≡ true) × (p 1015 ≡ true) × (p 639 ≡ true) × (p 821 ≡ false) ×
   (r 1165 ≡ true) × (r 1372 ≡ false) × Direction q r × Driver r × (q 1131 ≡ true)
 
+-- The unstalled successor of the indexed store. Keep the same cable,
+-- clock and X storage, including the two cycles before the TXS fetch.
+abbrev pub StackPath : List ℕ → Cpu → (ℕ → Wire) → Type 0
+StackPath rom c cpu =
+  let f = cpu 81 in let p = cpu 83 in let v = cpu 87 in let q = cpu 89 in
+  Cells (cpu 71) (cpu 75) (cpu 77) × Cells (cpu 77) f p × Cells p v q ×
+  StackHold (cpu 69) (cpu 71) (cpu 75) (cpu 77) f p ×
+  (pads f ≡ ahead c.pc 2 % 8192) × (4096 ≤ ahead c.pc 2 % 8192) ×
+  (f 1237 ≡ true → DataPins f (get_or rom (offset f) 0)) ×
+  (get_or rom (ahead c.pc 2 % 2048) 0 % 256 ≡ 0x9A) ×
+  Load f p × TxsPath p v q × (p 1350 ≡ false) × (p 926 ≡ false) ×
+  TxsTiming f p v × (f 89 ≡ true) × (f 539 ≡ true) × (p 596 ≡ true) × (p 959 ≡ true)
+
+abbrev pub StackResult : Cpu → (ℕ → Wire) → Type 0
+StackResult c cpu =
+  (ir (cpu 83) ≡ 0x9A) × (cpu 87 539 ≡ false) × ((registers (cpu 89)).x ≡ c.x) ×
+  ((registers (cpu 89)).s ≡ c.x)
+
+stack-transfer : (rom : List ℕ) (c : Cpu) (beam cpu : ℕ → Wire) →
+  Clock beam → Cable beam cpu → Cells (cpu 65) (cpu 69) (cpu 71) →
+  ((cpu 69 1609 ≡ true) × (cpu 69 1675 ≡ true)) → cpu 69 1011 ≡ false →
+  (registers (cpu 65)).x ≡ c.x → StackPath rom c cpu → StackResult c cpu
+stack-transfer rom c beam cpu clk cable cells decode idle index h =
+  let edge = λ (n : ℕ). (clocks (cpu n) (cable n).0.0 (cable n).0.1).1 ∙ (cable n).1 in
+  let phi = λ (n : ℕ). (clocks (cpu n) (cable n).0.0 (cable n).0.1).0 ∙ ap not (cable n).1 in
+  let f = cpu 81 in let p = cpu 83 in let v = cpu 87 in let q = cpu 89 in
+  let a = wave beam 11 clk in let b = wave beam 12 clk in
+  let d = wave beam 13 clk in let e = wave beam 14 clk in
+  let keep = stack-hold (cpu 69) (cpu 71) (cpu 75) (cpu 77) f p h.3
+    (edge 69 ∙ a.0,edge 71 ∙ a.2,edge 75 ∙ b.0,edge 77 ∙ b.2,
+     edge 81 ∙ d.0,edge 83 ∙ d.2) decode idle in
+  let x1 = held-x (cpu 65) (cpu 69) (cpu 71) cells (edge 69 ∙ a.0) (edge 71 ∙ a.2) keep.0 in
+  let x2 = held-x (cpu 71) (cpu 75) (cpu 77) h.0 (edge 75 ∙ b.0) (edge 77 ∙ b.2) keep.1 in
+  let x3 = held-x (cpu 77) f p h.1 (edge 81 ∙ d.0) (edge 83 ∙ d.2) keep.2 in
+  let original = x3 ∙ x2 ∙ x1 ∙ index in
+  let high : 4096 ≤ pads f = omega only (h.4,h.5) in
+  let page : pads f % 2048 ≡ ahead c.pc 2 % 2048 = omega only h.4 in
+  let opcode = cartridge rom f h.6 high ∙ ap (λ n. get_or rom n 0 % 256) page ∙ h.7 in
+  let hi = edge 87 ∙ e.0 in let lo = edge 89 ∙ e.2 in
+  let timing = txs-timing f p v h.8 h.12 (edge 81 ∙ d.0) (edge 83 ∙ d.2)
+    (phi 83 ∙ ap not d.2) hi (phi 87 ∙ ap not e.0) h.13 h.14 h.10 h.11 h.15 h.16 opcode in
+  let t = txs f p v q h.8 h.2 h.9 (edge 81 ∙ d.0) (phi 83 ∙ ap not d.2)
+    hi lo (phi 89 ∙ ap not e.2) h.10 h.11 timing.0 timing.1 timing.2 opcode in
+  let s = t.3 in
+  let write : (registers q).s ≡ (registers p).x =
+    grind_qf only (s.0,s.1,s.2,s.3,s.4,s.5,s.6,s.7) in
+  (t.0,timing.3,held-x p v q h.2 hi lo t.1 ∙ original,write ∙ original)
+
 abbrev pub StoreCycle : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → (ℕ → Wire) → Type 0
 StoreCycle rom keys c d beam cpu =
   let raw = λ (i : ℕ). cpu (3 + i) in
@@ -595,6 +643,7 @@ StoreCycle rom keys c d beam cpu =
   (pad-byte v ≡ c.a) ×
   (Transfer beam cpu → tia (pads v) ≡ true → Write (beam 76) (beam 77) (pads v) c.a) ×
   (IndexHold cpu → ((registers (cpu 65)).x ≡ c.x) ×
+   (StackPath rom c cpu → StackResult c cpu) ×
    (ZeroSelect u (cpu 65) r (cpu 71) v →
     Indexed rom keys c d x u r v ×
     (Six beam raw 66 → (v 89 ≡ true) × (beam 75 1482 ≡ false)) ×
@@ -652,7 +701,7 @@ store-cycle rom keys c d beam cpu clk cable clear low pc acc decode index pins h
      let op-x = held-x w x y h.9 h.1.1 h.1.3 idle.2 in
      let arg-x = held-x y u q h.10 hi ((clocks q cq.0.0 cq.0.1).1 ∙ cq.1 ∙ a.2) idle.3 in
      let xval = arg-x ∙ op-x ∙ index hold idle.0 idle.1 in
-     (xval,λ z.
+     (xval,stack-transfer rom c beam cpu clk cable h.11 store.4 h.15.2.0 xval,λ z.
        let phi = (clocks q cq.0.0 cq.0.1).0 ∙ ap not (cq.1 ∙ a.2) in
        let addr = zero-page u q r p v z.0 z.1 z.2 z.3 z.4 z.5 hi phi
          ((clocks r cr.0.0 cr.0.1).1 ∙ cr.1 ∙ b.0)

@@ -3561,10 +3561,10 @@ pub store-pins : (w23 w24 w25 w26 w27 w28 : Wire) →
   (Core w28 × (w28 558 ≡ false) × (w28 1171 ≡ true)) →
   w26 89 ≡ true → ir w23 ≡ 0x95 →
   (w26 335 ≡ true) × (w27 1331 ≡ true) × (w28 1156 ≡ false) ×""")
-print("  ("+" × ".join(store_bits)+")")
+print("  ("+" × ".join(store_bits)+") × ((w26 1609 ≡ true) × (w26 1675 ≡ true))")
 print("store-pins w23 w24 w25 w26 w27 w28 h hi lo out ready code =")
 print("\n".join(proof))
-print("  (e26x335,e27x1331,e28x1156,(b0,b1,b2,b3,b4,b5,b6,b7))")
+print("  (e26x335,e27x1331,e28x1156,(b0,b1,b2,b3,b4,b5,b6,b7),(e26x1609,e26x1675))")
 
 # X is written at CPU sample 41. Follow decoder feedback through
 # both LDA and STA up to the index sample at 65.
@@ -3627,3 +3627,207 @@ pub x-idle : (w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 : Wire) →
 x-idle w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 h phases strobes ldx t0 lda sta =""")
 print("\n".join(proof))
 print("  (e22x1186,e24x1186,e26x1186,e28x1186)")
+
+# TXS. Load from the cartridge pads, hold the opcode through the dummy
+# read, then decode both bus enables and inhibit X writeback and S refresh.
+phase_base = 27
+given, proof, facts = [[] for _ in range(29)], [], {}
+know(27,943,True,"hi")
+know(28,943,False,"low")
+know(28,710,True,"phi")
+know(27,1536,False,"timing")
+know(27,1011,False,"idle")
+nor(27,1214,True,[1011])
+nor(27,879,False,[1214])
+for reg, bit, inv, value in [
+    (119,1626,702,True), (1300,1384,None,False), (1620,1576,1125,True),
+    (927,1112,26,True), (1609,1329,1394,False), (1675,337,895,False),
+    (541,1328,1320,True),
+]:
+    keep = declare(27,f"w27 879 ≡ false → w27 {reg} ≡ p {reg}")
+    know(27,reg,not value,f"{keep} e27x879 ∙ grind_qf only code")
+    nor(27,bit,value,[reg])
+    if inv:
+        nor(27,inv,not value,[bit])
+nor(27,245,True,[1536,337,1320,702,26,1125,1329,1384])
+for n in (1106,1358):
+    nor(27,n,False,[245])
+nor(27,396,True,[1358])
+for n in (1404,521,796):
+    transfer(27,n,943)
+    retain(28,n,943)
+for n in (43,1247):
+    down = declare(28,f"{channel('w28',n,558)} ≡ true → w28 {n} ≡ false")
+    know(28,n,False,f"{down} (grind_qf only e28x710)")
+nor(28,35,False,[796])
+nor(28,71,True,[35])
+discharge(28,654,71)
+nor(28,133,True,[943,1404])
+nor(28,602,False,[133])
+drive_high(1263,133,[602,1247,943])
+nor(28,6,True,[521,43])
+nor(28,282,False,[6])
+drive_high(874,6,[282,1247,943])
+nor(27,786,False,[895])
+nor(27,985,False,[1394])
+nor(27,1664,False,[895])
+nor(27,844,True,[786,985,1664])
+transfer(27,459,943)
+retain(28,459,943)
+nor(28,625,False,[459])
+nor(28,662,True,[625])
+discharge(28,1186,662)
+proof.append("  let held = keep-x p w27 w28 cells hi low e28x1186 in")
+stack_bits = []
+for j in range(8):
+    x,s = nodes[f"x{j}"],nodes[f"s{j}"]
+    [out] = [m for g,m in inc(x) if g == 943]
+    [sb] = [m for g,m in inc(s) if g == 874]
+    [inv] = [g for g,m in inc(out) if m == 558]
+    assert (1263,out) in inc(sb) and inc(inv) == [(x,558)]
+    for n in (inv,out):
+        eq,short = gate("w28",n)
+        proof.append(f"  let g{n} : {short} = {declare(28,eq)} in")
+    send = declare(28,passgate("w28",sb,1263))
+    take = declare(28,"w28 654 ≡ false → " + passgate("w28",s,874))
+    goal = f"w28 {s} ≡ p {x}"
+    stack_bits.append(f"({goal})")
+    proof.append(f"  let b{j} : {goal} = {take} e28x654 e28x874 ∙ {send} e28x1263 ∙ grind_qf only (g{inv},g{out},held.{j}) in")
+print("""
+abbrev pub TxsPath : Wire → Wire → Wire → Type 0
+TxsPath p w27 w28 =""")
+for i in (27,28):
+    print("  ((" + ") ×\n   (".join(given[i]) + "))" + (" ×" if i == 27 else ""))
+print("""
+pub txs : (u p w27 w28 : Wire) → Load u p → Cells p w27 w28 → TxsPath p w27 w28 →
+  u 943 ≡ true → p 710 ≡ true → w27 943 ≡ true → w28 943 ≡ false → w28 710 ≡ true →
+  p 1350 ≡ false → p 926 ≡ false → p 879 ≡ true → w27 1011 ≡ false → w27 1536 ≡ false →
+  pad-byte u ≡ 0x9A →
+  (ir p ≡ 0x9A) × (w28 1186 ≡ false) × (w28 654 ≡ false) ×""")
+print("  (" + " × ".join(stack_bits) + ")")
+print("""txs u p w27 w28 load cells h rising falling hi low phi irq rst active idle timing opcode =
+  let code = entry-data u p load rising falling irq rst active ∙ opcode in""")
+print("\n".join(proof))
+print("  (code,e28x1186,e28x654,(b0,b1,b2,b3,b4,b5,b6,b7))")
+
+# Carry the two inverted STA bits already established at the dummy read
+# across the write and the next fetch. At that fetch the high phase still
+# samples the preceding low phase's feedback, even though FETCH is active.
+phase_base = 23
+given, proof, facts = [[] for _ in range(29)], [], {}
+for i in range(23,29):
+    know(i,943,i%2 == 1,f"phase.{i-23}")
+for n in (1609,1675):
+    know(23,n,True,f"decode.{int(n==1675)}")
+know(23,1011,False,"idle")
+for i in (24,25,26):
+    if i==25:
+        know(i,1011,False,declare(i,"w25 1011 ≡ false"))
+    else:
+        retain(i,1011,943)
+    nor(i,1214,True,[1011])
+    nor(i,879,False,[1214])
+    for n in (1609,1675):
+        retain(i,n,879)
+for i in (23,25,26,27):
+    for n,bit,inv in [(1609,1329,1394),(1675,337,895)]:
+        if i==27:
+            link = declare(i,f"{channel('w27',n,inv)} ≡ true → w27 {n} ≡ w26 {inv}")
+            know(i,n,True,f"{link} e27x943 ∙ e26x{inv}")
+        nor(i,bit,False,[n])
+        nor(i,inv,True,[bit])
+    if i==26:
+        continue
+    nor(i,786,False,[895])
+    nor(i,985,False,[1394])
+    nor(i,1664,False,[895])
+    nor(i,844,True,[786,985,1664])
+    transfer(i,459,943)
+    retain(i+1,459,943)
+    nor(i+1,625,False,[459])
+    nor(i+1,662,True,[625])
+    discharge(i+1,1186,662)
+print("""
+abbrev pub StackHold : Wire → Wire → Wire → Wire → Wire → Wire → Type 0
+StackHold w23 w24 w25 w26 w27 w28 =""")
+for i in range(23,29):
+    print("  ((" + ") ×\n   (".join(given[i]) + "))" + (" ×" if i < 28 else ""))
+print("""
+pub stack-hold : (w23 w24 w25 w26 w27 w28 : Wire) →
+  StackHold w23 w24 w25 w26 w27 w28 →
+  ((w23 943 ≡ true) × (w24 943 ≡ false) × (w25 943 ≡ true) ×
+   (w26 943 ≡ false) × (w27 943 ≡ true) × (w28 943 ≡ false)) →
+  ((w23 1609 ≡ true) × (w23 1675 ≡ true)) → w23 1011 ≡ false →
+  (w24 1186 ≡ false) × (w26 1186 ≡ false) × (w28 1186 ≡ false)
+stack-hold w23 w24 w25 w26 w27 w28 h phase decode idle =""")
+print("\n".join(proof))
+print("  (e24x1186,e26x1186,e28x1186)")
+
+# The same two-cycle predecode used for SEI and CLD. The low bits of
+# $9A select the path through 1019 and 125, with node 1515 in series.
+phase_base = 25
+given, proof, facts = [[] for _ in range(29)], [], {}
+know(25,943,True,"rising")
+know(26,943,False,"fall")
+know(26,710,True,"falling")
+know(27,943,True,"hi")
+know(27,710,False,"quiet")
+know(25,89,True,"ready")
+nor(25,958,False,[89])
+nor(25,1449,True,[958])
+nor(25,944,False,[1449])
+transfer(25,197,943)
+retain(26,197,943)
+nor(26,198,True,[197])
+discharge(26,248,198)
+proof.append("""  let pin : ((((w25 445 || w25 445) || w25 445) || w25 445) || w25 445) ≡ true → w25 539 ≡ false = l.0 in
+  let pull : w25 445 ≡ true → w25 539 ≡ false = λ on. pin (grind_qf only on) in
+  let inv : w25 445 ≡ not (w25 862) = l.1 in""")
+know(25,862,True,"grind_qf only (pull,sync,inv)")
+know(26,1011,True,"l.3 ∙ l.2 rising ∙ e25x862")
+nor(26,1214,False,[1011])
+nor(26,879,True,[1214,248])
+proof.append("  let code = entry-data w25 w26 l rising falling irq rst e26x879 ∙ opcode in")
+for j in (0,2,3,4):
+    mask,inv,link,reg,_ = lanes[j]
+    know(26,reg,not (0x9A & (1<<j)),"grind_qf only code")
+    proof.append(f"  let link : w26 {reg} ≡ w26 {inv} = l.{j+7}.6 e26x879 ∙ l.{j+7}.5 falling in")
+    know(26,inv,facts[26,reg],f"sym link ∙ e26x{reg}")
+    if j!=3:
+        proof.append(f"  let inv : w26 {inv} ≡ not (w26 {mask}) = l.{j+7}.4 in")
+        know(26,mask,not facts[26,reg],f"grind_qf only (inv,e26x{inv})")
+nor(26,1019,True,[1622,1083,1671])
+nor(26,365,False,[540])
+nor(26,125,True,[365])
+nor(26,851,False,[1019,125],[1515])
+know(26,596,True,"run")
+know(26,959,True,"step")
+nor(26,819,False,[596])
+nor(26,1154,False,[959])
+nor(26,1380,True,[819,1154])
+nor(26,109,False,[1380])
+for n in (792,1161,666):
+    transfer(26,n,710)
+    retain(27,n,710)
+nor(27,732,True,[1161,792],[106])
+down = declare(27,passgate("w27",1536,732))
+proof.append("  let down : (w27 732 || w27 964) ≡ true = grind_qf only e27x732 in")
+know(27,1536,False,f"{down} down")
+nor(27,862,False,[666])
+nor(27,445,True,[862])
+discharge(27,539,445)
+transfer(27,1011,943)
+print("""
+abbrev pub TxsTiming : Wire → Wire → Wire → Type 0
+TxsTiming w25 w26 w27 =""")
+for i in range(25,28):
+    print("  ((" + ") ×\n   (".join(given[i]) + "))" + (" ×" if i < 27 else ""))
+print("""
+pub txs-timing : (w25 w26 w27 : Wire) → Load w25 w26 → TxsTiming w25 w26 w27 →
+  w25 943 ≡ true → w26 943 ≡ false → w26 710 ≡ true → w27 943 ≡ true → w27 710 ≡ false →
+  w25 89 ≡ true → w25 539 ≡ true → w26 1350 ≡ false → w26 926 ≡ false →
+  w26 596 ≡ true → w26 959 ≡ true → pad-byte w25 ≡ 0x9A →
+  (w26 879 ≡ true) × (w27 1011 ≡ false) × (w27 1536 ≡ false) × (w27 539 ≡ false)
+txs-timing w25 w26 w27 l h rising fall falling hi quiet ready sync irq rst run step opcode =""")
+print("\n".join(proof))
+print("  (e26x879,e27x1011,e27x1536,e27x539)")

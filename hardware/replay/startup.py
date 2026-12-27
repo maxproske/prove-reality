@@ -595,11 +595,18 @@ def check_clear_loop():
             i += 6
         read(8, True)  # TXS
         assert byte(row(i)[6], x_nodes) == x
+        loaded = row(i+2)[6]
+        assert loaded[879] and byte(loaded, ir) ^ 255 == 0x9A
+        assert not loaded[1350] and not loaded[926] and loaded[596] and loaded[959]
         i += 6
         read(9, False)
+        dummy = row(i)[6]
+        assert dummy[245] and not dummy[1011] and not dummy[1536]
         txs = row(i+2)[6]
-        assert txs[1263] and txs[874] and not txs[1186]
-        assert byte(txs, sb_nodes) == byte(txs, s_nodes) == x
+        assert txs[1263] and txs[874] and not txs[1186] and not txs[654]
+        # No competing register, ALU, precharge or address/data bus drive.
+        assert not any(txs[n] for n in (801, 1698, 1700, 129, 214, 325, 534, 1060, 140, 943))
+        assert byte(txs, x_nodes) == byte(txs, sb_nodes) == byte(txs, s_nodes) == x
         i += 6
         read(9, True)  # INX
         i += 6

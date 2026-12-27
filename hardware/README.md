@@ -254,6 +254,22 @@ RAM and beam phase are arbitrary.
   those two time origins remains open. This leaves `CpuOutput` in
   the television theorem. Physical device state, the other registers
   across LDA and general execution remain open too.
+* For $9A (TXS), the same `StoreCycle` gives `StackResult` under
+  `StackPath`. The two inverted instruction bits from STA at sample
+  69 keep X writeback disabled at 71, 77 and 83. The cartridge drives
+  the opcode at 81. SYNC and RDY let it enter the instruction register
+  at 83. The two-cycle decoder drops SYNC for the dummy read at 87.
+  The TXS decoder opens the X-to-bus and bus-to-stack switches, blocks
+  stack refresh and leaves X alone. At 89 both X and S equal the X
+  used to index the store.
+
+  This covers the unstalled timing. It assumes the next fetch address,
+  cartridge response, opcode, SYNC and RDY at 81, interrupt and reset
+  inhibits, timing nodes 596 and 959 at 83, and the specified switch
+  and storage equations. It does not derive every other register,
+  the successor PC or a general TXS step. In the cold replay the TXS
+  transfer occurs 256 times. Two transfers follow WSYNC holds and
+  require extra cycles between the store and fetch.
 * [StartupBus.deliver](StartupBus.antt) combines two separate obligations.
   `Output` requires the CPU address, data and direction for instruction-final
   TIA writes. `Transfer` requires the R/W wire, capture network and
