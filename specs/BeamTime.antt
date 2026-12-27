@@ -3,7 +3,7 @@
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, leb, ◌^◌, Option, None, Some, cond, eqb, false, not, true, ℕ, ◌⊎◌,
-    ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌&&◌, ◌||◌
+    ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌&&◌, ◌||◌
 from native.List use get_elem?, get_or
 from Rattle.cpu.types use
     Cpu, Instr, ReadImm, ReadMem, Store, ModifyMem, ModifyA, OneByte, Branch, Pha, Php, Pla, Plp, Jmp, JmpInd, Jsr,
@@ -121,6 +121,25 @@ checked_op op v s = elim (decode op) [
 
 abbrev pub quiet_at : List ℕ → State → Bool
 quiet_at rom s = checked_op (get_or rom (s.pc % 2048) 0 % 256) (get_or rom (s.pc % 2048 + 1) 0 % 256) s
+
+-- A kernel prefix starts at $F10C. The separately checked suffix
+-- starts at $F1BF, where all seven setup writes must be protected.
+abbrev pub paint_index : ℕ → ℕ → ℕ
+paint_index pc i = cond (eqb pc 0xF10C) i 302
+
+-- Shift both aliases of the selected port onto the two RSYNC aliases.
+-- The index in the effective address is still the checked X or Y.
+abbrev pub avoids : List ℕ → State → ℕ → Bool
+avoids rom s addr =
+  let k = s.pc % 2048 in
+  checked_op (get_or rom k 0 % 256) ((get_or rom (k + 1) 0 % 256 + (259 - addr)) % 256) s
+
+abbrev pub paint_at : List ℕ → State → ℕ → Bool
+paint_at rom s i =
+  (leb i 187 || avoids rom s 13) && (leb i 188 || avoids rom s 14) &&
+  (leb i 189 || avoids rom s 15) && (leb i 193 || avoids rom s 6) &&
+  (leb i 194 || avoids rom s 7) && (leb i 290 || avoids rom s 9) &&
+  (leb i 301 || avoids rom s 8)
 
 -- For the full run, require bit 7 high at every RMW and both
 -- stack writes. Neither access can select the TIA on a 13-bit bus.

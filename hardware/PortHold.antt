@@ -1,0 +1,76 @@
+-- A write occupies one CPU slot. Its three low samples share the
+-- address, write flag and all eight data lines of one preceding high.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  ℕ, eqb, false, true, inl, inr, ◌⊎◌, ◌&&◌, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌≤◌, ◌<◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire, writing
+from Rattle.dragster.crate.proofs.Pads use Edge, Address, Bus, Byte, phase
+from Rattle.dragster.crate.proofs.Coupling use Circuit, Wires, port, strobe
+from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.FreeClock use Clock, wave
+from Rattle.dragster.crate.proofs.Wsync use signals
+from Rattle.dragster.crate.proofs.PlayerStrip use save, relay, sample
+from Rattle.dragster.crate.proofs.Processor use Pads, pin
+
+-- Per-device facts about the physical select net, independent of the
+-- CPU, execution history, write index, and interval to be inspected.
+abbrev pub Decoder : Pads → ℕ → ℕ → Type 0
+Decoder b sel addr =
+  ((j : ℕ) → b j 1817 ≡ true → b j sel ≡ false) ×
+  ((j : ℕ) (p : Wire) → Edge p (b j) → b j sel ≡ (writing p && eqb (Address p) addr))
+
+abbrev pub NoLater : Pads → ℕ → ℕ → ℕ → Type 0
+NoLater cpu addr m end =
+  (n : ℕ) → m < n → 6 * n + 5 ≤ end → strobe addr (pin cpu n) ≡ false
+
+-- Cover all six samples. The last two (8 and 9) are already back
+-- at high phase. A low sample uniquely identifies its originating slot.
+pub selected : (b cpu : Pads) (sel addr t : ℕ) →
+  Clock b → Cable b cpu → Circuit b → Wires b cpu → Decoder b sel addr →
+  4 ≤ t → b t sel ≡ true →
+  let n = (t - 4) / 6 in let k = 6 * n in
+  (k + 5 ≤ t) × (t ≤ k + 7) × (strobe addr (pin cpu n) ≡ true) ×
+  (Bus (b t) ≡ Bus (b (k + 5)))
+selected b cpu sel addr t clk cable net wires dec start on =
+  let n = (t - 4) / 6 in let k = 6 * n in let p = b (k + 4) in
+  let u = b (k + 5) in let v = b (k + 6) in let w = b (k + 7) in
+  let h = signals b cpu n (wave b n clk) cable in
+  let a = save b (k + 4) (k + 5) net omega h.1 in
+  let d = relay p u v a (save b (k + 5) (k + 6) net omega h.2) in
+  let f = relay p v w d (save b (k + 6) (k + 7) net omega h.3) in
+  let g = net.0 (k + 4) in
+  let first = sample p u g (net.0 (k + 5)) h.0 h.1 a in
+  let middle = sample p v g (net.0 (k + 6)) h.0 h.2 d in
+  let last = sample p w g (net.0 (k + 7)) h.0 h.3 f in
+  let high : (j : ℕ) → b j 124 ≡ true → t ≡ j → ⊥ = λ j up eq.
+    let off = dec.0 j ((phase (b j) (net.0 j).0).0 ∙ up) in
+    let bad : true ≡ false = sym on ∙ ap (λ z. b z sel) eq ∙ off in
+    absurd (grind_qf only bad) in
+
+  let split : (t ≡ k + 5) ⊎ ((t ≡ k + 6) ⊎ (t ≡ k + 7)) =
+    grind only (start,high (k + 4) h.0,high (k + 8) h.4,high (k + 9) h.5) in
+  let low : Edge p (b t) × (Bus (b t) ≡ Byte p) =
+    let at = λ (j : ℕ) (e : t ≡ j). subst (λ z. Edge p (b z) × (Bus (b z) ≡ Byte p)) (sym e) in
+    elim split [ inl x ↦ at (k + 5) x first
+    | inr x ↦ elim x [ inl y ↦ at (k + 6) y middle | inr y ↦ at (k + 7) y last ] ] in
+  let hit = dec.1 t p low.0 ∙ ap (λ j. writing (b j) && eqb (Address (b j)) addr) omega ∙
+    port b cpu n addr clk cable wires in
+  (omega only split,omega only split,sym hit ∙ on,low.1 ∙ sym first.1)
+
+-- A second assertion inside the interval can only repeat the data
+-- from the accepted write. This includes every intervening half-clock.
+abbrev pub Repeats : Pads → ℕ → ℕ → ℕ → Type 0
+Repeats b sel t end =
+  (i : ℕ) → t + 5 + i < end → let v = b (t + 5 + suc i) in
+  v sel ≡ true → (i < 2) × (Bus v ≡ Bus (b (t + 5)))
+
+pub repeats : (b cpu : Pads) (sel addr m end : ℕ) →
+  Clock b → Cable b cpu → Circuit b → Wires b cpu → Decoder b sel addr →
+  NoLater cpu addr m end → Repeats b sel (6 * m) end
+repeats b cpu sel addr m end clk cable net wires dec absent i hi on =
+  let t = 6 * m + 5 + suc i in let n = (t - 4) / 6 in
+  let h = selected b cpu sel addr t clk cable net wires dec omega on in
+  let hit = absent n in
+  let same : n ≡ m = grind only (hit,h.0,h.1,h.2,hi) in
+  (omega only (h.1,same),h.3 ∙ ap (λ j. Bus (b (6 * j + 5))) same)

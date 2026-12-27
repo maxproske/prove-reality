@@ -591,7 +591,7 @@ at phase zero. The next read reconciles the two.
   PF1 and PF2. [PfStore](PfStore.antt) and [Playfield](Playfield.antt)
   use storage and column transfer equations to exclude playfield ink.
 * The local processor law, memory pin responses, row and latch equations, register
-  retention, palette mode, priority, output gates and sync circuitry
+  feedback, priority, output gates and sync circuitry
   are still conditional. In particular the
   proof does not inductively derive every instruction from CPU
   switches, every chip drive from reset, or the scalar filter from
@@ -987,11 +987,22 @@ For the alternative path through `Readout.Source`, the caller supplies
 follows twelve storage cells through offset 250 of the eighth row.
 Each unpulled node samples either the current data bus or the preceding
 half-clock's output. Both inverter stages use the generated channels.
-The decoder is checked at the write and may remain selected for
-two further half-clocks if the three data lines remain stable. The
-switch equations, data stability and subsequent isolation remain
-assumptions. The direct paths through `Cell`
-and `Network` remain available.
+The decoder can remain selected for two more half-clocks.
+[PortHold](PortHold.antt) locates every asserted select within a CPU
+write and proves identical data at all three low samples. The direct
+paths through `Cell` and `Network` remain available.
+
+[PaintSupply](PaintSupply.antt) derives all four colour histories
+and the three playfield histories. The checker tracks the instruction
+index on each path starting at $F10C. For the suffix starting at
+$F1BF, all seven stores are already protected. It checks both low-byte
+aliases of each register after its store. [PaintHistory](PaintHistory.antt)
+extends the test to all accesses, including stack writes and the first
+write of a read-modify-write instruction. [PaintFlow](PaintFlow.antt)
+covers the intervening clocks and the complete score strip. The
+television theorems take continuous local decoder and cell equations
+in [ColourAccess](ColourAccess.antt) and [FieldAccess](FieldAccess.antt).
+They derive isolation from later writes, even with WSYNC retries.
 
 [Broadcast.Screen](Broadcast.antt) derives the three colour bytes
 for the selected lane before asking for any pixel observations. At

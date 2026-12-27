@@ -23,7 +23,7 @@ still required of the chip histories.
 | Frame and lane | A TOP and a later draw endpoint select the latest TOP and first subsequent endpoint. Each lane uses that TOP's RAM. `clean` and `over` are the qualification tests. A visible score alone cannot establish those tests. Need to relate any qualifying observation to its actual frame and lane. |
 | Strip bus | [StripSelect](StripSelect.antt) derives both write pads and read directions including the WSYNC slots for the 151 instructions. It uses the same processor and board relations. |
 | Player positions | [Storage](Readout.antt), [CircuitRow](Positioning.antt), [PlayerStrip.Storage and Windows](PlayerStrip.antt) require motion, counter, bank feedback, selector, VDEL and serializer equations. The four sampled histories follow from these laws and the bus. |
-| Video | `Paint`, missile `Retained`, field `Stores`, `Columns`, `Digits`, [Output](Ports.antt) and [Timing](Composite.antt) constrain latches, blanking, competitors, priority, switches and synchronisation. `Values` and the palette classification are conclusions. The optional decimal point also needs `Carry`, `Pixel`, `Dot`, `Between`, `Raster`, `Channels`, `Store` and `Decoder`. |
+| Video | [PaintSupply](PaintSupply.antt) derives `Paint` and field `Stores` from cell and decoder laws. Missile `Retained`, `Columns`, `Digits`, [Output](Ports.antt) and [Timing](Composite.antt) constrain latches, blanking, competitors, priority, switches and synchronisation. `Values` and the palette classification are conclusions. The optional decimal point also needs `Carry`, `Pixel`, `Dot`, `Between`, `Raster`, `Channels`, `Store` and `Decoder`. |
 | Reception | [Bounds](Filter.antt) restricts gain and noise. [Transmitter](Transmitter.antt) supplies both sync signals to [Acquisition](Acquisition.antt) using the clear, 16 boundary slots and continuous sync circuitry. [Calibration](Calibration.antt) handles all cartridge palettes using [Carrier.Circuit](Carrier.antt). Only the older receiver needs `Active`. The switch equations and physical NTSC justification remain. |
 | Result | Under these premises, both lanes have separate implications yielding `Recorded`, positive stop flag, glyph correspondence, timing, and `score z ≡ time a / 100` with `557 ≤ score z`. There is no end-to-end unconditional result yet. |
 
@@ -432,3 +432,26 @@ VDEL, serializer drive and local electrical laws remain conditional.
   The original passed `screen` in about 394 s. The 204-file manifest
   SHA-256 was
   `f93528c94f586c0fd5451aa5b665974f9643dcf275ce43ea3b7e2d50818d1043`.
+
+### Seven register histories from the bus
+
+* Both television paths derive `Colour.Stores` and `PfStore.Stores`.
+  One rule converts each asserted select, including those between
+  nominal samples, to the corresponding CPU write. The relative
+  instruction checks forbid later writes through the strip. This
+  removes supplied selection histories and data stability. Local
+  cell feedback, decoded port switch laws and board coupling remain.
+* Independently checked incident channels of the colour, playfield
+  and player configuration banks against the pinned data. For 42
+  cells and 13 port selects, 285 distinct transistors, the decoded
+  selects, writes, feedback and inverter outputs matched across
+  278,846 recorded transitions. Reversing the write select caused
+  4,241,237 mismatches. Substituting the preceding bus value was an
+  ineffective negative control because data were already stable.
+* Nine proof mutations failed including an alias, setup index, wrong
+  port, late sample and an extension past the guaranteed interval.
+  Fresh native AnTT checked 9,731 declarations in 16.49 s. Both
+  kernels accepted 21,746 items in 2.32 s. Stock trial 37.04 s,
+  build 314.49 s. The original passed `screen` in 520.40 s with a
+  parallel proof build running. Manifest of the 210 inputs
+  `4745f3f73892db77cf654168052bbb6d8ed0014cf81192e29a671743093fbf48`.
