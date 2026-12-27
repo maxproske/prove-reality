@@ -66,10 +66,16 @@ from the reset interval and samples the hold bit on the running TIA.
 [StartupMatch](StartupMatch.antt) links the first four instructions,
 256 iterations of the clearing loop and the next fetch to the actual
 behavioral bus. Both branches use the same ROM, CPU history and beam.
-The cold theorem needs `CpuOutput` only from the state after instruction
-count 1,028. It still requires the startup gate, timing and data laws
-in `EntryGates`, `LoopPaths` and the other arguments to `from-cold`.
-In particular, the latter six loop bytes still occur in those paths.
+Both entry points derive `CpuOutput`, all read directions on the strip,
+and the absence of any physical RSYNC after the second one. They use
+[Processor.System](Processor.antt). Its two remaining refinement laws
+are a step from a live fetch using the sampled CPU inputs and a device
+transition for each address actually presented. The cold entry point
+needs these laws live only after 1,028 instructions. It still requires
+the startup gate, timing and data laws in `EntryGates`, `LoopPaths` and
+the other arguments to `from-cold`. The latter six loop bytes still
+occur in those paths. `FinalBranch` covers the last six reads through
+the untaken BNE.
 
 * [FreeClock](FreeClock.antt) starts from the TIA divider equations,
   alternating clock and retained pulses. For all four clock phases and
@@ -271,10 +277,9 @@ In particular, the latter six loop bytes still occur in those paths.
   including the bus enables, adder mode and read control at 65.
   The write is timed relative
   to the physical fetch. The model gives four ticks after release.
-  Its initial beam can still carry a pending WSYNC hold, so matching
-  those two time origins remains open. This leaves `CpuOutput` in
-  the television theorem. Physical device state, the other registers
-  across LDA and general execution remain open too.
+  The cold entry point derives the absence of a pending WSYNC and
+  matches these time origins. Establishing the complete device and
+  register state from transistor operation remains open.
 * For $9A (TXS), the same `StoreCycle` gives `StackResult` under
   `StackPath`. The two inverted instruction bits from STA at sample
   69 keep X writeback disabled at 71, 77 and 83. The cartridge drives
@@ -496,8 +501,8 @@ In particular, the latter six loop bytes still occur in those paths.
   `LoopPaths` specifies CPU paths at offsets computed from reset
   duration, including TXS after the derived wait. Deriving those
   paths and the first store's prerequisites from chip operation
-  remains open. This does not discharge `CpuOutput` or establish
-  every device's state after the writes.
+  remains open. The prefix establishes the clearing writes, leaving
+  the device state and processor relation at the next fetch to prove.
 
 * `ResetStart.read-a`, `read-x` and `read-y` cover the final read
   of all twelve LDA, LDX and LDY forms in the cartridge. The opcode
@@ -508,11 +513,14 @@ In particular, the latter six loop bytes still occur in those paths.
   node 732 and, for A, decimal adjust inputs 725 and 1499. Reaching
   that phase with the right opcode, effective address and memory
   response remains a separate obligation for each addressing mode.
-* [StartupBus.deliver](StartupBus.antt) combines two separate obligations.
-  `Output` requires the CPU address, data and direction for instruction-final
-  TIA writes. `Transfer` requires the R/W wire, capture network and
-  RSYNC decoder equations at each falling PHI2 edge. Only selected
-  writes need the data bus to propagate from the CPU to the TIA.
+* [Refine](Refine.antt) transports an instruction across two buses
+  using agreement only on its ordered accesses. [Processor](Processor.antt)
+  applies this to a port reading input pads at release. It checks each
+  retry, read and write and obtains instruction-final TIA writes.
+  [Coupling](Coupling.antt) derives `Transfer` at all falling edges
+  from the running clock, R/W and pad connections, switch equations
+  and low-phase feedback. Only selected writes need the data bus
+  to propagate from the CPU to the TIA.
   The cold check tests direction, address retention and the decoder
   at 5,001 falling edges, including 140 selected writes. Requiring data
   agreement throughout a write fails at 33 other samples in that capture.
@@ -525,8 +533,10 @@ In particular, the latter six loop bytes still occur in those paths.
   proves that entry state from reset. [Quiet](../proofs/Quiet.antt)
   lifts closure to arbitrary run lengths. [BeamPins](../proofs/BeamPins.antt)
   covers all the bus accesses of a step, including stack and dummy writes.
-  `television` therefore needs no separate CPU pad correspondence for later
-  RSYNC writes. Normal physical scanning is still a premise.
+  [Sweep](Sweep.antt) covers every physical slot after the cut, including
+  retries. [Deflection](Deflection.antt) derives scanning and counter
+  startup from the RSYNC pulse, the subsequent silence and the divider,
+  gate and charge equations.
 * [FinalWrite](../proofs/FinalWrite.antt) uses the same graph to check
   both writes of modifying instructions and both JSR pushes. After
   instruction 272 all intermediate writes have A7 high. Every TIA write
@@ -534,9 +544,9 @@ In particular, the latter six loop bytes still occur in those paths.
   proves this for an arbitrary interval with its own log and the same
   continuous device clock. [StripSelect](StripSelect.antt) recovers the
   score write pads and times from `CpuOutput` and the checked schedule.
-  `Screen` returns these before asking for read direction on ordinary
-  cycles and every extra cycle inserted by WSYNC. The shared transfer
-  equations then give the TIA samples.
+  `Screen` returns those writes and the direction for all ordinary
+  and extra read cycles. The shared transfer equations give the TIA
+  samples.
 * [IoSelect](IoSelect.antt) decodes 13 address pads and supplies
   the cartridge interface. Its `read` and `write` lemmas check against
   the behavioral RAM and timer. Other peripheral responses remain
@@ -554,9 +564,9 @@ In particular, the latter six loop bytes still occur in those paths.
 * [FieldWrite](FieldWrite.antt) traces the three zero stores to PF0,
   PF1 and PF2. [PfStore](PfStore.antt) and [Playfield](Playfield.antt)
   use storage and column transfer equations to exclude playfield ink.
-* CPU drive during the strip, row and latch
-  equations, register retention, palette mode, priority, output
-  gates and the vertical sync circuitry are still conditional. In particular the
+* The two local refinement laws, row and latch equations, register
+  retention, palette mode, priority, output gates and sync circuitry
+  are still conditional. In particular the
   proof does not inductively derive every instruction from CPU
   switches, every chip drive from reset, or the scalar filter from
   an analog NTSC circuit. The nonblank condition alone cannot
@@ -651,8 +661,10 @@ When both lanes qualify, their clear is the very same instruction.
 Every later instruction through release plus 607 clocks misses VSYNC
 on every access. [VerticalMargins](VerticalMargins.antt) locates each
 of the 16 clocks immediately outside the strip in an instruction and
-checks all writes in those instructions. These results use the continuous
-device model. The physical pin and latch correspondence remains open.
+checks all writes in those instructions. [Transmitter](Transmitter.antt)
+relates this region to the physical writes and both sync signals using
+the same clock and continuous video circuit equations. The sync timing
+and receiver lock are available before the player position proof.
 
 The cartridge checker `screen` supplies `Bound`, `Lift`, `Fastest 167`,
 `Stages`, `Kernel`, `Font` and `Program` for accepted bytes. Its

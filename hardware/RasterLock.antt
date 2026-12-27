@@ -32,86 +32,18 @@ from Rattle.dragster.specs.Scope use Safe, RasterSafe
 from Rattle.dragster.specs.Frame use car
 from Rattle.dragster.crate.proofs.Install use Installed
 from Rattle.dragster.crate.proofs.BeamPins use Preserves, safe-step
-from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty
+from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty, unchanged
 from Rattle.dragster.crate.proofs.Phase use Quiet
 from Rattle.dragster.crate.proofs.Contact use events, recorded
 from Rattle.dragster.crate.proofs.FreeClock use Clock, levels
 from Rattle.dragster.crate.proofs.Pads use Edge, ResetSync, Address, strobes
 
-abbrev Writes : Type 0
-Writes = List (ℕ × ℕ)
-
-abbrev Log : Type 0
-Log = Machine × Writes
-
-abbrev record-writes : Bus Machine → Bus Log
-record-writes b = record {
-  value = λ p a. b.value p.0 a;
-  after_read = λ p a. (b.after_read p.0 a, p.1);
-  after_write = λ p a v.
-    let d = b.after_write p.0 a v in (d, (a % 8192, d.beam.now) ∷ p.1);
-}
-
-abbrev selected : ℕ → Bool
-selected a = tia a && eqb (a % 64) 3
-
-abbrev Drives : (ℕ → Wire) → Writes → Type 0
-Drives beam [] = true ≡ true
-Drives beam ((a, n) ∷ xs) = Drives beam xs × (selected a ≡ true → beam (6 * n + 5) 826 ≡ true)
-
-abbrev pub Contacts : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → Type 0
-Contacts rom keys c d beam =
-  let b = bus rom keys in let r = run Machine b 273 c d in
-  (n : ℕ) → Drives beam (run Log (record-writes b) n r.0 (r.1, [])).1.1
-
--- Every low colour sample of a normal horizontal trace excludes RSYNC.
-pub absent : (beam : ℕ → Wire) (t n : ℕ) →
-  Trace (line beam (6 * t + 5)) (middle beam (6 * t + 5)) →
-  t ≤ n → beam (6 * n + 5) 826 ≡ false
-absent beam t n tr bound =
-  let j = 3 * (n - t) in let i = j / 4 in let r = j % 4 in
-  let f = tr i in
-  let eq : (r ≡ 0) ⊎ ((r ≡ 1) ⊎ ((r ≡ 2) ⊎ (r ≡ 3))) = omega in
-  elim eq [
-    inl e ↦ ap (λ k. beam k 826) (omega only (e,bound)) ∙ f.0.0.2
-  | inr p ↦ elim p [
-      inl e ↦ ap (λ k. beam k 826) (omega only (e,bound)) ∙ f.1.0.2
-    | inr q ↦ elim q [
-        inl e ↦ ap (λ k. beam k 826) (omega only (e,bound)) ∙ f.2.0.2
-      | inr e ↦ ap (λ k. beam k 826) (omega only (e,bound)) ∙ f.3.0.2 ] ] ]
-
 abbrev Phase : ℕ → Machine → Type 0
 Phase t d = d.beam.now % 76 ≡ (t + d.beam.phase) % 76
 
-abbrev Track : (ℕ → Wire) → ℕ → Type 0
-Track beam t = (p : Log) × (t ≤ p.0.beam.now + 1) × (Drives beam p.1 → Phase t p.0)
-
-propagate : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
-  (beam : ℕ → Wire) (t n : ℕ) → Origin beam t → t ≤ d.beam.now + 1 → Phase t d →
-  Drives beam (run Log (record-writes (bus rom keys)) n c (d, [])).1.1 →
-  Phase t (run Machine (bus rom keys) n c d).1
-propagate rom keys c d beam t n origin bound start contacts =
-  let b = bus rom keys in let m = record-writes b in
-  let monitored : Bus (Track beam t) = record {
-    value = λ p a. m.value p.0 a;
-    after_read = λ p a. (m.after_read p.0 a, omega only p.1, λ h. omega only (p.2 h));
-    after_write = λ p a v. (m.after_write p.0 a v, omega only p.1, λ h.
-      let off = absent beam t (p.0.0.beam.now + 1) origin.1 p.1 in
-      let away : selected (a % 8192) ≡ false = grind only (off,h.1) in
-      grind only (p.2 h.0,away));
-  } in
-  let seed : Track beam t = ((d, []), bound, λ h. start) in
-  let r = run (Track beam t) monitored n c seed in
-  let e = run-same (Track beam t) Log monitored m (λ p. p.0)
-    (λ p a. refl, λ p a. refl, λ p a v. refl) n c seed in
-  let eq = run-same (Track beam t) Machine monitored b (λ p. p.0.0)
-    (λ p a. refl, λ p a. refl, λ p a v. refl) n c seed in
-  let good = r.1.2 (subst (λ p. Drives beam p.1) e.1 contacts) in
-  subst (Phase t) (sym eq.1) good
-
 -- At the end of STA $00,X with X=$43 the model sets phase 75.
 -- Its following tick is the same origin as the physical counter.
-seed : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+pub seed : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
   Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom →
   let t = anchor rom keys c d in let r = run Machine (bus rom keys) 273 c d in
   (t ≡ r.1.beam.now + 1) × Phase t r.1
@@ -129,21 +61,46 @@ seed rom keys c d bound reset wired init =
   let time = ap (λ z. z.beam.now) eq in
   (omega only time, omega only (time, ap (λ z. z.beam.phase) eq,phase))
 
+-- One invariant records both the phase and absence of decoded RSYNC
+-- on every access, including both writes in read-modify-write.
+pub no-reset : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom →
+  let b = bus rom keys in let r = run Machine b 273 c d in
+  (n : ℕ) →
+  Phase (anchor rom keys c d) (run Machine b n r.0 r.1).1 ×
+  Quiet (run (Observed Machine) (tap Machine b) n r.0 (empty r.1)).1.history
+no-reset rom keys c d bound reset wired init graph n =
+  let b = bus rom keys in let m = tap Machine b in
+  let dev = device rom keys in let ram = λ (z : Machine). z.ram in
+  let r = run Machine b 273 c d in
+  let start = after-reset Machine rom dev ram (wiring rom keys) init bound d c reset wired in
+  let ok = always Machine rom dev ram (wiring rom keys) graph r.0 r.1 start in
+  let t = anchor rom keys c d in
+  let P = λ (w : Observed Machine). Phase t w.console × Quiet w.history in
+  let laws : Preserves m P = (λ w a old. (omega only old.0,old.1),
+    λ w a v old away. (grind only (old.0,away),(old.1,grind only away))) in
+  let next = preserve (Observed Machine) rom m P
+    (λ cpu z h. safe-step m P laws rom cpu z h.0 h.1
+      (grind_qf only (h.1.0, h.2.0, h.2.1)) (grind_qf only (h.1.0, h.2.0, h.2.1)) h.2.2)
+    r.0 (empty r.1) ((seed rom keys c d bound reset wired init).1,refl) (λ i.
+      let eq = unchanged Machine b i r.0 r.1 in
+      (subst (Safe rom) eq.0 (ok i).0,subst Fine eq.2 (ok i).1)) n in
+  (subst (Phase t) (sym (unchanged Machine b n r.0 r.1).1) next.0,next.1)
+
 pub release-origin : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
   Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom →
-  (beam : ℕ → Wire) → Origin beam (anchor rom keys c d) → Contacts rom keys c d beam →
+  RasterSafe rom →
   (j i : ℕ) → 273 ≤ j + i →
   let b = bus rom keys in let s = run Machine b j c d in let end = (run Machine b i s.0 s.1).1.beam in
   end.hold ≡ true → release end % 76 ≡ anchor rom keys c d % 76
-release-origin rom keys c d bound reset wired init beam origin contacts j i late held =
+release-origin rom keys c d bound reset wired init graph j i late held =
   let t = anchor rom keys c d in
   let b = bus rom keys in
   let fine = λ (k : ℕ). (console-bound Machine rom (device rom keys) (λ z. z.ram)
     (wiring rom keys) bound d c reset wired k).0 in
   let r = run Machine b 273 c d in
   let n = j + i - 273 in
-  let start = seed rom keys c d bound reset wired init in
-  let phase = propagate rom keys r.0 r.1 beam t n origin (omega only start.0) start.1 (contacts n) in
+  let phase = (no-reset rom keys c d bound reset wired init graph n).0 in
   let a = join Machine b 273 n (j + i) c d (omega only late) (fine 273) in
   let z = join Machine b j i (j + i) c d refl (fine j) in
   let good = subst (Phase t) (sym a.1 ∙ z.1) phase in
@@ -197,17 +154,17 @@ pub setup : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
   (j n x : ℕ) (h : Installed rom keys c d j n x) →
   let b = bus rom keys in let s = run Machine b j c d in let a = car s.1.ram x in
   a.out ≡ 0 → 0x61 ≤ a.far →
-  (beam : ℕ → Wire) → Origin beam (anchor rom keys c d) → Contacts rom keys c d beam →
+  (beam : ℕ → Wire) → Origin beam (anchor rom keys c d) → RasterSafe rom →
   let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
   Aligned beam (6 * first + 5) × At (beam (6 * first + 5)) zero-six true
-setup rom keys c d bound reset wired init j n x h clean over beam origin contacts =
+setup rom keys c d bound reset wired init j n x h clean over beam origin graph =
   let t = anchor rom keys c d in
   let b = bus rom keys in
   let s = run Machine b j c d in
   let i = h.0.0.0 + 227 in
   let first = release (run Machine b i s.0 s.1).1.beam in
   let checked = late rom keys c d bound reset wired init j n x h clean over in
-  let phase = release-origin rom keys c d bound reset wired init beam origin contacts
+  let phase = release-origin rom keys c d bound reset wired init graph
     j i (omega only checked) h.0.1.0.0 in
   let fine = λ (k : ℕ). (console-bound Machine rom (device rom keys) (λ z. z.ram)
     (wiring rom keys) bound d c reset wired k).0 in
@@ -221,103 +178,3 @@ setup rom keys c d bound reset wired init j n x h clean over beam origin contact
   let ok : t ≤ first = omega only (time,eq,now,phase) in
   let done = aligned beam t first origin ok phase in
   (done, subst (λ k. At (beam k) zero-six true) omega done.2)
-
--- A sufficient pin-level condition for Contacts. The decoder needs
--- only the address and write rails. No value on the data bus is used.
-abbrev Samples : (ℕ → Wire) → Writes → Type 0
-Samples beam [] = true ≡ true
-Samples beam ((a, n) ∷ xs) =
-  let p = beam (6 * n + 4) in let v = beam (6 * n + 5) in
-  Samples beam xs × (selected a ≡ true →
-    Edge p v × ResetSync v × (writing p ≡ true) × (Address p ≡ a % 64))
-
-abbrev pub Pins : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → Type 0
-Pins rom keys c d beam =
-  let b = bus rom keys in let r = run Machine b 273 c d in
-  (n : ℕ) → Samples beam (run Log (record-writes b) n r.0 (r.1, [])).1.1
-
-drives : (beam : ℕ → Wire) → Clock beam → (xs : Writes) → Samples beam xs → Drives beam xs
-drives beam clk [] s = refl
-drives beam clk ((a, n) ∷ xs) s =
-  let p = beam (6 * n + 4) in let v = beam (6 * n + 5) in
-  (drives beam clk xs s.0, λ selected.
-    let hit = s.1 selected in
-    let pulse = (strobes p v hit.0).7 hit.1 (levels beam n clk).2 in
-    pulse ∙ grind only (selected,hit.2,hit.3))
-
-pub contacts : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (beam : ℕ → Wire) →
-  Clock beam → Pins rom keys c d beam → Contacts rom keys c d beam
-contacts rom keys c d beam clk pins n =
-  let b = bus rom keys in let r = run Machine b 273 c d in
-  drives beam clk (run Log (record-writes b) n r.0 (r.1, [])).1.1 (pins n)
-
--- Intermediate writes need CPU address and direction only. The
--- selected write's data byte can be whatever the CPU is driving.
-abbrev Addresses : (ℕ → Wire) → Writes → Type 0
-Addresses cpu [] = true ≡ true
-Addresses cpu ((a, n) ∷ xs) =
-  let c = cpu (6 * n + 3) in
-  Addresses cpu xs × (selected a ≡ true → (pads c ≡ a) × (c 1156 ≡ false))
-
-abbrev pub Outputs : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → Type 0
-Outputs rom keys c d cpu =
-  let b = bus rom keys in let r = run Machine b 273 c d in
-  (n : ℕ) → Addresses cpu (run Log (record-writes b) n r.0 (r.1, [])).1.1
-
-abbrev Unselected : Writes → Type 0
-Unselected [] = true ≡ true
-Unselected ((a, n) ∷ xs) = Unselected xs × (selected a ≡ false)
-
--- This theorem has no wire, clock, video or alignment hypothesis.
-pub no-reset : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
-  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom →
-  let b = bus rom keys in let r = run Machine b 273 c d in
-  (n : ℕ) → Unselected (run Log (record-writes b) n r.0 (r.1, [])).1.1
-no-reset rom keys c d bound reset wired init graph =
-  let b = bus rom keys in
-  let dev = device rom keys in let ram = λ (z : Machine). z.ram in
-  let r = run Machine b 273 c d in
-  let start = after-reset Machine rom dev ram (wiring rom keys) init bound d c reset wired in
-  let ok = always Machine rom dev ram (wiring rom keys) graph r.0 r.1 start in
-  let m = record-writes b in
-  let seed : Log = (r.1, []) in
-  let P = λ (z : Log). Unselected z.1 in
-  let laws : Preserves m P = (λ z a prev. prev, λ z a v prev away. (prev, grind only away)) in
-  preserve Log rom m P
-    (λ cpu z h. safe-step m P laws rom cpu z h.0 h.1
-      (grind_qf only (h.1.0, h.2.0, h.2.1)) (grind_qf only (h.1.0, h.2.0, h.2.1)) h.2.2)
-    r.0 seed refl (λ n.
-      let eq = run-same Log Machine m b (λ z. z.0)
-        (λ z a. refl, λ z a. refl, λ z a v. refl) n r.0 seed in
-      (subst (Safe rom) eq.0 (ok n).0, subst Fine eq.2 (ok n).1))
-
-unselected : (cpu : ℕ → Wire) (xs : Writes) → Unselected xs → Addresses cpu xs
-unselected cpu [] quiet = refl
-unselected cpu ((a, n) ∷ xs) quiet =
-  (unselected cpu xs quiet.0, λ sel. absurd (grind_qf only (sel, quiet.1)))
-
-pub outputs : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
-  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom →
-  (cpu : ℕ → Wire) → Outputs rom keys c d cpu
-outputs rom keys c d bound reset wired init graph cpu n =
-  let b = bus rom keys in let r = run Machine b 273 c d in
-  unselected cpu (run Log (record-writes b) n r.0 (r.1, [])).1.1
-    (no-reset rom keys c d bound reset wired init graph n)
-
-received : (beam cpu : ℕ → Wire) (xs : Writes) → Clock beam → Cable beam cpu →
-  Transfer beam cpu → Addresses cpu xs → Samples beam xs
-received beam cpu [] clk cable buspins h = refl
-received beam cpu ((a, n) ∷ xs) clk cable buspins h =
-  (received beam cpu xs clk cable buspins h.0, λ sel.
-    let chosen : tia a ≡ true = grind_qf only sel in
-    let addr = h.1 sel in
-    let octet = pad-byte (cpu (6 * n + 3)) in
-    let pins = route beam cpu n a octet clk cable buspins chosen (addr.0,refl,addr.1) in
-    let w = capture beam cpu (6 * n) a octet cable (levels beam n clk) chosen pins in
-    (w.0,decoder beam cpu n clk cable buspins,w.4,w.5))
-
-pub receive : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (beam cpu : ℕ → Wire) →
-  Clock beam → Cable beam cpu → Transfer beam cpu → Outputs rom keys c d cpu → Pins rom keys c d beam
-receive rom keys c d beam cpu clk cable buspins out n =
-  let b = bus rom keys in let r = run Machine b 273 c d in
-  received beam cpu (run Log (record-writes b) n r.0 (r.1, [])).1.1 clk cable buspins (out n)

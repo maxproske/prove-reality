@@ -1,0 +1,241 @@
+-- The processor runs on sampled input pads alone. No ROM, RAM,
+-- console bus or model instruction number is used to select a byte.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, Option, None, Some, [], ◌∷◌, false, true, refl, ℕ, ◌≡◌,
+  ◌+◌, ◌*◌, ◌-◌, ◌%◌, ◌<◌, ◌≤◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use Bus, step, run, pins13
+from Rattle.dragster.specs.Ntsc use stall
+from Rattle.dragster.specs.Bound use Bound, vector, Wired
+from Rattle.dragster.crate.proofs.Bound use Fine, join
+from Rattle.dragster.crate.proofs.Tape use Maps, step-same, run-same
+from Rattle.dragster.crate.proofs.Console use console-bound
+from Rattle.dragster.crate.proofs.Refine use Actions, instruction
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring
+from Rattle.dragster.crate.proofs.Observe use Observed, History, tap, empty
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.Ready use pads, pad-byte
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.StartupBus use Store, Output
+from Rattle.dragster.crate.proofs.Contact use events, tick
+
+abbrev pub Pads : Type 0
+Pads = ℕ → Wire
+
+abbrev pub pin : Pads → ℕ → Wire
+pin cpu t = cpu (6 * t + 3)
+
+-- Each retry is a separate clock. RDY is sampled on reads, never
+-- used to delay a write. Time is the count of completed clocks.
+abbrev pub Read : Pads → ℕ → ℕ → ℕ → Type 0
+Read cpu t wait a =
+  let v = pin cpu (t + wait + 1) in
+  ((j : ℕ) → j < wait → let h = pin cpu (t + j + 1) in
+    (h 1156 ≡ true) × (h 89 ≡ false)) ×
+  (v 1156 ≡ true) × (v 89 ≡ true) × (pads v ≡ a)
+
+abbrev Log : Type 0
+Log = List (ℕ × ℕ × Option ℕ)
+
+abbrev Cursor : Type 0
+Cursor = ℕ × Log
+
+abbrev port : Pads → (ℕ → ℕ) → Bus Cursor
+port cpu wait = record {
+  value = λ z _. pad-byte (pin cpu (z.0 + wait z.0 + 1));
+  after_read = λ z a. (z.0 + wait z.0 + 1, (z.0,a % 8192,None) ∷ z.1);
+  after_write = λ z a v. (z.0 + 1, (z.0,a % 8192,Some v) ∷ z.1);
+}
+
+abbrev Valid : Pads → (ℕ → ℕ) → Log → Type 0
+Valid cpu wait [] = true ≡ true
+Valid cpu wait ((t,a,None) ∷ xs) = Valid cpu wait xs × Read cpu t (wait t) a
+Valid cpu wait ((t,a,Some v) ∷ xs) = Valid cpu wait xs × Store (pin cpu (t + 1)) a v
+
+-- Local instruction refinement goal. B relates the live transistor
+-- state at a fetch boundary to the architectural registers. Load the
+-- opcode and operands from physical data pads, including page crosses.
+abbrev pub Instruction : Pads → (ℕ → ℕ) → (Cpu → ℕ → Type 0) → Type 0
+Instruction cpu wait B =
+  (c : Cpu) (t : ℕ) → B c t →
+  let z = step Cursor (port cpu wait) c (t,[]) in
+  Valid cpu wait z.1.1 × (Fine z.2 → B z.0 z.1.0)
+
+-- A board responds only at the address actually driven by the CPU.
+-- We will relate this obligation to clock-by-clock device evolution.
+abbrev pub Device : List ℕ → Inputs → Pads → (ℕ → ℕ) → (Machine → Type 0) → Type 0
+Device rom keys cpu wait S =
+  let b = bus rom keys in
+  ((d : Machine) (a : ℕ) → S d →
+    let t = d.beam.now in
+    Read cpu t (wait t) (a % 8192) →
+    (stall d.beam ≡ wait t) × (b.value d a ≡ pad-byte (pin cpu (t + wait t + 1))) ×
+    S (b.after_read d a)) ×
+  ((d : Machine) (a v : ℕ) → S d → Store (pin cpu (d.beam.now + 1)) (a % 8192) v →
+    S (b.after_write d a v))
+
+abbrev pub Watch : Type 0
+Watch = Observed Machine
+
+-- One induction principle can be used for ordinary and stalled reads,
+-- writes to any chip, and ordering between any two actions.
+abbrev pub Monitor : Bus Watch → Pads → (Watch → Type 0) → Type 0
+Monitor m cpu P =
+  ((w : Watch) (a : ℕ) → P w →
+    Read cpu w.console.beam.now (stall w.console.beam) (a % 8192) →
+    P (m.after_read w a)) ×
+  ((w : Watch) (a v : ℕ) → P w →
+    Store (pin cpu (w.console.beam.now + 1)) (a % 8192) v →
+    P (m.after_write w a v))
+
+abbrev Rel : (Machine → Type 0) → (Watch → Type 0) → Cursor → Watch → Type 0
+Rel S P z w = (z.0 ≡ w.console.beam.now) × S w.console × P w
+
+abbrev pub Projects : List ℕ → Inputs → Bus Watch → Type 0
+Projects rom keys m = Maps Watch Machine m (bus rom keys) (λ w. w.console)
+
+actions : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (wait : ℕ → ℕ)
+  (S : Machine → Type 0) (m : Bus Watch) (P : Watch → Type 0) →
+  Device rom keys cpu wait S → Projects rom keys m → Monitor m cpu P →
+  Actions (port cpu wait) m (λ z. Valid cpu wait z.1) (Rel S P)
+actions rom keys cpu wait S m P dev proj monitor =
+  let rd = λ (z : Cursor) (w : Watch) (a : ℕ) (r : Rel S P z w) (h : Read cpu z.0 (wait z.0) (a % 8192)).
+    subst (λ t. Read cpu t (wait t) (a % 8192)) r.0 h in
+  (λ z a ok. ok.0, λ z a v ok. ok.0,
+   λ z w a r ok.
+     let d = dev.0 w.console a r.1 (rd z w a r ok.1) in
+     sym (proj.0 w a) ∙ d.1 ∙ ap (λ t. pad-byte (pin cpu (t + wait t + 1))) (sym r.0),
+   λ z w a r ok.
+     let h = rd z w a r ok.1 in
+     let d = dev.0 w.console a r.1 h in
+     (ap (λ t. t + wait t + 1) r.0 ∙ ap (λ n. w.console.beam.now + n + 1) (sym d.0) ∙
+        ap (λ u. u.beam.now) (proj.1 w a), subst S (proj.1 w a) d.2,
+      monitor.0 w a r.2 (subst (λ n. Read cpu w.console.beam.now n (a % 8192)) (sym d.0) h)),
+   λ z w a v r ok.
+     let h = subst (λ t. Store (pin cpu (t + 1)) (a % 8192) v) r.0 ok.1 in
+     (ap (λ t. t + 1) r.0 ∙ ap (λ u. u.beam.now) (proj.2 w a v),
+      subst S (proj.2 w a v) (dev.1 w.console a v r.1 h), monitor.1 w a v r.2 h))
+
+pub record System (rom : List ℕ) (keys : Inputs) (cpu : Pads) : Type 1 where
+  pub wait : ℕ → ℕ
+  pub B : Cpu → ℕ → Type 0
+  pub S : Machine → Type 0
+  pub processor : Instruction cpu wait B
+  pub board : Device rom keys cpu wait S
+
+abbrev pub At : {rom : List ℕ} {keys : Inputs} {cpu : Pads} → System rom keys cpu → Cpu → Machine → Type 0
+At sys c d = sys.S d × sys.B c d.beam.now
+
+pub one : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
+  (m : Bus Watch) → Projects rom keys m → (P : Watch → Type 0) → Monitor m cpu P →
+  (c : Cpu) (w : Watch) → At sys c w.console → P w →
+  let r = step Watch m c w in P r.1 × (Fine r.2 → At sys r.0 r.1.console)
+one rom keys cpu sys m proj P monitor c w initial seed =
+  let t = w.console.beam.now in
+  let z = step Cursor (port cpu sys.wait) c (t,[]) in
+  let i = sys.processor c t initial.1 in
+  let a = actions rom keys cpu sys.wait sys.S m P sys.board proj monitor in
+  let h = (instruction Cursor Watch (port cpu sys.wait) m (λ p. Valid cpu sys.wait p.1) (Rel sys.S P)
+    a c (t,[]) w i.0).1 (refl,initial.0,seed) in
+  (h.0.2, λ fine.
+    let next = i.1 (subst Fine h.1.1 fine) in
+    (h.0.1, subst (λ u. sys.B u (step Watch m c w).1.console.beam.now) (sym h.1.0)
+      (subst (sys.B z.0) h.0.0 next)))
+
+pub many : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
+  (m : Bus Watch) → Projects rom keys m → (P : Watch → Type 0) → Monitor m cpu P →
+  (c : Cpu) (w : Watch) → At sys c w.console → P w →
+  ((n : ℕ) → Fine (run Watch m n c w).2) →
+  (n : ℕ) → let r = run Watch m n c w in P r.1 × At sys r.0 r.1.console
+many rom keys cpu sys m proj P monitor c w initial seed ok zero = (seed,initial)
+many rom keys cpu sys m proj P monitor c w initial seed ok (suc n) =
+  let r = run Watch m n c w in
+  let before = many rom keys cpu sys m proj P monitor c w initial seed ok n in
+  let next = one rom keys cpu sys m proj P monitor r.0 r.1 before.1 before.0 in
+  let j = join Watch m n 1 (suc n) c w omega (ok n) in
+  let step-ok : (run Watch m 1 r.0 r.1).2 ≡ (step Watch m r.0 r.1).2 = grind only in
+  let after = next.1 (subst Fine step-ok (j.3 (ok (suc n)))) in
+  let d1 : (run Watch m 1 r.0 r.1).1 ≡ (step Watch m r.0 r.1).1 = grind only in
+  let c1 : (run Watch m 1 r.0 r.1).0 ≡ (step Watch m r.0 r.1).0 = grind only in
+  let same = j.1 ∙ d1 in
+  let cpu-same = j.0 ∙ c1 in
+  (subst P (sym same) next.0,
+   subst (λ y. At sys (run Watch m (suc n) c w).0 y.console) (sym same)
+    (subst (λ z. At sys z (step Watch m r.0 r.1).1.console) (sym cpu-same) after))
+
+abbrev pub Total : List ℕ → Inputs → Cpu → Machine → Type 0
+Total rom keys c d = (n : ℕ) → Fine (run Machine (bus rom keys) n c d).2
+
+pub total : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Total rom keys c d
+total rom keys c d bound reset wired n =
+  (console-bound Machine rom (device rom keys) (λ x. x.ram) (wiring rom keys) bound d c reset wired n).0
+
+pub continue : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Total rom keys c d → (k : ℕ) →
+  let r = run Machine (bus rom keys) k c d in Total rom keys r.0 r.1
+continue rom keys c d ok k n = (join Machine (bus rom keys) k n (k + n) c d refl (ok k)).3 (ok (k + n))
+
+abbrev pub projects : (rom : List ℕ) (keys : Inputs) → Projects rom keys (tap Machine (bus rom keys))
+projects rom keys = (λ w a. refl, λ w a. refl, λ w a v. refl)
+
+abbrev pub marked : List ℕ → Inputs → Bus Watch
+marked rom keys = pins13 Watch (tap Machine (device rom keys))
+
+abbrev pub marks : (rom : List ℕ) (keys : Inputs) → Projects rom keys (marked rom keys)
+marks rom keys = (λ w a. refl, λ w a. refl, λ w a v. refl)
+
+pub interval : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) → At sys c d → Total rom keys c d →
+  (m : Bus Watch) → Projects rom keys m → (P : Watch → Type 0) → Monitor m cpu P →
+  P (empty d) → (n : ℕ) →
+  let r = run Machine (bus rom keys) n c d in
+  P (run Watch m n c (empty d)).1 × At sys r.0 r.1
+interval rom keys cpu sys c d initial ok m proj P monitor seed n =
+  let same = λ (i : ℕ). run-same Watch Machine m (bus rom keys) (λ w. w.console) proj i c (empty d) in
+  let h = many rom keys cpu sys m proj P monitor c (empty d) initial seed
+    (λ i. subst Fine (same i).2 (ok i)) n in
+  (h.0,subst (λ y. At sys y (run Machine (bus rom keys) n c d).1) (sym (same n).0)
+    (subst (At sys (run Watch m n c (empty d)).0) (sym (same n).1) h.1))
+
+pub live : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) → At sys c d → Total rom keys c d → (n : ℕ) →
+  let r = run Machine (bus rom keys) n c d in At sys r.0 r.1
+live rom keys cpu sys c d initial ok n =
+  (interval rom keys cpu sys c d initial ok (marked rom keys) (marks rom keys) (λ _. true ≡ true)
+   (λ w a h read. h,λ w a v h write. h) refl n).1
+
+abbrev Last : Pads → Watch → Type 0
+Last cpu w = (a v : ℕ) (xs : History) → w.history ≡ Some (a,v) ∷ xs →
+  Store (pin cpu w.console.beam.now) a v
+
+pub output : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) → At sys c d → Total rom keys c d → Output rom keys c d cpu
+output rom keys cpu sys c d initial ok n a v xs hit sel =
+  let b = bus rom keys in let r = run Machine b n c d in let w = empty r.1 in
+  let m = marked rom keys in let proj = marks rom keys in
+  let monitor : Monitor m cpu (Last cpu) =
+    (λ p i h read a v xs hit. grind_qf only hit,
+     λ p i j h write a v xs hit. grind_qf only (write,hit)) in
+  let at = live rom keys cpu sys c d initial ok n in
+  let last = one rom keys cpu sys m proj (Last cpu) monitor r.0 w at (λ a v xs hit. grind_qf only hit) in
+  let eq = step-same Watch Machine m b (λ w. w.console) proj r.0 w in
+  subst (λ z. Store (pin cpu z.beam.now) a v) (sym eq.1) (last.0 a v xs hit)
+
+-- A reset proof can discharge a prefix separately. All later
+-- instructions use the very same physical time and console state.
+abbrev pub From : {rom : List ℕ} {keys : Inputs} {cpu : Pads} →
+  System rom keys cpu → Cpu → Machine → ℕ → Type 0
+From {rom} {keys} sys c d k =
+  (i : ℕ) → k ≤ i → let r = run Machine (bus rom keys) i c d in At sys r.0 r.1
+
+pub onward : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) (k : ℕ) → Total rom keys c d →
+  let r = run Machine (bus rom keys) k c d in At sys r.0 r.1 → From sys c d k
+onward rom keys cpu sys c d k ok initial i lo =
+  let b = bus rom keys in let r = run Machine b k c d in let q = run Machine b (i - k) r.0 r.1 in
+  let same = join Machine b k (i - k) i c d (omega only lo) (ok k) in
+  let h = live rom keys cpu sys r.0 r.1 initial (continue rom keys c d ok k) (i - k) in
+  subst (λ y. At sys y (run Machine b i c d).1) (sym same.0) (subst (At sys q.0) (sym same.1) h)

@@ -1,0 +1,131 @@
+-- CPU -> TIA pins on one continuous half-clock axis. Switch settling
+-- and feedback are local in time, independent of the code and lane.
+from RattleGenerated.Prelude use
+  Bool, false, true, eqb, not, ℕ, ◌&&◌, ◌||◌, ◌≡◌, ◌+◌, ◌*◌, ◌-◌, ◌%◌, ◌/◌, ◌<◌, ◌≤◌,
+  inl, inr, ◌⊎◌, refl
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.specs.Ntsc use tia
+from Rattle.dragster.crate.proofs.Tia use Wire, Stable, Retain, writing
+from Rattle.dragster.crate.proofs.Graphics use Controls
+from Rattle.dragster.crate.proofs.Ready use pads
+from Rattle.dragster.crate.proofs.BoardContact use Cable as Pins, decode
+from Rattle.dragster.crate.proofs.StartupBus use Transfer
+from Rattle.dragster.crate.proofs.Retention use Low, low
+from Rattle.dragster.crate.proofs.Pads use
+  Lanes, Feedback, retained, Edge, ResetSync, Drivers, Address, strobes, phase, reduceSync
+from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.FreeClock use Clock, wave
+from Rattle.dragster.crate.proofs.ClockPad use phi2-pin
+from Rattle.dragster.crate.proofs.Deflection use Still
+
+abbrev pub Gates : Wire → Type 0
+Gates v = Stable v × ResetSync v × Drivers v × Controls v × Lanes v
+
+abbrev pub Circuit : (ℕ → Wire) → Type 0
+Circuit b =
+  ((j : ℕ) → Gates (b j)) ×
+  ((j : ℕ) → let u = b j in let v = b (j + 1) in
+    v 124 ≡ false → Low u v × Feedback u v)
+
+-- On a read, only R/W is required. A write to another chip only
+-- needs the two address lines that take the TIA off the bus.
+abbrev pub Wires : (ℕ → Wire) → (ℕ → Wire) → Type 0
+Wires b c =
+  (i : ℕ) → let v = c i in let p = b (i + 1) in
+  v 421 ≡ true → c (i + 1) 421 ≡ false →
+  (p 646 ≡ v 1156) ×
+  (v 1156 ≡ false → (p 1093 ≡ v 1237) × (p 1174 ≡ v 1493) × (tia (pads v) ≡ true → Pins v p))
+
+pub transfer : (b c : ℕ → Wire) → Cable b c → Circuit b → Wires b c → Transfer b c
+transfer b c line net wire i high fall =
+  let p = b (i + 1) in let q = b (i + 2) in
+  let a = net.0 (i + 1) in let z = net.0 (i + 2) in
+  let down : q 124 ≡ false =
+    ap (λ j. b j 124) omega ∙ (line (i + 1)).2 ∙ fall in
+  let hold : Low p q × Feedback p q =
+    subst (λ j. Low p (b j) × Feedback p (b j)) omega
+      (net.1 (i + 1) (ap (λ j. b j 124) omega ∙ down)) in
+  let pins = wire i high fall in
+  ((a.0,z.0,low p q a.0 hold.0,z.2,z.3),pins.0,z.1,
+   λ wr sel. (a.4,z.4,retained p q a.4 z.0 down hold.1,(pins.1 wr).2 sel))
+
+abbrev pub reset : Wire → Bool
+reset v = not (v 1156) && (tia (pads v) && eqb (pads v % 64) 3)
+
+-- Decode from wires even on reads and writes that do not select the TIA.
+port : (b c : ℕ → Wire) (n : ℕ) → Clock b → Cable b c → Wires b c →
+  let i = 6 * n + 3 in let p = b (i + 1) in
+  (writing p && eqb (Address p) 3) ≡ reset (c i)
+port b c n clk line wire =
+  let i = 6 * n + 3 in let v = c i in let p = b (i + 1) in
+  let l = wave b n clk in
+  let pins = wire i (sym (line i).2 ∙ phi2-pin b c i (i + 1) (line i) ∙ l.0)
+    (sym (line (i + 1)).2 ∙ phi2-pin b c (i + 1) (i + 1 + 1) (line (i + 1)) ∙
+      ap (λ j. b j 1123) omega ∙ l.1) in
+  let selected : v 1156 ≡ false → tia (pads v) ≡ true →
+      (writing p ≡ true) × (Address p ≡ pads v % 64) = λ w t.
+    let d = decode v p ((pins.1 w).2 t) t w in (d.0,d.1) in
+  let absent : v 1156 ≡ false → tia (pads v) ≡ false → writing p ≡ false =
+    λ w t. grind_qf only (t,(pins.1 w).0,(pins.1 w).1) in
+  let read : v 1156 ≡ true → writing p ≡ false = λ r. grind_qf only (r,pins.0) in
+  grind only (selected,absent,read)
+
+high-off : (v : Wire) → Gates v → v 1123 ≡ true → v 826 ≡ false
+high-off v gates on = grind_qf only (reduceSync v gates.1,on)
+
+join : (p v a : Wire) → Retain p v → Retain v a → Retain p a
+join p v a x y =
+  (y.0 ∙ x.0,y.1 ∙ x.1,y.2 ∙ x.2,y.3 ∙ x.3,y.4 ∙ x.4,y.5 ∙ x.5,y.6 ∙ x.6)
+
+-- A write to either alias of RSYNC produces exactly two high samples.
+-- All six half-clocks are covered, including the unlatched sample.
+pub slot : (b c : ℕ → Wire) (n : ℕ) → Clock b → Cable b c → Circuit b → Wires b c →
+  let k = 6 * n in let x = reset (c (k + 3)) in
+  (b (k + 3) 826 ≡ false) × (b (k + 4) 826 ≡ false) ×
+  (b (k + 5) 826 ≡ x) × (b (k + 6) 826 ≡ x) ×
+  (b (k + 7) 826 ≡ false) × (b (k + 8) 826 ≡ false)
+slot b c n clk line net wire =
+  let k = 6 * n in let i = k + 3 in let p = b (k + 4) in
+  let v = b (k + 5) in let a = b (k + 6) in
+  let g = net.0 (k + 4) in let h = net.0 (k + 5) in let f = net.0 (k + 6) in
+  let w = wave b n clk in
+  let up : p 124 ≡ true = ap (λ j. b j 124) omega ∙ phi2-pin b c i (i + 1) (line i) ∙ w.0 in
+  let down : v 124 ≡ false = ap (λ j. b j 124) omega ∙
+    phi2-pin b c (k + 4) (k + 4 + 1) (line (k + 4)) ∙ w.1 in
+  let last : a 124 ≡ false = ap (λ j. b j 124) omega ∙
+    phi2-pin b c (k + 5) (k + 5 + 1) (line (k + 5)) ∙ w.2 in
+  let save = λ (m j : ℕ) (eq : j ≡ m + 1) (lo : b j 124 ≡ false).
+    low (b m) (b j) (net.0 m).0
+      (subst (Low (b m)) (sym (ap b eq)) (net.1 m (sym (ap (λ t. b t 124) eq) ∙ lo)).0) in
+  let first = save (k + 4) (k + 5) omega down in
+  let second = join p v a first (save (k + 5) (k + 6) omega last) in
+  let d : (writing p && eqb (Address p) 3) ≡ reset (c i) =
+    ap (λ j. writing (b j) && eqb (Address (b j)) 3) omega ∙ port b c n clk line wire in
+  let e : Edge p v = (g.0,h.0,up,down,first,h.2,h.3) in
+  let z : Edge p a = (g.0,f.0,up,last,second,f.2,f.3) in
+  (high-off (b i) (net.0 i) w.0,
+   grind_qf only (reduceSync p g.1,(phase p g.0).0,up),
+   (strobes p v e).7 h.1 w.2 ∙ d,(strobes p a z).7 f.1 w.3 ∙ d,
+   high-off (b (k + 7)) (net.0 (k + 7)) w.4,high-off (b (k + 8)) (net.0 (k + 8)) w.5)
+
+pub quiet : (b c : ℕ → Wire) (q : ℕ) → Clock b → Cable b c → Circuit b → Wires b c →
+  ((n : ℕ) → q < n → reset (c (6 * n + 3)) ≡ false) →
+  Still b (6 * q + 5 + 2)
+quiet b c q clk line net wire absent j lo =
+  let n = (j - 3) / 6 in let k = 6 * n in let r = j - k in
+  let ok : (3 ≤ r) × (r ≤ 8) × (j ≡ k + r) × (r ≤ 6 → q < n) = omega only lo in
+  let u = slot b c n clk line net wire in
+  let off : r ≤ 6 → reset (c (k + 3)) ≡ false = λ early. absent n (ok.3 early) in
+  let y : (r ≡ 3) ⊎ ((r ≡ 4) ⊎ ((r ≡ 5) ⊎ ((r ≡ 6) ⊎ ((r ≡ 7) ⊎ (r ≡ 8))))) = omega only (ok.0,ok.1) in
+  let at = λ (m : ℕ) (eq : r ≡ m). ap (λ t. b t 826) (ok.2 ∙ ap (λ x. k + x) eq) in
+  elim y [
+    inl a ↦ at 3 a ∙ u.0
+  | inr x ↦ elim x [
+      inl a ↦ at 4 a ∙ u.1
+    | inr x ↦ elim x [
+        inl a ↦ at 5 a ∙ u.2 ∙ off (omega only a)
+      | inr x ↦ elim x [
+          inl a ↦ at 6 a ∙ u.3 ∙ off (omega only a)
+        | inr x ↦ elim x [
+            inl a ↦ at 7 a ∙ u.4
+          | inr a ↦ at 8 a ∙ u.5 ] ] ] ] ]

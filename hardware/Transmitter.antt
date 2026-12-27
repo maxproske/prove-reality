@@ -1,0 +1,148 @@
+-- The same continuous chip supplies both synchronising waveforms.
+-- No raster origin, expected sync polarity, instruction index or lane
+-- appears in the switch equations.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  List, true, false, refl, ℕ, ◌≡◌, ◌+◌, ◌*◌, ◌-◌, ◌%◌, ◌<◌, ◌≤◌, eqb,
+  inl, inr, ◌⊎◌, ◌∷◌, None, Some, []
+from std.Path use ap, subst, sym, fun_ext, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use step, run
+from Rattle.dragster.specs.Bound use Bound, Wired, vector
+from Rattle.dragster.specs.Ntsc use tia
+from Rattle.dragster.crate.proofs.Graphics use Wire, SyncDecode, SyncDriver, syncOut
+from Rattle.dragster.crate.proofs.Pads use Driven
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.Ready use pads, pad-byte
+from Rattle.dragster.crate.proofs.FreeClock use Clock, levels
+from Rattle.dragster.crate.proofs.ClockRun use Cable, Aligned, advance
+from Rattle.dragster.crate.proofs.BoardSync use line, middle
+from Rattle.dragster.crate.proofs.Tia use Trace, At, zero-six
+from Rattle.dragster.crate.proofs.ClockPad use phi2-pin
+from Rattle.dragster.crate.proofs.Readout use origin
+from Rattle.dragster.crate.proofs.StartupBus use Store, Output
+from Rattle.dragster.crate.proofs.Acquisition use
+  Stage, Cell, Safe, Horizontal, Vertical, Prime, Margins, clk2, request, latest, last-write, D1, Front, Scans
+from Rattle.dragster.crate.proofs.Pads use Feedback
+from Rattle.dragster.crate.proofs.Retention use Low
+from Rattle.dragster.crate.proofs.Coupling use Circuit, Wires
+from Rattle.dragster.crate.proofs.Processor use Pads, pin, System, From
+from Rattle.dragster.crate.proofs.Sweep use event, Rule
+from Rattle.dragster.crate.proofs.VerticalSync use Window, stamp, slot, Silent
+from Rattle.dragster.crate.proofs.VerticalMargins use Margins as Sides, Safe as Allowed
+
+abbrev pub Video : Pads → Type 0
+Video beam =
+  ((k : ℕ) → let v = beam k in SyncDecode v × SyncDriver v × Driven v syncOut 1003) ×
+  ((k : ℕ) → 0 < k → let p = beam (k - 1) in let v = beam k in Stage p v × Cell p v)
+
+pub horizontal : (beam : Pads) → Video beam → (first n : ℕ) → Horizontal (origin beam first n)
+horizontal beam video first n i lo hi =
+  let a = 6 * first in let b = 456 * i in
+  (λ j small. (video.0 (a + (b + (4 + 8 * j + 5)))).0,
+   λ t lower upper.
+     let at = a + (b + t) in
+     let same : beam (at - 1) ≡ beam (a + (b + (t - 1))) = ap beam (omega only lower) in
+     subst (λ v. Stage v (beam at)) same (video.1 at (omega only lower)).0)
+
+abbrev Inactive : Wire → Type 0
+Inactive v = request v ≡ false
+
+-- The selected instruction's three accesses and all subsequent
+-- instruction logs are known. Apply the local physical monitor to
+-- every clock in those intervals, including a final straddling access.
+pub recent : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (cpu : Pads)
+  (sys : System rom keys cpu) (j m o : ℕ) → Bound rom → c.pc ≡ vector rom → Wired c →
+  From sys c d 1028 → Output rom keys c d cpu → (w : Window rom keys c d j m o) →
+  let k = stamp rom keys c d w.0 in
+  (latest cpu o ≡ k + 1) × (pin cpu k 82 ≡ false)
+recent rom keys c d cpu sys j m o bound pc wired live out w =
+  let k = stamp rom keys c d w.0 in
+  let b = bus rom keys in let i = latest cpu o in
+  let store : Store (pin cpu k) 0 0 = out w.0 0 0 [ None, None ] w.4 refl in
+  let hit : request (pin cpu k) ≡ true = grind_qf only (store.0,store.2) in
+  let before = last-write cpu o in
+  let lo : k < i = grind only (before.2 k,w.7,hit) in
+  let rule : Rule Inactive Silent (λ a. a % 8192) =
+    (λ v rd. grind_qf only rd,λ xs prev. prev,λ xs a v p prev h. (prev.0,grind_qf only (h.0,prev.1))) in
+  let off = λ (n : ℕ) (lt : k < n) (hi : n ≤ o + 607).
+    let z = slot rom keys c d j m o bound pc wired w n lt hi in
+    let r = run Machine b z.0 c d in
+    event rom keys cpu sys r.0 r.1 (live z.0 (omega only (z.1,w.1))) Inactive Silent rule z.5 n z.3 z.4 in
+  let hi : i ≤ k + 1 = grind only (off (i - 1),before.0,before.1 (omega only lo)) in
+  (omega only (lo,hi),grind only store.1)
+
+pub margins : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (cpu : Pads)
+  (sys : System rom keys cpu) (j m o : ℕ) → Bound rom → c.pc ≡ vector rom → Wired c →
+  From sys c d 1028 → Window rom keys c d j m o → Sides rom keys c d o → Margins cpu o
+margins rom keys c d cpu sys j m o bound pc wired live w sides n lo hi edge =
+  let a = sides n lo hi edge in
+  let b = slot rom keys c d j m o bound pc wired w n (omega only (lo,w.7)) hi in
+  let same = a.4 b.0 b.3 b.4 in
+  let r = run Machine (bus rom keys) a.0 c d in
+  let rule : Rule Safe Allowed (λ a. a % 8192) =
+    (λ v rd wr. absurd (grind_qf only (rd,wr)),λ xs prev. prev,
+     λ xs a v p prev h. (prev.2,λ wr. grind_qf only (h.0,prev.0,prev.1))) in
+  event rom keys cpu sys r.0 r.1 (live a.0 (omega only (same,b.1,w.1)))
+    Safe Allowed rule a.3 n a.1 a.2
+
+saved : (beam : Pads) → Circuit beam → (k : ℕ) → 0 < k → beam k 124 ≡ false →
+  Low (beam (k - 1)) (beam k) × Feedback (beam (k - 1)) (beam k)
+saved beam net k pos down =
+  let eq : k - 1 + 1 ≡ k = omega only pos in
+  let old = beam (k - 1) in
+  subst (λ j. Low old (beam j) × Feedback old (beam j)) eq
+    (net.1 (k - 1) (ap (λ j. beam j 124) eq ∙ down))
+
+front : (beam : Pads) → Circuit beam → Video beam → (k : ℕ) → 0 < k →
+  Front (beam (k - 1)) (beam k)
+front beam net video k pos =
+  let now = net.0 k in
+  ((video.1 k pos).1,λ _. (now.0.0,now.0.2),λ _ down. ((saved beam net k pos down).0,now.2))
+
+-- The two D1 feedback samples are just low CLK2 phases. For a
+-- non-TIA write only A7 and A12 matter to the decoder.
+prime : (cpu beam : Pads) (o : ℕ) → Clock beam → Cable beam cpu → Circuit beam →
+  Wires beam cpu → Video beam →
+  let i = latest cpu o in 0 < i → pin cpu (i - 1) 82 ≡ false → Prime beam cpu o
+prime cpu beam o clk link net wire video pos low =
+  let i = latest cpu o in let k = 6 * (i - 1) + 5 in
+  (pos,low,(video.1 k omega).1,λ t lo hi. front beam net video t (omega only (lo,pos)),
+   λ j small hi.
+     let t = 6 * i + j in
+     let down : beam t 124 ≡ false =
+       ap (λ z. beam z 124) (omega only pos) ∙ clk2 beam cpu (i - 1) clk link (suc j) (omega only small) ∙
+       grind only small in
+     ((net.0 t).4,(saved beam net t (omega only pos) down).1.1),
+   λ n lo hi wr off.
+     let t = 6 * n + 3 in let l = levels beam n clk in
+     let h = wire t (sym (link t).2 ∙ phi2-pin beam cpu t (t + 1) (link t) ∙ l.0)
+       (sym (link (t + 1)).2 ∙ phi2-pin beam cpu (t + 1) (t + 1 + 1) (link (t + 1)) ∙
+        ap (λ j. beam j 1123) omega ∙ l.1) in
+     ((h.1 wr).0,(h.1 wr).1))
+
+pub vertical : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (cpu beam : Pads)
+  (sys : System rom keys cpu) (j m o : ℕ) → Bound rom → c.pc ≡ vector rom → Wired c →
+  From sys c d 1028 → Output rom keys c d cpu → Window rom keys c d j m o → Sides rom keys c d o →
+  Clock beam → Cable beam cpu → Circuit beam → Wires beam cpu → Video beam → Vertical beam cpu o
+vertical rom keys c d cpu beam sys j m o bound pc wired live out w sides clk link net wire video =
+  let h = recent rom keys c d cpu sys j m o bound pc wired live out w in
+  let pin = ap (λ k. pin cpu k 82) (omega only h.0) ∙ h.1 in
+  (prime cpu beam o clk link net wire video (omega only h.0) pin,
+   (λ t lo hi. front beam net video t (omega only (lo,w.7)),
+    λ t lo hi. ((video.0 t).1,(video.0 t).2)),
+   margins rom keys c d cpu sys j m o bound pc wired live w sides)
+
+-- The receiver's horizontal lock needs just the divider, independent
+-- of any player graphics, blanking or positioning hypothesis.
+pub scans : (beam : Pads) (first n : ℕ) → Aligned beam (6 * first + 5) → Scans (origin beam first n)
+scans beam first n start i =
+  let t = 6 * first + 5 + 456 * i in
+  let w = λ (j : ℕ). beam (6 * first + (456 * i + (j + 1 + 4))) in
+  let h = advance beam (6 * first + 5) i start in
+  let left = λ (j : ℕ). w (8 * j) in
+  let inner = λ (j k : ℕ). w (8 * j + suc k) in
+  let l : line beam t ≡ left = fun_ext (λ j. ap beam omega) in
+  let m : middle beam t ≡ inner = fun_ext (λ j. fun_ext (λ k. ap beam omega)) in
+  let tr = subst (Trace left) m (subst (λ p. Trace p (middle beam t)) l h.0) in
+  (subst (λ j. At (beam j) zero-six true) omega h.2,λ j _. tr j)

@@ -17,14 +17,14 @@ still required of the chip histories.
 | Cartridge | [screen](../src/scope.rt) checks the length, program, font, `Bound`, `Lift`, `Fastest 167`, stages, kernel and `Hardware`. Its inputs are the very same bytes in the machine bus, vector and glyphs. Identity of the dump against [the recorded digest](../PROOF.md) is external. |
 | Start of clocks | [Before and Edges](FreeClock.antt) require the initial colour and divider behavior, oscillator edges and inactivity conditions. [Cable](ClockRun.antt) connects the TIA clock and the CPU clock pins. `Warm` supplies reset assertion, inhibition and held cycles. |
 | Reset to vector | `ResetWires` supplies reset cycles and bus direction. [Networks and VectorLaws](../tools/reset-start.py) require the settled switch, precharge, retention and bus laws on the prefix, including cartridge responses. They give a reset PC and byte registers. The `First → ... Mask` result is a separate conditional branch. It does not imply the later CPU trace. |
-| Processor and board | [CpuOutput](StartupBus.antt) relates **every instruction-final TIA write** in the behavioral run to the sampled address, data and R/W pads. It does not show that all physical writes are modeled. `Transfer` requires capture, direction, reset decoder and bus coupling at each falling edge. The chip proof still needs continuous instruction refinement, RDY holds, absence of extra writes and matching reads. |
-| Horizontal timing | [RasterLock](RasterLock.antt) originally took CPU address and direction on any RSYNC access after instruction 272, including intermediate writes. `Local` gives the second reset's divider and counter conditions. [Trace and CpuTrace](../tools/tia-timing.py) require perpetual counter and clock evolution including no disruptive resets. Proving absence on the **modeled bus** alone cannot exclude an extra physical write. |
+| Processor and board | [Processor](Processor.antt) derives `CpuOutput` via a live fetch relation, an instruction on the CPU input pins and a responding device relation. Both local simulations remain to prove. [Coupling](Coupling.antt) derives `Transfer` from circuit, pad and retention laws. |
+| Horizontal timing | [Sweep](Sweep.antt) excludes physical RSYNC after the second pulse by covering every intervening clock. [Deflection](Deflection.antt) derives `Local`, `Trace` and `CpuTrace`. Clock, continuous switch and charge equations remain. |
 | Device state | [Continuous](Continuous.antt) fixes ROM, RAM, timer, WSYNC and open peripheral responses. Arbitrary replies overapproximate controllers. A physical execution must still refine one such history. Matching the initial divider phase, WSYNC latch, RAM and timer is required for a joint witness. |
 | Frame and lane | A TOP and a later draw endpoint select the latest TOP and first subsequent endpoint. Each lane uses that TOP's RAM. `clean` and `over` are the qualification tests. A visible score alone cannot establish those tests. Need to relate any qualifying observation to its actual frame and lane. |
-| Strip bus | [StripSelect](StripSelect.antt) originally required direction for reads and WSYNC slots, plus pads on every write of the monitored 151 instructions. Only read direction remains a separate premise. |
+| Strip bus | [StripSelect](StripSelect.antt) derives both write pads and read directions including the WSYNC slots for the 151 instructions. It uses the same processor and board relations. |
 | Player positions | [Storage](Readout.antt), [CircuitRow](Positioning.antt), both selector circuits at four locations and their shared latches require storage, motion, counter and pixel equations. The model supplies register writes and times, not their complete transistor history. |
 | Video | `Paint`, palette `Active`, missile `Retained`, field `Stores`, `Columns`, `Digits`, [Output](Ports.antt) and [Timing](Composite.antt) constrain latches, blanking, competitors, priority, switches and synchronisation. `Values` and the palette equivalence are conclusions. Attract mode matters. The optional decimal point also needs `Carry`, `Pixel`, `Dot`, `Between`, `Raster`, `Channels`, `Store` and `Decoder`. |
-| Reception | [Bounds](Filter.antt) restricts gain and noise. [Acquisition](Acquisition.antt) derives timing and tests the scalar stream. The earlier anchor and visibility assumptions are gone. Horizontal and vertical circuitry, a preceding VSYNC clear and 16 boundary CPU slots remain. The model still needs physical NTSC justification. |
+| Reception | [Bounds](Filter.antt) restricts gain and noise. [Transmitter](Transmitter.antt) supplies both sync signals to [Acquisition](Acquisition.antt) using the clear, 16 boundary slots and continuous sync circuitry. The switch equations and physical NTSC justification remain. |
 | Result | Under these premises, both lanes have separate implications yielding `Recorded`, positive stop flag, glyph correspondence, timing, and `score z ≡ time a / 100` with `557 ≤ score z`. There is no end-to-end unconditional result yet. |
 
 ## Architecture trials
@@ -218,3 +218,39 @@ itself rule out an extra write on a stall.
   378.08 s. Nine changes to the clear opcode, destination and ordinary
   writes aimed at the two aliases passed the previous `raster` and
   failed the new check. The original passed before and after.
+
+### Continuous bus, counter and sync
+
+* [Refine](Refine.antt) transports a single instruction, including
+  provisional and duplicate accesses, across a relation that need only
+  hold at addresses visited. The port consumes actual pin bytes. The
+  new instruction law requires the address on release, R/W and RDY on
+  retries and release, all write pads and preservation of a live fetch
+  relation. The board law requires stall and read data agreement at each
+  presented address and preservation of the device relation. These are
+  substantive assumptions. Neither the fetch relation nor the device
+  relation has been established on a full pair of chip histories.
+* Both television entry points now derive output, read direction and
+  uninterrupted scanning. The cold route uses the startup prefix up to
+  and including the last untaken branch, then starts the two simulations
+  at instruction count 1,028. Its extra branch hypotheses cover seven
+  control transfers and the last six read paths. Neither route takes
+  a list of matching writes, an anticollision condition on physical
+  resets, a synchronized scan, or a receiver anchor.
+* Physical tests covered 57,781,320 individual gate, charge and wire
+  predicates in a late recording. The two sync latches had 1,086 and
+  1,087 mismatches when advanced one sample. The horizontal equations
+  also held across both startup pulses. A late recording starts on the
+  opposite clock parity to the boot recording. Using the file index
+  in place of the absolute sample number made every divider comparison
+  fail. The last branch passed the path checks. Moving it back a full
+  cycle caught a write and a wrong control condition. Moving it forward
+  one cycle still passed. These checks cannot identify the branch or
+  supply any universal premise.
+* On the same 9,299-declaration input, hyperfine measured 148.2 ± 1.8 ms
+  warm (6 runs) and 15.77 ± 0.32 s uncached (3 runs). A separate fresh
+  elaboration took 16.79 s and both kernels checked 20,758 items in
+  2.38 s. Fifteen altered proofs failed and the original rechecked.
+  Stock Rattle took 62.80 s for the trial and 271.08 s for the build.
+  All 192 compiler inputs matched. The executable was byte-identical
+  to the one that passed the preceding full cartridge check.

@@ -1,0 +1,162 @@
+-- Cover every physical clock between instruction boundaries. Neither
+-- the converse of an implication about final writes nor a timing
+-- assumption about an endpoint can exclude an extra write.
+from RattleGenerated.Prelude use
+  Bool, List, Option, None, Some, [], ◌∷◌, false, true, refl, ℕ, ◌≡◌,
+  ◌+◌, ◌*◌, ◌-◌, ◌%◌, ◌<◌, ◌≤◌, inl, inr, ◌⊎◌, ◌&&◌, eqb, not
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use Bus, run, step
+from Rattle.dragster.specs.Ntsc use tia, stall
+from Rattle.dragster.specs.Bound use Bound, Wired, vector
+from Rattle.dragster.specs.Position use Initialized
+from Rattle.dragster.specs.Scope use RasterSafe
+from Rattle.dragster.crate.proofs.StartupLock use elapsed, anchor, Reset
+from Rattle.dragster.crate.proofs.Tape use step-same
+from Rattle.dragster.crate.proofs.Observe use History, tap, empty, unchanged
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.Tia use Wire, Trace, CpuTrace
+from Rattle.dragster.crate.proofs.Ready use pads
+from Rattle.dragster.crate.proofs.StartupBus use Store
+from Rattle.dragster.crate.proofs.Processor use
+  Pads, pin, Read, Watch, Monitor, System, At, Total, total, continue, live, one, interval, projects, marked, marks
+from Rattle.dragster.crate.proofs.Phase use Quiet
+from Rattle.dragster.crate.proofs.RasterLock use no-reset, seed
+from Rattle.dragster.crate.proofs.Coupling use reset, Circuit, Wires, quiet, slot
+from Rattle.dragster.crate.proofs.Processor use From
+from Rattle.dragster.crate.proofs.VerticalFlow use path
+from Rattle.dragster.crate.proofs.Quiet use Checked, preserve
+from Rattle.dragster.crate.proofs.BeamPins use Preserves, safe-step
+from Rattle.dragster.crate.proofs.Bound use join, Fine
+from Rattle.dragster.specs.Scope use Safe
+from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.FreeClock use Clock
+from Rattle.dragster.crate.proofs.Deflection use Network, continuous
+from Rattle.dragster.crate.proofs.BoardSync use line, middle
+
+abbrev pub Span : Pads → (Wire → Type 0) → ℕ → ℕ → Type 0
+Span cpu P lo hi = (j : ℕ) → lo < j → j ≤ hi → P (pin cpu j)
+
+pub reads : (cpu : Pads) (t w a : ℕ) → Read cpu t w a →
+  Span cpu (λ v. v 1156 ≡ true) t (t + w + 1)
+reads cpu t w a h j lo hi =
+  let split : (j ≡ t + w + 1) ⊎ (j < t + w + 1) = omega only hi in
+  elim split [
+    inl end ↦ ap (λ k. pin cpu k 1156) end ∙ h.1
+  | inr retry ↦ ap (λ k. pin cpu k 1156) (omega only lo) ∙
+      (h.0 (j - t - 1) (omega only (lo,retry))).0 ]
+
+abbrev pub Rule : (Wire → Type 0) → (History → Type 0) → (ℕ → ℕ) → Type 0
+Rule P F address =
+  ((v : Wire) → v 1156 ≡ true → P v) ×
+  ((xs : History) → F (None ∷ xs) → F xs) ×
+  ((xs : History) (a v : ℕ) (p : Wire) → F (Some (address a,v) ∷ xs) →
+    Store p (a % 8192) v → F xs × P p)
+
+abbrev pub Cover : Pads → (Wire → Type 0) → (History → Type 0) → ℕ → Watch → Type 0
+Cover cpu P F t w = F w.history → Span cpu P t w.console.beam.now
+
+observe : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (P : Wire → Type 0) (F : History → Type 0)
+  (t : ℕ) (m : Bus Watch) (address : ℕ → ℕ) → Rule P F address →
+  ((w : Watch) (a : ℕ) → (m.after_read w a).history ≡ None ∷ w.history) →
+  ((w : Watch) (a v : ℕ) → (m.after_write w a v).history ≡ Some (address a,v) ∷ w.history) →
+  ((w : Watch) (a : ℕ) → (m.after_read w a).console.beam.now ≡ w.console.beam.now + stall w.console.beam + 1) →
+  ((w : Watch) (a v : ℕ) → (m.after_write w a v).console.beam.now ≡ w.console.beam.now + 1) →
+  Monitor m cpu (Cover cpu P F t)
+observe rom keys cpu P F t m addr rule rd wr tr tw =
+  (λ w a prev h ok j lo hi.
+    let n = w.console.beam.now in
+    let split : (j ≤ n) ⊎ (n < j) = omega in
+    elim split [
+      inl old ↦ prev (rule.1 w.history (subst F (rd w a) ok)) j lo old
+    | inr cur ↦ rule.0 (pin cpu j)
+        (reads cpu n (stall w.console.beam) (a % 8192) h j cur (omega only (hi,tr w a))) ],
+   λ w a v prev h ok j lo hi.
+    let n = w.console.beam.now in
+    let next = rule.2 w.history a v (pin cpu (n + 1)) (subst F (wr w a v) ok) h in
+    let split : (j ≤ n) ⊎ (j ≡ n + 1) = omega only (hi,tw w a v) in
+    elim split [
+      inl old ↦ prev next.0 j lo old
+    | inr cur ↦ subst (λ i. P (pin cpu i)) (sym cur) next.1 ])
+
+pub event : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) → At sys c d →
+  (P : Wire → Type 0) (F : History → Type 0) → Rule P F (λ a. a % 8192) →
+  F (step Watch (marked rom keys) c (empty d)).1.history →
+  Span cpu P d.beam.now (step Machine (bus rom keys) c d).1.beam.now
+event rom keys cpu sys c d at P F rule ok =
+  let m = marked rom keys in let proj = marks rom keys in
+  let start = d.beam.now in
+  let h = observe rom keys cpu P F start m (λ a. a % 8192) rule
+    (λ w a. refl) (λ w a v. refl) (λ w a. refl) (λ w a v. refl) in
+  let seed : Cover cpu P F start (empty d) = λ good j lo hi. absurd (omega only (lo,hi)) in
+  let eq = step-same Watch Machine m (bus rom keys) (λ w. w.console) proj c (empty d) in
+  let next = one rom keys cpu sys m proj (Cover cpu P F start) h c (empty d) at seed in
+  subst (λ z. Span cpu P start z.beam.now) (sym eq.1) (next.0 ok)
+
+-- Endpoints are derived, not guessed. For a requested clock j, the
+-- next j *instructions* are necessarily long enough to cover it.
+pub unbounded : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) → At sys c d → Total rom keys c d →
+  (P : Wire → Type 0) (F : History → Type 0) → Rule P F (λ a. a) →
+  ((n : ℕ) → F (run Watch (tap Machine (bus rom keys)) n c (empty d)).1.history) →
+  (j : ℕ) → d.beam.now < j → P (pin cpu j)
+unbounded rom keys cpu sys c d at ok P F rule valid j lo =
+  let b = bus rom keys in let m = tap Machine b in let start = d.beam.now in
+  let h = observe rom keys cpu P F start m (λ a. a) rule
+    (λ w a. refl) (λ w a v. refl) (λ w a. refl) (λ w a v. refl) in
+  let seed : Cover cpu P F start (empty d) = λ good j lo hi. absurd (omega only (lo,hi)) in
+  let all = interval rom keys cpu sys c d at ok m (projects rom keys) (Cover cpu P F start) h seed j in
+  let eq = ap (λ z. z.beam.now) (unchanged Machine b j c d).1 in
+  all.0 (valid j) j lo (omega only (eq,elapsed rom keys c d ok j))
+
+pub after : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) → Bound rom → c.pc ≡ vector rom → Wired c →
+  Initialized rom → RasterSafe rom → (cut : ℕ) → 273 ≤ cut →
+  let b = bus rom keys in let r = run Machine b cut c d in
+  At sys r.0 r.1 → (j : ℕ) → r.1.beam.now < j → reset (pin cpu j) ≡ false
+after rom keys cpu sys c d bound pc wired init graph cut late at =
+  let ok = total rom keys c d bound pc wired in
+  let b = bus rom keys in let m = tap Machine b in let r = run Machine b cut c d in
+  let suffix = continue rom keys c d ok cut in
+  let P = λ (v : Wire). reset v ≡ false in
+  let rule : Rule P Quiet (λ a. a) =
+    (λ v rd. grind_qf only rd,λ xs prev. prev,
+     λ xs a v p prev h. (prev.0,grind_qf only (h.0,prev.1))) in
+  let Q = λ (w : Watch). Quiet w.history in
+  let laws : Preserves m Q = (λ w a prev. prev,λ w a v prev away. (prev,grind only away)) in
+  let history = preserve Watch rom m Q
+    (λ c z h. safe-step m Q laws rom c z h.0 h.1
+      (grind_qf only (h.1.0,h.2.0,h.2.1)) (grind_qf only (h.1.0,h.2.0,h.2.1)) h.2.2)
+    r.0 (empty r.1) refl (λ i.
+      let eq = unchanged Machine b i r.0 r.1 in
+      let full = (path rom keys c d bound pc wired init graph (cut + i) (omega only late)).0 in
+      let sub = join Machine b cut i (cut + i) c d refl (ok cut) in
+      let checked = subst (Checked rom) (sub.0 ∙ eq.0) full in
+      ((checked.0,checked.1,checked.2.0),subst Fine eq.2 (suffix i))) in
+  unbounded rom keys cpu sys r.0 r.1 at suffix P Quiet rule history
+
+abbrev pub Clear : List ℕ → Inputs → Pads → Cpu → Machine → Type 0
+Clear rom keys cpu c d =
+  let start = (run Machine (bus rom keys) 273 c d).1.beam.now in
+  (j : ℕ) → start < j → reset (pin cpu j) ≡ false
+
+pub locked : (rom : List ℕ) (keys : Inputs) (cpu beam : Pads)
+  (c : Cpu) (d : Machine) → Clear rom keys cpu c d → Bound rom → c.pc ≡ vector rom → Wired c →
+  Initialized rom → Clock beam → Cable beam cpu →
+  Circuit beam → Wires beam cpu → Network beam →
+  let t = anchor rom keys c d in let l = line beam (6 * t + 5) in let h = middle beam (6 * t + 5) in
+  beam (6 * t - 1) 826 ≡ true → Reset beam (6 * t - 1) × Trace l h × CpuTrace l h
+locked rom keys cpu beam c d clear bound pc wired init clk link net wire banks pulse =
+  let t = anchor rom keys c d in
+  let q = (run Machine (bus rom keys) 273 c d).1.beam.now in
+  let eq = (seed rom keys c d bound pc wired init).0 in
+  let on : beam (6 * q + 5) 826 ≡ true = ap (λ j. beam j 826) (omega only eq) ∙ pulse in
+  let edges = slot beam cpu q clk link net wire in
+  let hi : beam (6 * q + 5 + 1) 826 ≡ true =
+    ap (λ j. beam j 826) omega ∙ edges.3 ∙ sym edges.2 ∙ on in
+  let off = quiet beam cpu q clk link net wire clear in
+  let out = continuous beam q clk banks on hi off in
+  (subst (Reset beam) (omega only eq) out.0,
+   subst (λ j. Trace (line beam j) (middle beam j)) (omega only eq) out.1,
+   subst (λ j. CpuTrace (line beam j) (middle beam j)) (omega only eq) out.2)

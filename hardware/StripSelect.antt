@@ -24,6 +24,9 @@ from Rattle.dragster.crate.proofs.BoardSync use line, middle
 from Rattle.dragster.crate.proofs.BoardContact use Pins
 from Rattle.dragster.crate.proofs.ClockPad use Phi2Links
 from Rattle.dragster.crate.proofs.StripBoard use Read, Samples as Selected, Board as Connected
+from Rattle.dragster.crate.proofs.Processor use
+  System, From, At, Watch, Monitor, Total, continue, projects, interval as observe, pin
+from Rattle.dragster.crate.proofs.Sweep use Span, reads as direction
 
 abbrev tick : History → ℕ
 tick xs = (schedule 0 xs).tick
@@ -160,3 +163,55 @@ writes rom keys c d cpu bound reset wired init graph output j i n late held ok =
     subst (λ (r : Cpu × Machine). P (run (Observed Machine) (tap Machine b) n r.0 (empty r.1)).1)
       (λ t. (same.0 t, same.1 t)) proved in
   (final ok).3
+
+-- WSYNC's idle slots belong to the *next* read. Keep them pending
+-- until that read supplies their direction. A simultaneous next
+-- write cannot certify a schedule that still has a pending hold.
+abbrev Pending : (ℕ → Wire) → ℕ → Watch → Type 0
+Pending cpu o p =
+  let z = p.console.beam in let h = p.history in let s = schedule o h in
+  s.ok ≡ true →
+  (release z ≡ o + tick h) × ((z.phase + stall z) % 76 ≡ tick h % 76) ×
+  (s.sync ≡ false → z.hold ≡ false) ×
+  (Span cpu (λ v. v 1156 ≡ true) z.now (release z) → Reads cpu o h)
+
+pending : (rom : List ℕ) (keys : Inputs) (cpu : ℕ → Wire) (o : ℕ) →
+  Monitor (tap Machine (bus rom keys)) cpu (Pending cpu o)
+pending rom keys cpu o =
+  (λ p a prev read ok.
+    let h = prev ok in let z = p.console.beam in
+    let all = direction cpu z.now (stall z) (a % 8192) read in
+    let earlier = h.3 (λ j lo hi. all j lo (omega only hi)) in
+    let now : Reading cpu (time o (tick p.history)) =
+      ap (λ j. cpu j 1156) (omega only h.0) ∙ read.1 in
+    (omega only h.0,omega only h.1,λ off. refl,λ _. (earlier,now)),
+   λ p a v prev store ok.
+    let h = prev (grind_qf only ok) in
+    let free = h.2 (grind_qf only ok) in
+    let port : allowed a ≡ true = grind_qf only ok in
+    let z = p.console.beam in let next = ((bus rom keys).after_write p.console a v).beam in
+    let start : z.now ≡ o + tick p.history = grind only (free,h.0) in
+    let phase : z.phase % 76 ≡ tick p.history % 76 = grind only (h.1,free) in
+    let earlier = h.3 (λ j lo hi. absurd (grind only (free,lo,hi))) in
+    let end : release next ≡ o + tick (Some (a,v) ∷ p.history) = grind only (start,phase,port,free) in
+    (end,grind only (phase,port,free),λ off. grind only (off,port,free),λ held.
+      (earlier, λ j lo hi. held (o + j + 1) (omega only (lo,start)) (omega only (hi,end)))))
+
+pub reads : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (cpu : ℕ → Wire)
+  (sys : System rom keys cpu) → Total rom keys c d → From sys c d 1028 →
+  (j i n : ℕ) → 1028 ≤ j →
+  let b = bus rom keys in let s = run Machine b j c d in let entry = run Machine b i s.0 s.1 in
+  let o = release entry.1.beam in let h = (run Watch (tap Machine b) n entry.0 (empty entry.1)).1.history in
+  entry.1.beam.hold ≡ true → (schedule o h).ok ≡ true → (schedule o h).sync ≡ false → Reads cpu o h
+reads rom keys c d cpu sys total live j i n late held ok free =
+  let b = bus rom keys in let s = run Machine b j c d in let entry = run Machine b i s.0 s.1 in
+  let o = release entry.1.beam in let P = Pending cpu o in
+  let same = join Machine b j i (j + i) c d refl (total j) in
+  let full = run Machine b (j + i) c d in
+  let at = subst (λ x. At sys x entry.1) same.0
+    (subst (At sys full.0) same.1 (live (j + i) (omega only late))) in
+  let fine = continue rom keys s.0 s.1 (continue rom keys c d total j) i in
+  let seed : P (empty entry.1) = λ valid. (omega, grind only held, λ off. absurd (grind only off), λ _. refl) in
+  let h = (observe rom keys cpu sys entry.0 entry.1 at fine (tap Machine b) (projects rom keys) P
+    (pending rom keys cpu o) seed n).0 ok in
+  h.3 (λ i lo hi. absurd (grind only (lo,hi,h.2 free)))
