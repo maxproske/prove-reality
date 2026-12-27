@@ -24,7 +24,7 @@ still required of the chip histories.
 | Strip bus | [StripSelect](StripSelect.antt) originally required direction for reads and WSYNC slots, plus pads on every write of the monitored 151 instructions. Only read direction remains a separate premise. |
 | Player positions | [Storage](Readout.antt), [CircuitRow](Positioning.antt), both selector circuits at four locations and their shared latches require storage, motion, counter and pixel equations. The model supplies register writes and times, not their complete transistor history. |
 | Video | `Paint`, palette `Active`, missile `Retained`, field `Stores`, `Columns`, `Digits`, [Output](Ports.antt) and [Timing](Composite.antt) constrain latches, blanking, competitors, priority, switches and synchronisation. `Values` and the palette equivalence are conclusions. Attract mode matters. The optional decimal point also needs `Carry`, `Pixel`, `Dot`, `Between`, `Raster`, `Channels`, `Store` and `Decoder`. |
-| Reception | [Bounds](Filter.antt) restricts gain and noise. [Anchor](ReceiverLock.antt) locates one sample inside the first strip line. [Visible](Composite.antt) tests the decoded scalar signal. Horizontal acquisition within that line is proved. Frame acquisition and physical NTSC response remain open. |
+| Reception | [Bounds](Filter.antt) restricts gain and noise. [Acquisition](Acquisition.antt) derives timing and tests the scalar stream. The earlier anchor and visibility assumptions are gone. Horizontal and vertical circuitry, a preceding VSYNC clear and 16 boundary CPU slots remain. The model still needs physical NTSC justification. |
 | Result | Under these premises, both lanes have separate implications yielding `Recorded`, positive stop flag, glyph correspondence, timing, and `score z ≡ time a / 100` with `557 ≤ score z`. There is no end-to-end unconditional result yet. |
 
 ## Architecture trials
@@ -165,3 +165,29 @@ itself rule out an extra write on a stall.
   with all 182 compiler inputs matched. The original passed `screen` in
   469.1 s. Each single low-bit flip at offsets 0 through 5, $7FC and
   $7FD failed `position`. The unchanged input passed on either side.
+
+### Continuous receiver
+
+* [Acquisition.reading](Acquisition.antt) clocks one scalar stream from
+  sample zero. It keeps the latest 3,648 samples. At the readout instant
+  proved for either lane, every emitted number is that lane's qualified
+  recorded time in hundredths and is at least 557. This conclusion needs
+  no evidence of a correct decimal point. To prove emission for a visible
+  picture, the separator circuitry is still required. Blanking gives
+  `None`. Both results are conditional on the other inputs to `Screen`.
+* `Horizontal` uses nine scans and local gate and retention equations.
+  `Vertical` uses the last VSYNC write before release with D1 low, sync
+  circuits and the two preceding and fourteen following CPU slots around
+  the 593 monitored slots. These are explicit physical obligations.
+  `Timing`, `Anchor` and `Visible` are no longer premises of `Screen`.
+* The decoder can distinguish neighbouring readings at least 3,604
+  samples apart. The tight example attains this. A separate schematic
+  stream carries 557 and 554 readings 97 lines apart. Neither example
+  establishes reachability by the cartridge. The proof still needs the
+  transmitter to identify the finished lane.
+* A fresh check of 9,172 declarations took 19.7 s. Both kernels checked
+  20,456 items in 2.4 s. Eight controls failed, including changing lane,
+  readout time, buffer length, blank result, number, sync edge, VSYNC
+  data and glyph location. The original rechecked. Stock Rattle checked
+  the project in 325.5 s, with 183 matching compiler inputs. Its executable
+  was byte-identical to the one that passed the cold-start `screen` test.

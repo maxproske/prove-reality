@@ -541,11 +541,13 @@ In particular, the latter six loop bytes still occur in those paths.
   the cartridge interface. Its `read` and `write` lemmas check against
   the behavioral RAM and timer. Other peripheral responses remain
   inputs. The finite playback model misses some input mirrors.
-* `Screen` requires a clean completed race and the receiver's own
-  nonblank test. It uses the lane's actual schedule, causal filter,
-  sync search and four ROM glyphs. It returns the lane's recorded
-  time, lower bound and active finish flag, plus the deadline for
-  **every** row. The dot conclusion also needs clear retention,
+* For a clean completed race, `Screen` uses the lane's actual schedule,
+  causal filter, free-running decoder and four ROM glyphs. It proves
+  that every number emitted at that lane's readout is the recorded
+  time with a positive finish flag and at least 557 hundredths. It
+  distinguishes blanking from a visible picture, with a deadline for
+  **every** visible row. Showing that the decimal point is present
+  and the decoder will emit a number also needs clear retention,
   network and ball timing. [Missile](Missile.antt) uses initial
   enable-cell states, no further selects and circuit samples to
   exclude the two missiles from the priority decision.
@@ -554,7 +556,7 @@ In particular, the latter six loop bytes still occur in those paths.
   use storage and column transfer equations to exclude playfield ink.
 * CPU drive during the strip, row and latch
   equations, register retention, palette mode, priority, output
-  gates and vertical anchor are still conditional. In particular the
+  gates and the vertical sync circuitry are still conditional. In particular the
   proof does not inductively derive every instruction from CPU
   switches, every chip drive from reset, or the scalar filter from
   an analog NTSC circuit. The nonblank condition alone cannot
@@ -633,10 +635,18 @@ In particular the following physical conditions remain inputs.
 [Composite](Composite.antt) models a scalar signal from the output
 pins. [Filter](Filter.antt) weights the preceding sample by 2/128 and
 the current sample by 125/128 to 127/128, with up to three counts of
-additive error after rounding. [ReceiverLock](ReceiverLock.antt)
-searches 456 samples for a horizontal edge given an anchor in the
-first row. Deriving that vertical location, the analog waveform and
-the response of a physical television remains open.
+additive error after rounding. [ReceiverLock](ReceiverLock.antt) retains
+the earlier anchored search. [Acquisition](Acquisition.antt) supplies the
+receiver used by `Broadcast`. It clocks every input sample into a delay
+line of length 3,648. The decoder checks the eight sync patterns, the
+separator and the four characters. No lane number or start time enters
+the decoder. The transmitter proof identifies when the receiver sees
+this particular lane. A blank readout gives `None`. The same scalar
+stream can contain another lane with a different value. The horizontal
+and vertical circuit obligations include a preceding write that cleared
+VSYNC and the CPU accesses at both margins of the strip. Deriving these
+from reset, the analog waveform and a physical television's response
+remains open.
 
 The cartridge checker `screen` supplies `Bound`, `Lift`, `Fastest 167`,
 `Stages`, `Kernel`, `Font` and `Program` for accepted bytes. Its

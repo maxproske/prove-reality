@@ -22,7 +22,7 @@ Transfer a b =
   (b 1199 ≡ a 243) × (b 1792 ≡ a 2602) × (b 1508 ≡ a 86) ×
   (b 2276 ≡ b 271) × (b 1314 ≡ b 388)
 
-abbrev Clock : (ℕ → Wire) → Type 0
+abbrev pub Clock : (ℕ → Wire) → Type 0
 Clock w =
   ((i : ℕ) → i < 57 → Transfer (w (edge i + 5)) (w (edge (suc i)))) ×
   ((i t : ℕ) → edge i ≤ t → t < edge (suc i) → t < 460 → w t 86 ≡ w (edge i) 86)
@@ -76,13 +76,16 @@ Continuous s y w = Clock (beam s (s.n + y)) × Clock w ×
   ((t : ℕ) → t < 456 → let v = w t in
     SyncDriver v × Driven v syncOut 1003 × (v 596 ≡ false))
 
-pub full : (s : Setup) (y : ℕ) (w : ℕ → Wire) → Row s y w → Continuous s y w →
+-- Only the two horizontal scans and their common origin are needed.
+pub scanned : (s : Setup) (y : ℕ) (w : ℕ → Wire) → w ≡ beam s (suc (s.n + y)) →
+  Scan (λ t. aligned (beam s (s.n + y)) (t + 1)) → Scan (λ t. aligned w (t + 1)) →
+  Continuous s y w →
   (t : ℕ) → t < 456 → sink (w t) ≡ (leb 44 t && ltb t 76)
-full s y w row h t hi =
+scanned s y w link previous current h t hi =
   let old = beam s (s.n + y) in
-  let done = cleared old (previous-scan s y w row) h.0 in
+  let done = cleared old previous h.0 in
   let same : (j : ℕ) → w j 86 ≡ old (456 + j) 86 =
-    λ j. ap (λ f. f j 86) row.10 ∙ ap (λ k. s.beam k 86) omega in
+    λ j. ap (λ f. f j 86) link ∙ ap (λ k. s.beam k 86) omega in
   let init : w 4 86 ≡ false = same 4 ∙ done 57 omega omega in
   let cases : (t < 4) ⊎ (4 ≤ t) = omega in
   let expected : w t 86 ≡ (leb 44 t && ltb t 76) =
@@ -93,7 +96,7 @@ full s y w row h t hi =
         grind only (early, off)
     | inr late ↦
         let i = (t - 4) / 8 in
-        let phase = latch w (horizontal s y w row) h.1 init i (omega only hi) in
+        let phase = latch w current h.1 init i (omega only hi) in
         let at = h.1.1 i t (omega only late) (omega only late) (omega only hi) ∙ phase in
         grind only (at, late)
     ] in
@@ -104,3 +107,8 @@ full s y w row h t hi =
   let pad : sink v ≡ not (not (v 1003)) = refl in
   let result : sink v ≡ v 86 = grind_qf only (low, pad, d.0, d.1, d.2, g.2) in
   result ∙ expected
+
+pub full : (s : Setup) (y : ℕ) (w : ℕ → Wire) → Row s y w → Continuous s y w →
+  (t : ℕ) → t < 456 → sink (w t) ≡ (leb 44 t && ltb t 76)
+full s y w row =
+  scanned s y w row.10 (previous-scan s y w row) (horizontal s y w row)
