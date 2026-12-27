@@ -1,7 +1,7 @@
 -- Index CPU samples from the high phase preceding the two vector reads.
 -- A reset-vector pair consumes two CPU cycles. The entry PC sample is
 -- at 14, corresponding to +5 on the running beam.
-from Rattle.dragster.crate.proofs.ResetStart use Networks, Asserted, Inhibit, force-reset, force-read, read1, read2, read3, read4, read5, read6, read7, read8, read9, read10, read11, Start, Rest, First, Following, NextPath, Resume, ImmediatePath, NzPath, DecimalCounter, DecimalBytes, DecimalStatus, DecimalPath, StatusPath, BytePath, Cells, PcPath, FlagPath, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
+from Rattle.dragster.crate.proofs.ResetStart use Networks, Asserted, Inhibit, force-reset, force-read, read1, read2, read3, read4, read5, read6, read7, read8, read9, read10, read11, Start, Rest, First, Following, NextPath, Resume, ImmediatePath, AdvancePath, NzPath, HoldPath, CidvPath, DecimalCounter, DecimalBytes, DecimalStatus, DecimalPath, StatusPath, BytePath, Cells, PcPath, FlagPath, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
 from Prim.Native.Nat use suc, zero
 from Rattle.dragster.crate.proofs.ClockPad use Phi2Pad, phi2
 from std.Path use ap, subst, sym, fun_ext, ◌∙◌
@@ -531,6 +531,9 @@ FirstRegisters rom keys c d prior cpu =
       step Machine (bus rom keys) c d ≡
         (actual, dev.after_read (dev.after_read d (pads (cpu 9))) (pads (cpu 15)), Some 2)))
 
+advance-low : (pc : ℕ) → (pc % 8192 + 2) % 8192 ≡ ahead pc 2 % 8192
+advance-low pc = omega
+
 -- The first address after the two flag instructions. Both reads on
 -- this address see the same data, but only the second loads the IR.
 abbrev pub Third : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → (ℕ → Wire) → Type 0
@@ -555,9 +558,15 @@ Third rom keys c d beam cpu =
     (pads a ≡ (two.0.pc + 1) % 8192) × (a 1156 ≡ true) ×
     Operand rom keys two.0 two.1 u a ×
     ((registers w).x ≡ (step Machine b two.0 two.1).0.x) ×
+    (AdvancePath u q a → Counter q a w →
+     ((registers w).pc ≡ (step Machine b two.0 two.1).0.pc) ×
+     (pc-storage w ≡ (step Machine b two.0 two.1).0.pc % 8192) × AddressBus w) ×
     (NzPath a w →
      ((registers w).zero ≡ (step Machine b two.0 two.1).0.zero) ×
-     ((registers w).negative ≡ (step Machine b two.0 two.1).0.negative))))
+     ((registers w).negative ≡ (step Machine b two.0 two.1).0.negative) ×
+     (AdvancePath u q a → Counter q a w → HoldPath v z u q a w →
+      Cells z u q → Cells q a w → CidvPath (cpu 23) v z u q a w →
+      registers w ≡ (step Machine b two.0 two.1).0))))
 
 -- The dummy and opcode reads use the same ROM address. The TIA
 -- WSYNC latch and CPU SYNC and IR controls distinguish the cycles.
@@ -665,7 +674,8 @@ again rom keys c d prior beam cpu clk cable read phi rd path full addr selected 
                carry = f.0 i; zero = f.1 i; irq_off = f.2 i; decimal = result.3 i;
                overflow = f.3 i; negative = f.4 i
              } in
-           (eq ∙ ap (λ c. record c { pc = ahead c.pc 1; decimal = set }) before ∙ sym (ap (λ z. z.0) model),
+           let previous = eq ∙ ap (λ c. record c { pc = ahead c.pc 1; decimal = set }) before ∙ sym (ap (λ z. z.0) model) in
+           (previous,
             λ dir third fourth laws latch buffers direction driver load socket.
               let sample = cpu 27 in let z = cpu 29 in
               let u = cpu 33 in let q = cpu 35 in
@@ -712,9 +722,40 @@ again rom keys c d prior beam cpu clk cable read phi rd path full addr selected 
                    let rd = read-pin a operand.3 low in
                    let pair = load-pair rom keys two.0 two.1 u a (omega only (pc,lower,upper))
                      (omega only (pc,lower,upper)) pins rw addr rd socket operand.4 (sym loaded ∙ opcode ∙ code) in
-                   (addr,rd,pair,x ∙ pair.0,λ flags.
+                   (addr,rd,pair,x ∙ pair.0,
+                    (λ advance second.
+                     let post = transfer.3 advance second in
+                     let prior : word z ≡ two.0.pc = count.0 ∙ ap (λ n. ahead n 1) full ∙ sym pc in
+                     let after = post.0 ∙ ap (λ n. ahead n 2) prior ∙ pair.4 in
+                     (after,post.1 ∙ ap (λ n. (n + 2) % 8192) (sym g.0 ∙ pins) ∙
+                       advance-low two.0.pc ∙ ap (λ n. n % 8192) pair.4,post.2)),
+                    λ flags.
                      let nz = run.5 flags in
-                     (nz.0 ∙ pair.2,nz.1 ∙ pair.3)))))),
+                     (nz.0 ∙ pair.2,nz.1 ∙ pair.3,
+                      λ advance second hold left right status.
+                        let bits = run.6 hold left right in
+                        let flags = nz.2 status in
+                        let post = transfer.3 advance second in
+                        let target = sym (ap (λ result. result.0) pair.1.2) in
+                        let ra : (registers w).a ≡ (registers z).a =
+                          grind_qf only (bits.0,bits.1,bits.2,bits.3,bits.4,bits.5,bits.6,bits.7) in
+                        let ry : (registers w).y ≡ (registers z).y =
+                          grind_qf only (bits.8,bits.9,bits.10,bits.11,bits.12,bits.13,bits.14,bits.15) in
+                        let rs : (registers w).s ≡ (registers z).s =
+                          grind_qf only (bits.16,bits.17,bits.18,bits.19,bits.20,bits.21,bits.22,bits.23) in
+                        λ i. record {
+                          a = (ra ∙ ap (λ c. c.a) previous ∙ ap (λ c. c.a) target) i;
+                          x = (x ∙ pair.0) i;
+                          y = (ry ∙ ap (λ c. c.y) previous ∙ ap (λ c. c.y) target) i;
+                          s = (rs ∙ ap (λ c. c.s) previous ∙ ap (λ c. c.s) target) i;
+                          pc = (post.0 ∙ ap (λ c. ahead c.pc 2) previous ∙ pair.4) i;
+                          carry = (flags.0 ∙ ap (λ c. c.carry) previous ∙ ap (λ c. c.carry) target) i;
+                          zero = (nz.0 ∙ pair.2) i;
+                          irq_off = (flags.1 ∙ ap (λ c. c.irq_off) previous ∙ ap (λ c. c.irq_off) target) i;
+                          decimal = (flags.2 ∙ ap (λ c. c.decimal) previous ∙ ap (λ c. c.decimal) target) i;
+                          overflow = (flags.3 ∙ ap (λ c. c.overflow) previous ∙ ap (λ c. c.overflow) target) i;
+                          negative = (nz.1 ∙ pair.3) i
+                        })))))),
          λ dummy.
            let sample = cpu 27 in
            let index : pads sample ≡ (next.0.pc + 1) % 8192 =

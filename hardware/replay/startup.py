@@ -408,10 +408,18 @@ if second in (0xD8, 0xF8):
 
 
 x_nodes = [1216, 98, 1, 1648, 85, 589, 448, 777]
+ldx_held = [n for n in unchanged if n not in [*x_nodes, 627, 69]] + [1553, 348]
 
 
 def check_ldx(read, write):
     assert read[1156] and not read[539] and read[985]
+    assert not (read[862] or read[273])
+    assert read[1286] and read[646] and read[10]
+    assert not (read[1211] or read[272])
+    assert byte(decimal[4], counter) == (pc + 3) % 65536
+    assert byte(write, counter) == (pc + 4) % 65536
+    assert all(write[n] == decimal[2][n] for n in ldx_held)
+    assert all(write[n] for n in [438, 1235, 414, 48])
     assert byte(read, addr) == (pc + 3) % 8192
     operand = cart[(pc + 3) % 2048]
     assert byte(read, db) == operand
@@ -427,9 +435,12 @@ def check_ldx(read, write):
 if second in (0xD8, 0xF8) and (byte(decimal[4], ir) ^ 255) == 0xA2:
     read, write = (bytearray(row(base+i)[6]) for i in (39, 41))
     check_ldx(read, write)
-    for sample, nodes in [(read, [1156, 539, 985, *addr, *db]),
+    for sample, nodes in [(decimal[4], counter),
+                          (read, [1156, 539, 985, 862, 273, 1286, 646, 10,
+                                  1211, 272, *addr, *db]),
                           (write, [863, 1060, 1186, *x_nodes, 754, 755, 1595,
-                                   1170, 781, 744, 627, 69, 1200])]:
+                                   1170, 781, 744, 627, 69, 1200,
+                                   438, 1235, 414, 48, *counter, *ldx_held])]:
         for node in nodes:
             sample[node] ^= 1
             try:

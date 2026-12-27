@@ -296,9 +296,13 @@ channel_group("Route","vq",[("v",n) for n in early]+[("q",n) for n in late],
               [f"on v {a} {b} d{b} ≡ true → v {a} ≡ v {b}" for a,b in links]+
               [f"q {a} ≡ v {a}" for a,b in links]+["(v 862 || v 273) ≡ true","v 10 ≡ true"])
 print("""
-pub route : (v q : Wire) → Route v q → v 943 ≡ true → q 710 ≡ true → q 943 ≡ false →
+-- On an immediate read, 1286 pulls down 1211 and 646 pulls down
+-- 272. On an opcode fetch or implied cycle one line drives both.
+route-via : (v q : Wire) → RouteNet v q →
+  ((v 862 || v 273) || (v 1286 && v 646)) ≡ true → v 10 ≡ true →
+  v 943 ≡ true → q 710 ≡ true → q 943 ≡ false →
   (q 438 ≡ true) × (q 1235 ≡ true) × (q 414 ≡ true) × (q 48 ≡ true)
-route v q h hi lo quiet =""")
+route-via v q h via ten hi lo quiet =""")
 for i,n in enumerate(early+late):
     w="v" if n in early else "q"
     e=fold([f"({w} {g})" for g,m in inc(n) if m==558])
@@ -308,10 +312,15 @@ print("""  let a : q 265 ≡ v 182 = h.23 ∙ h.19 hi in
   let b : q 1162 ≡ v 272 = h.24 ∙ h.20 hi in
   let c : q 897 ≡ v 1211 = h.25 ∙ h.21 hi in
   let d : q 598 ≡ v 176 = h.26 ∙ h.22 hi in
-  (grind_qf only (c, r1211, h.27, r1369, r1462, r438),
-   grind_qf only (d, r176, h.28, r1260, r1413, r1235),
-   grind_qf only (a, r182, r1655, r1211, h.27, r43, lo, r818, r1043, r1247, quiet, r414),
-   grind_qf only (b, r272, h.27, r43, lo, r21, r228, r1247, quiet, r48))
+  (grind_qf only (c, r1211, via, r1369, r1462, r438),
+   grind_qf only (d, r176, ten, r1260, r1413, r1235),
+   grind_qf only (a, r182, r1655, r1211, via, r43, lo, r818, r1043, r1247, quiet, r414),
+   grind_qf only (b, r272, via, r43, lo, r21, r228, r1247, quiet, r48))
+
+pub route : (v q : Wire) → Route v q → v 943 ≡ true → q 710 ≡ true → q 943 ≡ false →
+  (q 438 ≡ true) × (q 1235 ≡ true) × (q 414 ≡ true) × (q 48 ≡ true)
+route v q h = route-via v q (""" + ",".join(f"h.{i}" for i in range(27)) + """)
+  (grind_qf only h.27) h.28
 
 abbrev pub Edge : Wire → Wire → Wire → Type 0
 Edge p v q = Increment v × Banks p v q × Control p v × Route v q ×
@@ -332,14 +341,22 @@ abbrev pub Enable : Wire → Wire → Wire → Type 0
 Enable p v q = (p 710 ≡ true) × (v 943 ≡ true) × (q 710 ≡ true) × (q 943 ≡ false) ×
   (p 899 ≡ false) × (p 1350 ≡ false) × (p 926 ≡ false) × ((v 862 || v 273) ≡ true) × (v 10 ≡ true)
 
+pub count-via : (p v q : Wire) → Counter p v q →
+  (p 710 ≡ true) → (v 943 ≡ true) → (q 710 ≡ true) → (q 943 ≡ false) →
+  (p 899 ≡ false) → (p 1350 ≡ false) → (p 926 ≡ false) →
+  ((v 862 || v 273) || (v 1286 && v 646)) ≡ true → v 10 ≡ true →
+  (pc-storage q ≡ (pc-storage p + cond (p 832 || p 248 || p 1019) 0 1) % 8192) ×
+  (word q ≡ (word p + cond (p 832 || p 248 || p 1019) 0 1) % 65536) × AddressBus q
+count-via p v q h start hi lo quiet branch irq reset via ten =
+  let ctrl : Control p v = (""" + ",".join(f"h.4.{i}" for i in range(13)) + """,branch,irq,reset) in
+  let t = route-via v q h.5 via ten hi lo quiet in
+  ripple p v q (p 832 || p 248 || p 1019) h.0 h.1 h.2 h.3 hi quiet t.0 t.1 t.2 t.3 (inhibit p v ctrl start)
+
 pub count-pc-general : (p v q : Wire) → Counter p v q → Enable p v q →
   (pc-storage q ≡ (pc-storage p + cond (p 832 || p 248 || p 1019) 0 1) % 8192) ×
   (word q ≡ (word p + cond (p 832 || p 248 || p 1019) 0 1) % 65536) × AddressBus q
 count-pc-general p v q h e =
-  let ctrl : Control p v = (""" + ",".join(f"h.4.{i}" for i in range(13)) + """,e.4,e.5,e.6) in
-  let path : Route v q = (""" + ",".join(f"h.5.{i}" for i in range(27)) + """,e.7,e.8) in
-  let t = route v q path e.1 e.2 e.3 in
-  ripple p v q (p 832 || p 248 || p 1019) h.0 h.1 h.2 h.3 e.1 e.3 t.0 t.1 t.2 t.3 (inhibit p v ctrl e.0)
+  count-via p v q h e.0 e.1 e.2 e.3 e.4 e.5 e.6 (grind_qf only e.7) e.8
 
 pub count-pc : (p v q : Wire) → Counter p v q → Enable p v q →
   (p 832 || p 248 || p 1019) ≡ p 1139 →

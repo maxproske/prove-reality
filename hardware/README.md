@@ -187,10 +187,18 @@ RAM and beam phase are arbitrary.
   steps. The X register at 41 equals the X field of that result.
   Under `NzPath`, the same internal bus supplies both result flags
   at 41. Node 627 is high exactly for a zero operand and node 69
-  carries bit 7. Both agree with the third `Step`. The circuit
-  equations in `NzPath` are still premises. The PC, A, Y, stack
-  pointer, remaining flags and next fetch remain open. Device state here
-  is still the model's state. Physical storage equivalence is open.
+  carries bit 7. Both agree with the third `Step`.
+* LDX consumes two bytes. On the operand read neither 862 nor
+  273 is high in the replay. `AdvancePath` derives the alternate
+  route through 1286 and 646. The two `Counter` instances give
+  the full PC at 41 ($F004 for this cartridge) and its low 13 bits.
+  `HoldPath` and two instances of `Cells` preserve A, Y and the
+  stack pointer. `CidvPath` preserves carry, interrupt mask, decimal
+  and overflow. Together these give equality of the entire CPU
+  register record at 41 with the third `Step`. The proof still
+  takes switch and retention equations and inactive SO samples.
+  The next fetch, physical device state and general execution
+  beyond this startup sequence remain open.
 * [StartupBus.deliver](StartupBus.antt) combines two separate obligations.
   `Output` requires the CPU address, data and direction for instruction-final
   TIA writes. `Transfer` requires the R/W wire, capture network and
