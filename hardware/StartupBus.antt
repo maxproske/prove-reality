@@ -5,16 +5,17 @@ from RattleGenerated.Prelude use
 from std.Path use ap, subst, ◌∙◌
 from Rattle.cpu.types use Cpu
 from Rattle.cpu.specs.Step use run, step
-from Rattle.dragster.crate.proofs.FreeClock use Clock, levels
+from Rattle.dragster.crate.proofs.FreeClock use skip, Clock, levels
 from Rattle.dragster.specs.Ntsc use tia
-from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Tia use Wire, Stable, Retain
+from Rattle.dragster.crate.proofs.Graphics use Controls
 from Rattle.dragster.crate.proofs.ClockPad use Falling, edge, phi2-pin, Physical, phi2
 from Rattle.dragster.crate.proofs.ClockRun use Cable, links
 from Rattle.dragster.crate.proofs.BoardContact use Pins, decode, Cable as BusPins
 from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
 from Rattle.dragster.crate.proofs.Contact use Contact, tick, events
 from Rattle.dragster.crate.proofs.Observe use History
-from Rattle.dragster.crate.proofs.Pads use Write, Edge, Lanes, Held, ResetSync
+from Rattle.dragster.crate.proofs.Pads use Drivers, Write, Edge, Lanes, Held, ResetSync
 from Rattle.dragster.crate.proofs.Ready use pads, pad-byte
 
 abbrev pub Phase : (ℕ → Wire) → ℕ → Type 0
@@ -65,6 +66,24 @@ Transfer beam cpu =
   v 421 ≡ true → cpu (i + 1) 421 ≡ false →
   Physical beam i × (p 646 ≡ v 1156) × ResetSync q ×
   (v 1156 ≡ false → tia (pads v) ≡ true → Lanes p × Lanes q × Held p q × BusPins v p)
+
+-- Reindex the physical samples, including the falling edge and both
+-- TIA samples, without requesting a second transfer hypothesis.
+abbrev AtPins : Wire → Wire → Wire → Type 0
+AtPins v p q =
+  (Stable p × Stable q × Retain p q × Drivers q × Controls q) ×
+  (p 646 ≡ v 1156) × ResetSync q ×
+  (v 1156 ≡ false → tia (pads v) ≡ true → Lanes p × Lanes q × Held p q × BusPins v p)
+
+pub shift-transfer : (beam cpu : ℕ → Wire) (n : ℕ) → Transfer beam cpu →
+  Transfer (skip beam n) (skip cpu n)
+shift-transfer beam cpu n tr i high low =
+  let j = 6 * n + i in
+  let off : cpu (j + 1) 421 ≡ false = ap (λ k. cpu k 421) omega ∙ low in
+  let h : AtPins (cpu j) (beam (j + 1)) (beam (j + 2)) = tr j high off in
+  let a : AtPins (cpu j) (skip beam n (i + 1)) (beam (j + 2)) =
+    subst (λ k. AtPins (cpu j) (beam k) (beam (j + 2))) omega h in
+  subst (λ k. AtPins (cpu j) (skip beam n (i + 1)) (beam k)) omega a
 
 pub sample : (beam cpu : ℕ → Wire) (n : ℕ) → Clock beam → Cable beam cpu → Transfer beam cpu →
   let k = 6 * n in let i = k + 3 in

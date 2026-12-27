@@ -301,9 +301,18 @@ RAM and beam phase are arbitrary.
   This route replaces the two clear timing premises with the counter
   seed and circuit laws in `Tia.Scan`, alignment of the store window
   with that scan and five gate equations. It still needs the board,
-  latch and strobe conditions above. The two cold windows start at
-  phases 34 and 8. Deriving their origins across reset and RSYNC is
-  open. A scan spanning an RSYNC pulse would violate its premises.
+  latch and strobe conditions above. The first cold window starts at
+  phase 34 in replay. Deriving that phase from power-on remains open.
+
+  For the second window, `second-wait` takes two CPU writes ($03 and
+  $42) 693 CPU cycles apart on the same wires. It derives RSYNC from
+  the first write and the counter seed six half-clocks later. Nine
+  complete lines consume 4,104 of the 4,152 half-clocks from that seed
+  to the WSYNC pulse. The remaining 48 give phase 8, so RDY is low
+  for 68 read attempts and high on the next. The proof needs the
+  board and clock laws, local reset circuitry, ten lines of counter
+  steps, clear gates, latch and RDY links and no new strobe during
+  release. It takes no independent seed for any of those lines.
 
   On each blocked read, the CPU keeps reading, inhibits opcode
   loading and holds all 13 address bits. Under `RetryPc`, the
@@ -375,8 +384,12 @@ RAM and beam phase are arbitrary.
   laws for those windows. In particular it supplies the horizontal
   clear conditions for each wait, directly or via `scanned-wait`.
   The cold trace gives 42 and 68 waits at $02 and $42 respectively
-  and zero elsewhere. Deriving those counts and the circuit inputs
-  from reset remains open. The theorem does not establish the state
+  and zero elsewhere. `ordinary-store` excludes any other delay
+  under the loop's port conditions, including at $82 and $C2.
+  `middle-gap` converts this restriction into the 693-cycle offset
+  from $03 to $42. The loop still takes scheduled read conditions.
+  Deriving those inputs from reset without assuming the waits in
+  advance remains open. The theorem does not establish the state
   of every device after those writes or discharge `CpuOutput`.
 
 * `ResetStart.read-a`, `read-x` and `read-y` cover the final read

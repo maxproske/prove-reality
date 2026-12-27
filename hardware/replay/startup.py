@@ -611,6 +611,7 @@ def check_wait_line(write_time, accepted):
     # Node 406 alone would identify the preceding high sample.
     assert row(origin+455)[7][406]
     assert accepted == start + 6*(76-phase) + 4
+    return origin
 
 
 # One continuous cold trace. Follow every PHI2 through both WSYNC holds.
@@ -704,11 +705,26 @@ def check_clear_loop():
         # feedback until horizontal clear, including the release edge.
         write_time = first - 6
         assert not row(write_time+1)[7][1482]
+        if x == 3:
+            rsync_time = write_time + 2
+            assert row(rsync_time)[7][826]
+        if x == 66:
+            assert write_time + 2 == rsync_time + 6*63*11
+            assert first < i
+            seed = rsync_time + 6
+            for k in range(9*456):
+                v = row(seed+k)[7]
+                assert not v[826]
+                if k % 456 == 0:
+                    assert v[406] and not v[56] and not v[398]
+                    assert byte(v, [2408, 1011, 1103, 1275, 226, 2339]) == 0
         if first < i:
             assert not write[1237] and not write[1493]
             assert byte(write, addr) % 64 == 2
             assert not row(write_time+2)[7][406]
-            check_wait_line(write_time, i)
+            line_start = check_wait_line(write_time, i)
+            if x == 66:
+                assert line_start == seed + 9*456
         for k in range(write_time+2, i+1):
             old = row(k-1)[7]
             c, t = row(k)[6:]
