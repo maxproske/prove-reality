@@ -100,8 +100,8 @@ RAM and beam phase are arbitrary.
   equations, `Broadcast.first-read` proves that the latched opcode is
   the byte at that PC. Cartridge selection follows from `Bound` at
   instruction zero. The fetch premises are unchanged by the flag proof.
-* `Broadcast.Mask` compares the first instruction's interrupt flag to
-  `Step`. It uses the ROM byte at the reset PC, the same clock cable and
+* `Broadcast.Mask` compares the first instruction's full CPU register
+  record with `Step`. It uses the ROM byte at the reset PC, the same clock cable and
   the additional `FlagPath` switch and charge retention equations. For
   SEI ($78) and CLI ($58), SYNC is low during the dummy cycle. Node
   1292 decodes the instruction at running sample 15. At sample 17 the
@@ -120,8 +120,17 @@ RAM and beam phase are arbitrary.
   pointer at sample 17 also agree with `Step`. The input bytes are
   symbolic. Decoder outputs disable writes to A, X and Y and select
   stack feedback in both cycles. The proof assumes the cell switch
-  and charge retention equations. The five other status bits, device
-  effects and next opcode fetch remain open.
+  and charge retention equations.
+  `StatusPath` adds switch and retention laws for carry, zero, decimal,
+  overflow and negative, plus two inactive SO samples (node 1672).
+  It derives preservation of those five flags. With the dummy read
+  laws, the resulting `Step` triple contains the registers at sample
+  17, the abstract device state after reads at the pin addresses from
+  samples 9 and 15, and a count of two CPU cycles.
+  This result is a conditional conclusion of `television`. The screen
+  proof still takes CPU outputs as premises. The next opcode fetch
+  and agreement of the physical RIOT and TIA with the abstract device
+  after both reads remain open.
 * [StartupBus.deliver](StartupBus.antt) combines two separate obligations.
   `Output` requires the CPU address, data and direction for instruction-final
   TIA writes. `Transfer` requires the R/W wire, capture network and
@@ -252,7 +261,7 @@ The theorem uses the position, delay, initialization and palette
 certificates in `Hardware`. [Continuous.display](Continuous.antt) still provides
 the strip result without that certificate. The cartridge identity is checked
 outside Rattle. The local 2,048-byte dump with the SHA-1 in the
-[main README](../README.md) was accepted. A 2,047-byte prefix was refused.
+[proof notes](../PROOF.md) was accepted. A 2,047-byte prefix was refused.
 
 The CPU starts with byte registers at the ROM reset vector. Flags, RAM,
 timer state and horizontal phase are arbitrary. `power` gives one

@@ -183,7 +183,7 @@ def declare(i, term):
         return f"h.2.{len(ready_samples) - 1}"
     j = len(given[i])
     given[i].append(term)
-    if first_phase and phase_base == 18 and i == 18:
+    if first_phase and i == 18 and phase_base == 18 and single_pass:
         assert j == 0  # A single pass law at the preceding low phase.
         return "h.0"
     return f"h.{i - phase_base}.{j}" if first_phase else f"h.0.0.{i}.{j}"
@@ -1418,7 +1418,7 @@ retain(22, 1011, 943)
 nor(22, 1214, False, [1011])
 nor(22, 879, True, [1214, 248])
 pc_seed = [(i,n) for i,ns in [
-    (18,[710,1380]), (19,[710,943,971,236,646,1708,1357,690,1567,440,824,310,1620,541]),
+    (18,[710,1380]), (19,[710,943,971,236,646,1708,1357,690,1567,440,824,310,1620,541,1300]),
     (20,[943,717,1350]), (21,[971,67,862,17]), (22,[248,1350,926])
 ] for n in ns]
 for i, n in pc_seed:
@@ -1798,6 +1798,7 @@ flag_proof = proof
 given = [[] for _ in range(25)]
 proof = []
 phase_base = 18
+single_pass = True
 for i,n in pc_seed:
     if (i,n) not in facts:
         know(i,n,post[i,n],f"seed.{seed.index((i,n))}")
@@ -2080,6 +2081,113 @@ BytePath w19 w20 w21 w22 w23 w24 =""")
 for i in range(20, 25):
     print("  ((" + ") ×\n   (".join(given[i]) + "))" + (" ×" if i < 24 else ""))
 byte_proof = proof
+# The SO input is inactive on the 6507. Sample that pin explicitly
+# before each clock pair in the overflow synchronizer.
+given = [[] for _ in range(25)]
+proof = []
+phase_base = 18
+single_pass = False
+for i in (18, 20):
+    know(i, 1672, False, declare(i, f"w{i} 1672 ≡ false"))
+    nor(i, 1650, True, [1672])
+    transfer(i, 94, 710)
+    retain(i+1, 94, 710)
+    nor(i+1, 1024, False, [94])
+    transfer(i+1, 1699, 943)
+    retain(i+2, 1699, 943)
+    nor(i+2, 913, True, [1699])
+    transfer(i+2, 1274, 710)
+    retain(i+3, 1274, 710)
+
+# Fetch before the first opcode load still decodes IR bit 2 as zero.
+retain(20, 1300, 879)
+nor(20, 1384, False, [1300])
+nor(20, 1182, True, [1384])
+eq = declare(21, f"{channel('w21',1300,1182)} ≡ true → w21 1300 ≡ w20 1182")
+know(21, 1300, True, f"{eq} e21x943 ∙ e20x1182")
+nor(21, 1384, False, [1300])
+nor(21, 1182, True, [1384])
+nor(21, 1569, False, [690])
+nor(21, 1226, False, [1536])
+nor(21, 327, True, [1569,1226])
+transfer(21, 199, 943)
+retain(22, 199, 943)
+nor(22, 781, False, [199])
+
+status = [32, 627, 348, 1625, 69]
+for j in (21, 23):
+    i = j + 1
+    for n in (1155, 1710, 1665, 301, 950, 1074, 303, 1504, 1646, 1419, 1114, 1476, 1164):
+        witness = next(g for g, m in inc(n) if m == 558 and facts.get((j, g)))
+        nor(j, n, False, [witness])
+    nor(j, 252, True, [1155, 1710, 1665, 301, 950, 1258], [591])
+    transfer(j, 338, 943)
+    retain(i, 338, 943)
+    for k in (j, i):
+        nor(k, 954, False, [338])
+    nor(j, 366, True, [440,1074], [1012])
+    nor(j, 934, False, [366])
+    nor(j, 781, False, [199])
+    nor(j, 160, True, [781, 934])
+    nor(j, 669, True, [303, 1504])
+    nor(j, 1228, False, [669])
+    nor(j, 946, False, [844, 616], [454])
+    nor(j, 1412, False, [1455])
+    nor(j, 384, True, [946,1228,1258,1412])
+    nor(j, 885, False, [384])
+    nor(j, 513, True, [885,1646,954])
+    nor(j, 774, True, [1419])
+    nor(j, 889, True, [1114])
+    nor(j, 1379, True, [1476])
+    nor(j, 340, True, [1164])
+    nor(j, 1069, False, [1274])
+    for n in (1049, 443, 974, 1104, 215, 1283, 1177, 1436):
+        transfer(j, n, 943)
+        retain(i, n, 943)
+    nor(i, 507, False, [1049])
+    nor(i, 253, False, [1104])
+    nor(i, 279, True, [253,954,507])
+    nor(i, 755, False, [443])
+    nor(i, 1170, True, [781,755])
+    nor(i, 1492, False, [974])
+    nor(i, 1457, True, [781,1492])
+    nor(i, 587, False, [1283])
+    nor(i, 1111, False, [215,199], [941])
+    nor(i, 1614, True, [1177,1111,1436])
+    nor(i, 754, False, [443,199], [1422])
+    nor(i, 1595, True, [754])
+
+    for n, pipe, controls in [
+        (32,1051,[954,507,253,279]), (627,1607,[755,781,1170]),
+        (348,99,[1457,1492,781]), (1625,44,[1614,587,1436,1111]),
+        (69,1442,[1595,754]),
+    ]:
+        [(clk, src)] = inc(pipe)
+        [(load, out)] = inc(n)
+        assert clk == 943 and load == 710 and (n,558) in inc(src)
+        hold = declare(j, f"w{j} 710 ≡ false → w{j} {n} ≡ w{j-1} {n}")
+        inv = declare(j, gate(f"w{j}",src)[0])
+        copy = declare(j, passgate(f"w{j}",pipe,943))
+        save = declare(i, f"w{i} 943 ≡ false → w{i} {pipe} ≡ w{j} {pipe}")
+        extra = [m for g,m in inc(out) if m != 558 and g != 710]
+        law, simple = gate(f"w{i}",out,extra)
+        drive = declare(i, law)
+        sample = declare(i, passgate(f"w{i}",n,710))
+        args = ",".join(use(i,k) for k in controls)
+        proof.extend([
+            f"  let x : w{j} {n} ≡ w{j-1} {n} = {hold} e{j}x710 in",
+            f"  let y : w{j} {src} ≡ not (w{j} {n}) = {inv} in",
+            f"  let z : w{i} {pipe} ≡ w{j} {src} = {save} e{i}x943 ∙ {copy} e{j}x943 in",
+            f"  let u : {simple} = {drive} in",
+            f"  let f{i}x{n} : w{i} {n} ≡ w{j-1} {n} = {sample} e{i}x710 ∙ grind_qf only (x,y,z,u,{args}) in",
+        ])
+
+print("""
+abbrev pub StatusPath : Wire → Wire → Wire → Wire → Wire → Wire → Wire → Type 0
+StatusPath w18 w19 w20 w21 w22 w23 w24 =""")
+for i in range(18,25):
+    print("  ((" + ") ×\n   (".join(given[i]) + "))" + (" ×" if i < 24 else ""))
+status_proof = proof
 
 proof = flag_proof
 
@@ -2094,7 +2202,9 @@ Flag a b t u q s p =
    (word q ≡ word t + 1) × (word p ≡ word q) ×
    (pc-storage q ≡ pc-storage t + 1) × (pc-storage p ≡ pc-storage q) × AddressBus q × AddressBus p ×
    (q 710 ≡ true) × (q 1131 ≡ true) × (Latch u q s → Buffers s → pads s ≡ pc-storage q) ×
-   (BytePath b t u q s p → Cells t u q → Cells q s p → SameBytes t p))
+   (BytePath b t u q s p → Cells t u q → Cells q s p → SameBytes t p ×
+    (StatusPath a b t u q s p → (p 32 ≡ t 32) × (p 627 ≡ t 627) × (p 348 ≡ t 348) ×
+     (p 1625 ≡ t 1625) × (p 69 ≡ t 69))))
 
 abbrev Seed : Wire → Wire → Wire → Wire → Wire → Type 0
 Seed w18 w19 w20 w21 w22 =""")
@@ -2125,7 +2235,10 @@ print(f"""  let write : w24 1553 ≡ w24 845 = {write} e24x710 in
 {chr(10).join('    '+line for line in byte_proof)}
       let fst = preserve w20 w21 w22 left e21x943 e22x943 e22x534 e22x1186 e22x325 e21x654 e21x874 e22x654 e22x874 in
       let snd = preserve w22 w23 w24 right e23x943 e24x943 e24x534 e24x1186 e24x325 e23x654 e23x874 e24x654 e24x874 in
-      ({','.join(f'snd.{j} ∙ fst.{j}' for j in range(len(cells)))})))
+      (({','.join(f'snd.{j} ∙ fst.{j}' for j in range(len(cells)))}),
+       λ h.
+{chr(10).join('      '+line for line in status_proof)}
+        ({','.join(f'f24x{n} ∙ f22x{n}' for n in status)}))))
 """)
 print("""
 abbrev pub First : List ℕ → (ℕ → Wire) → Type 0
