@@ -13,8 +13,8 @@ from Rattle.cpu.specs.Decode use decode
 from Rattle.dragster.types use lift-State as State
 from Rattle.dragster.specs.Abstract use Fits, Holds
 from Rattle.dragster.specs.Ntsc use tia
-from Rattle.dragster.specs.Scope use Guarded
-from Rattle.dragster.specs.BeamTime use offset_ok, store_ok, quiet, checked_op, avoids, paint_at
+from Rattle.dragster.specs.Scope use Guarded, Safe
+from Rattle.dragster.specs.BeamTime use final_at, offset_ok, store_ok, quiet, checked_op, avoids, paint_at
 from Rattle.dragster.crate.proofs.FinalWrite use Laws, monitor
 from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs
 from Rattle.dragster.crate.proofs.Observe use empty, History
@@ -52,7 +52,7 @@ Silent k [] = true ≡ true
 Silent k (None ∷ xs) = Silent k xs
 Silent k (Some (a,v) ∷ xs) = Silent k xs × Off k a
 
-abbrev Last : ℕ → History → Type 0
+abbrev pub Last : ℕ → History → Type 0
 Last k [] = true ≡ true
 Last k (None ∷ xs) = true ≡ true
 Last k (Some (a,v) ∷ xs) = Off k a
@@ -100,23 +100,35 @@ terminal rom keys Rts c d s k lt h ok = refl
 terminal rom keys Rti c d s k lt h ok = refl
 terminal rom keys Brk c d s k lt h ok = absurd (grind_qf only ok)
 
--- FinalWrite checks both pushes of JSR and both writes of RMW. The
--- shifted operand is used only for analysis, never on the running bus.
-pub silent : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (i j k : ℕ) →
-  Guarded rom j c → Target i k → i < j → Silent k (events rom keys c d)
-silent rom keys c d i j k guard target after =
-  let b = marked rom keys in let h = guard.0 in let s = h.0 in let p = empty d in
-  let f = b.after_read p c.pc in let lt : k < 64 = omega only target in
+-- On any checked instruction, including the clear loop, all earlier
+-- writes miss TIA. A fact about the last access suffices for every slot.
+pub all : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (k : ℕ) →
+  (h : Safe rom c) → final_at rom h.0 ≡ true →
+  Last k (events rom keys c d) → Silent k (events rom keys c d)
+all rom keys c d k h final end =
+  let b = marked rom keys in let s = h.0 in let p = empty d in
+  let f = b.after_read p c.pc in
   let op : b.value p c.pc ≡ get_or rom (s.pc % 2048) 0 % 256 = grind_qf only (h.1.0,h.2.0,h.2.1) in
   let arg : b.value f (ahead c.pc 1) ≡ get_or rom (s.pc % 2048 + 1) 0 % 256 =
     grind_qf only (h.1.0,h.2.0,h.2.1) in
-  let safe = checked rom s i j k target after guard.2 in
-  let ok : checked_op (b.value p c.pc) ((b.value f (ahead c.pc 1) + (259 - k)) % 256) s ≡ true =
-    grind_qf only (op,arg,safe) in
   let P = λ (r : Watch). Silent k r.history in let L = λ (r : Watch). Last k r.history in
   let laws : Laws b P L =
     (λ r a old. old,λ r a v old ram. (old,grind only ram),λ r a v old end. (old,end)) in
-  monitor b P L laws rom c p s h.1 op arg guard.1 refl (cases (decode (b.value p c.pc)) lt ok)
+  monitor b P L laws rom c p s h.1 op arg final refl end
+
+-- FinalWrite checks both pushes of JSR and both writes of RMW. The
+-- shifted operand is used only for analysis, never on the running bus.
+pub avoiding : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j k : ℕ) →
+  (guard : Guarded rom j c) → k < 64 → avoids rom guard.0.0 k ≡ true → Silent k (events rom keys c d)
+avoiding rom keys c d j k guard lt safe =
+  let b = marked rom keys in let h = guard.0 in let s = h.0 in let p = empty d in
+  let f = b.after_read p c.pc in
+  let op : b.value p c.pc ≡ get_or rom (s.pc % 2048) 0 % 256 = grind_qf only (h.1.0,h.2.0,h.2.1) in
+  let arg : b.value f (ahead c.pc 1) ≡ get_or rom (s.pc % 2048 + 1) 0 % 256 =
+    grind_qf only (h.1.0,h.2.0,h.2.1) in
+  let ok : checked_op (b.value p c.pc) ((b.value f (ahead c.pc 1) + (259 - k)) % 256) s ≡ true =
+    grind_qf only (op,arg,safe) in
+  all rom keys c d k h guard.1 (cases (decode (b.value p c.pc)) lt ok)
   where
     cases : (o : Option Instr) →
       let b = marked rom keys in let f = b.after_read (empty d) c.pc in
@@ -130,3 +142,8 @@ silent rom keys c d i j k guard target after =
     cases None lt ok = absurd (grind_qf only ok)
     cases (Some instr) lt ok = terminal rom keys instr c ((marked rom keys).after_read (empty d) c.pc)
       guard.0.0 k lt guard.0.1 ok
+
+pub silent : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (i j k : ℕ) →
+  Guarded rom j c → Target i k → i < j → Silent k (events rom keys c d)
+silent rom keys c d i j k guard target after =
+  avoiding rom keys c d j k guard (omega only target) (checked rom guard.0.0 i j k target after guard.2)

@@ -1,0 +1,341 @@
+-- NUSIZ is intentionally reprogrammed in other parts of the frame.
+-- Confine the invariant to two control-flow regions. Each incoming
+-- edge must set the right byte and each internal step must preserve it.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, Option, None, Some, true, false, refl, cond, not, eqb, leb, ltb, ℕ, inl, inr, ⊤,
+  ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌&&◌, ◌||◌, ◌⊎◌, ◌≡◌, ◌≤◌, ◌<◌
+from native.List use get_elem?, get_or
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run, step
+from Rattle.dragster.types use lift-State as State, lift-Next as Next, One, Two, Stuck, position-Pulse as Pulse
+from Rattle.dragster.specs.Abstract use a_step, Holds, Keeps, Fits
+from Rattle.dragster.specs.Bound use Bound, vector, Wired, machine
+from Rattle.dragster.specs.Position use Initialized, Ready
+from Rattle.dragster.specs.Scope use Monitored, RasterSafe
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Ntsc use tia, stall
+from Rattle.dragster.specs.Video use Face
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.crate.proofs.Install use Installed
+from Rattle.dragster.crate.proofs.Readout use Entry
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring, slice
+from Rattle.dragster.crate.proofs.Observe use empty, tap, History
+from Rattle.dragster.crate.proofs.Contact use Contact, receipt, tick
+from Rattle.dragster.crate.proofs.Processor use
+  Watch, Monitor, System, At, From, Pads, pin, one, total, projects
+from Rattle.dragster.crate.proofs.Tape use step-same
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Position use after-reset
+from Rattle.dragster.crate.proofs.StartupLock use timing
+from Rattle.dragster.crate.proofs.StartupMatch use Code, exit
+from Rattle.dragster.crate.proofs.VerticalSync use stamp, times
+from Rattle.dragster.crate.proofs.Quiet use reach
+from Rattle.dragster.crate.proofs.Console use replay-step
+from Rattle.dragster.crate.proofs.Sound use Steps, step-sound
+from Rattle.dragster.crate.proofs.Coupling use strobe
+from Rattle.dragster.crate.proofs.Sweep use Span, reads
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.crate.proofs.Pads use Write, byte, column
+from Rattle.dragster.crate.proofs.Graphics use Wire, bit
+from Rattle.dragster.crate.proofs.Positioning use Retained0, Retained1, Setup, CircuitRow
+from Rattle.dragster.crate.proofs.PlayerGuard use Allowed, instruction, rule
+from Rattle.dragster.crate.proofs.PlayerStrip use HistoryOK
+from Rattle.dragster.crate.proofs.PlayerConfig use
+  Board, Storage, lines, retain, written, size00, size01, size02, size10, size11, size12,
+  Fixed, fixed, seal, Range, Sizes, spread
+
+from Rattle.dragster.specs.BeamTime use inside, avoids_region as avoids, known, issues, protected, sizes_at as check, tested
+
+abbrev pub Verified : (rom : List ℕ) → RasterSafe rom → Type 0
+Verified rom graph = (i : ℕ) (s : State) → get_elem? graph.0 i ≡ Some s → check rom s ≡ true
+
+abbrev Guard : (rom : List ℕ) → RasterSafe rom → ℕ → ℕ → ℕ → Type 0
+Guard rom graph lo k v = (0xF00C < lo) × (k < 37) ×
+  ((i : ℕ) (s : State) → get_elem? graph.0 i ≡ Some s → protected rom s lo k v ≡ true)
+
+-- A one-instruction version of Sweep.unbounded for a full-address
+-- history. The prefix includes all of the opcode's stalled reads.
+abbrev Quiet : Pads → ℕ → ℕ → ℕ → Type 0
+Quiet cpu k = Span cpu (λ p. strobe k p ≡ false)
+
+abbrev Cover : Pads → ℕ → ℕ → Watch → Type 0
+Cover cpu k t w = Allowed k w.history → Quiet cpu k t w.console.beam.now
+
+quiet : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) (s : State) (k : ℕ) →
+  At sys c d → k < 37 → Holds s c → Monitored rom s → tested rom s k ≡ true →
+  Quiet cpu k d.beam.now (step Machine (bus rom keys) c d).1.beam.now
+quiet rom keys cpu sys c d s k at small holds mon ok =
+  let m = tap Machine (bus rom keys) in let t = d.beam.now in
+  let guard = rule k in
+  let study : Monitor m cpu (Cover cpu k t) =
+    (λ w a prev h good j lo hi.
+      let n = w.console.beam.now in
+      let split : (j ≤ n) ⊎ (n < j) = omega in
+      elim split [
+        inl old ↦ prev good j lo old
+      | inr cur ↦ grind_qf only (reads cpu n (stall w.console.beam) (a % 8192) h j cur hi) ],
+     λ w a v prev h good j lo hi.
+      let n = w.console.beam.now in
+      let act = guard.2 w.history a v (pin cpu (n + 1)) good h in
+      let split : (j ≤ n) ⊎ (j ≡ n + 1) = omega only hi in
+      elim split [
+        inl old ↦ prev act.0 j lo old
+      | inr last ↦
+          let off : strobe k (pin cpu (n + 1)) ≡ false = grind only (act.1,small) in
+          ap (λ i. strobe k (pin cpu i)) last ∙ off ]) in
+  let start : Cover cpu k t (empty d) = λ good j lo hi. absurd (omega only (lo,hi)) in
+  let proj = projects rom keys in
+  let same = step-same Watch Machine m (bus rom keys) (λ w. w.console) proj c (empty d) in
+  let all = one rom keys cpu sys m proj (Cover cpu k t) study c (empty d) at start in
+  let history = instruction rom keys c (empty d) s k (omega only small) holds mon ok refl in
+  subst (λ z. Quiet cpu k t z.beam.now) (sym same.1) (all.0 history)
+
+outside : (before : ℕ → ℕ) (lo : ℕ) (next : Next) (r : Cpu × Atari × Option ℕ) →
+  Steps before next r → avoids lo next ≡ true → inside lo r.0.pc ≡ false
+outside before lo Stuck r h ok = absurd (grind_qf only ok)
+outside before lo (One t) r h ok = ap (inside lo) h.0.0.0 ∙ grind_qf only ok
+outside before lo (Two t u) r h ok =
+  elim h.0 [
+    inl a ↦ ap (inside lo) a.0.0 ∙ grind_qf only ok
+  | inr b ↦ ap (inside lo) b.0.0 ∙ grind_qf only ok ]
+
+miss : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (before : ℕ → ℕ)
+  (s : State) (lo : ℕ) → Holds s c → Keeps before s d.ram →
+  avoids lo (a_step rom s) ≡ true → inside lo (step Machine (bus rom keys) c d).0.pc ≡ false
+miss rom keys c d before s lo h keep avoids =
+  let along = replay-step Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) c d in
+  let b : Atari = record { ram = d.ram; heard = 0 } in
+  let r = step Atari (machine rom along.0) c b in
+  let moves = step-sound rom along.0 before s c b h keep in
+  ap (λ u. inside lo u.pc) (sym along.1.0) ∙ outside before lo (a_step rom s) r moves avoids
+
+value : (a : Option ℕ) (x v : ℕ) → Fits a x → known a v ≡ true → x ≡ v
+value None x v h ok = absurd (grind_qf only ok)
+value (Some a) x v h ok = grind only (h,ok)
+
+abbrev direct : Cpu → ℕ → ℕ → Pulse
+direct c k v = record { pc = c.pc; indexed = false; base = k; value = v; x = c.x; y = c.y }
+
+ready : (rom : List ℕ) (c : Cpu) (s : State) (k v : ℕ) →
+  Holds s c → Monitored rom s → issues rom s k v ≡ true → Ready rom (direct c k v) c
+ready rom c s k v h mon ok =
+  ((omega only (h.0,mon.0.0),omega only (h.0,mon.0.1),grind only (h.0,ok),
+     grind only (h.0,mon.0.0,mon.0.1,ok)),
+   refl,value s.a c.a v h.1 (grind_qf only ok),refl,λ _. refl)
+
+abbrev AtWrite : Pads → ℕ → ℕ → ℕ → Type 0
+AtWrite b k v t = Write (b (6 * t + 4)) (b (6 * t + 5)) k v
+
+abbrev pub Trace : List ℕ → Inputs → Cpu → Machine → Pads → Pads → ℕ → ℕ → ℕ → Type 0
+Trace rom keys c d b cpu lo k v =
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  (i : ℕ) → 1028 ≤ i →
+  (inside lo (r i).0.pc ≡ true → Quiet cpu k (r i).1.beam.now (r (suc i)).1.beam.now) ×
+  (inside lo (r i).0.pc ≡ false → inside lo (r (suc i)).0.pc ≡ true →
+    AtWrite b k v (r (suc i)).1.beam.now)
+
+trace : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (b cpu : Pads)
+  (sys : System rom keys cpu) → Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom →
+  Contact rom keys c d b → From sys c d 1028 →
+  (graph : RasterSafe rom) (lo k v : ℕ) → Guard rom graph lo k v →
+  Trace rom keys c d b cpu lo k v
+trace rom keys c d b cpu sys bound reset wired init contact live graph lo k v guard i late =
+  let m = bus rom keys in let dev = device rom keys in let ram = λ (z : Machine). z.ram in
+  let wire = wiring rom keys in let t = run Machine m 273 c d in let r = run Machine m i c d in
+  let fine = total rom keys c d bound reset wired in
+  let start = after-reset Machine rom dev ram wire init bound d c reset wired in
+  let mem = (reach Machine rom dev ram wire graph t.0 t.1 start (i - 273)).0 in
+  let same = join Machine m 273 (i - 273) i c d (omega only late) (fine 273) in
+  let s = mem.1 in let h = subst (Holds s) (sym same.0) mem.3 in
+  let keep = subst (λ z. Keeps t.1.ram s z.ram) (sym same.1) mem.4 in
+  let mon = graph.3 mem.0 s mem.2 in let ok = guard.2 mem.0 s mem.2 in
+  let when = (times rom keys c d bound reset wired).0 i in
+  let state : (run Machine m 1 r.0 r.1).0 ≡ (step Machine m r.0 r.1).0 = grind only in
+  let next = (join Machine m i 1 (suc i) c d omega (fine i)).0 ∙ state in
+  (λ on.
+    let prev = sym (ap (inside lo) h.0) ∙ on in
+    subst (Quiet cpu k r.1.beam.now) when
+      (quiet rom keys cpu sys r.0 r.1 s k (live i late) guard.1 h mon (grind_qf only (ok,prev))),
+   λ off on.
+    let prev = sym (ap (inside lo) h.0) ∙ off in
+    let cur = sym (ap (λ x. inside lo x.pc) next) ∙ on in
+    let avoid = miss rom keys r.0 r.1 t.1.ram s lo h keep in
+    let sent : issues rom s k v ≡ true = grind only (ok,prev,avoid,cur) in
+    let act = receipt rom keys c d i (direct r.0 k v) (ready rom r.0 s k v h mon sent) in
+    let seen : tia (k % 8192) ≡ true = grind only guard.1 in
+    let actual = act.1 b contact seen in
+    subst (AtWrite b k v) when
+      (subst (λ a. AtWrite b a v (stamp rom keys c d i)) (omega only guard.1) actual))
+
+-- Last is a derived result about an actual bus write followed by a
+-- complete quiet interval. It is not a prescribed latch value.
+abbrev pub Last : Pads → Pads → ℕ → ℕ → ℕ → Type 0
+Last b cpu k v t = (j : ℕ) × (j ≤ t) × AtWrite b k v j × Quiet cpu k j t
+
+extend : (b cpu : Pads) (k v t u : ℕ) → Last b cpu k v t → t ≤ u →
+  Quiet cpu k t u → Last b cpu k v u
+extend b cpu k v t u last order silence =
+  (last.0,omega only (last.1,order),last.2,λ j lo hi.
+    let cases : (j ≤ t) ⊎ (t < j) = omega in
+    elim cases [ inl earlier ↦ last.3 j lo earlier | inr later ↦ silence j later hi ])
+
+pub last : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (b cpu : Pads)
+  (lo k v : ℕ) → Bound rom → c.pc ≡ vector rom → Wired c → Code rom → c.pc ≡ 0xF000 →
+  0xF00C < lo → Trace rom keys c d b cpu lo k v →
+  (i : ℕ) → 1028 ≤ i → let r = run Machine (bus rom keys) i c d in
+  inside lo r.0.pc ≡ true → Last b cpu k v r.1.beam.now
+last rom keys c d b cpu lo k v bound reset wired code entry after all zero late hit =
+  absurd (omega only late)
+last rom keys c d b cpu lo k v bound reset wired code entry after all (suc i) late hit =
+  let m = bus rom keys in let r = run Machine m i c d in let q = run Machine m (suc i) c d in
+  let cases : (suc i ≡ 1028) ⊎ (1028 ≤ i) = omega only late in
+  elim cases [
+    inl start ↦
+      let pc = ap (λ j. (run Machine m j c d).0.pc) start ∙ (exit rom keys c d code entry).0 in
+      absurd (grind only (pc,hit,after))
+  | inr step ↦ elim (either (inside lo r.0.pc)) [
+      inl old ↦
+        let prev = last rom keys c d b cpu lo k v bound reset wired code entry after all i step old in
+        let order = (times rom keys c d bound reset wired).1 i (suc i) omega in
+        extend b cpu k v r.1.beam.now q.1.beam.now prev order ((all i step).0 old)
+    | inr new ↦
+        (q.1.beam.now,omega,(all i step).1 new hit,λ j lo hi. absurd (omega only (lo,hi))) ] ]
+
+-- The NOP at $F1DE takes two physical reads in addition to the
+-- pending WSYNC wait. Its quiet prefix closes the gap up to release.
+abbrev pub Pair : Pads → Pads → ℕ → Type 0
+Pair b cpu o = Last b cpu 4 6 o × Last b cpu 5 1 o
+
+pub sources : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (b cpu : Pads)
+  (sys : System rom keys cpu) → Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom →
+  Code rom → c.pc ≡ 0xF000 → Contact rom keys c d b → From sys c d 1028 →
+  (graph : RasterSafe rom) → Verified rom graph →
+  (j n x : ℕ) (h : Installed rom keys c d j n x) → Entry rom keys c d j n x h →
+  let m = bus rom keys in let r = run Machine m j c d in let a = car r.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let i = (h.0.3 clean over).0 in let o = release (run Machine m i r.0 r.1).1.beam in
+  Pair b cpu o
+sources rom keys c d b cpu sys bound reset wired init code entry contact live graph monitor
+    j n x h fetch clean over =
+  let m = bus rom keys in let r = run Machine m j c d in let view = h.0.3 clean over in
+  let i = view.0 in let at = run Machine m i r.0 r.1 in let o = release at.1.beam in
+  let t = j + i in let cur = run Machine m t c d in let nxt = run Machine m (suc t) c d in
+  let same = join Machine m j i t c d refl (total rom keys c d bound reset wired j) in
+  let late : 1028 ≤ t = omega only ((timing rom keys c d bound reset wired init j n x h clean over).0) in
+  let pos = ap (λ z. z.pc) same.0 ∙ view.2.0 in
+  let start : cur.1.beam.now ≤ o = omega only (ap (λ z. z.beam.now) same.1) in
+  let top : nxt.1.beam.now ≡ o + 2 =
+    sym ((times rom keys c d bound reset wired).0 t) ∙
+    ap (λ z. (step Machine m z cur.1).1.beam.now) same.0 ∙
+    ap (λ z. (step Machine m at.0 z).1.beam.now) same.1 ∙
+    ap (λ z. z.now) (fetch clean over).0.1 in
+  let run-to = λ (lo k v : ℕ) (guard : Guard rom graph lo k v) (less : lo ≤ 0xF1DE).
+    let inside-now : inside lo cur.0.pc ≡ true = grind only (pos,less) in
+    let proof = trace rom keys c d b cpu sys bound reset wired init contact live graph lo k v guard in
+    let seen = last rom keys c d b cpu lo k v bound reset wired code entry guard.0 proof t late inside-now in
+    extend b cpu k v cur.1.beam.now o seen start
+      (λ l below above. (proof t late).0 inside-now l below (omega only (top,above))) in
+  (run-to 0xF16B 4 6 (omega,omega,λ i s hit. grind_qf only (monitor i s hit)) omega,
+   run-to 0xF16F 5 1 (omega,omega,λ i s hit. grind_qf only (monitor i s hit)) omega)
+
+abbrev pub Retained : Pads → ℕ → Wire → Wire → Type 0
+Retained b o u v =
+  (t : ℕ) → Range o t → Retained0 u (b t) × Retained1 v (b t)
+
+-- Relate the recovered values directly to the D0..D2 lines on the
+-- two writes in this lane. The graph need not identify a unique caller.
+pub hold : (b cpu : Pads) (o j k : ℕ) →
+  Board b cpu → Storage b → Fixed b o → Pair b cpu o →
+  Write (b (j + 4)) (b (j + 5)) 4 6 → Write (b (k + 4)) (b (k + 5)) 5 1 →
+  Retained b o (b (j + 5)) (b (k + 5))
+hold b cpu o j k board storage stable pair left right t bounds =
+  let p = b (j + 4) in let u = b (j + 5) in let q = b (k + 4) in let v = b (k + 5) in
+  let cells = lines b board.2 storage in let base = 6 * o + 5 in
+  let a = pair.0 in let d = pair.1 in let first = 6 * a.0 in let second = 6 * d.0 in
+  let before : first + 5 ≤ base = omega only a.1 in
+  let later : second + 5 ≤ base = omega only d.1 in
+  let no0 : (n : ℕ) → first + 5 < 6 * n + 5 → 6 * n + 5 ≤ base → strobe 4 (pin cpu n) ≡ true → ⊥ =
+    λ n lo hi hit. grind_qf only (hit,a.3 n (omega only lo) (omega only hi)) in
+  let no1 : (n : ℕ) → second + 5 < 6 * n + 5 → 6 * n + 5 ≤ base → strobe 5 (pin cpu n) ≡ true → ⊥ =
+    λ n lo hi hit. grind_qf only (hit,d.3 n (omega only lo) (omega only hi)) in
+  let eq = stable t bounds in
+  let x0 = retain b cpu size00 (first + 5) base (bit 6 7) board cells.4 omega before
+    (written b size00 first 4 6 cells.4 a.2 refl) (λ n lo hi hit. absurd (no0 n lo hi hit)) in
+  let x1 = retain b cpu size01 (first + 5) base (bit 6 6) board cells.5 omega before
+    (written b size01 first 4 6 cells.5 a.2 refl) (λ n lo hi hit. absurd (no0 n lo hi hit)) in
+  let x2 = retain b cpu size02 (first + 5) base (bit 6 5) board cells.6 omega before
+    (written b size02 first 4 6 cells.6 a.2 refl) (λ n lo hi hit. absurd (no0 n lo hi hit)) in
+  let y0 = retain b cpu size10 (second + 5) base (bit 1 7) board cells.7 omega later
+    (written b size10 second 5 1 cells.7 d.2 refl) (λ n lo hi hit. absurd (no1 n lo hi hit)) in
+  let y1 = retain b cpu size11 (second + 5) base (bit 1 6) board cells.8 omega later
+    (written b size11 second 5 1 cells.8 d.2 refl) (λ n lo hi hit. absurd (no1 n lo hi hit)) in
+  let y2 = retain b cpu size12 (second + 5) base (bit 1 5) board cells.9 omega later
+    (written b size12 second 5 1 cells.9 d.2 refl) (λ n lo hi hit. absurd (no1 n lo hi hit)) in
+  let l = byte p u left.0 left.1 left.2 left.3 ∙ left.6 in
+  let r = byte q v right.0 right.1 right.2 right.3 ∙ right.6 in
+  let same = λ (i : ℕ). ap (λ z. bit z i) l in
+  let diff = λ (i : ℕ). ap (λ z. bit z i) r in
+  let resp0 = (storage.0 (j + 5)).1 in
+  let resp1 = (storage.0 (k + 5)).1 in
+  ((resp0,(storage.0 t).2,λ on.
+     (eq.0 ∙ x0 ∙ sym ((column 7 u omega).0 ∙ same 7),
+      eq.1 ∙ x1 ∙ sym ((column 6 u omega).0 ∙ same 6),
+      eq.2 ∙ x2 ∙ sym ((column 5 u omega).0 ∙ same 5))),
+   (resp1,(storage.0 t).3,λ on.
+     (eq.3 ∙ y0 ∙ sym ((column 7 v omega).0 ∙ diff 7),
+      eq.4 ∙ y1 ∙ sym ((column 6 v omega).0 ∙ diff 6),
+      eq.5 ∙ y2 ∙ sym ((column 5 v omega).0 ∙ diff 5))))
+
+-- Direct adapter to the setup indices and clock in Broadcast.Screen.
+pub prepare : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (b cpu : Pads)
+  (sys : System rom keys cpu) → Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom →
+  Code rom → c.pc ≡ 0xF000 → Contact rom keys c d b → From sys c d 1028 →
+  (graph : RasterSafe rom) → Verified rom graph → Board b cpu → Storage b →
+  (j n x : ℕ) (h : Installed rom keys c d j n x) → Entry rom keys c d j n x h →
+  let m = bus rom keys in let r = run Machine m j c d in let a = car r.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let i = (h.0.3 clean over).0 in let o = release (run Machine m i r.0 r.1).1.beam in
+  let t = λ (l : ℕ). tick rom keys c d (j + (h.0.0.0 + l)) in
+  (xs : History) (face : Face) → HistoryOK b o xs face rom →
+  Retained b o (b (t 293 + 5)) (b (t 295 + 5)) × Sizes b o
+prepare rom keys c d b cpu sys bound reset wired init code entry contact live graph monitor board storage
+    j n x h fetch clean over xs face hist =
+  let m = bus rom keys in let r = run Machine m j c d in let view = h.0.3 clean over in
+  let o = release (run Machine m view.0 r.0 r.1).1.beam in
+  let t = λ (l : ℕ). tick rom keys c d (j + (h.0.0.0 + l)) in
+  let a : Pulse = record { pc = 0xF169; indexed = false; base = 4; value = 6; x = 2; y = 255 } in
+  let f : Pulse = record { pc = 0xF16D; indexed = false; base = 5; value = 1; x = 2; y = 255 } in
+  let left = (h.1 293 omega a refl).1.1 b contact refl in
+  let right = (h.1 295 omega f refl).1.1 b contact refl in
+  let pair = sources rom keys c d b cpu sys bound reset wired init code entry contact live graph monitor
+    j n x h fetch clean over in
+  let same = fixed b cpu o board storage (seal b cpu o xs face rom board hist) in
+  let cells = hold b cpu o (t 293) (t 295) board storage same pair left right in
+  let base = 6 * o + 5 in let range : Range o base = (omega,omega) in
+  let start = cells base range in
+  (cells,spread b o storage same base base range range
+    (b (t 293 + 4),b (t 293 + 5),left,start.0)
+    (b (t 295 + 4),b (t 295 + 5),right,start.1))
+
+abbrev pub Unsized : Setup → ℕ → Pads → Type 0
+Unsized = CircuitRow (λ _. ⊤) (λ _. ⊤)
+
+-- Only the two size-dependent predicates are supplied. The same
+-- counter, transfer and sample evidence passes through unchanged.
+pub supply : (b : Pads) (o : ℕ) (u v : Wire) (s : Setup) (y : ℕ) → y < 8 →
+  Retained b o u v → Unsized s y (slice b o y) →
+  CircuitRow (Retained0 u) (Retained1 v) s y (slice b o y)
+supply b o u v s y row sizes h =
+  let r = 6 * o + 456 * y in
+  let a = h.3 in let d = h.4 in let f = h.5 in let g = h.6 in let j = h.7 in
+  (h.0,h.1,h.2,
+   (a.0,a.1,(sizes (r + 163) (omega,omega only row)).0,a.3,a.4,a.5,a.6,a.7,a.8,a.9,a.10,a.11,a.12),
+   (d.0,d.1,(sizes (r + 179) (omega,omega only row)).1,d.3,d.4,d.5,d.6,d.7,d.8,d.9,d.10,d.11,d.12),
+   (f.0,f.1,(sizes (r + 211) (omega,omega only row)).1,f.3,f.4,f.5,f.6,f.7,f.8,f.9,f.10,f.11,f.12),
+   (g.0,g.1,(sizes (r + 227) (omega,omega only row)).0,g.3,g.4,g.5,g.6,g.7,g.8,g.9,g.10,g.11,g.12),
+   (j.0,j.1,(sizes (r + 291) (omega,omega only row)).0,j.3,j.4,j.5,j.6,j.7,j.8,j.9,j.10,j.11,j.12),
+   h.8,h.9,h.10,h.11)

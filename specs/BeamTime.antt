@@ -2,7 +2,7 @@
 -- against a_step, and does not trust the search or the proposed labels.
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, leb, ◌^◌, Option, None, Some, cond, eqb, false, not, true, ℕ, ◌⊎◌,
+    Bool, List, leb, ltb, ◌^◌, Option, None, Some, cond, eqb, false, not, true, ℕ, ◌⊎◌,
     ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌&&◌, ◌||◌
 from native.List use get_elem?, get_or
 from Rattle.cpu.types use
@@ -13,6 +13,7 @@ from Rattle.cpu.specs.Decode use decode
 from Rattle.dragster.types use lift-State as State, lift-Next as Next, Stuck, One, Two
 from Rattle.dragster.specs.Abstract use Under, a_step, blank, Holds, top_state
 from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Palette use initial_clear
 from Rattle.dragster.specs.Bound use machine, starts_word
 
 abbrev pub address_cost : Bool → Mode → ℕ
@@ -123,7 +124,7 @@ abbrev pub quiet_at : List ℕ → State → Bool
 quiet_at rom s = checked_op (get_or rom (s.pc % 2048) 0 % 256) (get_or rom (s.pc % 2048 + 1) 0 % 256) s
 
 -- A kernel prefix starts at $F10C. The separately checked suffix
--- starts at $F1BF, where all seven setup writes must be protected.
+-- starts at $F1BF, which protects all of the setup writes.
 abbrev pub paint_index : ℕ → ℕ → ℕ
 paint_index pc i = cond (eqb pc 0xF10C) i 302
 
@@ -134,12 +135,21 @@ avoids rom s addr =
   let k = s.pc % 2048 in
   checked_op (get_or rom k 0 % 256) ((get_or rom (k + 1) 0 % 256 + (259 - addr)) % 256) s
 
+-- After HMCLR, only instruction 287 can launch horizontal motion.
+-- It is the HMOVE immediately following the last position WSYNC.
+abbrev pub motion_at : List ℕ → State → ℕ → Bool
+motion_at rom s i =
+  (leb i 191 || avoids rom s 10) && (leb i 199 || avoids rom s 36) &&
+  (leb i 199 || avoids rom s 43) && (leb i 199 || eqb i 287 || avoids rom s 42) &&
+  (leb i 225 || avoids rom s 32) && (leb i 267 || avoids rom s 33) &&
+  (leb i 237 || avoids rom s 16) && (leb i 279 || avoids rom s 17)
+
 abbrev pub paint_at : List ℕ → State → ℕ → Bool
 paint_at rom s i =
   (leb i 187 || avoids rom s 13) && (leb i 188 || avoids rom s 14) &&
   (leb i 189 || avoids rom s 15) && (leb i 193 || avoids rom s 6) &&
   (leb i 194 || avoids rom s 7) && (leb i 290 || avoids rom s 9) &&
-  (leb i 301 || avoids rom s 8)
+  (leb i 301 || avoids rom s 8) && motion_at rom s i
 
 -- For the full run, require bit 7 high at every RMW and both
 -- stack writes. Neither access can select the TIA on a 13-bit bus.
@@ -209,6 +219,52 @@ vertical_at rom s =
   let k = s.pc % 2048 in
   vertical_op (get_or rom k 0 % 256) (get_or rom (k + 1) 0 % 256) s &&
   passages s.pc (a_step rom s)
+
+abbrev pub one : Option ℕ → Bool
+one None = false
+one (Some v) = eqb v 1
+
+-- Shift the low operand to put alias k at 3, and k+64 at 67.
+abbrev pub tested : List ℕ → State → ℕ → Bool
+tested rom s k =
+  let i = s.pc % 2048 in
+  let op = get_or rom i 0 % 256 in let operand = get_or rom (i + 1) 0 % 256 in
+  checked_op op ((operand + 259 - k) % 256) s ||
+    (leb 37 k && leb k 38 && eqb s.pc 0xF6DB && eqb op 0x95 && one s.a)
+
+abbrev pub player_at : List ℕ → State → Bool
+player_at rom s =
+  initial_clear s 0 ||
+    (tested rom s 11 && tested rom s 12 && tested rom s 37 && tested rom s 38 &&
+     tested rom s 29 && tested rom s 30 && tested rom s 39)
+
+-- At $F177 the detour changes NUSIZ0. It returns to $F17A and skips
+-- the score. Keep the loop back to the score at $F1FE.
+abbrev pub inside : ℕ → ℕ → Bool
+inside lo pc = leb lo pc && ltb pc 0xF200 && (ltb pc 0xF177 || leb 0xF181 pc)
+
+abbrev pub avoids_region : ℕ → Next → Bool
+avoids_region lo Stuck = false
+avoids_region lo (One t) = not (inside lo t.pc)
+avoids_region lo (Two t u) = not (inside lo t.pc) && not (inside lo u.pc)
+
+abbrev pub known : Option ℕ → ℕ → Bool
+known None v = false
+known (Some a) v = eqb a v
+
+-- The predecessor must actually write k from A. The graph certifies
+-- both the known value of A and the two decoded bytes at that site.
+abbrev pub issues : List ℕ → State → ℕ → ℕ → Bool
+issues rom s k v =
+  let i = s.pc % 2048 in
+  eqb (get_or rom i 0 % 256) 0x85 && eqb (get_or rom (i + 1) 0 % 256) k && known s.a v
+
+abbrev pub protected : List ℕ → State → ℕ → ℕ → ℕ → Bool
+protected rom s lo k v =
+  cond (inside lo s.pc) (tested rom s k) (avoids_region lo (a_step rom s) || issues rom s k v)
+
+abbrev pub sizes_at : List ℕ → State → Bool
+sizes_at rom s = protected rom s 0xF16B 4 6 && protected rom s 0xF16F 5 1
 
 abbrev pub Label : List ℕ → List State → List ℕ → ℕ → State → Type 0
 Label rom seen ds i s =

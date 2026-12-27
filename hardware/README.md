@@ -71,11 +71,11 @@ and the absence of any physical RSYNC after the second one. They use
 [Processor.System](Processor.antt). The general entry point takes a
 live fetch and device relation. The cold entry point constructs the
 device relation and requires the processor relation only after 1,028
-instructions. It still requires
-the startup gate, timing and data laws in `EntryGates`, `LoopPaths` and
-the other arguments to `from-cold`. The latter six loop bytes still
-occur in those paths. `FinalBranch` covers the last six reads through
-the untaken BNE.
+instructions. It still requires the startup gate, timing and data
+laws in `EntryGates`, `LoopPaths` and the other arguments to `from-cold`.
+The cartridge check includes all twelve startup bytes. [StartupPad](StartupPad.antt)
+uses the read driver and WSYNC feedback for the two pre-loop steps.
+`FinalBranch` covers the last six reads through the untaken BNE.
 
 The order of the proofs matters. [Erase](Erase.antt) uses the 128
 RAM stores in the second half of the clearing loop. [Untimed](Untimed.antt)
@@ -573,6 +573,20 @@ at phase zero. The next read reconciles the two.
   `Screen` returns those writes and the direction for all ordinary
   and extra read cycles. The shared transfer equations give the TIA
   samples.
+* [PlayerPrefix](PlayerPrefix.antt) traces every mirrored clear from
+  register 3 through 63 to its own last write in the loop. The cold
+  path uses the actual intervals between those stores, including the
+  final wrap. [PlayerGuard](PlayerGuard.antt) protects both aliases of
+  REFP, VDELP, VDELBL and ENAM after startup. [PlayerSources](PlayerSources.antt)
+  checks all entries into the score code for the two NUSIZ writes.
+  The excursion from $F177 changes NUSIZ but skips the score.
+* [RasterCommands](RasterCommands.antt) recovers the position and
+  motion writes and their timing from the same execution.
+  [RasterCircuit](RasterCircuit.antt) builds the counter and motion
+  histories. It still needs the two disarmed comparator latches at
+  setup sample 4. [PlayerClear](PlayerClear.antt) uses the configuration
+  cells, divider feedback and serializers to construct all four
+  player windows for the lane.
 * [IoSelect](IoSelect.antt) decodes 13 address pads and supplies
   the cartridge interface. Its `read` and `write` lemmas check against
   the behavioral RAM and timer. Other peripheral responses remain
@@ -584,12 +598,14 @@ at phase zero. The next read reconciles the two.
   distinguishes blanking from a visible picture, with a deadline for
   **every** visible row. Showing that the decimal point is present
   and the decoder will emit a number also needs clear retention,
-  network and ball timing. [Missile](Missile.antt) uses initial
-  enable-cell states, no further selects and circuit samples to
-  exclude the two missiles from the priority decision.
+  network and ball timing. [MissileCells](MissileCells.antt) derives
+  both enable states and the absence of later selects from the same
+  bus and continuous storage laws.
 * [FieldWrite](FieldWrite.antt) traces the three zero stores to PF0,
   PF1 and PF2. [PfStore](PfStore.antt) and [Playfield](Playfield.antt)
   use storage and column transfer equations to exclude playfield ink.
+  [FieldColumns](FieldColumns.antt) obtains the column values from
+  the pass gates and retained bits over the eight rows.
 * The local processor law, memory pin responses, row and latch equations, register
   feedback, priority, output gates and sync circuitry
   are still conditional. In particular the
@@ -661,9 +677,9 @@ remaining physical conditions in `Broadcast.Screen`.
 |---|---|
 | Instruction-final writes on TIA pins | `Contact`, derived from the board |
 | Pad agreement for every access of the actual strip, including reads | `Coupled`, derived from the board |
-| Low-phase feedback, motion settling and gates, HMP storage | `Storage` |
-| Counter transfers, raster, decode gates and retained size bits | `CircuitRow` |
-| Continuous live and delayed storage, selectors, VDEL and serializer drive | [PlayerStrip.Storage and Windows](PlayerStrip.antt) |
+| Low-phase feedback, motion gates, HMP storage and two disarmed latches | [RasterCircuit.Hardware](RasterCircuit.antt) |
+| Counter transfers, local raster gates and divider feedback | `RasterCircuit.Hardware` and [PlayerSpacing.Switches](PlayerSpacing.antt) |
+| Continuous live, delayed and configuration storage, selector and serializer circuits | [PlayerClear.Electrical](PlayerClear.antt) |
 | Competing objects, palette, gaps, blanking and output switch conditions | `Cell` |
 | Decimal storage, phases, counter seeds, isolation, decoder gates and player gaps | `Network`, `Raster`, `Channels`, `Store`, `Decoder`, `Between` |
 | Sync transfer phases, latch settling and retention, inactive vertical sync, driver switches | `Sync.Continuous` |

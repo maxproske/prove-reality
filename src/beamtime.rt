@@ -197,7 +197,8 @@ pub fn quiet_at(rom: &[u8], s: &State) -> bool
 }
 
 // After each setup store, check both aliases of that register.
-// The suffix at $F1BF protects all seven throughout.
+// Only instruction 287 can write HMOVE following HMCLR.
+// The suffix at $F1BF protects every setup register throughout.
 #[total]
 pub fn guard(rom: &[u8], s: &State, base: u16, i: u16) -> bool
     ensures {
@@ -217,6 +218,14 @@ pub fn guard(rom: &[u8], s: &State, base: u16, i: u16) -> bool
         && (index <= 194 || checked_op(op, v.wrapping_add(252), s))
         && (index <= 290 || checked_op(op, v.wrapping_add(250), s))
         && (index <= 301 || checked_op(op, v.wrapping_add(251), s))
+        && (index <= 191 || checked_op(op, v.wrapping_add(249), s))
+        && (index <= 199 || checked_op(op, v.wrapping_add(223), s))
+        && (index <= 199 || checked_op(op, v.wrapping_add(216), s))
+        && (index <= 199 || index == 287 || checked_op(op, v.wrapping_add(217), s))
+        && (index <= 225 || checked_op(op, v.wrapping_add(227), s))
+        && (index <= 267 || checked_op(op, v.wrapping_add(226), s))
+        && (index <= 237 || checked_op(op, v.wrapping_add(243), s))
+        && (index <= 279 || checked_op(op, v.wrapping_add(242), s))
 }
 
 #[total]
@@ -302,6 +311,77 @@ pub fn vertical_at(rom: &[u8], s: &State) -> bool
 {
     let k = (s.pc % 2048) as usize;
     vertical_op(read(rom, k), read(rom, k + 1), s) && passages(s.pc, a_step(rom, *s))
+}
+
+ghost { from Rattle.dragster.specs.BeamTime use tested, player_at };
+
+#[total]
+fn player_test(rom: &[u8], s: &State, k: u8) -> bool
+    ensures { result ≡ tested rom.now s.now k }
+{
+    let i = (s.pc % 2048) as usize;
+    let op = read(rom, i);
+    let operand = read(rom, i + 1);
+    let shifted = ((operand as u16 + 259 - k as u16) % 256) as u8;
+    let one = match s.a { Some(a) => a == 1, None => false };
+    checked_op(op, shifted, s) || (k >= 37 && k <= 38 && s.pc == 0xF6DB && op == 0x95 && one)
+}
+
+#[total]
+pub fn player_at(rom: &[u8], s: &State) -> bool
+    ensures { result ≡ player_at rom.now s.now }
+{
+    crate::palette::initial_clear(s, 0)
+        || (player_test(rom, s, 11) && player_test(rom, s, 12)
+            && player_test(rom, s, 37) && player_test(rom, s, 38)
+            && player_test(rom, s, 29) && player_test(rom, s, 30) && player_test(rom, s, 39))
+}
+
+ghost { from Rattle.dragster.specs.BeamTime use inside, avoids_region, issues, protected, sizes_at };
+
+#[total]
+fn inside(lo: u16, pc: u16) -> bool
+    ensures { result ≡ inside lo pc }
+{
+    pc >= lo && pc < 0xF200 && (pc < 0xF177 || pc >= 0xF181)
+}
+
+#[total]
+fn avoids(lo: u16, next: Next) -> bool
+    ensures { result ≡ avoids_region lo next }
+{
+    match next {
+        Next::Stuck => false,
+        Next::One(t) => !inside(lo, t.pc),
+        Next::Two(t, u) => !inside(lo, t.pc) && !inside(lo, u.pc),
+    }
+}
+
+#[total]
+fn issues(rom: &[u8], s: &State, k: u8, v: u8) -> bool
+    ensures { result ≡ issues rom.now s.now k v }
+{
+    let i = (s.pc % 2048) as usize;
+    let known = match s.a { Some(a) => a == v, None => false };
+    read(rom, i) == 0x85 && read(rom, i + 1) == k && known
+}
+
+#[total]
+fn protected(rom: &[u8], s: &State, lo: u16, k: u8, v: u8) -> bool
+    ensures { result ≡ protected rom.now s.now lo k v }
+{
+    if inside(lo, s.pc) {
+        player_test(rom, s, k)
+    } else {
+        avoids(lo, a_step(rom, *s)) || issues(rom, s, k, v)
+    }
+}
+
+#[total]
+pub fn sizes_at(rom: &[u8], s: &State) -> bool
+    ensures { result ≡ sizes_at rom.now s.now }
+{
+    protected(rom, s, 0xF16B, 4, 6) && protected(rom, s, 0xF16F, 5, 1)
 }
 
 #[total]

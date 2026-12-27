@@ -96,10 +96,18 @@ past : (t : State) (c : Cpu) → Holds t c → initial_clear t 1 ≡ false → c
 past t c h ok =
   ap (λ p. clearing p c.x) h.0 ∙ (index t.pc c.x t.x h.2).1 ok
 
+-- The initial part of the clear loop cannot reappear. This part of
+-- the invariant is independent of whether the palette has been built.
+-- The console reset path reenters at $F004 with X = $B9.
+abbrev Advance : Bool → (ℕ → ℕ) → Cpu → (ℕ → ℕ) → Type 0
+Advance inside before c ram =
+  (clearing c.pc c.x ≡ false) ×
+  (((inside ≡ true) ⊎ Pair before) → (building c.pc ≡ true) ⊎ Pair ram)
+
 edge : (inside : Bool) (before : ℕ → ℕ) (t : State) (c : Cpu) (b : Atari) →
-  Meets before t c b → palette_edge inside t ≡ true → (inside ≡ false → Pair before) → Live c b.ram
-edge true before t c b h ok old =
-  (past t c h.0 (grind_qf only ok),
+  Meets before t c b → palette_edge inside t ≡ true → Advance inside before c b.ram
+edge true before t c b h ok =
+  (past t c h.0 (grind_qf only ok), λ _.
    elim (either (building t.pc)) [
      inl still ↦ inl (ap building h.0.0 ∙ still)
    | inr left ↦
@@ -107,56 +115,67 @@ edge true before t c b h ok old =
        inr (cells (get_or t.ram 4 Lost) (get_or t.ram 5 Lost) (before 4) (before 5)
          (b.ram 4) (b.ram 5) (h.1.1 4 omega) (h.1.1 5 omega) selected)
    ])
-edge false before t c b h ok old =
-  (past t c h.0 (grind_qf only ok), inr (preserved t before b.ram h.1 (grind_qf only ok) (old refl)))
+edge false before t c b h ok =
+  (past t c h.0 (grind_qf only ok), λ old.
+    elim old [
+      inl bad ↦ absurd (grind_qf only bad)
+    | inr pair ↦ inr (preserved t before b.ram h.1 (grind_qf only ok) pair) ])
 
 edges : (inside : Bool) (before : ℕ → ℕ) (next : Next) (r : Cpu × Atari × Option ℕ) →
-  Steps before next r → palette_edges inside next ≡ true →
-  (inside ≡ false → Pair before) → Live r.0 r.1.ram
-edges inside before Stuck r h ok old = absurd (grind_qf only ok)
-edges inside before (One t) r h ok old = edge inside before t r.0 r.1 h.0 ok old
-edges inside before (Two t u) r h ok old =
+  Steps before next r → palette_edges inside next ≡ true → Advance inside before r.0 r.1.ram
+edges inside before Stuck r h ok = absurd (grind_qf only ok)
+edges inside before (One t) r h ok = edge inside before t r.0 r.1 h.0 ok
+edges inside before (Two t u) r h ok =
   elim h.0 [
-    inl a ↦ edge inside before t r.0 r.1 a (grind_qf only ok) old
-  | inr b ↦ edge inside before u r.0 r.1 b (grind_qf only ok) old
+    inl a ↦ edge inside before t r.0 r.1 a (grind_qf only ok)
+  | inr b ↦ edge inside before u r.0 r.1 b (grind_qf only ok)
   ]
 
 -- In the builder, use the original graph's actual register and RAM
 -- facts. Elsewhere, both writes of an RMW and both stack pushes of a
 -- JSR are checked by a_step, with the 13-bit RAM decode for each.
 advance : (rom : List ℕ) (world before : ℕ → ℕ) (s : State) (c : Cpu) (b : Atari) →
-  Holds s c → Keeps before s b.ram → (inside : Bool) → (inside ≡ true) ⊎ Pair b.ram →
+  Holds s c → Keeps before s b.ram → (inside : Bool) →
   palette_edges inside (a_step rom (cond inside s (mark_pair s))) ≡ true →
-  let r = step Atari (machine rom world) c b in Live r.0 r.1.ram
-advance rom world before s c b h kept true old ok =
-  edges true before (a_step rom s) (step Atari (machine rom world) c b)
-    (step-sound rom world before s c b h kept) ok (λ bad. absurd (grind_qf only bad))
-advance rom world before s c b h kept false old ok =
+  let r = step Atari (machine rom world) c b in Advance inside b.ram r.0 r.1.ram
+advance rom world before s c b h kept true ok =
+  let p = edges true before (a_step rom s) (step Atari (machine rom world) c b)
+    (step-sound rom world before s c b h kept) ok in
+  (p.0, λ _. p.1 (inl refl))
+advance rom world before s c b h kept false ok =
   let one = remember before b.ram 4 in
   let both = remember one b.ram 5 in
   let first = mark before b.ram s 4 omega kept in
   let second = mark one b.ram (record s { ram = set s.ram 4 Kept }) 5 omega first in
-  let pair : Pair both = elim old [ inl bad ↦ absurd (grind_qf only bad) | inr p ↦ p ] in
-  edges false both (a_step rom (mark_pair s)) (step Atari (machine rom world) c b)
-    (step-sound rom world both (mark_pair s) c b h second) ok (λ _. pair)
+  let p = edges false both (a_step rom (mark_pair s)) (step Atari (machine rom world) c b)
+    (step-sound rom world both (mark_pair s) c b h second) ok in
+  (p.0, λ old. elim old [
+    inl bad ↦ absurd (grind_qf only bad) | inr pair ↦ p.1 (inr pair) ])
 
 -- Lift the instruction proof to the bus actually used for this race.
 -- Its peripheral answers may vary with the absolute release time.
-next : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (before : ℕ → ℕ) →
-  (h : Checked rom c) → Keeps before h.0 d.ram → Live c d.ram →
-  let r = step Machine (bus rom keys) c d in Live r.0 r.1.ram
-next rom keys c d before h kept live =
+pub progress : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (before : ℕ → ℕ) →
+  (h : Checked rom c) → Keeps before h.0 d.ram → clearing c.pc c.x ≡ false →
+  let r = step Machine (bus rom keys) c d in
+  (initial_clear h.0 0 ≡ false) × Advance (building h.0.pc) d.ram r.0 r.1.ram
+progress rom keys c d before h kept late =
   let s = h.0 in
   let inside = building s.pc in
-  let clear = (index s.pc c.x s.x h.1.2).0 (ap (λ p. clearing p c.x) (sym h.1.0) ∙ live.0) in
+  let clear = (index s.pc c.x s.x h.1.2).0 (ap (λ p. clearing p c.x) (sym h.1.0) ∙ late) in
   let ok : palette_edges inside (a_step rom (cond inside s (mark_pair s))) ≡ true =
     grind_qf only (clear,h.2.3) in
   let w = replay-step Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) c d in
   let b : Atari = record { ram = d.ram; heard = 0 } in
-  let old = subst (λ p. (building p ≡ true) ⊎ Pair d.ram) h.1.0 live.1 in
-  let result = advance rom w.0 before s c b h.1 kept inside old ok in
-  subst (Live (step Machine (bus rom keys) c d).0) w.1.1
-    (subst (λ u. Live u (step Atari (machine rom w.0) c b).1.ram) w.1.0 result)
+  let result = advance rom w.0 before s c b h.1 kept inside ok in
+  (clear,subst (Advance inside d.ram (step Machine (bus rom keys) c d).0) w.1.1
+    (subst (λ u. Advance inside d.ram u (step Atari (machine rom w.0) c b).1.ram) w.1.0 result))
+
+next : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (before : ℕ → ℕ) →
+  (h : Checked rom c) → Keeps before h.0 d.ram → Live c d.ram →
+  let r = step Machine (bus rom keys) c d in Live r.0 r.1.ram
+next rom keys c d before h kept live =
+  let p = (progress rom keys c d before h kept live.0).1 in
+  (p.0, p.1 (subst (λ u. (building u ≡ true) ⊎ Pair d.ram) h.1.0 live.1))
 
 -- A simple induction on absolute instruction numbers. No bound on
 -- the number of polls or frames is used.

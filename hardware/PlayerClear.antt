@@ -1,0 +1,201 @@
+-- Connect the CPU-visible score history to all four physical player
+-- strips. The position circuit can build its rows without size inputs.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  List, ℕ, false, true, refl, ◌≡◌, ◌≤◌, ◌<◌, ◌+◌, ◌*◌
+from std.Path use ap, fun_ext, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.specs.Bound use Bound, vector, Wired
+from Rattle.dragster.specs.Position use DelayCode, Initialized
+from Rattle.dragster.specs.Scope use RasterSafe
+from Rattle.dragster.specs.Video use Face
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.crate.proofs.StartupMatch use Code as StartupCode
+from Rattle.dragster.crate.proofs.Processor use Pads, System, From
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, slice
+from Rattle.dragster.crate.proofs.Contact use Contact, tick
+from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.Install use Installed, row
+from Rattle.dragster.crate.proofs.Readout use
+  Lane, origin, distance, release-phase, room, Storage, Located, locate
+from Rattle.dragster.crate.proofs.FreeClock use wave
+from Rattle.dragster.crate.proofs.Wsync use signals
+from Rattle.dragster.crate.proofs.Retention use Low, Hold, extend
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Pads use Write
+from Rattle.dragster.crate.proofs.Blank use aligned
+from Rattle.dragster.crate.proofs.Motion use Quiet, Slots, phi, psi, actual
+from Rattle.dragster.crate.proofs.Positioning use
+  CircuitRow, Retained0, Retained1, Setup, scan, Port, Moving, supply
+from Rattle.dragster.crate.proofs.PlayerStrip use Storage as Graphics, HistoryOK, continuous
+from Rattle.dragster.crate.proofs.PlayerSerial use Network0, Network1, Four, Rows
+from Rattle.dragster.crate.proofs.PlayerGuard use Prefix, Verified as Guard, suffix, Safe as Guarded
+from Rattle.dragster.crate.proofs.VerticalSync use stamp as finish-at
+from Rattle.dragster.crate.proofs.PlayerConfig use Board, Storage as Cells, boot, earlier, modes
+from Rattle.dragster.crate.proofs.PlayerSources use
+  Verified as Sources, Retained, Unsized, prepare, supply as size
+from Rattle.dragster.crate.proofs.PlayerSpacing use Switches, four
+
+abbrev pub Electrical : Pads → Type 0
+Electrical b = Graphics b × Cells b × Switches b × Network0 b 0 × Network1 b 0
+
+-- The RESP strobes used for positioning last through the other two
+-- low CLK2 samples, just like writes on the score lines.
+pub hold : (b cpu : Pads) (n i j k : ℕ) → Board b cpu →
+  i ≡ 6 * n + 5 → j ≡ 6 * n + 6 → k ≡ 6 * n + 7 → Hold (b i) (b j) (b k)
+hold b cpu n i j k board a d f =
+  let h = signals b cpu n (wave b n board.0) board.1 in
+  let link = λ (p q : ℕ) (adj : q ≡ p + 1) (off : b q 124 ≡ false).
+    subst (Low (b p)) (sym (ap b adj))
+      (board.2.1 p (sym (ap (λ x. b x 124) adj) ∙ off)).0 in
+  let gates = board.2.0 k in
+  (link i j (omega only (a,d)) (ap (λ x. b x 124) d ∙ h.2),
+   link j k (omega only (d,f)) (ap (λ x. b x 124) f ∙ h.3),gates.2,gates.3)
+
+abbrev pub Motion : Setup → Wire → Wire → Type 0
+Motion s v u =
+  let m = aligned (scan s 3) in
+  Quiet (λ i. scan s 2 (368 + 8 * i)) (λ i. scan s 2 (372 + 8 * i)) ×
+  Slots (phi m) (psi m) v u (scan s 3 23) (scan s 3 24) (scan s 3 28)
+
+pub storage : (b cpu : Pads) (first lines : ℕ) (v u : Wire) → Board b cpu →
+  let s = origin b first lines in Motion s v u → Storage s v u
+storage b cpu first lines v u board motion =
+  let s = origin b first lines in
+  let kept = λ (y : ℕ). hold b cpu (first + 76 * y + 28)
+    (6 * first + (456 * y + 173)) (6 * first + (456 * y + 174))
+    (6 * first + (456 * y + 175)) board omega omega omega in
+  (kept 0,kept 2,motion.0,motion.1)
+
+inputs : (s : Setup) (p v q u : Wire) → Located s → Write p v 32 96 → Write q u 33 224 →
+  Storage s v u →
+  Port (scan s 0 172) (scan s 0 175) 16 × Port (scan s 2 172) (scan s 2 175) 17 × Moving s
+inputs s p v q u pins left right held =
+  let m = aligned (scan s 3) in
+  (extend (scan s 0 172) (scan s 0 173) (scan s 0 174) (scan s 0 175) 16 96 pins.0 held.0,
+   extend (scan s 2 172) (scan s 2 173) (scan s 2 174) (scan s 2 175) 17 224 pins.1 held.1,
+   actual (phi m) (psi m) p v q u (scan s 3 22) (scan s 3 23) (scan s 3 24) (scan s 3 28)
+     left right pins.2 ((λ i. scan s 2 (368 + 8 * i),λ i. scan s 2 (372 + 8 * i),held.2,refl),held.3))
+
+abbrev pub Position : Setup → Type 0
+Position s = (y : ℕ) → y < 8 → Unsized s y (scan s (suc (s.n + y)))
+
+abbrev pub Sized : Setup → Wire → Wire → Type 0
+Sized s v u = (y : ℕ) → y < 8 →
+  CircuitRow (Retained0 v) (Retained1 u) s y (scan s (suc (s.n + y)))
+
+same : (b : Pads) (first lines o y : ℕ) → o ≡ first + 76 * suc lines →
+  slice b o y ≡ scan (origin b first lines) (suc (lines + y))
+same b first lines o y gap = fun_ext (λ t. ap b (omega only gap))
+
+pub sized : (b : Pads) (first lines o : ℕ) (u v : Wire) →
+  let s = origin b first lines in
+  o ≡ first + 76 * suc lines → Retained b o u v → Position s → Sized s u v
+sized b first lines o u v gap retained raw y small =
+  let s = origin b first lines in let eq = same b first lines o y gap in
+  subst (CircuitRow (Retained0 u) (Retained1 v) s y) eq
+    (size b o u v s y small retained (subst (Unsized s y) (sym eq) (raw y small)))
+
+pub rows : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (b : Pads) →
+  Bound rom → c.pc ≡ vector rom → Wired c → DelayCode rom → Contact rom keys c d b →
+  (j n x : ℕ) (h : Installed rom keys c d j n x) →
+  let m = bus rom keys in let r = run Machine m j c d in let a = car r.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let v = run Machine m (h.0.3 clean over).0 r.0 r.1 in let o = release v.1.beam in
+  let first = release (run Machine m (h.0.0.0 + 227) r.0 r.1).1.beam in
+  let t = λ (i : ℕ). tick rom keys c d (j + (h.0.0.0 + i)) in
+  let s = origin b first (distance first o) in
+  Storage s (b (t 225 + 5)) (b (t 267 + 5)) → Sized s (b (t 293 + 5)) (b (t 295 + 5)) →
+  Rows s (slice b o)
+rows rom keys c d b bound reset wired code contact j n x h clean over held config y small =
+  let m = bus rom keys in let r = run Machine m j c d in
+  let v = run Machine m (h.0.3 clean over).0 r.0 r.1 in let o = release v.1.beam in
+  let first = release (run Machine m (h.0.0.0 + 227) r.0 r.1).1.beam in
+  let t = λ (i : ℕ). tick rom keys c d (j + (h.0.0.0 + i)) in
+  let lines = distance first o in let s = origin b first lines in
+  let phase = release-phase rom keys c d code j n x h clean over in
+  let count = (room rom keys c d bound reset wired code j n x h clean over).1 phase in
+  let pins = locate rom keys c d bound reset wired code j n x h b contact lines in
+  let left = h.1 225 omega (record { pc = 0xF50F; indexed = true; base = 32; value = 96; x = 0; y = 4 }) refl in
+  let right = h.1 267 omega (record { pc = 0xF50F; indexed = true; base = 32; value = 224; x = 1; y = 4 }) refl in
+  let start = inputs s (b (t 225 + 4)) (b (t 225 + 5)) (b (t 267 + 4)) (b (t 267 + 5))
+    pins (left.1.1 b contact refl) (right.1.1 b contact refl) held in
+  let a = Retained0 (b (t 293 + 5)) in let z = Retained1 (b (t 295 + 5)) in
+  row rom keys c d j n x h clean over b contact s y
+    (supply a z s y (slice b o y) start.0 start.1 start.2 count.0
+      (subst (CircuitRow a z s y) (sym (same b first lines o y count.1)) (config y small)))
+
+-- The position circuit can consume the two actual size-store values
+-- before this result is used. This function argument prevents any
+-- dependency of the size proof on the row proof.
+pub score : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (b cpu : Pads)
+  (sys : System rom keys cpu) → Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom →
+  DelayCode rom → StartupCode rom → c.pc ≡ 0xF000 → Contact rom keys c d b → From sys c d 1028 →
+  (graph : RasterSafe rom) → Guard rom graph → Sources rom graph → Prefix rom keys c d cpu →
+  Board b cpu → Electrical b →
+  (j n x : ℕ) (lane : Lane rom keys c d j n x) →
+  let h = lane.0 in let m = bus rom keys in let r = run Machine m j c d in let a = car r.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let v = run Machine m (h.0.3 clean over).0 r.0 r.1 in let o = release v.1.beam in
+  let first = release (run Machine m (h.0.0.0 + 227) r.0 r.1).1.beam in
+  let t = λ (i : ℕ). tick rom keys c d (j + (h.0.0.0 + i)) in
+  let s = origin b first (distance first o) in let w = slice b o in
+  let xs = (run (Observed Machine) (tap Machine m) 151 v.0 (empty v.1)).1.history in
+  let u = b (t 293 + 5) in let z = b (t 295 + 5) in
+  (face : Face) → HistoryOK b o xs face rom → Storage s (b (t 225 + 5)) (b (t 267 + 5)) →
+  (Retained b o u z → Sized s u z) → Sized s u z × Rows s w × Four w ×
+  Guarded cpu (run Machine m 1028 c d).1.beam.now × (finish-at rom keys c d 1055 ≤ o)
+score rom keys c d b cpu sys bound reset wired init delay code entry contact live graph guard sources
+    prefix board electrical j n x lane clean over face hist held position =
+  let h = lane.0 in let m = bus rom keys in let r = run Machine m j c d in
+  let v = run Machine m (h.0.3 clean over).0 r.0 r.1 in let o = release v.1.beam in
+  let first = release (run Machine m (h.0.0.0 + 227) r.0 r.1).1.beam in
+  let lines = distance first o in
+  let xs = (run (Observed Machine) (tap Machine m) 151 v.0 (empty v.1)).1.history in
+  let phase = release-phase rom keys c d delay j n x h clean over in
+  let gap = ((room rom keys c d bound reset wired delay j n x h clean over).1 phase).1 in
+  let graphics = continuous b cpu o xs face rom board.0 board.1 board.2 electrical.0 (omega only gap) hist in
+  let safe = suffix rom keys c d cpu sys bound reset wired init graph guard live code entry in
+  let flags = boot rom keys c d b cpu bound reset wired init board electrical.1 contact prefix safe in
+  let before = earlier rom keys c d bound reset wired init j n x h clean over in
+  let sizes = prepare rom keys c d b cpu sys bound reset wired init code entry contact live graph sources
+    board electrical.1 j n x h lane.5 clean over xs face hist in
+  let settings = modes rom keys c d b o flags before sizes.1 in
+  let config = position sizes.0 in
+  let ready = rows rom keys c d b bound reset wired delay contact j n x h clean over held config in
+  (config,ready,four b cpu first lines o graphics electrical.2 electrical.3 electrical.4 gap ready sizes.1 settings,safe,before)
+
+-- Direct form for a RasterCircuit proof which supplies the rows with
+-- both size predicates left open. No readout mode or launch evidence
+-- is needed beyond that circuit and the HMOVE network.
+pub from-position : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (b cpu : Pads)
+  (sys : System rom keys cpu) → Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom →
+  DelayCode rom → StartupCode rom → c.pc ≡ 0xF000 → Contact rom keys c d b → From sys c d 1028 →
+  (graph : RasterSafe rom) → Guard rom graph → Sources rom graph → Prefix rom keys c d cpu →
+  Board b cpu → Electrical b →
+  (j n x : ℕ) (lane : Lane rom keys c d j n x) →
+  let h = lane.0 in let m = bus rom keys in let r = run Machine m j c d in let a = car r.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let v = run Machine m (h.0.3 clean over).0 r.0 r.1 in let o = release v.1.beam in
+  let first = release (run Machine m (h.0.0.0 + 227) r.0 r.1).1.beam in
+  let t = λ (i : ℕ). tick rom keys c d (j + (h.0.0.0 + i)) in
+  let s = origin b first (distance first o) in let w = slice b o in
+  let xs = (run (Observed Machine) (tap Machine m) 151 v.0 (empty v.1)).1.history in
+  (face : Face) → HistoryOK b o xs face rom → Motion s (b (t 225 + 5)) (b (t 267 + 5)) →
+  Position s → Storage s (b (t 225 + 5)) (b (t 267 + 5)) ×
+  Sized s (b (t 293 + 5)) (b (t 295 + 5)) × Rows s w × Four w
+from-position rom keys c d b cpu sys bound reset wired init delay code entry contact live graph guard sources
+    prefix board electrical j n x lane clean over face hist motion raw =
+  let h = lane.0 in let m = bus rom keys in let r = run Machine m j c d in
+  let v = run Machine m (h.0.3 clean over).0 r.0 r.1 in let o = release v.1.beam in
+  let first = release (run Machine m (h.0.0.0 + 227) r.0 r.1).1.beam in
+  let lines = distance first o in let t = λ (i : ℕ). tick rom keys c d (j + (h.0.0.0 + i)) in
+  let phase = release-phase rom keys c d delay j n x h clean over in
+  let gap = ((room rom keys c d bound reset wired delay j n x h clean over).1 phase).1 in
+  let held = storage b cpu first lines (b (t 225 + 5)) (b (t 267 + 5)) board motion in
+  let result = score rom keys c d b cpu sys bound reset wired init delay code entry contact live
+    graph guard sources prefix board electrical j n x lane clean over face hist held
+    (λ keep. sized b first lines o (b (t 293 + 5)) (b (t 295 + 5)) gap keep raw) in
+  (held,result.0,result.1,result.2)

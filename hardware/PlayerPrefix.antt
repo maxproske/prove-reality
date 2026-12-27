@@ -1,0 +1,94 @@
+-- Every strobe after the last mirrored REFP store, through the
+-- wrap of the clear loop. Instructions may have any number of holds.
+from RattleGenerated.Prelude use
+  List, [], ◌∷◌, Option, Some, None, ℕ, true, false, refl, inl, inr, ◌⊎◌, ◌≡◌, ◌<◌, ◌≤◌, ◌+◌, ◌*◌
+from std.Path use ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.specs.Bound use Bound, vector, Wired
+from Rattle.dragster.specs.Position use BootCode, Initialized
+from Rattle.dragster.specs.Scope use RasterSafe
+from Rattle.dragster.crate.proofs.StartupMatch use Code, index, only-stores, written
+from Rattle.dragster.crate.proofs.VerticalFlow use member
+from Rattle.dragster.crate.proofs.VerticalSync use stamp, times
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.Processor use Pads, System, From, pin
+from Rattle.dragster.crate.proofs.Sweep use Span
+from Rattle.dragster.crate.proofs.Contact use events, Contact
+from Rattle.dragster.crate.proofs.Observe use History
+from Rattle.dragster.crate.proofs.PaintHistory use Last, Silent, all
+from Rattle.dragster.crate.proofs.PaintFlow use before, Idle
+from Rattle.dragster.crate.proofs.PlayerGuard use Prefix, Safe, Target
+from Rattle.dragster.crate.proofs.Pads use Write
+from Rattle.dragster.crate.proofs.Coupling use strobe
+from Rattle.dragster.specs.Ntsc use tia
+
+pub bytes : (rom : List ℕ) → BootCode rom → Code rom
+bytes rom h =
+  (h.1.0,h.1.1,h.1.2,h.1.3,h.1.4,h.1.5,
+   h.2.0,h.2.1,h.2.2,h.2.3,h.2.4,h.2.5)
+
+-- A later address in the same congruence class is at least $80.
+-- Such a store addresses RAM, even if its low six bits match.
+miss : (k i : ℕ) (xs : History) → k < 64 → index (k + 64) < i →
+  ((a v : ℕ) (tail : History) → xs ≡ Some (a,v) ∷ tail →
+   (a < 256) × (i ≡ index a) × (v ≡ 0)) → Last k xs
+miss k i [] small after writes = refl
+miss k i (None ∷ xs) small after writes = refl
+miss k i (Some (a,v) ∷ xs) small after writes =
+  let h = writes a v xs refl in
+  grind only (small,after,h.0,h.1)
+
+pub mirrors : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (cpu : Pads) (sys : System rom keys cpu) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom →
+  BootCode rom → From sys c d 0 → Prefix rom keys c d cpu
+mirrors rom keys c d cpu sys bound reset wired init graph boot live =
+  cover
+  where
+    cover : (k : ℕ) → 3 ≤ k → k < 64 →
+      Span cpu (Idle k) (stamp rom keys c d (index (k + 64)))
+        (run Machine (bus rom keys) 1028 c d).1.beam.now
+    cover k low small =
+      let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+      before rom keys cpu sys c d (index (k + 64)) 1028 k 0 live omega
+        (times rom keys c d bound reset wired) (λ i lo hi.
+          let h = (member rom keys c d bound reset wired init graph i (omega only (lo,low))).0 in
+          all rom keys (r i).0 (r i).1 k (h.0,h.1,h.2.0) h.2.1
+            (miss k i (events rom keys (r i).0 (r i).1) small lo
+              (λ a v xs. only-stores rom keys c d (bytes rom boot) (reset ∙ boot.0) i a v xs hi)))
+
+-- After a zero write to the mirror, the suffix guard permits only
+-- the two VDELP writes at $25 and $26. The other protected latches
+-- cannot be selected again, including during any later soft reset.
+abbrev pub Zero : Pads → Pads → ℕ → ℕ → ℕ → Type 0
+Zero b cpu k i o =
+  Write (b (6 * i + 4)) (b (6 * i + 5)) (k + 64) 0 ×
+  ((n : ℕ) → i < n → strobe k (pin cpu n) ≡ false) × (i + 1 < o)
+
+pub zero : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (beam cpu : Pads) (o k : ℕ) →
+  Bound rom → c.pc ≡ vector rom → Wired c → BootCode rom → Contact rom keys c d beam →
+  Prefix rom keys c d cpu → Safe cpu (run Machine (bus rom keys) 1028 c d).1.beam.now →
+  stamp rom keys c d 1055 ≤ o → Target k → 3 ≤ k → (k < 37) ⊎ (38 < k) →
+  Zero beam cpu k (stamp rom keys c d (index (k + 64))) o
+zero rom keys c d beam cpu o k bound reset wired boot contacts prefix guard past target lo other =
+  let code = bytes rom boot in let pc = reset ∙ boot.0 in
+  let i = k + 64 in let cut = (run Machine (bus rom keys) 1028 c d).1.beam.now in
+  let small : k < 64 = grind only target in
+  let store = written rom keys c d code pc i (omega only small) in
+  let sent = contacts (index i) i 0 [ None, None, None ] store.1 (grind only small) in
+  let wrap = written rom keys c d code pc 255 omega in
+  let seq = times rom keys c d bound reset wired in
+  let late : stamp rom keys c d (index 255) ≤ o =
+    omega only (past,seq.0 1055,seq.0 (index 255),seq.1 1025 1056 omega) in
+  let early : stamp rom keys c d (index i) + 1 < o =
+    grind only (store.2,wrap.2,lo,small,late) in
+  (sent, λ n after.
+    let split : (n ≤ cut) ⊎ (cut < n) = omega in
+    elim split [
+      inl first ↦ prefix k lo small n after first
+    | inr last ↦
+      let no : strobe k (pin cpu n) ≡ true → ⊥ = λ hit.
+        let allowed = guard k target n last hit in omega only (other,allowed.0,allowed.2) in
+      grind_qf only no ],early)

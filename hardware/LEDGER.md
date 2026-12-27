@@ -22,8 +22,8 @@ still required of the chip histories.
 | Device state | [Release](Release.antt) derives the cold device simulation. [SocketBus](SocketBus.antt) takes data pins for selected ROM and RAM reads with RDY high. Every other return value, including INTIM, can vary arbitrarily. [Continuous.timed](Continuous.antt) keeps the deterministic timer instance. |
 | Frame and lane | A TOP and a later draw endpoint select the latest TOP and first subsequent endpoint. Each lane uses that TOP's RAM. `clean` and `over` are the qualification tests. A visible score alone cannot establish those tests. Need to relate any qualifying observation to its actual frame and lane. |
 | Strip bus | [StripSelect](StripSelect.antt) derives both write pads and read directions including the WSYNC slots for the 151 instructions. It uses the same processor and board relations. |
-| Player positions | [Storage](Readout.antt), [CircuitRow](Positioning.antt), [PlayerStrip.Storage and Windows](PlayerStrip.antt) require motion, counter, bank feedback, selector, VDEL and serializer equations. The four sampled histories follow from these laws and the bus. |
-| Video | [PaintSupply](PaintSupply.antt) derives `Paint` and field `Stores` from cell and decoder laws. Missile `Retained`, `Columns`, `Digits`, [Output](Ports.antt) and [Timing](Composite.antt) constrain latches, blanking, competitors, priority, switches and synchronisation. `Values` and the palette classification are conclusions. The optional decimal point also needs `Carry`, `Pixel`, `Dot`, `Between`, `Raster`, `Channels`, `Store` and `Decoder`. |
+| Player positions | [RasterCommands](RasterCommands.antt) supplies the position writes. [RasterCircuit](RasterCircuit.antt) still assumes switch, feedback and retention laws plus nodes 1774 and 66 low at setup sample 4. [PlayerClear](PlayerClear.antt) builds both serializers' windows from configuration cells, storage and divider circuits. The four sampled histories follow. |
+| Video | [PaintSupply](PaintSupply.antt), [MissileCells](MissileCells.antt) and [FieldColumns](FieldColumns.antt) derive `Paint`, field stores, missile retention and columns from the bus and local circuits. `Digits`, [Output](Ports.antt) and [Timing](Composite.antt) constrain blanking, competitors, priority, switches and synchronisation. `Values` and the palette classification are conclusions. The optional decimal point also needs `Carry`, `Pixel`, `Dot`, `Between`, `Raster`, `Channels`, `Store` and `Decoder`. |
 | Reception | [Bounds](Filter.antt) restricts gain and noise. [Transmitter](Transmitter.antt) supplies both sync signals to [Acquisition](Acquisition.antt) using the clear, 16 boundary slots and continuous sync circuitry. [Calibration](Calibration.antt) handles all cartridge palettes using [Carrier.Circuit](Carrier.antt). Only the older receiver needs `Active`. The switch equations and physical NTSC justification remain. |
 | Result | Under these premises, both lanes have separate implications yielding `Recorded`, positive stop flag, glyph correspondence, timing, and `score z ≡ time a / 100` with `557 ≤ score z`. There is no end-to-end unconditional result yet. |
 
@@ -455,3 +455,42 @@ VDEL, serializer drive and local electrical laws remain conditional.
   build 314.49 s. The original passed `screen` in 520.40 s with a
   parallel proof build running. Manifest of the 210 inputs
   `4745f3f73892db77cf654168052bbb6d8ed0014cf81192e29a671743093fbf48`.
+
+### Player configuration, motion and obstacles on the same bus
+
+* Both TV paths derive the startup mirror intervals for all 61
+  registers from 3 to 63. [PlayerPrefix](PlayerPrefix.antt) uses
+  the checked loop bytes, the final-write theorem and coverage of
+  every clock. The cold path covers the gaps through the final wrap.
+  [StartupPad](StartupPad.antt) also derives two pre-loop read steps
+  from the direction driver and latch feedback.
+* The first graph guard failed on the original cartridge. The two
+  $F2EB edges to $F004 are soft resets with X = $B9. They cannot
+  select a TIA register in the clearing loop. Eight returns from
+  $F569 reach $F17A after a detour which changes NUSIZ and skips the
+  score. The corrected guard excludes $F177 through $F180, retains
+  the loop at $F1FE, and checks every entry and protected write.
+  A separate graph walk saw 33,100 states and 34,870 edges.
+* Removed supplied size, orientation and serializer windows, the
+  six position command histories, missile retention and playfield
+  columns from `Screen`. The position circuit still needs local
+  gates and the initial comparator states. A quiet interval cannot
+  discharge those states if the count is parked at zero.
+* Rechecked all 45 configuration, field, colour and enable/delay
+  cells and 16 selects against 324 pinned devices. Across 278,846
+  recorded transitions the local equations had zero misses.
+  Inverting the write select caused 4,443,766 mismatches. This
+  checks consistency of these laws on the sample only.
+* All 15 proof mutations failed, including a lane swap, three
+  motion offsets, two mirror indices and a column polarity change.
+  The old raster check accepted all 20 modified register writes
+  and the new one rejected all 20. Both position checks rejected
+  six changed loop bytes. All genuine controls passed. Hyperfine
+  on batches of ten raster checks, five runs after warmup, measured
+  1.446 ± 0.041 s before and 1.660 ± 0.141 s after under build load.
+* Fresh native AnTT checked 10,348 declarations in 18.10 s. Both
+  kernels checked 23,020 items in 2.35 s. Stock trial 43.80 s,
+  build 250.54 s. The byte-identical executable passed `screen`
+  on the original in 453.95 s. The 222 staged and accepted inputs
+  regenerated to the same manifest SHA-256
+  `48bf6d1e2dbd064e6c593b998766e3fbddd79308b97437100505706fd867d17d`.
