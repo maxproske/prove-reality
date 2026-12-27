@@ -4079,27 +4079,29 @@ def loop_read():
 abbrev pub ReadDecode : Wire → Wire → Wire → Type 0
 ReadDecode p v q =
   (""" + ") ×\n  (".join(laws) + """) ×
-  (p 1039 ≡ true) × (p 1438 ≡ true) × (p 56 ≡ true) ×
   ((v 1357 || v 1606) ≡ true) × ((v 1357 || v 18) ≡ true) ×
   (((eqb (ir v) 0x95 && (v 1357 || v 644)) || eqb (ir v) 0x9A ||
      eqb (ir v) 0xE8 || eqb (ir v) 0xD0 || eqb (ir v) 0xA9) ≡ true)
 
-pub loop-read : (p v q : Wire) → ReadDecode p v q →
+abbrev pub ReadControls : Wire → Type 0
+ReadControls p = (p 1039 ≡ true) × (p 1438 ≡ true) × (p 56 ≡ true)
+
+pub loop-read : (p v q : Wire) → ReadDecode p v q → ReadControls p →
   p 710 ≡ true → v 943 ≡ true → v 710 ≡ false → q 943 ≡ false →
   q 1131 ≡ true
-loop-read p v q h phi hi off low =""")
+loop-read p v q h inputs phi hi off low =""")
     print("\n".join(steps))
-    a, b, c, t4, t5, code = (f"h.{len(laws)+i}" for i in range(6))
+    t4, t5, code = (f"h.{len(laws)+i}" for i in range(3))
     print(f"""  let top : v 541 ≡ false = grind_qf only {code} in
   let mode : (v 1300 || (not (v 927) && (v 1357 || v 644))) ≡ true =
     grind_qf only {code} in
-  let force : v 440 ≡ false = grind_qf only (g440,g24,{a}) in
-  let stop : v 1258 ≡ false = grind_qf only (g1258,g390,g653,g1497,{b}) in
+  let force : v 440 ≡ false = grind_qf only (g440,g24,inputs.0) in
+  let stop : v 1258 ≡ false = grind_qf only (g1258,g390,g653,g1497,inputs.1) in
   let rows : v 1328 ≡ true = grind_qf only (g1328,top) in
   let left : v 352 ≡ false = grind_qf only (g352,rows) in
   let right : v 932 ≡ false = grind_qf only (g932,rows) in
   let stack : v 1642 ≡ false =
-    grind_qf only (g1642,g824,g579,g487,rows,g462,g1338,g720,{c}) in
+    grind_qf only (g1642,g824,g579,g487,rows,g462,g1338,g720,inputs.2) in
   let inactive : v 347 ≡ true =
     grind_qf only (g347,g281,g1385,g904,g219,g607,g690,g188,{t4},g909,g378,{t5},
                    g1567,g678,mode,ir2,g1112) in
@@ -4108,3 +4110,49 @@ loop-read p v q h phi hi off low =""")
 
 
 loop_read()
+
+
+def loop_carry():
+    laws = []
+    steps = []
+
+    def law(clause):
+        laws.append(clause)
+        return f"h.{len(laws) - 1}"
+
+    def pull(w, n, extra=()):
+        clause, short = gate(w, n, extra)
+        steps.append(f"  let g{n} : {short} = {law(clause)} in")
+
+    for n in (1328, 1626, 702, 337, 895, 53, 691, 790, 191, 440, 579, 487, 824):
+        pull("v", n)
+    pull("v", 504, [137])
+    for n, src in [(151,440),(456,191),(1438,504),(56,824)]:
+        take = law(passgate("v", n, 943))
+        keep = law(f"p 943 ≡ false → p {n} ≡ v {n}")
+        steps.append(f"  let s{n} : p {n} ≡ v {src} = {keep} low ∙ {take} high in")
+    pull("p", 1039, [2])
+    sample = law(passgate("p", 24, 710))
+    retain = law("w 710 ≡ false → w 24 ≡ p 24")
+    opcode = law("((eqb (ir v) 0x95 || eqb (ir v) 0x9A || eqb (ir v) 0xE8 || eqb (ir v) 0xD0 || eqb (ir v) 0xA9)) ≡ true")
+    print("""
+abbrev pub LoopCarry : Wire → Wire → Wire → Type 0
+LoopCarry v p w =
+  (""" + ") ×\n  (".join(laws) + """)
+
+pub loop-carry : (v p w : Wire) → LoopCarry v p w →
+  v 943 ≡ true → p 943 ≡ false → p 710 ≡ true → w 710 ≡ false →
+  v 24 ≡ true →
+  (p 1039 ≡ true) × (p 1438 ≡ true) × (p 56 ≡ true) × (w 24 ≡ true)
+loop-carry v p w h high low phi off old =""")
+    print("\n".join(steps))
+    print(f"""  let top : v 541 ≡ false = grind_qf only {opcode} in
+  let pattern : (v 119 || v 1675) ≡ true = grind_qf only {opcode} in
+  let rows : v 1328 ≡ true = grind_qf only (g1328,top) in
+  let deny : v 790 ≡ true = grind_qf only (g790,g53,g691,rows,g702,g1626,g895,g337,pattern) in
+  let active : p 1039 ≡ true = grind_qf only (g1039,s456,g191,deny,s151,g440,old) in
+  (active,s1438 ∙ grind_qf only (g504,g440,old),
+   s56 ∙ grind_qf only (g824,g579,g487,rows),{retain} off ∙ {sample} phi ∙ active)""")
+
+
+loop_carry()

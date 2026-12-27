@@ -455,10 +455,23 @@ RAM and beam phase are arbitrary.
   pass transistor t1203. The opcode alone would be insufficient.
   The same $95 must allow a read and then a write. `ReadDecode`
   requires the instruction register to hold one of $A9, $95, $9A,
-  $E8 or $D0, with 1357 or 644 high for $95. It also assumes levels
-  on 1039, 1438 and 56, the two timing conditions inhibiting T4
-  and T5, and the switch and storage laws. Proving these inputs
-  at each sample from the preceding instruction remains open.
+  $E8 or $D0, with 1357 or 644 high for $95. It also needs the two
+  timing conditions inhibiting T4 and T5 and the switch and storage
+  laws.
+
+  `startup-loop` derives the levels on 1039, 1438 and 56 from one
+  initial high on 24 at sample 51. `ResetStart.loop-carry` follows
+  the pull-downs and transfers through the next low phase, then
+  restores 24 for the following high. `Broadcast.controls` repeats
+  this on the original CPU clock through every intervening cycle,
+  including held reads. `frame-sample` translates each local offset
+  back to that clock, adding eleven cycles per completed iteration
+  and every wait. The last required low is sample 59 in iteration
+  255. The cold trace covers 2,917 transitions.
+
+  This still requires the instruction register to stay in the five
+  opcode family on each high, including stalls. Deriving the initial
+  latch, instruction bits and timing conditions remains open.
 
   `GapReads` also needs direction and driver laws, TIA gate behavior
   and pin connections. For each ordinary store, `ordinary-wait`

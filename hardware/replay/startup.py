@@ -614,6 +614,27 @@ def check_wait_line(write_time, accepted):
     return origin
 
 
+def check_loop_carry(j):
+    # One step even when RDY is low. The next high sample becomes
+    # the starting state for the following step.
+    v, p, w = (row(j+k)[6] for k in (0, 2, 6))
+    assert v[943] and not p[943] and p[710] and not w[710]
+    assert v[24] and (byte(v, ir) ^ 255) in (0xA9, 0x95, 0x9A, 0xE8, 0xD0)
+    for n, inputs in (
+        (1328, (541,)), (1626, (119,)), (702, (1626,)),
+        (337, (1675,)), (895, (337,)), (53, (702, 895)),
+        (691, (337, 1328, 702)), (790, (53, 691)), (191, (347, 248, 790)),
+        (440, (24,)), (579, (337, 1112, 1328, 1567, 1576, 996, 1394, 1384)),
+        (487, (337, 1112, 1328, 971, 1576, 1329, 996, 1384)), (824, (579, 487)),
+    ):
+        assert v[n] == (not any(v[m] for m in inputs))
+    assert v[504] == (not (v[440] and v[1120]))
+    for n, source in ((151, 440), (456, 191), (1438, 504), (56, 824)):
+        assert p[n] == v[n] == v[source]
+    assert p[1039] == (not (p[456] or (p[248] and p[151])))
+    assert w[24] == p[24] == p[1039] == p[1438] == p[56] == 1
+
+
 def check_loop_decode(j, reading):
     # The write uses the same STA instruction as the preceding reads.
     # Check both polarities against the trace, including the T3 inputs.
@@ -657,6 +678,7 @@ def check_clear_loop():
     inverted_sum = [371, 965, 22, 274, 651, 486, 1197, 532]
     stalls = {}
     i = base + 57
+    carry = base + 51
 
     def read(offset, sync, ready=True):
         v = row(i)[6]
@@ -736,6 +758,10 @@ def check_clear_loop():
         # The TIA sets WSYNC two samples after the write. Follow the
         # feedback until horizontal clear, including the release edge.
         write_time = first - 6
+        while carry < write_time - 12:
+            check_loop_carry(carry)
+            carry += 6
+        assert carry == write_time - 12
         # First dummy read, then the accepted TXS of the preceding
         # iteration. Follow the latch across every intervening edge.
         gap_start = write_time - (6 if x == 0 else 60)
