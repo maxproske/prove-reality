@@ -44,6 +44,10 @@ For LDA it checks the operand, decimal adjustment controls, accumulator,
 zero and negative flags and next PC at samples 51 and 53.
 For STA zp,X it checks the operand, dummy read, indexed address,
 accumulator write and TIA input one half-clock after the CPU drives it.
+For the original cartridge it follows all 256 iterations of the clear
+loop, including the 42 and 68 held clocks after writes to $02 and $42.
+It checks the stack transfer (TXS), increment and flags (INX), and
+whether the read at $F00C is discarded or starts an instruction (BNE).
 
 In this run there were 10,290,865 CPU clocks, including 2,065,298
 held clocks. The score in the switch simulation starts 83 colour

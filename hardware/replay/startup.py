@@ -561,3 +561,70 @@ if second in (0xD8, 0xF8) and (byte(decimal[4], ir) ^ 255) == 0xA2 and (byte(loa
                 finally:
                     sample[node] ^= 1
         print("STA zp,X", hex(target), "byte", hex(a_value))
+
+
+# One continuous cold trace. Follow every PHI2 through both WSYNC holds.
+def check_clear_loop():
+    s_nodes = unchanged[24:32]
+    sb_nodes = [54, 1150, 1287, 1188, 1405, 166, 1336, 1001]
+    stalls = {}
+    i = base + 57
+
+    def read(offset, sync, ready=True):
+        v = row(i)[6]
+        assert v[421] and v[1156] and v[539] == sync and v[89] == ready
+        assert byte(v, addr) == (pc + offset) % 8192
+        assert byte(v, db) == cart[(pc + offset) % 2048]
+
+    for x in range(256):
+        read(6, True)
+        i += 6
+        read(7, False)
+        i += 6
+        dummy = row(i)[6]
+        assert dummy[421] and dummy[89] and dummy[1156] and not dummy[539]
+        assert byte(dummy, addr) == 0
+        i += 6
+        write = row(i)[6]
+        assert write[421] and not write[1156] and not write[539]
+        assert byte(write, addr) == x and byte(write, db) == 0
+        i += 6
+        while not row(i)[6][89]:
+            read(8, True, False)
+            stalls[x] = stalls.get(x, 0) + 1
+            i += 6
+        read(8, True)  # TXS
+        assert byte(row(i)[6], x_nodes) == x
+        i += 6
+        read(9, False)
+        txs = row(i+2)[6]
+        assert txs[1263] and txs[874] and not txs[1186]
+        assert byte(txs, sb_nodes) == byte(txs, s_nodes) == x
+        i += 6
+        read(9, True)  # INX
+        i += 6
+        read(10, False)
+        inc = row(i+2)[6]
+        assert inc[1263] and inc[549] and inc[921] and inc[1068]
+        assert byte(inc, sb_nodes) == x
+        i += 6
+        read(10, True)  # BNE
+        branch = row(i+2)[6]
+        y = (x + 1) % 256
+        assert branch[1186] and byte(branch, x_nodes) == y
+        assert byte(branch, s_nodes) == x
+        assert branch[69] == (y >= 128)
+        assert branch[627] == branch[1544] == (y == 0)
+        i += 6
+        read(11, False)
+        i += 6
+        read(12, y == 0)  # Discarded unless the increment wrapped.
+        assert row(i)[6][660] == (y != 0)
+        if y:
+            i += 6
+    assert stalls == {2: 42, 66: 68}
+    print("256 clear-loop iterations, WSYNC hold cycles", stalls)
+
+
+if cart[:12] == bytes.fromhex("78 d8 a2 00 a9 00 95 00 9a e8 d0 fa"):
+    check_clear_loop()
