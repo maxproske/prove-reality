@@ -270,6 +270,22 @@ RAM and beam phase are arbitrary.
   the successor PC or a general TXS step. In the cold replay the TXS
   transfer occurs 256 times. Two transfers follow WSYNC holds and
   require extra cycles between the store and fetch.
+* For $E8 (INX), `IncrementResult` follows that X value through
+  the adder. The internal data bus precharges at 99 and stays
+  isolated at 101. Its complement supplies zero. With binary carry-in
+  set, `ResetVector.binary-carry` gives (X + 1) modulo 256. The
+  instruction decoder enables X writeback at 107. The negative and
+  zero flags sample the same byte through the circuit used for LDX.
+  Under `BranchRead`, the $D0 (BNE) fetched at 105 reaches the
+  instruction register at 107. `Pla.branch-switches` gives node 1544
+  high exactly when the increment wraps, so BNE exits on that value.
+
+  This uses the fetch addresses, cartridge and load laws, fetch
+  strobes and interrupt inhibits, X write inhibit at 95, internal
+  timing, bus isolation, ALU controls and settled branch gates.
+  The trace checks all 256 increments, including the sign change and
+  wrap. The proof still needs the branch PC update, WSYNC holds and
+  a loop invariant to establish those iterations from reset.
 * [StartupBus.deliver](StartupBus.antt) combines two separate obligations.
   `Output` requires the CPU address, data and direction for instruction-final
   TIA writes. `Transfer` requires the R/W wire, capture network and

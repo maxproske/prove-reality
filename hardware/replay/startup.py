@@ -567,6 +567,11 @@ if second in (0xD8, 0xF8) and (byte(decimal[4], ir) ^ 255) == 0xA2 and (byte(loa
 def check_clear_loop():
     s_nodes = unchanged[24:32]
     sb_nodes = [54, 1150, 1287, 1188, 1405, 166, 1336, 1001]
+    idb = [1108, 991, 1473, 1302, 892, 1503, 833, 493]
+    idb_switches = [247, 283, 859, 863, 1042, 1060, 1331]
+    left = [1167, 1248, 1332, 1680, 1142, 530, 1627, 1522]
+    right = [977, 1432, 704, 96, 1645, 1678, 235, 1535]
+    inverted_sum = [371, 965, 22, 274, 651, 486, 1197, 532]
     stalls = {}
     i = base + 57
 
@@ -609,16 +614,31 @@ def check_clear_loop():
         assert byte(txs, x_nodes) == byte(txs, sb_nodes) == byte(txs, s_nodes) == x
         i += 6
         read(9, True)  # INX
+        loaded = row(i+2)[6]
+        assert loaded[879] and (byte(loaded, ir) ^ 255) == 0xE8
+        assert not any(loaded[n] for n in (1186, 1180, 1350, 926))
         i += 6
         read(10, False)
+        dummy = row(i)[6]
         inc = row(i+2)[6]
+        assert not dummy[1011] and inc[1180] and not inc[1186]
+        for phase in (dummy, inc):
+            assert not any(phase[n] for n in idb_switches)
+            assert byte(phase, idb) == 255
         assert inc[1263] and inc[549] and inc[921] and inc[1068]
-        assert byte(inc, sb_nodes) == x
+        assert byte(inc, x_nodes) == byte(inc, sb_nodes) == x
         i += 6
         read(10, True)  # BNE
-        branch = row(i+2)[6]
+        alu = row(i)[6]
         y = (x + 1) % 256
-        assert branch[1186] and byte(branch, x_nodes) == y
+        assert byte(alu, left) == x and byte(alu, right) == 0
+        assert alu[921] and not alu[1165] and not alu[1372]
+        assert (byte(alu, inverted_sum) ^ 255) == y
+        branch = row(i+2)[6]
+        assert branch[879] and (byte(branch, ir) ^ 255) == 0xD0
+        assert not branch[1350] and not branch[926]
+        assert all(branch[n] for n in (129, 214, 1186, 1060))
+        assert byte(branch, x_nodes) == byte(branch, sb_nodes) == byte(branch, idb) == y
         assert byte(branch, s_nodes) == x
         assert branch[69] == (y >= 128)
         assert branch[627] == branch[1544] == (y == 0)

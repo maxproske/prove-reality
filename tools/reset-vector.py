@@ -838,3 +838,76 @@ zero-page u q r p v h d first fr last fv up phi high nh low off end ne
 
 
 indexed_path()
+
+
+# INX takes X on SB and the complement of the isolated precharged IDB.
+# Reuse the indexed-store adder with carry-in asserted, then write X.
+def increment_path():
+    terms, lines = [], []
+
+    def law(term):
+        terms.append(term)
+        return f"h.{len(terms)-1}"
+
+    def bit(label, equality, proof):
+        lines.append(f"  let {label} : {equality} = {proof} in")
+
+    def switch(w, n, g, other, active):
+        assert follow(n, g) == other
+        return law(passgate(w, n, g)) + " " + active
+
+    for i, x in enumerate(family("x")):
+        sb = family("sb")[i]
+        idb = family("idb")[i]
+        out = follow(x, 943)
+        [neg] = [g for g, m in inc(out) if m == 558]
+        assert (x, 558) in inc(neg)
+        bit("xn", f"q {neg} ≡ not (q {x})", law(gate("q", neg)[0]))
+        bit("xp", f"q {out} ≡ not (q {neg})", law(gate("q", out)[0]))
+        sb_in = switch("q", sb, 1263, out, "xsb")
+        left = switch("q", a[i], 549, sb, "sba")
+        other = sorted(g for g,m in inc(idb) if m != 657)
+        assert follow(idb,943) == 657
+        assert other == sorted([247,283,859,863,1060,1331] + ([] if i == 5 else [1042]))
+        for w,j in [("u",0),("q",1)]:
+            quiet = fold([f"({w} {g})" for g in other])
+            enabled = channel(w,idb,657)
+            level = "true" if j == 0 else "false"
+            value = "true" if j == 0 else f"u {idb}"
+            ref = law(f"{enabled} ≡ {level} → {quiet} ≡ false → {w} {idb} ≡ {value}")
+            args = ",".join(f"idle.{7*j+k}" for k in range(7))
+            phase = "pre" if j == 0 else "low"
+            bit(f"db{j}",f"{w} {idb} ≡ {value}",f"{ref} {phase} (grind_qf only ({args}))")
+        invdb = follow(b[i],1068)
+        assert (idb,558) in inc(invdb)
+        bit("comp",f"q {invdb} ≡ not (q {idb})",law(gate("q",invdb)[0]))
+        right = switch("q", b[i],1068,invdb,"ndb")
+        ha = law(f"r {a[i]} ≡ q {a[i]}")
+        hb = law(f"r {b[i]} ≡ q {b[i]}")
+        bit(f"x{i}",f"r {a[i]} ≡ q {x}",f"{ha} ∙ {left} ∙ {sb_in} ∙ grind_qf only (xn,xp)")
+        bit(f"y{i}",f"r {b[i]} ≡ false",f"{hb} ∙ {right} ∙ grind_qf only (comp,db1,db0)")
+        choose = switch("r", mux[i], 921, sums[i], "add")
+        sample = switch("r", inv[i], 943, mux[i], "high")
+        hold = law(f"p 943 ≡ false → p {inv[i]} ≡ r {inv[i]}")
+        bit("held", f"p {inv[i]} ≡ r {sums[i]}", f"{hold} off ∙ {sample} ∙ {choose}")
+        bit("inverted", f"p {result[i]} ≡ not (p {inv[i]})", law(gate("p", result[i])[0]))
+        drive = switch("p",sb,129 if i<7 else 214,result[i],"base" if i<7 else "sign")
+        write = switch("p",x,1186,sb,"sbx")
+        bit(f"sum{i}",f"p {x} ≡ not (r {sums[i]})",f"{write} ∙ {drive} ∙ inverted ∙ ap not held")
+    group("IncrementPath","uqrp",terms)
+    group("Isolated","uq",[f"{w} {g} ≡ false" for w in "uq" for g in [247,283,859,863,1042,1060,1331]])
+    print("""
+pub increment-x : (u q r p : Wire) → IncrementPath u q r p → Isolated u q → Sum r →
+  u 943 ≡ true → q 943 ≡ false → r 943 ≡ true → p 943 ≡ false →
+  q 1263 ≡ true → q 549 ≡ true → q 1068 ≡ true → r 921 ≡ true →
+  r 1165 ≡ false → r 1372 ≡ false → p 129 ≡ true → p 214 ≡ true → p 1186 ≡ true →
+  x-byte p ≡ (x-byte q + 1) % 256
+increment-x u q r p h idle sumlaw pre low high off xsb sba ndb add cin dc base sign sbx =""")
+    print("\n".join(lines))
+    for name,goal in [("x","left-byte r ≡ x-byte q"),("y","right-byte r ≡ 0"),("sum","x-byte p ≡ sum-out r")]:
+        args = ",".join(f"{name}{i}" for i in range(8))
+        print(f"  let {name}bits : {goal} = grind_qf only ({args}) in")
+    print("  sumbits ∙ increment r sumlaw cin dc ybits ∙ ap (λ n. (n + 1) % 256) xbits")
+
+
+increment_path()

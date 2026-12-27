@@ -65,7 +65,7 @@ from Rattle.dragster.crate.proofs.IoSelect use DataPins, offset, cartridge
 from native.List use get_or
 from Rattle.dragster.crate.proofs.Fetch use ir
 from Rattle.dragster.crate.proofs.NextPc use Counter, Enable, count-pc-general, count-via, AddressBus
-from Rattle.dragster.crate.proofs.ResetVector use Reset, word, boot as vector-boot,
+from Rattle.dragster.crate.proofs.ResetVector use x-byte, Reset, word, boot as vector-boot,
     Sequence, Strobes, Precharge, Latch, Data, Sum, Paths, Control, storage, control, decode
 from Rattle.dragster.specs.Bound use vector
 
@@ -1640,7 +1640,7 @@ print(
     + ")"
 )
 print("""
-entry-data : (u w : Wire) → Load u w → u 943 ≡ true → w 710 ≡ true →
+pub entry-data : (u w : Wire) → Load u w → u 943 ≡ true → w 710 ≡ true →
   w 1350 ≡ false → w 926 ≡ false → w 879 ≡ true → ir w ≡ pad-byte u
 entry-data u w l high phi irq rst active =
   let allow : w 827 ≡ not (w 1350 || w 926) = l.5 in
@@ -3831,3 +3831,108 @@ pub txs-timing : (w25 w26 w27 : Wire) → Load w25 w26 → TxsTiming w25 w26 w27
 txs-timing w25 w26 w27 l h rising fall falling hi quiet ready sync irq rst run step opcode =""")
 print("\n".join(proof))
 print("  (e26x879,e27x1011,e27x1536,e27x539)")
+
+# The INX opcode loads at 95 and survives its dummy read. The next
+# opcode begins loading at 107. Decode X writeback from the old bits
+# sampled during the preceding high phase, before BNE replaces them.
+phase_base = 24
+given, proof, facts = [[] for _ in range(29)], [], {}
+for i in range(24,29):
+    know(i,943,i%2==1,f"phase.{i-24}")
+know(28,710,True,"phi")
+know(25,1011,False,"idle")
+retain(26,1011,943)
+for i in (25,26):
+    nor(i,1214,True,[1011])
+    nor(i,879,False,[1214])
+for j,(_,_,_,reg,bit) in enumerate(lanes):
+    know(24,reg,not (0xE8 & (1<<j)),"grind_qf only code")
+    for i in (25,26):
+        retain(i,reg,879)
+    [inv] = [m for g,m in inc(reg) if g==943]
+    nor(26,bit,not facts[24,reg],[reg])
+    nor(26,inv,facts[24,reg],[bit])
+    link = declare(27,f"{channel('w27',reg,inv)} ≡ true → w27 {reg} ≡ w26 {inv}")
+    know(27,reg,facts[24,reg],f"{link} e27x943 ∙ e26x{inv}")
+    nor(27,bit,not facts[24,reg],[reg])
+    if j in (3,5,6,7):
+        nor(27,inv,facts[24,reg],[bit])
+know(24,710,True,"falling")
+know(24,1180,False,declare(24,"w24 1180 ≡ false"))
+transfer(24,1533,710)
+know(25,710,False,"quiet")
+retain(25,1533,710)
+nor(25,156,True,[1533])
+nor(25,1626,False,[119])
+nor(25,702,True,[1626])
+nor(25,786,False,[156])
+nor(25,1664,False,[156])
+nor(25,985,False,[702])
+nor(25,844,True,[786,985,1664])
+transfer(25,459,943)
+retain(26,459,943)
+nor(26,625,False,[459])
+nor(26,662,True,[625])
+discharge(26,1186,662)
+know(26,710,True,"low")
+know(27,710,False,"high")
+know(26,1180,True,declare(26,"w26 1180 ≡ true"))
+transfer(26,1533,710)
+retain(27,1533,710)
+nor(27,156,False,[1533])
+nor(27,1133,True,[328,1626])
+nor(27,996,False,[1133])
+nor(27,1664,True,[1112,156,1320,895,1125,996,1394,1384])
+nor(27,844,False,[1664])
+transfer(27,459,943)
+retain(28,459,943)
+for n in (43,1247):
+    down = declare(28,f"{channel('w28',n,558)} ≡ true → w28 {n} ≡ false")
+    know(28,n,False,f"{down} (grind_qf only e28x710)")
+nor(28,625,True,[459,43])
+nor(28,662,False,[625])
+drive_high(1186,625,[1247,943,662])
+nor(27,946,True,[844],[454])
+nor(27,384,False,[946])
+nor(27,303,False,[1328])
+nor(27,1504,False,[1328])
+nor(27,669,True,[303,1504])
+nor(27,1228,False,[669])
+nor(27,550,True,[384,1228])
+nor(27,1347,False,[550])
+transfer(27,1527,943)
+retain(28,1527,943)
+nor(28,1295,True,[1527])
+nor(28,1238,False,[1295])
+drive_high(1060,1295,[1238])
+for j,x in enumerate(rv["family"]("x")):
+    sb = rv["family"]("sb")[j]
+    idb = rv["family"]("idb")[j]
+    assert (1060,sb) in inc(idb) and (1186,sb) in inc(x)
+    take = declare(28,passgate("w28",idb,1060))
+    write = declare(28,passgate("w28",x,1186))
+    proof.append(f"  let idb{j} : w28 {idb} ≡ w28 {x} = {take} e28x1060 ∙ sym ({write} e28x1186) in")
+print("""
+abbrev pub InxDecode : Wire → Wire → Wire → Wire → Wire → Type 0
+InxDecode w24 w25 w26 w27 w28 =""")
+for i in range(24,29):
+    print("  ((" + ") ×\n   (".join(given[i]) + "))" + (" ×" if i < 28 else ""))
+print("""
+pub inx-decode : (w24 w25 w26 w27 w28 : Wire) → InxDecode w24 w25 w26 w27 w28 →
+  ((w24 943 ≡ false) × (w25 943 ≡ true) × (w26 943 ≡ false) ×
+   (w27 943 ≡ true) × (w28 943 ≡ false)) →
+  w24 710 ≡ true → w25 710 ≡ false → w26 710 ≡ true → w27 710 ≡ false → w28 710 ≡ true →
+  w25 1011 ≡ false → ir w24 ≡ 0xE8 →
+  NzPath w27 w28 → (w26 1186 ≡ false) × (w28 1186 ≡ true) ×
+  (w28 627 ≡ eqb (x-byte w28) 0) × (w28 69 ≡ leb 128 (x-byte w28))
+inx-decode w24 w25 w26 w27 w28 h phase falling quiet low high phi idle code flags =""")
+print("\n".join(proof))
+print("  let h = flags in")
+print("\n".join(nz_proof))
+print("""  let zero : w28 627 ≡ w28 744 =
+    p627 ∙ grind_qf only (g566,e28x755,e28x1170,e28x781,g1268) in
+  let neg : w28 69 ≡ w28 493 =
+    p69 ∙ grind_qf only (g1181,e28x1595,e28x754,g1200) in
+  (e26x1186,e28x1186,
+   zero ∙ grind_qf only (g744,idb0,idb1,idb2,idb3,idb4,idb5,idb6,idb7),
+   neg ∙ idb7 ∙ grind_qf)""")
