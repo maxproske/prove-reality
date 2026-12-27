@@ -174,8 +174,20 @@ RAM and beam phase are arbitrary.
   and the latch, driver and cartridge laws, sample 33 is a read
   with SYNC high. The instruction register at 35 loads the byte
   addressed by the PC after two steps, $A2 at $1002 on the original
-  cartridge. Execution of LDX and correspondence between physical
-  storage and the device model remain open.
+  cartridge.
+* When that byte is $A2 (LDX immediate), another `Resume` and
+  `ImmediatePath` derive SYNC low, PLA output 985 high at 39 and
+  X write enable 1186 high at 41. The eight data pins at 39 feed
+  the data latches, internal data bus and special bus through the
+  switch and retention laws. They determine all eight X bits at 41.
+  The operand is symbolic. With `Counter` and the read wiring laws,
+  this read is at PC + 1 ($1003 on the original cartridge).
+  [RiotPair.load-pair](RiotPair.antt) relates both reads to the
+  third `Step`, starting from the CPU and device state after two
+  steps. The X register at 41 equals the X field of that result.
+  The rest of the third register record, including the zero and
+  negative flags, and the next fetch remain open. Device state here
+  is still the model's state. Physical storage equivalence is open.
 * [StartupBus.deliver](StartupBus.antt) combines two separate obligations.
   `Output` requires the CPU address, data and direction for instruction-final
   TIA writes. `Transfer` requires the R/W wire, capture network and

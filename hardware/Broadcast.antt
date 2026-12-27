@@ -1,7 +1,7 @@
 -- Index CPU samples from the high phase preceding the two vector reads.
 -- A reset-vector pair consumes two CPU cycles. The entry PC sample is
 -- at 14, corresponding to +5 on the running beam.
-from Rattle.dragster.crate.proofs.ResetStart use Networks, Asserted, Inhibit, force-reset, force-read, read1, read2, read3, read4, read5, read6, read7, read8, read9, read10, read11, Start, Rest, First, Following, NextPath, Resume, DecimalCounter, DecimalBytes, DecimalStatus, DecimalPath, StatusPath, BytePath, Cells, PcPath, FlagPath, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
+from Rattle.dragster.crate.proofs.ResetStart use Networks, Asserted, Inhibit, force-reset, force-read, read1, read2, read3, read4, read5, read6, read7, read8, read9, read10, read11, Start, Rest, First, Following, NextPath, Resume, ImmediatePath, DecimalCounter, DecimalBytes, DecimalStatus, DecimalPath, StatusPath, BytePath, Cells, PcPath, FlagPath, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
 from Prim.Native.Nat use suc, zero
 from Rattle.dragster.crate.proofs.ClockPad use Phi2Pad, phi2
 from std.Path use ap, subst, sym, fun_ext, ◌∙◌
@@ -36,7 +36,7 @@ from Rattle.dragster.crate.proofs.NextPc use Counter, AddressBus
 from Rattle.dragster.crate.proofs.ResetVector use storage as pc-low, Reset, boot, word, Sequence, Strobes, Precharge, Latch, Data, Sum, Paths, Control
 from Rattle.dragster.crate.proofs.Missile use Retained, Four, Point
 from Rattle.dragster.crate.proofs.Ready use level as cpu-level, pc-storage, pad-byte, Load, Cycle, Buffers, Select, pads
-from Rattle.dragster.crate.proofs.RiotPair use PairResult, mask-step, mask-pair, Reads, read-pair, decimal-step
+from Rattle.dragster.crate.proofs.RiotPair use PairResult, mask-step, mask-pair, Reads, read-pair, decimal-step, Operand, load-pair
 from Rattle.dragster.crate.proofs.IoSelect use DataPins, offset, cartridge
 from native.List use get_or
 from Rattle.dragster.crate.proofs.Readout use Lane, finish, Storage, Source, Plain, origin, distance, filtered-evidence
@@ -545,7 +545,16 @@ Third rom keys c d beam cpu =
   (u 1237 ≡ true → DataPins u (get_or rom (offset u) 0)) →
   (pads u ≡ two.0.pc % 8192) × (u 1156 ≡ true) × (u 539 ≡ true) ×
   (q 879 ≡ true) × (ir q ≡ pad-byte u) × (ir q ≡ b.value two.1 two.0.pc) ×
-  (ir q ≡ get_or rom (two.0.pc % 2048) 0 % 256)
+  (ir q ≡ get_or rom (two.0.pc % 2048) 0 % 256) ×
+  (get_or rom (two.0.pc % 2048) 0 % 256 ≡ 0xA2 →
+   let a = cpu 39 in let w = cpu 41 in
+   Resume v z u → ImmediatePath v z u q a w →
+   (a 539 ≡ false) × (a 985 ≡ true) × (w 1186 ≡ true) ×
+   ((registers w).x ≡ pad-byte a) ×
+   (Counter z u q → Dummy rom u q a →
+    (pads a ≡ (two.0.pc + 1) % 8192) × (a 1156 ≡ true) ×
+    Operand rom keys two.0 two.1 u a ×
+    ((registers w).x ≡ (step Machine b two.0 two.1).0.x)))
 
 -- The dummy and opcode reads use the same ROM address. The TIA
 -- WSYNC latch and CPU SYNC and IR controls distinguish the cycles.
@@ -678,8 +687,29 @@ again rom keys c d prior beam cpu clk cable read phi rd path full addr selected 
               let value : (bus rom keys).value two.1 two.0.pc ≡ get_or rom (index % 2048) 0 % 256 =
                 (wiring rom keys).reads two.1 index omega ∙ grind_qf only inside in
               let page : index % 2048 ≡ two.0.pc % 2048 = omega in
-              (pins,read-pin u driver off,g.3,g.4,g.5,byte ∙ sym value,
-               byte ∙ ap (λ n. get_or rom n 0 % 256) page))),
+              let loaded = byte ∙ sym value in
+              let opcode = byte ∙ ap (λ n. get_or rom n 0 % 256) page in
+              let rw = read-pin u driver off in
+              (pins,rw,g.3,g.4,g.5,loaded,opcode,
+               λ code resume path.
+                 let a = cpu 39 in let w = cpu 41 in
+                 let high = cable 39 in let fall = cable 41 in let phase = wave beam 6 clk in
+                 let run = g.7 a w resume path
+                   (high.0.0,high.0.1,high.1 ∙ phase.0)
+                   (fall.0.0,fall.0.1,fall.1 ∙ phase.2) (opcode ∙ code) in
+                 let bits = run.3 in
+                 let x : (registers w).x ≡ pad-byte a =
+                   grind_qf only (bits.0,bits.1,bits.2,bits.3,bits.4,bits.5,bits.6,bits.7) in
+                 (run.0,run.1,run.2,x,λ counter operand.
+                   let transfer = run.4 counter in
+                   let addr : pads a ≡ (two.0.pc + 1) % 8192 =
+                     transfer.2 operand.0 operand.1 ∙ omega only (g.0,pins) in
+                   let gate : q 402 ≡ not (q 710 && ((q 1131 || q 248) || q 926)) = operand.2.0 transfer.0 in
+                   let low : a 402 ≡ false = operand.2.1 ∙ grind_qf only (gate,transfer.0,transfer.1) in
+                   let rd = read-pin a operand.3 low in
+                   let pair = load-pair rom keys two.0 two.1 u a (omega only (pc,lower,upper))
+                     (omega only (pc,lower,upper)) pins rw addr rd socket operand.4 (sym loaded ∙ opcode ∙ code) in
+                   (addr,rd,pair,x ∙ pair.0))))),
          λ dummy.
            let sample = cpu 27 in
            let index : pads sample ≡ (next.0.pc + 1) % 8192 =
@@ -689,7 +719,7 @@ again rom keys c d prior beam cpu clk cable read phi rd path full addr selected 
            let rw = read-pin sample dummy.3 low in
            (index,rw,read-pair rom keys next.0 next.1 x sample
              (record next.0 { pc = ahead next.0.pc 1; decimal = set })
-             lower upper pins (read-pin x driver enabled) index rw socket dummy.4 model,
+             lower (omega only upper) pins (read-pin x driver enabled) index rw socket dummy.4 model,
             λ third fourth.
               let span : Span beam r 5 = λ i _. (cable (3 + i)).1 in
               let a = six beam r 5 3 omega clk span third v.0 enabled in

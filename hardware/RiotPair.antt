@@ -1,12 +1,12 @@
--- Opcode fetch and dummy read for two-cycle flag instructions. Both select the
+-- Opcode fetch and second read for two-cycle instructions. Both select the
 -- cartridge, but the RIOT timer still clocks on each bus cycle.
 from RattleGenerated.Prelude use
   Bool, List, Some, false, true, cond, refl, ℕ, ◌&&◌, ◌+◌, ◌%◌, ◌≤◌, ◌≡◌
 from native.List use get_or
 from std.Path use ap, sym, ◌∙◌
-from Rattle.cpu.types use Cpu, OneByte, Sei, Cli, Cld, Sed
+from Rattle.cpu.types use Cpu, OneByte, Sei, Cli, Cld, Sed, ReadImm, Ldx
 from Rattle.cpu.specs.Decode use decode
-from Rattle.cpu.specs.Step use step, ahead
+from Rattle.cpu.specs.Step use step, ahead, exec
 from Rattle.dragster.specs.Ntsc use stall
 from Rattle.dragster.crate.proofs.Period use fetched
 from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device
@@ -78,7 +78,7 @@ Reads rom keys c d v s post =
   (result.1.timer ≡ tick false (tick false (idle d.timer (stall d.beam))))
 
 pub read-pair : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (v s : Wire) (post : Cpu) →
-  0xF000 ≤ c.pc → c.pc ≤ 0xF7FE →
+  0xF000 ≤ c.pc → c.pc ≤ 0xF7FF →
   pads v ≡ c.pc % 8192 → v 1156 ≡ true →
   pads s ≡ (c.pc + 1) % 8192 → s 1156 ≡ true →
   Driven rom v → Driven rom s → (step Machine (bus rom keys) c d ≡
@@ -115,3 +115,29 @@ mask-pair rom keys c d v s bit lo hi addr rw next rd fetch dummy code =
   let step1 = mask-step rom keys c d bit opcode in
   read-pair rom keys c d v s (record c { pc = ahead c.pc 1; irq_off = bit })
     lo (omega only hi) addr rw next rd fetch dummy step1
+
+-- Both pin addresses belong to the same two-cycle load. The byte
+-- returned by the second read becomes X in the architectural model.
+abbrev pub Operand : List ℕ → Inputs → Cpu → Machine → Wire → Wire → Type 0
+Operand rom keys c d v s =
+  let b = bus rom keys in
+  (pad-byte s ≡ (step Machine b c d).0.x) ×
+  Reads rom keys c d v s (exec b (ReadImm Ldx) c (b.after_read d c.pc)).cpu
+
+pub load-pair : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (v s : Wire) →
+  0xF000 ≤ c.pc → c.pc ≤ 0xF7FF →
+  pads v ≡ c.pc % 8192 → v 1156 ≡ true →
+  pads s ≡ (c.pc + 1) % 8192 → s 1156 ≡ true →
+  Driven rom v → Driven rom s → (bus rom keys).value d c.pc ≡ 0xA2 →
+  Operand rom keys c d v s
+load-pair rom keys c d v s lo hi addr rw next rd fetch operand code =
+  let b = bus rom keys in
+  let dev = device rom keys in
+  let first = b.after_read d c.pc in
+  let post = (exec b (ReadImm Ldx) c first).cpu in
+  let transition = fetched Machine b c d (ReadImm Ldx) (ap decode code) in
+  let both = read-pair rom keys c d v s post lo hi addr rw next rd fetch operand transition in
+  let pins : pads s ≡ ahead c.pc 1 % 8192 = next ∙ omega only hi in
+  let byte : pad-byte s ≡ b.value first (ahead c.pc 1) =
+    both.1.1 ∙ (λ i. dev.value (dev.after_read d (addr i)) (pins i)) in
+  (byte ∙ sym (ap (λ result. result.0.x) transition),both)

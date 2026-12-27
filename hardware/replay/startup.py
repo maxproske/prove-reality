@@ -405,3 +405,33 @@ if second in (0xD8, 0xF8):
             decimal[index][node] ^= 1
     print("decimal latch", decimal[2][348])
     print("third opcode", hex(byte(decimal[4], ir) ^ 255))
+
+
+x_nodes = [1216, 98, 1, 1648, 85, 589, 448, 777]
+
+
+def check_ldx(read, write):
+    assert read[1156] and not read[539] and read[985]
+    assert byte(read, addr) == (pc + 3) % 8192
+    operand = cart[(pc + 3) % 2048]
+    assert byte(read, db) == operand
+    assert write[863] and write[1060] and write[1186]
+    assert byte(write, x_nodes) == operand
+
+
+if second in (0xD8, 0xF8) and (byte(decimal[4], ir) ^ 255) == 0xA2:
+    read, write = (bytearray(row(base+i)[6]) for i in (39, 41))
+    check_ldx(read, write)
+    for sample, nodes in [(read, [1156, 539, 985, *addr, *db]),
+                          (write, [863, 1060, 1186, *x_nodes])]:
+        for node in nodes:
+            sample[node] ^= 1
+            try:
+                check_ldx(read, write)
+            except AssertionError:
+                pass
+            else:
+                raise AssertionError(node)
+            finally:
+                sample[node] ^= 1
+    print("LDX operand", hex(byte(read, db)), "X", hex(byte(write, x_nodes)))
