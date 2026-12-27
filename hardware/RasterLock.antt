@@ -1,7 +1,8 @@
 -- Follow the post-reset horizontal origin through every CPU bus access.
 -- Instruction-final contact alone does not cover the earlier writes of
 -- read-modify-write or stack operations. Record the actual end tick of
--- each write, including stalls, and require the decoder only for RSYNC.
+-- each write, including stalls. Closure of the cartridge graph excludes
+-- every later RSYNC, independently of the state of the physical decoder.
 
 from RattleGenerated.Prelude use
   List, [], ◌∷◌, Bool, true, false, refl, ℕ, ◌≡◌, ◌+◌, ◌*◌, ◌-◌, ◌≤◌, ◌<◌,
@@ -13,11 +14,12 @@ from Rattle.dragster.types use position-Pulse as Pulse
 from Rattle.dragster.specs.Ntsc use tia
 from Rattle.dragster.specs.Bound use Bound, Wired, vector
 from Rattle.dragster.specs.Position use Initialized
-from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Bound use Fine, join
 from Rattle.dragster.crate.proofs.Console use console-bound
 from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring, forward
 from Rattle.dragster.crate.proofs.StripTime use release
-from Rattle.dragster.crate.proofs.Position use boot-ready, emit
+from Rattle.dragster.crate.proofs.Position use boot-ready, emit, after-reset
+from Rattle.dragster.crate.proofs.Quiet use always, preserve
 from Rattle.dragster.crate.proofs.StartupLock use anchor
 from Rattle.dragster.crate.proofs.PhaseLock use Origin, lock
 from Rattle.dragster.crate.proofs.ClockRun use Aligned, advance, Cable
@@ -26,7 +28,7 @@ from Rattle.dragster.crate.proofs.Ready use pads, pad-byte
 from Rattle.dragster.crate.proofs.BoardSync use line, middle
 from Rattle.dragster.crate.proofs.Tia use Wire, Trace, At, zero-six, writing
 from Rattle.dragster.crate.proofs.Tape use run-same
-from Rattle.dragster.specs.Scope use Safe
+from Rattle.dragster.specs.Scope use Safe, RasterSafe
 from Rattle.dragster.specs.Frame use car
 from Rattle.dragster.crate.proofs.Install use Installed
 from Rattle.dragster.crate.proofs.BeamPins use Preserves, safe-step
@@ -261,6 +263,46 @@ abbrev pub Outputs : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) 
 Outputs rom keys c d cpu =
   let b = bus rom keys in let r = run Machine b 273 c d in
   (n : ℕ) → Addresses cpu (run Log (record-writes b) n r.0 (r.1, [])).1.1
+
+abbrev Unselected : Writes → Type 0
+Unselected [] = true ≡ true
+Unselected ((a, n) ∷ xs) = Unselected xs × (selected a ≡ false)
+
+-- This theorem has no wire, clock, video or alignment hypothesis.
+pub no-reset : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom →
+  let b = bus rom keys in let r = run Machine b 273 c d in
+  (n : ℕ) → Unselected (run Log (record-writes b) n r.0 (r.1, [])).1.1
+no-reset rom keys c d bound reset wired init graph =
+  let b = bus rom keys in
+  let dev = device rom keys in let ram = λ (z : Machine). z.ram in
+  let r = run Machine b 273 c d in
+  let start = after-reset Machine rom dev ram (wiring rom keys) init bound d c reset wired in
+  let ok = always Machine rom dev ram (wiring rom keys) graph r.0 r.1 start in
+  let m = record-writes b in
+  let seed : Log = (r.1, []) in
+  let P = λ (z : Log). Unselected z.1 in
+  let laws : Preserves m P = (λ z a prev. prev, λ z a v prev away. (prev, grind only away)) in
+  preserve Log rom m P
+    (λ cpu z h. safe-step m P laws rom cpu z h.0 h.1
+      (grind_qf only (h.1.0, h.2.0, h.2.1)) (grind_qf only (h.1.0, h.2.0, h.2.1)) h.2.2)
+    r.0 seed refl (λ n.
+      let eq = run-same Log Machine m b (λ z. z.0)
+        (λ z a. refl, λ z a. refl, λ z a v. refl) n r.0 seed in
+      (subst (Safe rom) eq.0 (ok n).0, subst Fine eq.2 (ok n).1))
+
+unselected : (cpu : ℕ → Wire) (xs : Writes) → Unselected xs → Addresses cpu xs
+unselected cpu [] quiet = refl
+unselected cpu ((a, n) ∷ xs) quiet =
+  (unselected cpu xs quiet.0, λ sel. absurd (grind_qf only (sel, quiet.1)))
+
+pub outputs : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom →
+  (cpu : ℕ → Wire) → Outputs rom keys c d cpu
+outputs rom keys c d bound reset wired init graph cpu n =
+  let b = bus rom keys in let r = run Machine b 273 c d in
+  unselected cpu (run Log (record-writes b) n r.0 (r.1, [])).1.1
+    (no-reset rom keys c d bound reset wired init graph n)
 
 received : (beam cpu : ℕ → Wire) (xs : Writes) → Clock beam → Cable beam cpu →
   Transfer beam cpu → Addresses cpu xs → Samples beam xs

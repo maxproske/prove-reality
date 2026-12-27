@@ -1,0 +1,97 @@
+# Dragster proof ledger
+
+The target is a lower bound of 557 hundredths for a **displayed finish**
+of the same lane that crossed the line without disqualification. A timer
+during the race, an isolated digit mask, or a reconstruction from a tape
+does not establish that claim.
+
+## Dependency audit
+
+Baseline `3dfbfdd`, 2026-12-27 05:03 UTC. Read the arrows inside
+[television and Screen](Broadcast.antt) as well as the outer arguments.
+A certificate computed by the verified checker is distinct from a law
+still required of the chip histories.
+
+| Boundary | Evidence and remaining obligations |
+| --- | --- |
+| Cartridge | [screen](../src/scope.rt) checks the length, program, font, `Bound`, `Lift`, `Fastest 167`, stages, kernel and `Hardware`. Its inputs are the very same bytes in the machine bus, vector and glyphs. Identity of the dump against [the recorded digest](../PROOF.md) is external. |
+| Start of clocks | [Before and Edges](FreeClock.antt) require the initial colour and divider behavior, oscillator edges and inactivity conditions. [Cable](ClockRun.antt) connects the TIA clock and the CPU clock pins. `Warm` supplies reset assertion, inhibition and held cycles. |
+| Reset to vector | `ResetWires` supplies reset cycles and bus direction. [Networks and VectorLaws](../tools/reset-start.py) require the settled switch, precharge, retention and bus laws on the prefix, including cartridge responses. They give a reset PC and byte registers. The `First → ... Mask` result is a separate conditional branch. It does not imply the later CPU trace. |
+| Processor and board | [CpuOutput](StartupBus.antt) relates **every instruction-final TIA write** in the behavioral run to the sampled address, data and R/W pads. It does not show that all physical writes are modeled. `Transfer` requires capture, direction, reset decoder and bus coupling at each falling edge. The chip proof still needs continuous instruction refinement, RDY holds, absence of extra writes and matching reads. |
+| Horizontal timing | [RasterLock](RasterLock.antt) originally took CPU address and direction on any RSYNC access after instruction 272, including intermediate writes. `Local` gives the second reset's divider and counter conditions. [Trace and CpuTrace](../tools/tia-timing.py) require perpetual counter and clock evolution including no disruptive resets. Proving absence on the **modeled bus** alone cannot exclude an extra physical write. |
+| Device state | [Continuous](Continuous.antt) fixes ROM, RAM, timer, WSYNC and open peripheral responses. Arbitrary replies overapproximate controllers. A physical execution must still refine one such history. Matching the initial divider phase, WSYNC latch, RAM and timer is required for a joint witness. |
+| Frame and lane | A TOP and a later draw endpoint select the latest TOP and first subsequent endpoint. Each lane uses that TOP's RAM. `clean` and `over` are the qualification tests. A visible score alone cannot establish those tests. Need to relate any qualifying observation to its actual frame and lane. |
+| Strip bus | [StripOutputs](StripSelect.antt) requires direction for reads and WSYNC slots, plus pads on every write of the monitored 151 instructions. The instruction-final premise alone says nothing about ordinary reads. |
+| Player positions | [Storage](Readout.antt), [CircuitRow](Positioning.antt), both selector circuits at four locations and their shared latches require storage, motion, counter and pixel equations. The model supplies register writes and times, not their complete transistor history. |
+| Video | `Paint`, palette `Active`, missile `Retained`, field `Stores`, `Columns`, `Digits`, [Output](Ports.antt) and [Timing](Composite.antt) constrain latches, blanking, competitors, priority, switches and synchronisation. `Values` and the palette equivalence are conclusions. Attract mode matters. The optional decimal point also needs `Carry`, `Pixel`, `Dot`, `Between`, `Raster`, `Channels`, `Store` and `Decoder`. |
+| Reception | [Bounds](Filter.antt) restricts gain and noise. [Anchor](ReceiverLock.antt) locates one sample inside the first strip line. [Visible](Composite.antt) tests the decoded scalar signal. Horizontal acquisition within that line is proved. Frame acquisition and physical NTSC response remain open. |
+| Result | Under these premises, both lanes have separate implications yielding `Recorded`, positive stop flag, glyph correspondence, timing, and `score z ≡ time a / 100` with `557 ≤ score z`. There is no end-to-end unconditional result yet. |
+
+## Architecture trials
+
+1. Use one inductive set for a monitor across **all frames**. This follows
+   the program-invariant approach of [Moore's machine-code verification
+   survey](https://www.cs.utexas.edu/~moore/publications/rs-verif-draft-5.pdf).
+   Have the search propose states and have a separate checker establish
+   closure, membership and safety. Reuse `step-sound` and `walk-in`.
+   Strengthen the set when a new monitor needs address or opcode facts.
+2. Factor the 6507 into control and datapath obligations, following
+   [symbolic circuit simulation](https://www.cs.cmu.edu/~bryant/pubdir/tableaux99.pdf)
+   and [pipeline refinement](https://www.cs.cmu.edu/~bryant/pubdir/CMU-CS-18-122.pdf).
+   Reject a table of control bits indexed just by opcode, elapsed cycle
+   and RDY. Across 38,764 sampled cycle pairs in 231 classes, 12 of the
+   tested node/phase combinations varied inside a class. Node 644 differed
+   at samples 705 and 771. Decimal mode also varies. A sufficient relation
+   needs data and prior controls or a checked symbolic cone.
+3. Start from board events and reconstruct the behavioral device state.
+   A wrong initial phase already breaks the correspondence on the first
+   WSYNC. For the 64-extra-clock capture, only phase 0 of 76 reproduced
+   all 256 clearing stores with the initial hold clear. The other 75 first
+   diverged at store 3. With hold set they failed at store 0 except at
+   phase 0. These are falsification tests, not a proof of the inferred
+   phase or a witness to all the television premises.
+
+## Experiments and acceptance
+
+* Baseline generation took 2.31 s. All 178 generated and copied source
+  inputs matched the previous complete build by SHA-256. Native AnTT
+  checks elaborated proof bodies with source-derived data declarations.
+  Only stock Rattle checks the executable contracts and complete project.
+* The first closed-set pilot needed two graphs of 36,761 and 91,413 states
+  and a special path joining them. Direct absolute timer stores initially
+  failed because absolute addresses were not handled by `store_ok`.
+  The low byte suffices for both RSYNC aliases.
+* A split on the decoded AND with a fitted immediate 1 at $F228 permits
+  a single closed graph. The first version discarded precision on known
+  inputs and refused the original in `screen`, even though `raster`
+  accepted it. Keep the split only for an unknown A. The sentinel PC zero
+  cannot be reached because each graph member must lie in $F000–$F7FD.
+  Every read, both modifying writes and both JSR pushes are covered by
+  the instruction proof. No successful sample sequence is needed.
+
+### Unbounded RSYNC exclusion
+
+* The new [raster check](../src/scope.rt) closes a 33,048-state graph
+  starting at the successor of the second reset. The size is a diagnostic.
+  [Quiet](../proofs/Quiet.antt) lifts the checked closure through arbitrary
+  console replies. [RasterLock.no-reset](RasterLock.antt) excludes an
+  RSYNC write at every modeled instruction from 273 onwards. This removes
+  `SyncOutputs` from `television` for **all** CPU wire histories. It does
+  not prove that the physical CPU follows the model.
+* The stock build checked all targets in 796.2 s. The manifest of 179
+  compiler inputs matched inside and outside the container. The resulting
+  executable accepted `screen` on the original 2,048 bytes in 564.0 s
+  with other jobs active. The word `proved` in that command refers to the
+  cartridge obligations in [screen](../src/scope.rt). It says nothing
+  about the remaining chip and receiver premises.
+* With the same binary, `raster` accepted the original on both sides of
+  five refusals. Change $224 to 3, $2C6 to 67, $229 to 3, $512 to 3 or
+  $517 to 2, one at a time. Changing the AND proof to use remainder modulo
+  3 also failed in `immediate-sound`.
+* Hyperfine wall times, mean ± sample standard deviation. Identical native
+  AnTT input with 8,966 declarations in 255 modules took 0.169 ± 0.009 s
+  warm (8 runs) and 18.058 ± 0.626 s without cache (3 runs). Ten original
+  `raster` queries per batch through Docker took 2.859 ± 0.616 s with
+  the unproved candidate and 1.411 ± 0.096 s with the optimized checked
+  executable (5 batches each). These are query times. Neither measurement
+  includes verification of the Rattle contracts.

@@ -459,12 +459,30 @@ fn poll(op: Read, flag: bool, t: State) -> Next
     }
 }
 
+// The music routine masks an arbitrary byte to choose one of two lanes.
+// Keep the alternatives separate so TAX has a known result on each path.
+#[total]
+fn immediate(op: Read, split: bool, m: Option<u8>, t: State) -> Next
+    ensures { result ≡ specs.immediate op split m t }
+{
+    match (op, m) {
+        (Read::And, Some(v)) => if split && v == 1 {
+            Next::Two(State { a: Some(0), ..t }, State { a: Some(1), ..t })
+        } else { Next::One(t) },
+        _ => Next::One(t),
+    }
+}
+
 #[total]
 fn a_exec(rom: &[u8], instr: Instr, s: State) -> Next
     ensures { result ≡ specs.a_exec rom.now instr s }
 {
     match instr {
-        Instr::ReadImm(op) => Next::One(on(a_alu(op, s, operand(rom, &s, 1)), 2)),
+        Instr::ReadImm(op) => {
+            let m = operand(rom, &s, 1);
+            let split = match s.a { None => s.pc == 0xF228, Some(_) => false };
+            immediate(op, split, m, on(a_alu(op, s, m), 2))
+        }
         Instr::ReadMem(op, mode) => {
             let m = look(rom, &s, a_find(rom, mode, &s));
             poll(op, s.pc == 0xF046, on(a_alu(op, s, m), size(mode)))
@@ -975,13 +993,20 @@ fn place(seen: &mut Vec<State>, table: &mut Vec<usize>, t: State) -> usize {
 /// forgotten so that the set stays small. This only makes a state say less.
 #[total]
 fn blur(t: State, draw: bool, top: u16) -> State {
-    if top == 0xF046 {
+    // A zero target searches the entire loop. At the frame boundary
+    // retain only the stack pointer and the player selector.
+    if top == 0 && t.pc == TOP {
+        let mut ram = [Cell::Lost; 128];
+        ram[15] = t.ram[15];
+        return State { s: t.s, ram, ..blank(TOP) };
+    }
+    if top == 0xF046 || (top == 0 && t.pc >= DRAWN && t.pc <= 0xF4E4) {
         let mut ram = [Cell::Lost; 128];
         ram[15] = t.ram[15];
         ram[126] = t.ram[126];
         ram[127] = t.ram[127];
         let p = t.pc;
-        let keep_a = p == 0xF4AF || p == 0xF4B1 || p == 0xF4CE || p == 0xF4D0
+        let keep_a = p == 0xF22A || p == 0xF4AF || p == 0xF4B1 || p == 0xF4CE || p == 0xF4D0
             || (p >= 0xF6E7 && p <= 0xF6F0);
         let keep_y = p >= 0xF4B2 && p <= 0xF4BA;
         return State {

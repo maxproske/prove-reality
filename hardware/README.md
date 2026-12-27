@@ -1,5 +1,8 @@
 # Switch-level checks
 
+The [proof ledger](LEDGER.md) tracks the outer and nested premises of
+`Broadcast.television`, failed approaches, controls and measurements.
+
 The generated proofs use pinned local copies of
 [Visual6502](https://github.com/trebonian/visual6502/tree/d8ecc129b34e0eaf320e0400fcf33329475bdb1e)
 and [Sim2600](https://github.com/gregjames/Sim2600/tree/af3bc453e253172503967ffb826377517b95a62a).
@@ -505,12 +508,14 @@ RAM and beam phase are arbitrary.
   [Horizontal](Horizontal.antt)
   derives both startup RSYNC pulses at instruction indices 16 and 272.
   [StartupLock](StartupLock.antt) establishes the counter reset.
-* [RasterLock](RasterLock.antt) derives the initial counter state
-  for each strip. It needs normal scanning after the second reset and
-  CPU address and direction for subsequent RSYNC writes, including
-  intermediate stack and read-modify-write accesses. `receive` derives
-  the corresponding TIA samples from the shared transfer equations.
-  A conflicting reset would interrupt that scan.
+* [RasterLock.no-reset](RasterLock.antt) rules out every modeled RSYNC
+  after instruction 272. The [raster checker](../src/scope.rt) computes
+  a closed set starting at $F008 with A=0 and X=67. [Position](../proofs/Position.antt)
+  proves that entry state from reset. [Quiet](../proofs/Quiet.antt)
+  lifts closure to arbitrary run lengths. [BeamPins](../proofs/BeamPins.antt)
+  covers all the bus accesses of a step, including stack and dummy writes.
+  `television` therefore needs no separate CPU pad correspondence for later
+  RSYNC writes. Normal physical scanning is still a premise.
 * [StripSelect.connect](StripSelect.antt) uses the checked schedule to
   establish TIA selection on every score write. It derives the strip's
   TIA samples using the same transfer equations as startup. The CPU
@@ -620,8 +625,9 @@ the response of a physical television remains open.
 The cartridge checker `screen` supplies `Bound`, `Lift`, `Fastest 167`,
 `Stages`, `Kernel`, `Font` and `Program` for accepted bytes. Its
 [contract](../src/scope.rt) also returns `Screen` and `Hardware`.
-The theorem uses the position, delay, initialization and palette
-certificates in `Hardware`. [Continuous.display](Continuous.antt) still provides
+The theorem uses the position, delay, initialization, palette and raster
+certificates in `Hardware`. The `raster` argument checks the closed
+graph alone. [Continuous.display](Continuous.antt) still provides
 the strip result without that certificate. The cartridge identity is checked
 outside Rattle. The local 2,048-byte dump with the SHA-1 in the
 [proof notes](../PROOF.md) was accepted. A 2,047-byte prefix was refused.

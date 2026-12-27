@@ -6,21 +6,22 @@ from native.List use get_or, get_or-replicate, length-replicate
 from std.Path use ap, fun_ext, subst, sym, ◌∙◌
 from Rattle.cpu.specs.Step use Bus, pins13, run, step, ahead, exec
 from Rattle.cpu.specs.Decode use decode
-from Rattle.cpu.types use Cpu
+from Rattle.cpu.types use Cpu, Store, RegA, ZpX
 from Rattle.dragster.types use position-Pulse as Pulse, lift-State as State, Lost, Kept, One
 from Rattle.dragster.specs.Atari use Atari, in_rom
 from Rattle.dragster.specs.Abstract use Holds, Keeps, Fits, Agrees, a_step
-from Rattle.dragster.specs.Bound use Lift, Wired, Panel, Screens, At, vector, TOP, machine, ran
+from Rattle.dragster.specs.Bound use Lift, Wired, Panel, Screens, At, vector, TOP, machine, ran, Bound
 from Rattle.dragster.specs.Position use Initialized, DelayCode, Positioned, Position, Marked, Ready, pulse, Control, Field, FieldCode
 from Rattle.dragster.crate.proofs.Sound use Steps, step-sound
 from Rattle.dragster.crate.proofs.Tape use more
 from Rattle.dragster.crate.proofs.Display use lanes, Entry, after-entry
-from Rattle.dragster.specs.Scope use Stages, Visit, Safe, Kernel, AtRow, icon
+from Rattle.dragster.specs.Scope use Stages, Visit, Safe, Kernel, AtRow, icon, resumed
 from Rattle.dragster.specs.Frame use view, car
 from Rattle.dragster.specs.Video use layout
 from Rattle.dragster.specs.Rules use Fastest
 from Rattle.dragster.crate.proofs.Bound use join, power, slow
-from Rattle.dragster.crate.proofs.Console use Wiring, replay, replay-all
+from Rattle.dragster.crate.proofs.Console use Wiring, replay, replay-all, console-bound
+from Rattle.dragster.crate.proofs.Period use fetched
 
 pub advance : (rom : List ℕ) (boot : Bool) (base : State) (n : ℕ) (s t : State) → Positioned rom boot base n s →
   s.pc ≢ 0xF226 → s.pc ≢ 0xF1DC → Marked rom boot n s → a_step rom s ≡ One t → Positioned rom boot base (suc n) t
@@ -68,6 +69,13 @@ advance rom boot base n s t checked away early-row marked one world c b h k =
        let m = marked.2 setup (omega only (now,lo)) (omega only (now,hi)) in
        subst (λ j. Field rom j (ran rom world j c b).0) (sym now)
          (subst (FieldCode rom n) (sym r.1.0) m.0, subst (λ o. Fits o mid.0.y) m.1 r.1.3)
+     ],
+   λ i lt.
+     let cases : (i < n) ⊎ (i ≡ n) = omega only lt in
+     elim cases [
+       inl before ↦ r.8 i before
+     | inr now ↦ subst (λ j. Wired (ran rom world j c b).0) (sym now)
+         (r.1.10, r.1.11, r.1.12, r.1.13)
      ])
 
 -- Apply the real instruction to the device. Indexed stores include a
@@ -305,6 +313,32 @@ boot-ready D rom dev ram wire init d c reset wired i lt p hit =
     (length-replicate 128 Kept, λ j small. subst (λ cell. Agrees cell (b.ram j) (b.ram j))
       (sym (get_or-replicate Kept Lost 128 small)) refl) in
   subst (Ready rom p) (along.1 i (omega only lt)).0 (ok.4 i lt p hit)
+
+-- The register state just past the second RSYNC is a consequence of
+-- the checked prefix and the actual STA zp,X transition on this bus.
+pub after-reset : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) →
+  Wiring D rom dev ram → Initialized rom → Bound rom → (d : D) (c : Cpu) →
+  c.pc ≡ vector rom → Wired c → Holds resumed (run D (pins13 D dev) 273 c d).0
+after-reset D rom dev ram wire init bound d c reset wired =
+  let bus = pins13 D dev in
+  let r = run D bus 272 c d in
+  let along = replay-all D rom dev ram wire 1056 c d in
+  let b : Atari = record { ram = ram d; heard = 0 } in
+  let ok = init.1 along.0 c b
+    (reset, tt, tt, tt, tt, tt, tt, tt, tt, tt, wired.0, wired.1, wired.2, wired.3)
+    (length-replicate 128 Kept, λ j small. subst (λ cell. Agrees cell (b.ram j) (b.ram j))
+      (sym (get_or-replicate Kept Lost 128 small)) refl) in
+  let p : Pulse = record { pc = 0xF006; indexed = true; base = 0; value = 0; x = 67; y = 0 } in
+  let ready = subst (Ready rom p) (along.1 272 omega).0 (ok.4 272 omega p refl) in
+  let bytes = subst Wired (along.1 273 omega).0 (ok.8 273 omega) in
+  let op : bus.value r.1 r.0.pc ≡ 0x95 =
+    ap (bus.value r.1) ready.1 ∙ fetch D rom dev ram wire r.1 p.pc omega omega ∙ ready.0.2 in
+  let store = fetched D bus r.0 r.1 (Store RegA ZpX) (ap decode op) in
+  let fine = (console-bound D rom dev ram wire bound d c reset wired 272).0 in
+  let one : (run D bus 1 r.0 r.1).0 ≡ (step D bus r.0 r.1).0 = grind only in
+  let cpu = (join D bus 272 1 273 c d omega fine).0 ∙ one ∙ ap (λ z. z.0) store in
+  (ap (λ z. z.pc) cpu ∙ ap (λ pc. ahead pc 2) ready.1, ap (λ z. z.a) cpu ∙ ready.2,
+   ap (λ z. z.x) cpu ∙ ready.3, tt, tt, tt, tt, tt, tt, tt, bytes.0, bytes.1, bytes.2, bytes.3)
 
 pub startup : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) →
   Wiring D rom dev ram → Initialized rom → (d : D) (c : Cpu) → c.pc ≡ vector rom → Wired c →

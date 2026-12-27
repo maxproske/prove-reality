@@ -1,6 +1,6 @@
 //! Prove each pair of visible bytes for both lanes. The rest of RAM and
 //! the console's replies are unknown. Every step must have one successor.
-use crate::lift::{a_step, search, starts, Cell, Goal, Next, State};
+use crate::lift::{a_step, blank, search, starts, Cell, Goal, Next, State};
 use crate::play::{lay, plain};
 
 ghost { from Rattle.dragster.specs.Bound use Bound };
@@ -17,6 +17,40 @@ fn calm(rom: &[u8], s: &State) -> bool
     ensures { result ≡ true → specs.Calm rom.now s.now }
 {
     s.pc >= 0xF000 && s.pc <= 0xF7FD && crate::beamtime::quiet_at(rom, s)
+}
+
+#[total]
+fn calm_all(rom: &[u8], seen: &[State]) -> bool
+    ensures { result ≡ true → specs.CalmAll rom.now seen.now }
+{
+    let mut k = 0;
+    while k < seen.len() {
+        if !calm(rom, &seen[k]) { return false; }
+        k += 1;
+    }
+    true
+}
+
+#[total]
+fn resumed() -> State
+    ensures { result ≡ specs.resumed }
+{
+    State { a: Some(0), x: Some(67), ..blank(0xF008) }
+}
+
+// Check the complete forward closure from the end of the second RSYNC.
+// The search may forget information or hit its limit. Every successor
+// still has to be covered, and every member must be safe to execute.
+#[total]
+pub fn raster(rom: &[u8]) -> bool
+    ensures { result ≡ true → specs.RasterSafe rom.now }
+{
+    let start = resumed();
+    let mut seen: Vec<State> = Vec::new();
+    let mut first: Vec<usize> = Vec::new();
+    let mut second: Vec<usize> = Vec::new();
+    search(rom, start, start, 0, 40000, true, &mut seen, &mut first, &mut second);
+    starts(rom, &seen, &first, &second, &start, &start, 0, 0, Goal::Boot) && calm_all(rom, &seen)
 }
 
 #[total]
@@ -154,6 +188,7 @@ pub fn picture(rom: &[u8]) -> bool
     ensures { result ≡ true → (specs.Stages rom.now × specs.Kernel rom.now) × specs.Hardware rom.now }
 {
     if !crate::palette::palette(rom) { return false; }
+    if !raster(rom) { return false; }
     if !crate::beamtime::frame_time(rom) || !crate::position::position(rom) { return false; }
     stage(rom, 0xF016, 15, 0, 0xF10C, 0) && stage(rom, 0xF016, 15, 1, 0xF10C, 0)
         && stage(rom, 0xF10C, 42, 0, 0xF051, 1) && stage(rom, 0xF051, 42, 1, 0xF10C, 1)
