@@ -281,18 +281,21 @@ RAM and beam phase are arbitrary.
   `StoreCycle` also gives `ResumedStack` under `DelayedStack` for
   any number m of held reads. The first attempt is at 81, the
   accepted read at 81 + 6m. For a positive wait, `WaitPort` supplies
-  board transfer, chip selection, address modulo 64 equal to 2 and
-  an interior write. This covers both $02 and $42. The same store
-  that drives the data pins gives the captured write at 76–77.
-  `WsEdge.asserted` then gives the WSYNC strobe at 77.
+  board transfer, chip selection and address modulo 64 equal to 2.
+  This covers both $02 and $42. The same store that drives the data
+  pins gives the captured write at 76–77. If horizontal clear masks
+  the first strobe sample, the port also needs the retained write,
+  stable gates, low PHI2 and inactive terminal bit at 78.
 
   `WaitInputs` supplies the latch and cable equations, no horizontal
-  clear before 77 + 6m, a clear there for a positive wait and no new
-  strobe through acceptance. For zero waits it supplies an initially
-  clear latch. These conditions give the RDY levels at each read.
+  clear from 78 up to but excluding 77 + 6m, a clear there for a
+  positive wait and no new strobe from that clear through acceptance.
+  For zero waits the latch must already be clear or clear at 77.
+  `wait-pulse` derives either a set latch at 77 or a strobe at 78.
+  Both precede the first CPU read. The induction starts at 78.
 
   For a held read, `scanned-wait` constructs `WaitInputs` from a
-  horizontal scan and CPU phase p in 2 through 75. It gives m = 76 − p.
+  horizontal scan and CPU phase p in 1 through 75. It gives m = 76 − p.
   `Tia.scan-quiet` follows the 57 groups of four colour clocks. After
   the initial pulse, clear stays low from half-clock 8 through 455.
   On the next low sample, 456, the terminal latch and the colour clock
@@ -312,10 +315,21 @@ RAM and beam phase are arbitrary.
   derives its line seed. It does not require the counter to keep
   scanning past a later RSYNC or establish that the CPU writes there.
 
-  Two cases still need separate proofs. In the reset-delay sweep,
-  phase 0 has no wait. At phase 1 the strobe rises one half-clock
-  later than `WaitPort` allows. The existing positive-wait premise
-  excludes that history even though the switch model holds 75 reads.
+  `first-wait` uses that alignment on the cold histories shared by
+  the two chips. At phase 0, `zero-wait` uses just the first group.
+  The terminal bit masks all five samples through the first read,
+  which proceeds immediately. At phase 1, `seventh` derives the
+  falling terminal bit on the high sample between offsets 6 and 8.
+  The decoder sees the retained write at 78 and holds 75 reads.
+  Phases 2 through 75 use the original falling-edge write.
+
+  The result supplies `WaitInputs` and proves RDY low for exactly
+  the held attempts and high on the next. `unique-wait` rules out
+  two distinct such counts on one CPU trace. The proof still takes
+  the $02 write at the expected slot, the clock and transfer laws,
+  divider steps and `WaitCircuit`. For positive waits these include
+  the absence of another strobe during release. The startup loop
+  still takes a schedule separately.
 
   For the second window, `second-wait` takes two CPU writes ($03 and
   $42) 693 CPU cycles apart on the same wires. It derives RSYNC from

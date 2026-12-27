@@ -70,8 +70,10 @@ the $43 store. It checks all 68 store addresses, values, cycle counts
 and accumulated waits without writing capture files. At $02 the wait
 is zero for phase 0 and 76 minus the phase otherwise. At $42 it is
 always 68 in these runs. The probe also checks nodes 406 and 332
-at the $02 write, including the late strobe at phase 1. This samples
-one initial chip state.
+at the $02 write, including the late strobe at phase 1. From this
+write through acceptance it checks the latch feedback and TIA ready
+output every half-clock, and CPU RDY at each read attempt. This
+samples one initial chip state.
 
 [opcodes.py](opcodes.py) checks the two saved windows separately.
 It compares accepted fetches with the cartridge and the instruction

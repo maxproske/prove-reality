@@ -127,6 +127,8 @@ int main(int argc, char **argv) {
   }
   const int boot_end = 108 + delay;
   const int phase = (34 + delay) % 76;
+  const int first = (76 - phase) % 76;
+  int prior_latch = 0;
   FILE *rom = fopen(argv[1], "rb"),
        *gold = argc == 3 ? fopen(argv[2], "rb") : NULL,
        *output = probe ? NULL : fopen("dual.bin", "wb");
@@ -241,7 +243,6 @@ int main(int argc, char **argv) {
         int a = addr & 8191;
         if (probe) {
           assert(a == stores && !d);
-          int first = (76 - phase) % 76;
           int expected = (a > 2 ? first : 0) + (a > 66 ? 68 : 0);
           assert(waits == expected && ticks == 12 + 11 * a + expected);
           if (a == 67) {
@@ -299,6 +300,21 @@ int main(int argc, char **argv) {
       }
       if (k == 1 && phase < 2)
         assert(isNodeHigh(s, 332) == (phase == 1));
+      if (0 <= k && k <= 6 * first + 4) {
+        int clear = isNodeHigh(s, 2337) && isNodeHigh(s, 232);
+        int pulse = isNodeHigh(s, 332);
+        int latch = (prior_latch || pulse) && !clear;
+        assert(isNodeHigh(s, 1482) == latch && isNodeHigh(s, 769) == !latch);
+        if (k > 0 && k < 6 * first)
+          assert(!clear);
+        if (k == 6 * first)
+          assert(clear);
+        if (k >= 6 * first)
+          assert(!pulse);
+        if (k % 6 == 4)
+          assert(isNodeHigh(cpu, rdy) == (k == 6 * first + 4));
+      }
+      prior_latch = isNodeHigh(s, 1482);
     }
     if (!probe && (ticks >= 10249500 || ticks <= 5000)) {
       static FILE *nodes;

@@ -15,7 +15,7 @@ from Rattle.dragster.crate.proofs.StartupLock use at-reset, anchor as epoch, ori
 from Rattle.dragster.crate.proofs.Horizontal use Decode, pulses
 from Rattle.dragster.crate.proofs.BoardSync use line, middle
 from Rattle.dragster.crate.proofs.WsEdge use asserted as ws-asserted
-from Rattle.dragster.crate.proofs.Tia use four as tia-four, shift as tia-shift, count as tia-count, Scan as HorizontalScan, scan-quiet, next-line, clear as tia-clear, Captured, capture as tia-capture, Four as TiaFour, CpuFour, HoldB, Stable, last-sync, pad-high, Trace, CpuTrace, At, zero-six, advance, ready as pad-ready, high
+from Rattle.dragster.crate.proofs.Tia use four as tia-four, shift as tia-shift, count as tia-count, Scan as HorizontalScan, scan-quiet, next-line, clear as tia-clear, Captured, capture as tia-capture, Four as TiaFour, CpuFour, HoldB, Stable, Retain, sense, color as tia-color, last-sync, pad-high, Trace, CpuTrace, At, zero-six, advance, ready as pad-ready, high
 from Rattle.dragster.crate.proofs.FieldWrite use stores
 from Rattle.dragster.crate.proofs.PfStore use Stores, retained
 from Rattle.dragster.crate.proofs.Playfield use Retained as Saved, Digits, Dot, Columns, Strip as Background
@@ -680,8 +680,8 @@ WaitInputs event beam cpu m =
     let t = 77 + k in let v = beam t in
     LatchStep (beam (76 + k)) v × (cpu t 89 ≡ v 769)) ×
   (0 < m → event) ×
-  ((k : ℕ) → k < 6 * m → (beam (77 + k) 2337 && beam (77 + k) 232) ≡ false) ×
-  (m ≡ 0 → beam 76 1482 ≡ false) ×
+  ((k : ℕ) → 1 ≤ k → k < 6 * m → (beam (77 + k) 2337 && beam (77 + k) 232) ≡ false) ×
+  (m ≡ 0 → beam 76 1482 ≡ true → (beam 77 2337 && beam 77 232) ≡ true) ×
   (0 < m → (beam (77 + 6 * m) 2337 && beam (77 + 6 * m) 232) ≡ true) ×
   ((k : ℕ) → 6 * m ≤ k → k ≤ 6 * m + 4 → beam (77 + k) 332 ≡ false)
 
@@ -701,11 +701,21 @@ clear-gates v h =
   let e : v 232 ≡ not (v 1267 || (v 2057 && false)) = h.4 in
   grind_qf only (a,b,c,d,e)
 
+-- Sample seven is high, so it cannot clear the latch even if
+-- the horizontal terminal bit has not fallen yet.
+quiet-after-six : (row : ℕ → Wire) → HorizontalScan row →
+  (t : ℕ) → 7 ≤ t → t < 456 → tia-clear (row t) ≡ false
+quiet-after-six row scan t lo hi =
+  let high-seven : row 7 2461 ≡ true = (scan.1 0 omega).3.2 in
+  let seven : tia-clear (row 7) ≡ false = grind_qf only high-seven in
+  let rest : 8 ≤ t → tia-clear (row t) ≡ false = λ ok. scan-quiet row scan t ok hi in
+  grind only (lo,seven,rest)
+
 -- The scan starts at the previous line boundary. At the first
 -- WSYNC sample it has already run for six half-clocks per CPU phase.
 -- Only the interval through clear must agree with this store window.
 pub scanned-wait : (event : Type 0) (beam cpu row : ℕ → Wire) (phase : ℕ) →
-  2 ≤ phase → phase < 76 → HorizontalScan row →
+  1 ≤ phase → phase < 76 → HorizontalScan row →
   let m = 76 - phase in
   ((k : ℕ) → k ≤ 6 * m → beam (77 + k) ≡ row (6 * phase + k)) →
   ((k : ℕ) → k ≤ 6 * m → ClearGates (beam (77 + k))) →
@@ -722,15 +732,20 @@ scanned-wait event beam cpu row phase lo hi scan same gates link write quiet =
   let hit : tia-clear (row 456) ≡ true = grind_qf only (end.2,low) in
   let stop : beam (77 + 6 * m) ≡ row 456 = same (6 * m) omega ∙ ap row (omega only hi) in
   (link,(λ _. write),
-   (λ k lt. clear-gates (beam (77 + k)) (gates k (omega only lt)) ∙
+   (λ k pos lt. clear-gates (beam (77 + k)) (gates k (omega only lt)) ∙
       ap tia-clear (same k (omega only lt)) ∙
-      scan-quiet row scan (6 * phase + k) (omega only lo) (omega only (hi,lt))),
+      quiet-after-six row scan (6 * phase + k) (omega only (lo,pos)) (omega only (hi,lt))),
    (λ zero. grind only (zero,hi)),
    (λ _. clear-gates (beam (77 + 6 * m)) (gates (6 * m) omega) ∙ ap tia-clear stop ∙ hit),
    quiet)
 
+-- The falling-edge strobe can be masked by clear for one sample.
+-- At 78 either the latch was set at 77 or the retained write fires.
+abbrev pub Started : (ℕ → Wire) → Type 0
+Started beam = (beam 77 1482 || beam 78 332) ≡ true
+
 abbrev pub WaitWindow : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
-WaitWindow beam cpu m = WaitInputs (beam 77 332 ≡ true) beam cpu m
+WaitWindow beam cpu m = WaitInputs (Started beam) beam cpu m
 
 wait-on : (p v : Wire) → LatchStep p v → (p 1482 || v 332) ≡ true → (v 2337 && v 232) ≡ false →
   (v 1482 ≡ true) × (v 769 ≡ false)
@@ -738,23 +753,25 @@ wait-on p v h active off =
   (h.1 ∙ grind_qf only (active,off),h.2 ∙ grind_qf only (active,off))
 
 waiting : (beam cpu : ℕ → Wire) (m : ℕ) → WaitWindow beam cpu m →
-  (k : ℕ) → k < 6 * m → (beam (77 + k) 1482 ≡ true) × (cpu (77 + k) 89 ≡ false)
+  (k : ℕ) → suc k < 6 * m → (beam (77 + suc k) 1482 ≡ true) × (cpu (77 + suc k) 89 ≡ false)
 waiting beam cpu m h zero lt =
-  let e = h.0 0 (omega only lt) in
-  let on = h.1 (omega only lt) in
-  let s = wait-on (beam 76) (beam 77) e.0 (grind_qf only on) (h.2 0 lt) in
+  let e = h.0 1 (omega only lt) in
+  let s = wait-on (beam 77) (beam 78) e.0 (h.1 (omega only lt)) (h.2 1 omega lt) in
   (s.0,e.1 ∙ s.1)
 waiting beam cpu m h (suc k) lt =
-  let e = h.0 (suc k) (omega only lt) in
+  let j = suc (suc k) in
+  let e = h.0 j (omega only lt) in
   let prior = waiting beam cpu m h k (omega only lt) in
-  let old : beam (76 + suc k) 1482 ≡ true = ap (λ t. beam t 1482) omega ∙ prior.0 in
-  let s = wait-on (beam (76 + suc k)) (beam (77 + suc k)) e.0 (grind_qf only old) (h.2 (suc k) lt) in
+  let old : beam (76 + j) 1482 ≡ true = ap (λ t. beam t 1482) omega ∙ prior.0 in
+  let s = wait-on (beam (76 + j)) (beam (77 + j)) e.0 (grind_qf only old) (h.2 j omega lt) in
   (s.0,e.1 ∙ s.1)
 
 wait-clear : (beam cpu : ℕ → Wire) (m : ℕ) → WaitWindow beam cpu m →
   beam (77 + 6 * m) 1482 ≡ false
 wait-clear beam cpu zero h =
-  (clear-step (beam 76) (beam 77) (h.0 0 omega).0 (h.3 refl) (h.5 0 omega omega)).0
+  by-level (beam 76 1482) (beam 77 1482) false
+    (λ old. (h.0 0 omega).0.1 ∙ grind_qf only (h.3 refl old))
+    (λ old. (clear-step (beam 76) (beam 77) (h.0 0 omega).0 old (h.5 0 omega omega)).0)
 wait-clear beam cpu (suc m) h =
   let k = 6 * suc m in
   let clear = h.4 omega in
@@ -785,7 +802,7 @@ wait-pins : (beam cpu : ℕ → Wire) (m : ℕ) → WaitWindow beam cpu m →
   ((i : ℕ) → i < m → high-read cpu i 89 ≡ false) × (high-read cpu m 89 ≡ true)
 wait-pins beam cpu m h =
   ((λ i lt. ap (λ t. cpu t 89) (omega only (retry-index i)) ∙
-    (waiting beam cpu m h (6 * i + 4) (omega only lt)).1),
+    (waiting beam cpu m h (6 * i + 3) (omega only lt)).1),
    ap (λ t. cpu t 89) (omega only (retry-index m)) ∙ (released-pad beam cpu m h 3 omega).1)
 
 abbrev pub ReadInputs : Type 0 → (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
@@ -800,7 +817,7 @@ ReadInputs event beam cpu m =
    Latch r q s × LowHold r q) × WaitInputs event beam cpu m
 
 abbrev pub Stretch : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
-Stretch beam cpu m = ReadInputs (beam 77 332 ≡ true) beam cpu m
+Stretch beam cpu m = ReadInputs (Started beam) beam cpu m
 
 abbrev pub Reading : (ℕ → Wire) → ℕ → Type 0
 Reading cpu i =
@@ -867,21 +884,37 @@ retry-pc beam cpu m pc clk cable h start path (suc i) le =
 
 -- The two WSYNC addresses differ in bit 6. The TIA decodes only
 -- the low six bits once the board selects the chip.
+abbrev pub Late : Wire → Wire → Type 0
+Late v t = Stable t × Retain v t × (t 124 ≡ false) × (t 406 ≡ false)
+
 abbrev pub WaitPort : (ℕ → Wire) → (ℕ → Wire) → Type 0
 WaitPort beam cpu =
   Transfer beam cpu × (tia (pads (cpu 75)) ≡ true) ×
-  (pads (cpu 75) % 64 ≡ 2) × (beam 77 406 ≡ false)
+  (pads (cpu 75) % 64 ≡ 2) × (beam 77 406 ≡ true → Late (beam 77) (beam 78))
 
-wait-pulse : (p v : Wire) (addr value : ℕ) → Write p v addr value →
-  addr % 64 ≡ 2 → v 406 ≡ false → v 332 ≡ true
-wait-pulse p v addr value write port inside =
+fire : (p v t : Wire) (value : ℕ) → Write p v 2 value → Captured p v →
+  (x : Bool) → v 406 ≡ x → (x ≡ true → Late v t) → (v 1482 || t 332) ≡ true
+fire p v t value w h false off late =
+  let on = (ws-asserted p v v value w w.0.1 h w.0.3 off).1 in
+  grind_qf only on
+fire p v t value w h true on late =
+  let l = late refl in
+  let r = l.1 in
+  let saved : Captured p t =
+    (r.0 ∙ h.0,r.1 ∙ h.1,r.2 ∙ h.2,r.3 ∙ h.3,r.4 ∙ h.4,r.5 ∙ h.5,r.6 ∙ h.6) in
+  let pulse = (ws-asserted p v t value w l.0 saved l.2 l.3).0 in
+  grind_qf only pulse
+
+wait-pulse : (p v t : Wire) (addr value : ℕ) → Write p v addr value →
+  addr % 64 ≡ 2 → (v 406 ≡ true → Late v t) → (v 1482 || t 332) ≡ true
+wait-pulse p v t addr value write port inside =
   let e = write.0 in
   let w : Write p v 2 value = (e,write.1,write.2,write.3,write.4,write.5 ∙ port,write.6) in
   let a = tia-capture p e.0 e.2 in
   let r = e.4 in
   let h : Captured p v =
     (r.0 ∙ a.0,r.1 ∙ a.1,r.2 ∙ a.2,r.3 ∙ a.3,r.4 ∙ a.4,r.5 ∙ a.5,r.6 ∙ a.6) in
-  (ws-asserted p v v value w e.1 h e.3 inside).0
+  fire p v t value w h (v 406) refl inside
 
 -- A finite series of scans, without assuming a new seed at each
 -- boundary. No scan may straddle a reset of the horizontal divider.
@@ -901,6 +934,108 @@ reset-scans beam seed groups (suc n) lt =
   let prev = reset-scans beam seed groups n (omega only lt) in
   let done = next-line (reset-line beam n) prev in
   (subst (λ j. At (beam j) zero-six true) omega done,groups (suc n) lt)
+
+-- At phase one the first group still has 406 high on its final
+-- low sample. The slave changes on the intervening high sample.
+seventh : (row : ℕ → Wire) → HorizontalScan row →
+  row 7 406 ≡ sense (row 7) 406 → row 7 1899 ≡ row 8 1899 →
+  row 7 406 ≡ false
+seventh row scan gate keep =
+  let f = scan.1 0 omega in
+  let next = tia-four (row 0) (row 1) (row 2) (row 3) (row 4) (row 5) (row 6) (row 7) (row 8) f scan.0.0 in
+  let off : row 8 406 ≡ false = grind_qf only (f.3.8.1,scan-quiet row scan 8 omega omega) in
+  let last : row 8 406 ≡ not (row 8 693 && row 8 1899) = f.8.6 in
+  let high : row 7 693 ≡ not (row 7 56 || row 7 398) = f.3.1.17 in
+  let out : row 7 406 ≡ not (row 7 693 && row 7 1899) = gate in
+  grind_qf only (next.0.0,next.0.1,f.3.6,f.3.7,high,out,keep,last,off)
+
+abbrev pub LastHalf : (ℕ → Wire) → (ℕ → Wire) → Type 0
+LastHalf b row =
+  Stable (b 78) × Retain (b 77) (b 78) ×
+  (row 7 406 ≡ sense (row 7) 406) × (row 7 1899 ≡ row 8 1899)
+
+pub positive-wait : (b p row : ℕ → Wire) (phase : ℕ) →
+  Clock b → Cable b p → Transfer b p → tia (pads (p 75)) ≡ true →
+  pads (p 75) % 64 ≡ 2 → p 75 1156 ≡ false →
+  1 ≤ phase → phase < 76 → HorizontalScan row →
+  let m = 76 - phase in
+  ((k : ℕ) → k ≤ 6 * m → b (77 + k) ≡ row (6 * phase + k)) →
+  (phase ≡ 1 → LastHalf b row) →
+  ((k : ℕ) → k ≤ 6 * m → ClearGates (b (77 + k))) →
+  ((k : ℕ) → k ≤ 6 * m + 4 → LatchStep (b (76 + k)) (b (77 + k)) × (p (77 + k) 89 ≡ b (77 + k) 769)) →
+  ((k : ℕ) → 6 * m ≤ k → k ≤ 6 * m + 4 → b (77 + k) 332 ≡ false) →
+  WaitInputs (WaitPort b p) b p m ×
+  ((i : ℕ) → i < m → high-read p i 89 ≡ false) × (high-read p m 89 ≡ true)
+positive-wait b p row phase clock pins bus selected two store lo hi scan same late gates link quiet =
+  let m = 76 - phase in
+  let interior : b 77 406 ≡ true → Late (b 77) (b 78) = λ on.
+    let low : b 77 2461 ≡ false = (clock.0.1 37).0 in
+    let active : tia-clear (row (6 * phase)) ≡ true =
+      sym (ap tia-clear (same 0 omega ∙ ap row omega)) ∙ grind_qf only (on,low) in
+    let rest : 2 ≤ phase → tia-clear (row (6 * phase)) ≡ false =
+      λ big. scan-quiet row scan (6 * phase) (omega only big) (omega only hi) in
+    let one : phase ≡ 1 = grind only (lo,active,rest) in
+    let l = late one in
+    let at : b 78 ≡ row 7 = same 1 (omega only hi) ∙ ap row (omega only one) in
+    let phi = pins 77 in
+    let pad = phi.2 ∙ (phi2 (p 77) phi.0).0 ∙ phi.1 ∙ (levels b 12 clock).2 in
+    (l.0,l.1,pad,ap (λ v. v 406) at ∙ seventh row scan l.2 l.3) in
+  let port : WaitPort b p = (bus,selected,two,interior) in
+  let inputs = scanned-wait (WaitPort b p) b p row phase lo hi scan same gates link port quiet in
+  let addr = pads (p 75) in let octet = pad-byte (p 75) in
+  let drive = route b p 12 addr octet clock pins bus selected (refl,refl,store) in
+  let write = capture b p 72 addr octet pins (levels b 12 clock) selected drive in
+  let active = wait-pulse (b 76) (b 77) (b 78) addr octet write two interior in
+  let h : WaitWindow b p m = (inputs.0,(λ _. active),inputs.2,inputs.3,inputs.4,inputs.5) in
+  let ready = wait-pins b p m h in
+  (inputs,ready.0,ready.1)
+
+-- Phase zero can lead to RSYNC before this line is finished. Only
+-- demand its first group and derive all five masked strobe samples.
+abbrev pub FirstGroup : (ℕ → Wire) → Type 0
+FirstGroup r = TiaFour (r 0) (r 1) (r 2) (r 3) (r 4) (r 5) (r 6) (r 7) (r 8)
+
+initial-mask : (r : ℕ → Wire) → At (r 0) zero-six true → FirstGroup r →
+  r 1 406 ≡ sense (r 1) 406 → r 3 406 ≡ sense (r 3) 406 →
+  (k : ℕ) → k ≤ 4 → r k 406 ≡ true
+initial-mask r seed f left right k le =
+  let a = tia-color (r 0) (r 1) (r 2) f.0 in
+  let b = tia-color (r 2) (r 3) (r 4) f.1 in
+  let x : r 1 693 ≡ not (r 1 56 || r 1 398) = f.0.1.17 in
+  let y : r 3 693 ≡ not (r 3 56 || r 3 398) = f.1.1.17 in
+  let u : r 1 406 ≡ not (r 1 693 && r 1 1899) = left in
+  let v : r 3 406 ≡ not (r 3 693 && r 3 1899) = right in
+  let one : r 1 406 ≡ true = grind_qf only (seed.0.0,a.1,f.0.7,x,u) in
+  let two = f.9.6 ∙ seed.2 in
+  let three : r 3 406 ≡ true = grind_qf only (seed.0.0,a.1,b.0,f.1.6,y,v) in
+  let four = f.10.6 ∙ two in
+  grind only (le,seed.2,one,two,three,four)
+
+masked-strobe : (p v : Wire) → WriteGate p v → ClearGates v → v 406 ≡ true → v 332 ≡ false
+masked-strobe p v h g mask =
+  let d : v 1267 ≡ not (v 406) = g.3 in
+  let e : v 232 ≡ not (v 1267 || (v 2057 && false)) = g.4 in
+  let f : v 332 ≡ not ((((((((v 232 || v 465) || v 2099) || v 2454) || v 30) ||
+    v 947) || v 2304) || v 1817) || v 2659) = h.6 in
+  grind_qf only (mask,d,e,f)
+
+pub zero-wait : (b p r : ℕ → Wire) → At (r 0) zero-six true → FirstGroup r →
+  r 1 406 ≡ sense (r 1) 406 → r 3 406 ≡ sense (r 3) 406 →
+  ((k : ℕ) → k ≤ 4 → b (77 + k) ≡ r k) →
+  ((k : ℕ) → k ≤ 4 → ClearGates (b (77 + k))) →
+  ((k : ℕ) → k ≤ 4 → LatchStep (b (76 + k)) (b (77 + k)) × (p (77 + k) 89 ≡ b (77 + k) 769)) →
+  WaitInputs (WaitPort b p) b p 0 × (high-read p 0 89 ≡ true)
+zero-wait b p r seed f left right same gates link =
+  let mask = initial-mask r seed f left right in
+  let quiet : (k : ℕ) → 0 ≤ k → k ≤ 4 → b (77 + k) 332 ≡ false = λ k _ le.
+    masked-strobe (b (76 + k)) (b (77 + k)) (link k le).0.0 (gates k le)
+      (ap (λ v. v 406) (same k le) ∙ mask k le) in
+  let clear : (b 77 2337 && b 77 232) ≡ true =
+    clear-gates (b 77) (gates 0 omega) ∙ ap tia-clear (same 0 omega) ∙ grind_qf only (seed.2,f.0.0.1) in
+  let build : (event : Type 0) → WaitInputs event b p 0 = λ event.
+    (link,(λ bad. grind only bad),(λ k _ bad. grind only bad),(λ _ _. clear),
+     (λ bad. grind only bad),quiet) in
+  (build (WaitPort b p),(wait-pins b p 0 (build (Started b))).1)
 
 -- From the $03 store to the $42 store there are 63 iterations of
 -- eleven CPU cycles each. RSYNC asserts at 77 and seeds the divider
@@ -930,23 +1065,14 @@ second-wait beam cpu clk cable board addr wr local groups mirror store gates lin
   let b = skip beam (63 * 11) in let p = skip cpu (63 * 11) in
   let same : (k : ℕ) → k ≤ 408 → b (77 + k) ≡ row (48 + k) =
     λ k _. ap beam omega in
-  let low : row 48 2461 ≡ false = (scan.1 6 omega).0.0.1 in
-  let inside : row 48 406 ≡ false = grind_qf only (low,scan-quiet row scan 48 omega omega) in
-  let off : b 77 406 ≡ false = ap (λ w. w 406) (same 0 omega) ∙ inside in
   let bus : Transfer b p = shift-transfer beam cpu (63 * 11) board in
-  let port : WaitPort b p = (bus,ap tia mirror,ap (λ n. n % 64) mirror,off) in
-  let inputs = scanned-wait (WaitPort b p) b p row 8 omega omega scan same gates link port quiet in
   let clock = shifted beam (63 * 11) clk in
   let pins : Cable b p = λ i.
     let j = 6 * (63 * 11) + i in
     ((cable j).0,(cable j).1,ap (λ t. beam t 124) omega ∙ (cable j).2) in
-  let octet = pad-byte (p 75) in
-  let drive = route b p 12 66 octet clock pins bus refl (mirror,refl,store) in
-  let write = capture b p 72 66 octet pins (levels b 12 clock) refl drive in
-  let active = wait-pulse (b 76) (b 77) 66 octet write refl off in
-  let h : WaitWindow b p 68 = (inputs.0,(λ _. active),inputs.2,inputs.3,inputs.4,inputs.5) in
-  let ready = wait-pins b p 68 h in
-  (pulse,seed,inputs,ready.0,ready.1)
+  let ready = positive-wait b p row 8 clock pins bus (ap tia mirror) (ap (λ n. n % 64) mirror)
+    store omega omega scan same (λ bad. grind only bad) gates link quiet in
+  (pulse,seed,ready.0,ready.1,ready.2)
 
 abbrev pub DelayedStack : List ℕ → Cpu → (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
 DelayedStack rom c beam cpu m =
@@ -983,7 +1109,7 @@ resume-stack rom c beam cpu clk cable cells start index acc value writing m h =
     let addr = pads (cpu 75) in
     let out = route beam cpu 12 addr c.a clk cable port.0 port.1 (refl,value,writing) in
     let sent = capture beam cpu 72 addr c.a cable (levels beam 12 clk) port.1 out in
-    wait-pulse (beam 76) (beam 77) addr c.a sent port.2 port.3 in
+    wait-pulse (beam 76) (beam 77) (beam 78) addr c.a sent port.2 port.3 in
   let phase = λ (n : ℕ). pc-phases beam cpu n clk cable in
   let x1 = held-x (cpu 65) (cpu 69) (cpu 71) cells (phase 10).1 (phase 10).3 h.3 ∙ index in
   let x2 = held-x (cpu 71) (cpu 75) (cpu 77) h.2 (phase 11).1 (phase 11).3 h.4 ∙ x1 in
@@ -2232,6 +2358,74 @@ first-alignment tia extra before start groups =
   let cleared : tia-shift (tia-count (s 3)) ≡ zero-six = grind_qf only hit.1 in
   let seed : At (s 11) zero-six true = (step.0,step.1 ∙ cleared,step.2 ∙ hit.1) in
   (initial-scans s seed ((extra + 46) / 76) groups,λ k. ap s omega)
+
+abbrev pub holds : ℕ → ℕ
+holds zero = 0
+holds (suc n) = 76 - suc n
+
+abbrev pub WaitCircuit : (ℕ → Wire) → (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
+WaitCircuit b p row zero =
+  FirstGroup row × (row 1 406 ≡ sense (row 1) 406) × (row 3 406 ≡ sense (row 3) 406) ×
+  ((k : ℕ) → k ≤ 4 → ClearGates (b (77 + k))) ×
+  ((k : ℕ) → k ≤ 4 → LatchStep (b (76 + k)) (b (77 + k)) × (p (77 + k) 89 ≡ b (77 + k) 769))
+WaitCircuit b p row (suc n) =
+  let m = 76 - suc n in
+  Groups row × (suc n ≡ 1 → LastHalf b row) ×
+  ((k : ℕ) → k ≤ 6 * m → ClearGates (b (77 + k))) ×
+  ((k : ℕ) → k ≤ 6 * m + 4 → LatchStep (b (76 + k)) (b (77 + k)) × (p (77 + k) 89 ≡ b (77 + k) 769)) ×
+  ((k : ℕ) → 6 * m ≤ k → k ≤ 6 * m + 4 → b (77 + k) 332 ≡ false)
+
+abbrev pub Attempts : (ℕ → Wire) → ℕ → Type 0
+Attempts p m = ((i : ℕ) → i < m → high-read p i 89 ≡ false) × (high-read p m 89 ≡ true)
+
+pub unique-wait : (p : ℕ → Wire) (m n : ℕ) → Attempts p m → Attempts p n → m ≡ n
+unique-wait p m n a b =
+  let left : m < n → high-read p m 89 ≡ false = b.0 m in
+  let right : n < m → high-read p n 89 ≡ false = a.0 n in
+  grind only (left,right,a.1,b.1)
+
+aligned-wait : (b p row : ℕ → Wire) (phase : ℕ) →
+  Clock b → Cable b p → Transfer b p → pads (p 75) ≡ 2 → p 75 1156 ≡ false →
+  phase < 76 → At (row 0) zero-six true →
+  ((k : ℕ) → b (77 + k) ≡ row (6 * phase + k)) → WaitCircuit b p row phase →
+  WaitInputs (WaitPort b p) b p (holds phase) × Attempts p (holds phase)
+aligned-wait b p row zero clk pins bus addr store hi seed same h =
+  let result = zero-wait b p row seed h.0 h.1 h.2 (λ k _. same k ∙ ap row omega) h.3 h.4 in
+  (result.0,((λ i bad. grind only bad),result.1))
+aligned-wait b p row (suc n) clk pins bus addr store hi seed same h =
+  let result = positive-wait b p row (suc n) clk pins bus (ap tia addr) (ap (λ x. x % 64) addr)
+    store omega hi (seed,h.0) (λ k _. same k) h.1 h.2 h.3 h.4 in
+  (result.0,(result.1,result.2))
+
+-- Same cold wires and arbitrary reset length as television. No
+-- schedule, initial line seed, wait count or RDY levels are inputs.
+pub first-wait : (tia chip : ℕ → Wire) (extra : ℕ) →
+  let s = window tia tia in let r = cpu-window tia chip in
+  let source = skip s (suc (suc extra)) in let raw = skip r (suc (suc extra)) in
+  let beam = later source in let cpu = running (vector-phase raw) in
+  let b = skip beam 22 in let p = skip cpu 22 in
+  let n = (extra + 46) / 76 in let phase = (extra + 46) % 76 in
+  Before tia → Edges s → Cable tia chip → Warm s r extra → Transfer beam cpu →
+  pads (p 75) ≡ 2 → p 75 1156 ≡ false →
+  ((j : ℕ) → j < n → Groups (initial-line s j)) →
+  WaitCircuit b p (initial-line s n) phase →
+  WaitInputs (WaitPort b p) b p (holds phase) × Attempts p (holds phase)
+first-wait tia chip extra before edges common warm board addr store groups circuit =
+  let s = window tia tia in let r = cpu-window tia chip in
+  let source = skip s (suc (suc extra)) in let raw = skip r (suc (suc extra)) in
+  let beam = later source in let cpu = running (vector-phase raw) in
+  let b = skip beam 22 in let p = skip cpu 22 in
+  let n = (extra + 46) / 76 in let phase = (extra + 46) % 76 in
+  let pair = common-clock tia chip extra common in
+  let pulse = (first-pulse tia before warm.0).1 in
+  let start = settle s r extra edges pulse pair.0 warm in
+  let clk = shifted beam 22 (run-clock source start.0) in
+  let pins : Cable b p = λ i.
+    let j = 6 * 22 + i in
+    ((pair.1 j).0,(pair.1 j).1,ap (λ t. beam t 124) omega ∙ (pair.1 j).2) in
+  let alignment = first-alignment tia extra before warm.0 groups in
+  aligned-wait b p (initial-line s n) phase clk pins (shift-transfer beam cpu 22 board) addr store
+    omega alignment.0 alignment.1 circuit
 
 -- Both lanes share a reset, beam, CPU, controller inputs and receiver.
 -- The timer, phase and RAM at CPU entry are arbitrary. Only the tick
