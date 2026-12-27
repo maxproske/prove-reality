@@ -2521,7 +2521,6 @@ for j,(i,n) in enumerate(counter_seed):
     know(i+4,n,decimal_facts[i,n],f"d.4.{j}")
 # The delayed branch term now comes from the preceding implied opcode.
 def sequential_bus():
-    end_branch(23, 1576)
     nor(24,926,False,[717])
     nor(24,1077,True,[879],[380])
     nor(24,1587,False,[1077])
@@ -2561,6 +2560,7 @@ def sequential_bus():
     dummy_bus(25)
 
 
+end_branch(23,1576)
 sequential_bus()
 dummy_timing(25)
 dummy_stack(23, 1576)
@@ -2694,7 +2694,7 @@ Reentry w19 w20 w21 w22 w23 w24 =
 print("  (" + " × ".join(f"(w{i} {n} ≡ {literal(fetch_facts[i,n])})" for i,n in bus_out) + ")")
 print("reenter : (w19 w20 w21 w22 w23 w24 : Wire) → AddressBus w24 →")
 print("  (" + " × ".join(f"(w{i} {n} ≡ {literal(before_next[i,n])})" for i,n in bus_seed) + ") →")
-print("""  ((w23 1576 && w23 1112) || (w23 194 && w23 996 && w23 1182 && w23 1328)) ≡ true →
+print("""  ((w23 1576 && (w23 1112 || (w23 1182 && w23 1328))) || (w23 194 && w23 996 && w23 1182 && w23 1328)) ≡ true →
   Reentry w19 w20 w21 w22 w23 w24
 reenter w19 w20 w21 w22 w23 w24 bus seed decode w25 w26 h hi lo ready23 ready25 latch drive load =""")
 for j,(i,n) in enumerate(bus_seed):
@@ -2710,114 +2710,194 @@ print("""  (entry-address w23 w24 w25 bus latch drive e24x710 e25x943 e25x710 e2
 given, proof = [[] for _ in range(29)], []
 phase_base = 23
 facts = resume_facts.copy()
-nor(25,678,False,[1357])
-nor(25,1567,True,[678])
-branch(26,1567)
-timing_path(25)
-sequential_bus()
-retain(26,596,943)
-for i, high, arg in [(27, True, "hi"), (28, False, "lo")]:
-    know(i, 943, high, f"(clocks w{i} {arg}.0 {arg}.1).1 ∙ {arg}.2")
-    know(i, 710, not high, f"(clocks w{i} {arg}.0 {arg}.1).0 ∙ ap not {arg}.2")
-for j, (mask, inv, link, reg, bit) in enumerate(lanes):
-    know(26, reg, not (0xA2 & (1 << j)), "grind_qf only code")
-    if j in (0,2,3,4,7):
-        proof.append(f"  let link : w26 {reg} ≡ w26 {inv} = l.{j+7}.6 active ∙ l.{j+7}.5 e26x710 in")
-        know(26, inv, facts[26,reg], f"sym link ∙ {use(26,reg)}")
-        if j != 7:
-            proof.append(f"  let inv : w26 {inv} ≡ not (w26 {mask}) = l.{j+7}.4 in")
-            know(26, mask, not facts[26,reg], f"grind_qf only (inv,{use(26,inv)})")
-nor(26,1294,True,[1587,1622,1671,1605,540])
-nor(26,851,False,[1294],[1515])
-nor(26,819,False,[596])
-nor(26,1154,False,[959])
-nor(26,1380,True,[819,1154])
-nor(26,109,False,[1380])
-for n in (792,1161,666):
-    transfer(26,n,710)
-    retain(27,n,710)
-nor(27,732,True,[1161,792],[106])
-down = declare(27,passgate("w27",1536,732))
-proof.append("  let down : (w27 732 || w27 964) ≡ true = grind_qf only e27x732 in")
-know(27,1536,False,f"{down} down")
-nor(27,862,False,[666])
-nor(27,445,True,[862])
-discharge(27,539,445)
-transfer(27,1011,943)
-nor(27,1214,True,[1011])
-nor(27,879,False,[1214])
-for j in (1,3,5,6,7):
-    _,_,_,reg,bit = lanes[j]
-    retain(27,reg,879)
-    nor(27,bit,not facts[27,reg],[reg])
-for n,m in [(1320,1328),(702,1626),(1394,1329)]:
-    nor(27,n,False,[m])
-nor(27,985,True,[1536,337,1320,702,1394])
-nor(27,844,False,[985])
-transfer(27,459,943)
-retain(28,459,943)
-for n in (43,1247):
-    discharge(28,n,710)
-nor(28,625,True,[459,43])
-nor(28,662,False,[625])
-
-
 def drive_high(n, source, low):
     law = declare(28, f"{channel('w28',n,657)} ≡ true → {channel('w28',n,558)} ≡ false → w28 {n} ≡ true")
     off = "grind_qf only (" + ",".join(use(28,m) for m in low) + ")" if len(low)>1 else use(28,low[0])
     know(28,n,True,f"{law} {use(28,source)} ({off})")
 
 
-drive_high(1186,625,[1247,943,662])
-nor(27,17,False,[732])
-nor(27,646,True,[17])
-nor(27,773,False,[646])
-nor(27,1125,True,[1576])
-nor(27,1006,False,[1125])
-nor(27,664,True,[1006])
-nor(27,1697,False,[664])
-nor(27,275,True,[773,1697])
-nor(27,104,False,[275])
-transfer(27,1221,943)
-retain(28,1221,943)
-nor(28,1566,True,[1221])
-nor(28,1240,False,[1566])
-drive_high(863,1566,[1240])
-nor(27,946,True,[844],[454])
-nor(27,384,False,[946])
-nor(27,303,False,[1328])
-nor(27,1504,False,[1328])
-nor(27,669,True,[303,1504])
-nor(27,1228,False,[669])
-nor(27,550,True,[384,1228])
-nor(27,1347,False,[550])
-transfer(27,1527,943)
-retain(28,1527,943)
-nor(28,1295,True,[1527])
-nor(28,1238,False,[1295])
-drive_high(1060,1295,[1238])
-x_bits = []
-for j in range(8):
-    db, idb, idl, sb, x = (names[k+str(j)] for k in ("db","idb","idl","sb","x"))
-    [pd] = {g for g,m in inc(idl) if m == 558}
-    [(clk,src)] = inc(pd)
-    [dl] = [m for g,m in inc(idl) if g == 710]
-    assert clk == 943 and (db,558) in inc(src)
-    assert (863,dl) in inc(idb) and (1060,idb) in inc(sb) and (1186,sb) in inc(x)
-    inv = declare(27,gate("w27",src)[0])
-    sample = declare(27,passgate("w27",pd,943))
-    keep = declare(28,f"w28 943 ≡ false → w28 {pd} ≡ w27 {pd}")
-    law, simple = gate("w28",idl)
-    drive = declare(28,law)
-    proof.append(f"  let src : w27 {src} ≡ not (w27 {db}) = {inv} in")
-    proof.append(f"  let held : w28 {pd} ≡ not (w27 {db}) = {keep} e28x943 ∙ {sample} e27x943 ∙ src in")
-    proof.append(f"  let dl : {simple} = {drive} in")
-    for n,control,other in [(dl,710,idl),(idb,863,dl),(sb,1060,idb),(x,1186,sb)]:
-        ref = declare(28,passgate("w28",n,control))
-        proof.append(f"  let b{n} : w28 {n} ≡ w28 {other} = {ref} e28x{control} in")
-    proof.append(f"  let x{j} : w28 {x} ≡ w27 {db} = b{x} ∙ b{sb} ∙ b{idb} ∙ b{dl} ∙ grind_qf only (held,dl) in")
-    proof.append(f"  let idb{j} : w28 {idb} ≡ w27 {db} = sym b{sb} ∙ sym b{x} ∙ x{j} in")
-    x_bits.append(f"(z {x} ≡ v {db})")
+def load_path(opcode):
+    assert opcode in (0xA2, 0xA9)
+    accumulator = opcode == 0xA9
+    nor(25,678,False,[1357])
+    nor(25,1567,True,[678])
+    branch(26,1567)
+    timing_path(25)
+    end_branch(23,996 if accumulator else 1576)
+    sequential_bus()
+    retain(26,596,943)
+    for i, high, arg in [(27, True, "hi"), (28, False, "lo")]:
+        know(i, 943, high, f"(clocks w{i} {arg}.0 {arg}.1).1 ∙ {arg}.2")
+        know(i, 710, not high, f"(clocks w{i} {arg}.0 {arg}.1).0 ∙ ap not {arg}.2")
+    for j, (mask, inv, link, reg, bit) in enumerate(lanes):
+        know(26, reg, not (opcode & (1 << j)), "grind_qf only code")
+        if j in (0,2,3,4,7):
+            proof.append(f"  let link : w26 {reg} ≡ w26 {inv} = l.{j+7}.6 active ∙ l.{j+7}.5 e26x710 in")
+            know(26, inv, facts[26,reg], f"sym link ∙ {use(26,reg)}")
+            if j != 7:
+                proof.append(f"  let inv : w26 {inv} ≡ not (w26 {mask}) = l.{j+7}.4 in")
+                know(26, mask, not facts[26,reg], f"grind_qf only (inv,{use(26,inv)})")
+    if accumulator:
+        nor(26,302,True,[409,1083,1671,540])
+    else:
+        nor(26,1294,True,[1587,1622,1671,1605,540])
+    nor(26,851,False,[302 if accumulator else 1294],[1515])
+    nor(26,819,False,[596])
+    nor(26,1154,False,[959])
+    nor(26,1380,True,[819,1154])
+    nor(26,109,False,[1380])
+    for n in (792,1161,666):
+        transfer(26,n,710)
+        retain(27,n,710)
+    nor(27,732,True,[1161,792],[106])
+    down = declare(27,passgate("w27",1536,732))
+    proof.append("  let down : (w27 732 || w27 964) ≡ true = grind_qf only e27x732 in")
+    know(27,1536,False,f"{down} down")
+    nor(27,862,False,[666])
+    nor(27,445,True,[862])
+    discharge(27,539,445)
+    transfer(27,1011,943)
+    nor(27,1214,True,[1011])
+    nor(27,879,False,[1214])
+    for j in ((0,3,5,6,7) if accumulator else (1,3,5,6,7)):
+        _,_,_,reg,bit = lanes[j]
+        retain(27,reg,879)
+        nor(27,bit,not facts[27,reg],[reg])
+    nor(27,1320,False,[1328])
+    nor(27,1394,False,[1329])
+    for n in (43,1247):
+        discharge(28,n,710)
+    if accumulator:
+        nor(27,194,False,[328])
+        nor(27,1420,True,[1536,337,1320,194,1394])
+        nor(27,1455,False,[1420])
+        transfer(27,1505,943)
+        retain(28,1505,943)
+        nor(28,830,True,[1505,43])
+        nor(28,1047,False,[830])
+        drive_high(534,830,[1247,943,1047])
+    else:
+        nor(27,702,False,[1626])
+        nor(27,985,True,[1536,337,1320,702,1394])
+        nor(27,844,False,[985])
+        transfer(27,459,943)
+        retain(28,459,943)
+        nor(28,625,True,[459,43])
+        nor(28,662,False,[625])
+        drive_high(1186,625,[1247,943,662])
+    nor(27,17,False,[732])
+    nor(27,646,True,[17])
+    nor(27,773,False,[646])
+    if not accumulator:
+        nor(27,1125,True,[1576])
+    nor(27,1006,False,[328 if accumulator else 1125])
+    nor(27,664,True,[1006])
+    nor(27,1697,False,[664])
+    nor(27,275,True,[773,1697])
+    nor(27,104,False,[275])
+    transfer(27,1221,943)
+    retain(28,1221,943)
+    nor(28,1566,True,[1221])
+    nor(28,1240,False,[1566])
+    drive_high(863,1566,[1240])
+    if accumulator:
+        nor(27,1412,True,[1455])
+    else:
+        nor(27,946,True,[844],[454])
+    nor(27,384,False,[1412 if accumulator else 946])
+    nor(27,303,False,[1328])
+    nor(27,1504,False,[1328])
+    nor(27,669,True,[303,1504])
+    nor(27,1228,False,[669])
+    nor(27,550,True,[384,1228])
+    nor(27,1347,False,[550])
+    transfer(27,1527,943)
+    retain(28,1527,943)
+    nor(28,1295,True,[1527])
+    nor(28,1238,False,[1295])
+    drive_high(1060,1295,[1238])
+    # On LDA the decimal adjust network must pass six bits unchanged.
+    adjust = {1:(36,735,320,1322),2:(613,1159,1580,1656),3:(345,1097,432,1686),
+              5:(753,1629,1135,1203),6:(739,479,61,1554),7:(1205,260,852,1454)}
+    if accumulator:
+        nor(25,787,False,[1536])
+        off = declare(25,f"{channel('w25',29,51)} ≡ false → w25 29 ≡ true")
+        know(25,29,True,f"{off} e25x787")
+        transfer(25,561,943)
+        retain(26,561,943)
+        nor(26,533,False,[561])
+        transfer(26,599,710)
+        retain(27,599,710)
+        nor(27,725,True,[599])
+        nor(25,575,False,[1536])
+        nor(25,673,True,[575],[1053])
+        nor(25,1304,False,[673])
+        nor(25,1688,True,[1304])
+        transfer(25,680,943)
+        retain(26,680,943)
+        nor(26,1526,False,[680])
+        transfer(26,1450,710)
+        retain(27,1450,710)
+        nor(27,1499,True,[1450])
+        up = declare(27,f"{channel('w27',1201,657)} ≡ true → w27 1201 ≡ true")
+        know(27,1201,True,f"{up} e27x1499")
+        nor(27,1179,False,[725])
+        nor(27,306,False,[725])
+        nor(27,700,False,[1201])
+        nor(27,695,True,[700],[619])
+        for n in (393,1341,581,1565):
+            transfer(27,n,943)
+            retain(28,n,943)
+        nor(28,551,True,[393])
+        nor(28,8,False,[551])
+        nor(28,600,False,[1341])
+        nor(28,838,True,[581])
+        nor(28,811,False,[838])
+        nor(28,1218,True,[1565])
+        nor(28,1257,False,[1218])
+        for n,support,extra in [(36,[8,600],[]),(613,[600,8],[1362,150]),
+                (345,[8,600],[1584,1279]),(753,[811,1257],[]),
+                (739,[1257,811],[711,1080]),(1205,[811,1257],[569,100])]:
+            nor(28,n,True,support,extra)
+    bits = []
+    write = 534 if accumulator else 1186
+    target = "a" if accumulator else "x"
+    nodes = {key.strip(): val for key, val in names.items()}
+    for j in range(8):
+        db, idb, idl, sb, x = (nodes[k+str(j)] for k in ("db","idb","idl","sb",target))
+        [pd] = {g for g,m in inc(idl) if m == 558}
+        [(clk,src)] = inc(pd)
+        [dl] = [m for g,m in inc(idl) if g == 710]
+        assert clk == 943 and (db,558) in inc(src)
+        dest, via = sb, ""
+        if accumulator and j in adjust:
+            g,pull,invert,short = adjust[j]
+            dest = nodes["dasb"+str(j)]
+            for node,extra in [(invert,[]),(pull,[]),(dest,[short])]:
+                law,simple = gate("w28",node,extra)
+                ref = declare(28,law)
+                proof.append(f"  let adjust{node} : {simple} = {ref} in")
+            proof.append(f"  let bypass : w28 {dest} ≡ w28 {sb} = grind_qf only (adjust{invert},adjust{pull},adjust{dest},{use(28,g)}) in")
+            via = "bypass ∙ "
+        assert (863,dl) in inc(idb) and (1060,idb) in inc(sb) and (write,dest) in inc(x)
+        inv = declare(27,gate("w27",src)[0])
+        sample = declare(27,passgate("w27",pd,943))
+        keep = declare(28,f"w28 943 ≡ false → w28 {pd} ≡ w27 {pd}")
+        law, simple = gate("w28",idl)
+        drive = declare(28,law)
+        proof.append(f"  let src : w27 {src} ≡ not (w27 {db}) = {inv} in")
+        proof.append(f"  let held : w28 {pd} ≡ not (w27 {db}) = {keep} e28x943 ∙ {sample} e27x943 ∙ src in")
+        proof.append(f"  let dl : {simple} = {drive} in")
+        for n,control,other in [(dl,710,idl),(idb,863,dl),(sb,1060,idb),(x,write,dest)]:
+            ref = declare(28,passgate("w28",n,control))
+            proof.append(f"  let b{n} : w28 {n} ≡ w28 {other} = {ref} e28x{control} in")
+        proof.append(f"  let result{j} : w28 {x} ≡ w27 {db} = b{x} ∙ {via}b{sb} ∙ b{idb} ∙ b{dl} ∙ grind_qf only (held,dl) in")
+        proof.append(f"  let idb{j} : w28 {idb} ≡ w27 {db} = b{idb} ∙ b{dl} ∙ grind_qf only (held,dl) in")
+        bits.append(f"(z {x} ≡ v {db})")
+    return bits
+
+
+x_bits = load_path(0xA2)
 print("""
 abbrev pub ImmediatePath : Wire → Wire → Wire → Wire → Wire → Wire → Type 0
 ImmediatePath w23 w24 w25 w26 w27 w28 =""")
@@ -2829,52 +2909,63 @@ for i in range(23,29):
 load_proof, load_facts = proof, facts.copy()
 proof, given = [], [[] for _ in range(29)]
 phase_base = 25
-nor(25,1427,True,[236,967])
-nor(25,1448,False,[1427])
-nor(25,1655,True,[1211])
-nor(25,182,False,[1655],[1151])
-nor(25,1619,True,[1448,182])
-discharge(25,586,1619)
-transfer(25,832,943)
-retain(26,832,943)
-nor(26,1019,False,[1083])
-for n in (1052,1557,259):
-    nor(27,n,False,[1328])
-nor(27,134,True,[1052,1557,259])
-nor(27,467,False,[134])
-nor(27,930,False,[134])
-nor(27,470,False,[646])
-nor(27,1286,True,[470,930])
-nor(27,1211,False,[1286])
-nor(27,1133,False,[1626])
-nor(27,996,True,[1133])
-nor(27,1721,False,[996])
-nor(27,10,True,[467,1721,1211])
+def advance_controls(accumulator):
+    nor(25,1427,True,[236,967])
+    nor(25,1448,False,[1427])
+    nor(25,1655,True,[1211])
+    nor(25,182,False,[1655],[1151])
+    nor(25,1619,True,[1448,182])
+    discharge(25,586,1619)
+    transfer(25,832,943)
+    retain(26,832,943)
+    nor(26,1019,False,[1622 if accumulator else 1083])
+    for n in (1052,1557,259):
+        nor(27,n,False,[1328])
+    nor(27,134,True,[1052,1557,259])
+    nor(27,467,False,[134])
+    nor(27,930,False,[134])
+    nor(27,470,False,[646])
+    nor(27,1286,True,[470,930])
+    nor(27,1211,False,[1286])
+    nor(27,1133,False,[328 if accumulator else 1626])
+    nor(27,996,True,[1133])
+    nor(27,1721,False,[996])
+    nor(27,10,True,[467,1721,1211])
+
+
+advance_controls(False)
 advance_proof = proof
 proof, advance_given = [], given
 given = [[] for _ in range(29)]
-nor(25,504,True,[440],[137])
-transfer(25,1438,943)
-retain(26,1438,943)
-nor(26,1497,False,[1438])
-transfer(26,653,710)
-retain(27,653,710)
-nor(27,390,True,[653])
-nor(27,1258,False,[390])
-nor(25,191,False,[347])
-transfer(25,456,943)
-retain(26,456,943)
-nor(26,1039,True,[456,248],[2])
-transfer(26,24,710)
-retain(27,24,710)
-nor(27,440,False,[24])
-for reg,bit,inv in [(310,328,194),(1300,1384,1182)]:
-    retain(27,reg,879)
-    nor(27,bit,False,[reg])
-    nor(27,inv,True,[bit])
-for i,n in bus_seed:
-    assert facts[i+4,n] == before_next[i,n], (i,n)
-return_proof = proof
+def return_controls(accumulator):
+    nor(25,504,True,[440],[137])
+    transfer(25,1438,943)
+    retain(26,1438,943)
+    nor(26,1497,False,[1438])
+    transfer(26,653,710)
+    retain(27,653,710)
+    nor(27,390,True,[653])
+    nor(27,1258,False,[390])
+    nor(25,191,False,[347])
+    transfer(25,456,943)
+    retain(26,456,943)
+    nor(26,1039,True,[456,248],[2])
+    transfer(26,24,710)
+    retain(27,24,710)
+    nor(27,440,False,[24])
+    if accumulator:
+        # The first opcode bit was decoded earlier in AccumulatorPath.
+        given[27].extend(return_given[27][-6:-3])
+    for reg,bit,inv in ([(1300,1384,1182)] if accumulator else [(310,328,194),(1300,1384,1182)]):
+        retain(27,reg,879)
+        nor(27,bit,False,[reg])
+        nor(27,inv,True,[bit])
+    for i,n in bus_seed:
+        assert facts[i+4,n] == before_next[i,n], (i,n)
+
+
+return_controls(False)
+return_proof, return_given = proof, given
 print("""
 abbrev pub ReturnPath : Wire → Wire → Wire → Type 0
 ReturnPath w25 w26 w27 =""")
@@ -3008,7 +3099,7 @@ print("""  (Counter p x y → (y 710 ≡ true) × (y 1131 ≡ true) ×
    (Latch x y v → Buffers v → pads v ≡ (pc-storage p + 1) % 8192) ×
    (AdvancePath x y v → Counter y v z →
     (word z ≡ (word p + 2) % 65536) × (pc-storage z ≡ (pc-storage p + 2) % 8192) × AddressBus z ×
-    (ReturnPath x y v → Reentry s p x y v z))) ×
+    (ReturnPath x y v → Reentry s p x y v z) × (v 996 ≡ true) × (v 1011 ≡ false))) ×
   (NzPath v z → (z 627 ≡ eqb (pad-byte v) 0) × (z 69 ≡ leb 128 (pad-byte v)) ×
    (CidvPath b s p x y v z → (z 32 ≡ p 32) × (z 1553 ≡ p 1553) ×
     (z 348 ≡ p 348) × (z 1625 ≡ p 1625))) ×
@@ -3022,34 +3113,39 @@ for j,(i,n) in enumerate(cycle_out):
 print("\n".join(resume_proof[len(resume_seed):]))
 print("  let h = path in")
 print("\n".join(proof))
-print("""  (e27x539,e27x985,e28x1186,(x0,x1,x2,x3,x4,x5,x6,x7), (λ count.
-    let a = count-pc-general w24 w25 w26 count
-      (e24x710,e25x943,e26x710,e26x943,e24x899,e24x1350,e24x926,grind_qf only e25x862,e25x10) in
-    let inc : (w24 832 || w24 248 || w24 1019) ≡ false = grind_qf only (e24x832,e24x248,e24x1019) in
-    let addr : pc-storage w26 ≡ (pc-storage w24 + 1) % 8192 =
-      a.0 ∙ ap (λ stop. (pc-storage w24 + cond stop 0 1) % 8192) inc in
-    (e26x710,e26x1131,(λ latch drive.
-      entry-address w25 w26 w27 a.2 latch drive e26x710 e27x943 e27x710 e26x639 e26x821 ∙ addr),
-     λ h second.
-      let first = a.1 in""")
-print("\n".join("    "+line for line in advance_proof))
-print("""      let b = count-via w26 w27 w28 second e26x710 e27x943 e28x710 e28x943
-        e26x899 e26x1350 e26x926 (grind_qf only (e27x1286,e27x646)) e27x10 in
-      let next : (w26 832 || w26 248 || w26 1019) ≡ false = grind_qf only (e26x832,e26x248,e26x1019) in
-      let one = ap {B = ℕ} (λ x. cond x 0 1) inc in
-      let two = ap {B = ℕ} (λ x. cond x 0 1) next in
-      (omega only (first,b.1,one,two),omega only (addr,b.0,two),b.2,λ h.""")
-print("\n".join("      "+line for line in return_proof))
-print("""        reenter w23 w24 w25 w26 w27 w28 b.2 (""" + ",".join(name(i+4,n) for i,n in bus_seed) + """)
-          (grind_qf only (e27x194,e27x996,e27x1182,e27x1328))))),
-   (λ h.""")
-print("\n".join("  "+line for line in nz_proof))
-print("""    let zero : w28 627 ≡ w28 744 =
-      p627 ∙ grind_qf only (g566,e28x755,e28x1170,e28x781,g1268) in
-    let neg : w28 69 ≡ w28 493 =
-      p69 ∙ grind_qf only (g1181,e28x1595,e28x754,g1200) in
-    (zero ∙ grind_qf only (g744,idb0,idb1,idb2,idb3,idb4,idb5,idb6,idb7),
-     neg ∙ idb7 ∙ grind_qf, λ h.""")
+def emit_load(selects, decode, advance_proof, return_proof, ending):
+    print("""  (e27x539,""" + selects + """,(result0,result1,result2,result3,result4,result5,result6,result7), (λ count.
+        let a = count-pc-general w24 w25 w26 count
+          (e24x710,e25x943,e26x710,e26x943,e24x899,e24x1350,e24x926,grind_qf only e25x862,e25x10) in
+        let inc : (w24 832 || w24 248 || w24 1019) ≡ false = grind_qf only (e24x832,e24x248,e24x1019) in
+        let addr : pc-storage w26 ≡ (pc-storage w24 + 1) % 8192 =
+          a.0 ∙ ap (λ stop. (pc-storage w24 + cond stop 0 1) % 8192) inc in
+        (e26x710,e26x1131,(λ latch drive.
+          entry-address w25 w26 w27 a.2 latch drive e26x710 e27x943 e27x710 e26x639 e26x821 ∙ addr),
+         λ h second.
+          let first = a.1 in""")
+    print("\n".join("    "+line for line in advance_proof))
+    print("""      let b = count-via w26 w27 w28 second e26x710 e27x943 e28x710 e28x943
+            e26x899 e26x1350 e26x926 (grind_qf only (e27x1286,e27x646)) e27x10 in
+          let next : (w26 832 || w26 248 || w26 1019) ≡ false = grind_qf only (e26x832,e26x248,e26x1019) in
+          let one = ap {B = ℕ} (λ x. cond x 0 1) inc in
+          let two = ap {B = ℕ} (λ x. cond x 0 1) next in
+          (omega only (first,b.1,one,two),omega only (addr,b.0,two),b.2,(λ h.""")
+    print("\n".join("      "+line for line in return_proof))
+    print("""        reenter w23 w24 w25 w26 w27 w28 b.2 (""" + ",".join(name(i+4,n) for i,n in bus_seed) + """)
+              (grind_qf only (""" + decode + """))),e27x996,e27x1011))),
+       (λ h.""")
+    print("\n".join("  "+line for line in nz_proof))
+    print("""    let zero : w28 627 ≡ w28 744 =
+          p627 ∙ grind_qf only (g566,e28x755,e28x1170,e28x781,g1268) in
+        let neg : w28 69 ≡ w28 493 =
+          p69 ∙ grind_qf only (g1181,e28x1595,e28x754,g1200) in
+        (zero ∙ grind_qf only (g744,idb0,idb1,idb2,idb3,idb4,idb5,idb6,idb7),
+         neg ∙ idb7 ∙ grind_qf""" + ending)
+
+
+emit_load("e27x985,e28x1186", "e27x194,e27x996,e27x1182,e27x1328",
+          advance_proof, return_proof, ", λ h.")
 print("\n".join("    "+line for line in cidv_proof))
 print("""      (f28x32 ∙ f26x32,f28x1553 ∙ f26x1553,f28x348 ∙ f26x348,f28x1625 ∙ f26x1625))),
    λ h left right.""")
@@ -3057,6 +3153,55 @@ print("\n".join("  "+line for line in hold_proof))
 print(f"""    let fst = keep-ays w24 w25 w26 left e25x943 e26x943 e26x534 e26x325 e25x654 e25x874 e26x654 e26x874 in
     let snd = keep-ays w26 w27 w28 right e27x943 e28x943 e28x534 e28x325 e27x654 e27x874 e28x654 e28x874 in
     ({','.join(f'snd.{j} ∙ fst.{j}' for j in range(24))}))""")
+# LDX leaves a different branch inhibit and no implied-cycle strobe.
+# Carry its two sampled nodes across the same Reentry, then use the
+# shared op-code, address, data and flag paths for LDA.
+facts = {k: resume_facts[k] for k in bus_out}
+facts.update({(23,996):True,(23,1011):False})
+facts.update({k:v for k,v in resume_facts.items() if k not in resume_seed})
+phase_base = 23
+given, proof = [[] for _ in range(29)], []
+retain(24,1011,943)
+nor(24,1214,True,[1011])
+nor(24,879,False,[1214])
+a_bits = load_path(0xA9)
+a_proof = proof
+print("""
+abbrev pub AccumulatorPath : Wire → Wire → Wire → Wire → Wire → Wire → Type 0
+AccumulatorPath w23 w24 w25 w26 w27 w28 =""")
+for i in range(23,29):
+    assert len(given[i]) > 1
+    print("  ((" + ") ×\n   (".join(given[i]) + "))" + (" ×" if i < 28 else ""))
+phase_base = 25
+given, proof = [[] for _ in range(29)], []
+advance_controls(True)
+assert given == advance_given
+a_advance = proof
+given, proof = [[] for _ in range(29)], []
+return_controls(True)
+assert given == return_given
+print("""
+pub accumulator : (w22 w23 w24 w25 w26 : Wire) → Load w25 w26 → w26 879 ≡ true →
+  w23 996 ≡ true → w23 1011 ≡ false →""")
+print("  (" + " × ".join(f"(w{i} {n} ≡ {literal(fetch_facts[i,n])})" for i,n in bus_out) + ") →")
+print("""  (v z : Wire) → Resume w23 w24 w25 → AccumulatorPath w23 w24 w25 w26 v z →
+  (Core v × (v 558 ≡ false) × (v 1171 ≡ true)) → FallingClock z →
+  ir w26 ≡ 0xA9 → (v 539 ≡ false) × (v 1420 ≡ true) × (z 534 ≡ true) ×""")
+print("  ("+" × ".join(a_bits)+") ×")
+print("""  (Counter w24 w25 w26 → (w26 710 ≡ true) × (w26 1131 ≡ true) ×
+   (Latch w25 w26 v → Buffers v → pads v ≡ (pc-storage w24 + 1) % 8192) ×
+   (AdvancePath w25 w26 v → Counter w26 v z →
+    (word z ≡ (word w24 + 2) % 65536) × (pc-storage z ≡ (pc-storage w24 + 2) % 8192) × AddressBus z ×
+    (ReturnPath w25 w26 v → Reentry w23 w24 w25 w26 v z) × (v 996 ≡ true) × (v 1011 ≡ false))) ×
+  (NzPath v z → (z 627 ≡ eqb (pad-byte v) 0) × (z 69 ≡ leb 128 (pad-byte v)))
+accumulator w22 w23 w24 w25 w26 l active e23x996 e23x1011 start w27 w28 h path hi lo code =""")
+for j,(i,n) in enumerate(bus_out):
+    print(f"  let {name(i,n)} = start.{j} in")
+print("\n".join(resume_proof[len(resume_seed):]))
+print("  let h = path in")
+print("\n".join(a_proof))
+emit_load("e27x1420,e28x534", "e27x1576,e27x1182,e27x1328", a_advance, proof, ")))")
+
 print("""
 abbrev pub Refetch : Wire → Wire → Wire → Wire → Wire → Wire → Type 0
 Refetch w19 w20 w21 w22 w23 w24 =

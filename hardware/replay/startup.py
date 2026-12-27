@@ -468,3 +468,34 @@ if second in (0xD8, 0xF8) and (byte(decimal[4], ir) ^ 255) == 0xA2:
                 sample[node] ^= 1
     print("LDX operand", hex(byte(read, db)), "X", hex(byte(write, x_nodes)))
     print("fourth opcode", hex(byte(loaded, ir) ^ 255))
+
+
+def check_lda(read, write):
+    assert read[1156] and not read[539] and read[1420]
+    assert byte(read, addr) == (pc + 5) % 8192
+    operand = cart[(pc + 5) % 2048]
+    assert byte(read, db) == operand
+    assert all(write[n] for n in lda_controls)
+    assert byte(write, unchanged[:8]) == operand
+    assert write[627] == (operand == 0)
+    assert write[69] == bool(operand & 128)
+    assert byte(write, counter) == (pc + 6) % 65536
+
+
+if second in (0xD8, 0xF8) and (byte(decimal[4], ir) ^ 255) == 0xA2 and (byte(loaded, ir) ^ 255) == 0xA9:
+    read, write = (bytearray(row(base+i)[6]) for i in (51, 53))
+    lda_controls = [863, 1060, 534, 36, 613, 345, 753, 739, 1205]
+    check_lda(read, write)
+    for sample, nodes in [(read, [1156, 539, 1420, *addr, *db]),
+                          (write, [*lda_controls, *unchanged[:8], 627, 69, *counter])]:
+        for node in nodes:
+            sample[node] ^= 1
+            try:
+                check_lda(read, write)
+            except AssertionError:
+                pass
+            else:
+                raise AssertionError(node)
+            finally:
+                sample[node] ^= 1
+    print("LDA operand", hex(byte(read, db)), "A", hex(byte(write, unchanged[:8])))

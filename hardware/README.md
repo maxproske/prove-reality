@@ -210,8 +210,17 @@ RAM and beam phase are arbitrary.
   IR equals both the bus value and the selected cartridge byte
   ($A9 at $1004 on the original cartridge). `CartridgeRead` rules
   out RIOT selection and gives the model timer tick for that read.
-  Physical device state, execution of the fourth instruction and
-  general execution remain open.
+* For $A9 (LDA immediate), `Broadcast.Fourth` continues through samples
+  51 and 53. The opcode comes from the preceding fetch. The operand
+  read has SYNC low and uses the next address. `AccumulatorPath` gives
+  switch and retention laws. `ResetStart.accumulator` derives the write
+  enable and follows the byte through the data bus. Bits 0 and 4 go
+  straight to A. For the other six the proof shows that the decimal
+  adjustment gates pass the bit unchanged. `RiotPair.load-a` relates
+  both reads to one model step. With the flag and counter laws the
+  sampled A, Z, N and PC agree with that step. The remaining physical
+  registers, RDY across these reads, physical device state and general
+  execution remain open.
 * [StartupBus.deliver](StartupBus.antt) combines two separate obligations.
   `Output` requires the CPU address, data and direction for instruction-final
   TIA writes. `Transfer` requires the R/W wire, capture network and

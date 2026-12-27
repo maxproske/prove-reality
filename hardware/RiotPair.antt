@@ -4,9 +4,10 @@ from RattleGenerated.Prelude use
   Bool, List, Some, eqb, leb, false, true, cond, refl, ℕ, ◌&&◌, ◌+◌, ◌%◌, ◌≤◌, ◌≡◌
 from native.List use get_or
 from std.Path use ap, sym, ◌∙◌
-from Rattle.cpu.types use Cpu, OneByte, Sei, Cli, Cld, Sed, ReadImm, Ldx
+from Rattle.cpu.types use Cpu, OneByte, Sei, Cli, Cld, Sed, ReadImm, Ldx, Lda
 from Rattle.cpu.specs.Decode use decode
-from Rattle.cpu.specs.Step use step, ahead, exec
+from Rattle.cpu.specs.Ops use load_a
+from Rattle.cpu.specs.Step use step, ahead, exec, jump
 from Rattle.dragster.specs.Ntsc use stall
 from Rattle.dragster.crate.proofs.Period use fetched
 from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device
@@ -78,7 +79,7 @@ Reads rom keys c d v s post =
   (result.1.timer ≡ tick false (tick false (idle d.timer (stall d.beam))))
 
 pub read-pair : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (v s : Wire) (post : Cpu) →
-  0xF000 ≤ c.pc → c.pc ≤ 0xF7FF →
+  0xF000 ≤ c.pc → c.pc ≤ 0xFFFE →
   pads v ≡ c.pc % 8192 → v 1156 ≡ true →
   pads s ≡ (c.pc + 1) % 8192 → s 1156 ≡ true →
   Driven rom v → Driven rom s → (step Machine (bus rom keys) c d ≡
@@ -116,8 +117,18 @@ mask-pair rom keys c d v s bit lo hi addr rw next rd fetch dummy code =
   read-pair rom keys c d v s (record c { pc = ahead c.pc 1; irq_off = bit })
     lo (omega only hi) addr rw next rd fetch dummy step1
 
--- Both pin addresses belong to the same two-cycle load. The byte
--- returned by the second read becomes X in the architectural model.
+-- Both immediate loads read the operand from the device state left
+-- by fetching the opcode, including the timer change on that read.
+operand-byte : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (v s : Wire) (post : Cpu) →
+  c.pc ≤ 0xFFFE → pads v ≡ c.pc % 8192 → pads s ≡ (c.pc + 1) % 8192 →
+  Reads rom keys c d v s post →
+  let b = bus rom keys in
+  pad-byte s ≡ b.value (b.after_read d c.pc) (ahead c.pc 1)
+operand-byte rom keys c d v s post hi addr next both =
+  let dev = device rom keys in
+  let pins : pads s ≡ ahead c.pc 1 % 8192 = next ∙ omega only hi in
+  both.1.1 ∙ (λ i. dev.value (dev.after_read d (addr i)) (pins i))
+
 abbrev pub Operand : List ℕ → Inputs → Cpu → Machine → Wire → Wire → Type 0
 Operand rom keys c d v s =
   let b = bus rom keys in
@@ -128,22 +139,49 @@ Operand rom keys c d v s =
   (ahead c.pc 2 ≡ (step Machine b c d).0.pc)
 
 pub load-pair : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (v s : Wire) →
-  0xF000 ≤ c.pc → c.pc ≤ 0xF7FF →
+  0xF000 ≤ c.pc → c.pc ≤ 0xFFFE →
   pads v ≡ c.pc % 8192 → v 1156 ≡ true →
   pads s ≡ (c.pc + 1) % 8192 → s 1156 ≡ true →
   Driven rom v → Driven rom s → (bus rom keys).value d c.pc ≡ 0xA2 →
   Operand rom keys c d v s
 load-pair rom keys c d v s lo hi addr rw next rd fetch operand code =
   let b = bus rom keys in
-  let dev = device rom keys in
   let first = b.after_read d c.pc in
   let post = (exec b (ReadImm Ldx) c first).cpu in
   let transition = fetched Machine b c d (ReadImm Ldx) (ap decode code) in
   let both = read-pair rom keys c d v s post lo hi addr rw next rd fetch operand transition in
-  let pins : pads s ≡ ahead c.pc 1 % 8192 = next ∙ omega only hi in
-  let byte : pad-byte s ≡ b.value first (ahead c.pc 1) =
-    both.1.1 ∙ (λ i. dev.value (dev.after_read d (addr i)) (pins i)) in
+  let byte = operand-byte rom keys c d v s post hi addr next both in
   (byte ∙ sym (ap (λ result. result.0.x) transition),both,
    ap (λ n. eqb n 0) byte ∙ sym (ap (λ result. result.0.zero) transition),
    ap (leb 128) byte ∙ sym (ap (λ result. result.0.negative) transition),
    sym (ap (λ result. result.0.pc) transition))
+
+-- LDA writes A and sets N and Z from the same pad byte. The full
+-- record equality also fixes the registers and flags it leaves alone.
+abbrev pub LoadA : List ℕ → Inputs → Cpu → Machine → Wire → Wire → Type 0
+LoadA rom keys c d v s =
+  let b = bus rom keys in
+  let cpu = (step Machine b c d).0 in
+  (pad-byte s ≡ cpu.a) ×
+  Reads rom keys c d v s (exec b (ReadImm Lda) c (b.after_read d c.pc)).cpu ×
+  (eqb (pad-byte s) 0 ≡ cpu.zero) ×
+  (leb 128 (pad-byte s) ≡ cpu.negative) ×
+  (ahead c.pc 2 ≡ cpu.pc) ×
+  (jump (load_a c (pad-byte s)) (ahead c.pc 2) ≡ cpu)
+
+pub load-a : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (v s : Wire) →
+  0xF000 ≤ c.pc → c.pc ≤ 0xFFFE →
+  pads v ≡ c.pc % 8192 → v 1156 ≡ true →
+  pads s ≡ (c.pc + 1) % 8192 → s 1156 ≡ true →
+  Driven rom v → Driven rom s → (bus rom keys).value d c.pc ≡ 0xA9 →
+  LoadA rom keys c d v s
+load-a rom keys c d v s lo hi addr rw next rd fetch operand code =
+  let b = bus rom keys in
+  let post = (exec b (ReadImm Lda) c (b.after_read d c.pc)).cpu in
+  let transition = fetched Machine b c d (ReadImm Lda) (ap decode code) in
+  let both = read-pair rom keys c d v s post lo hi addr rw next rd fetch operand transition in
+  let byte = operand-byte rom keys c d v s post hi addr next both in
+  let full = ap (λ n. jump (load_a c n) (ahead c.pc 2)) byte ∙
+    sym (ap (λ result. result.0) transition) in
+  (ap (λ r. r.a) full,both,ap (λ r. r.zero) full,ap (λ r. r.negative) full,
+   ap (λ r. r.pc) full,full)
