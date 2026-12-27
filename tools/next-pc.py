@@ -157,9 +157,16 @@ def derive_bits(indices, limit, bank):
             if m==558:terms.append(f"(v {g})")
             elif g!=943:terms.append(f"(v {g} && "+fold([f"(v {k})" for k,b in inc(m) if b==558])+")")
         print(f"  let r{n} : v {n} ≡ not {fold(terms)} = e{n} in")
+    general = bank is None
+    if general:
+        print("  let carry0 = not stop in")
     j=0
     for i,(n,o) in enumerate(zip(pc,pp)):
         if i not in indices: continue
+        if general:
+            bank = "k" if i < 13 else "top"
+            if i == 13:
+                j = 0
         a,t,inv,bus,drive,sel=bits[i]
         print(f"  let b{i} : p {n} ≡ v {n} = {bank}.{j} in")
         print(f"  let x{i} : q {t} ≡ v {a} = {bank}.{j+2} low ∙ {bank}.{j+1} hi in")
@@ -170,6 +177,13 @@ def derive_bits(indices, limit, bank):
         print(f"  let y{i} : q {n} ≡ not (q {inv}) = {bank}.{j+2} {'sl' if i<8 else 'sh'} ∙ {bank}.{j+1} {'dl' if i<8 else 'dh'} ∙ {bank}.{j} in")
         j+=3
         proof=[f"b{i}",f"y{i}",f"x{i}" if t==inv else f"u{i}","b0","ipc"]+[f"r{k}" for k in list(gates)[:list(gates).index(a)+1]]
+        if general:
+            proof.extend(f"b{j}" for j in range(1,i))
+            print(f"  let carry{i+1} = carry{i} && p {n} in")
+            print(f"  let z{i} : q {n} ≡ cond carry{i} (not (p {n})) (p {n}) = grind_qf only ("+
+                  ", ".join(dict.fromkeys(proof))+") in")
+            print(f"  let sum{i} = half-add (p {n}) carry{i} (q {n}) {1<<i} z{i} in")
+            continue
         print(f"  let z{i} : q {n} ≡ "+("true" if i==0 else f"p {n}")+" = grind_qf only ("+", ".join(dict.fromkeys(proof))+") in")
 derive_bits(range(13), split, "k")
 print("  let add : (x : Bool) → cond x 1 0 + cond x 0 1 ≡ 1 = λ x. grind_qf in")
@@ -193,6 +207,46 @@ for i in range(13,16):
     print(f"  let c{i} = ap {{B = ℕ}} (λ x. cond x {1<<i} 0) z{i} in")
 print("  (base.0,base.1,omega only (base.1,c13,c14,c15),("+", ".join(
     f"k.{paths[i]} " + ("sl" if i < 8 else "sh") for i in range(13))+"))")
+print("""
+-- Each stage conserves the sum when its outgoing carry is counted
+-- at twice the weight of its input, including the two overflow bits.
+half-add : (x c y : Bool) (k : ℕ) → y ≡ cond c (not x) x →
+  cond y k 0 + cond (c && x) (2 * k) 0 ≡ cond x k 0 + cond c k 0
+half-add true true y k h = omega only (ap {B = ℕ} (λ t. cond t k 0) h)
+half-add true false y k h = omega only (ap {B = ℕ} (λ t. cond t k 0) h)
+half-add false true y k h = omega only (ap {B = ℕ} (λ t. cond t k 0) h)
+half-add false false y k h = omega only (ap {B = ℕ} (λ t. cond t k 0) h)
+
+unit-carry : (s : Bool) → ◌≡◌ {A = ℕ} (cond (not s) 1 0) (cond s 0 1)
+unit-carry true = refl
+unit-carry false = refl
+
+bit-bound : (b : Bool) (k : ℕ) → cond b k 0 ≤ k
+bit-bound true k = omega
+bit-bound false k = omega
+
+overflow : (c : Bool) (k : ℕ) → cond c k 0 ≡ k * cond c 1 0
+overflow true k = omega
+overflow false k = omega
+
+ripple : (p v q : Wire) (stop : Bool) → Increment v → Banks p v q → Upper v → Top p v q →
+  v 943 ≡ true → q 943 ≡ false → q 438 ≡ true → q 1235 ≡ true →
+  q 414 ≡ true → q 48 ≡ true → v 379 ≡ stop →
+  (pc-storage q ≡ (pc-storage p + cond stop 0 1) % 8192) ×
+  (word q ≡ (word p + cond stop 0 1) % 65536) × AddressBus q
+ripple p v q stop h k upper top hi low dl dh sl sh ipc =""")
+derive_bits(range(16), len(gates), None)
+print("  let one = unit-carry stop in")
+for width, value in [(13, "pc-storage"), (16, "word")]:
+    bound = 1 << width
+    evidence = ", ".join(f"sum{i}" for i in range(width))
+    bounds = ", ".join(f"bit-bound (q {pc[i]}) {1<<i}" for i in range(width))
+    print(f"  let small{width} : {value} q < {bound} = omega only ({bounds}) in")
+    print(f"  let total{width} : {value} q + cond carry{width} {bound} 0 ≡ {value} p + cond stop 0 1 = omega only (one, {evidence}) in")
+    print(f"  let mod{width} : {value} q ≡ ({value} p + cond stop 0 1) % {bound} = omega only (small{width}, total{width}, overflow carry{width} {bound}) in")
+print("  (mod13, mod16, ("+", ".join(
+    f"k.{paths[i]} " + ("sl" if i < 8 else "sh") for i in range(13))+"))")
+
 pc, pp = pc[:13], pp[:13]
 
 # 862 or 273 drives both PC source paths through the preceding phase.
@@ -277,6 +331,15 @@ Counter p v q = Increment v × Banks p v q × Upper v × Top p v q × ControlNet
 abbrev pub Enable : Wire → Wire → Wire → Type 0
 Enable p v q = (p 710 ≡ true) × (v 943 ≡ true) × (q 710 ≡ true) × (q 943 ≡ false) ×
   (p 899 ≡ false) × (p 1350 ≡ false) × (p 926 ≡ false) × ((v 862 || v 273) ≡ true) × (v 10 ≡ true)
+
+pub count-pc-general : (p v q : Wire) → Counter p v q → Enable p v q →
+  (pc-storage q ≡ (pc-storage p + cond (p 832 || p 248 || p 1019) 0 1) % 8192) ×
+  (word q ≡ (word p + cond (p 832 || p 248 || p 1019) 0 1) % 65536) × AddressBus q
+count-pc-general p v q h e =
+  let ctrl : Control p v = (""" + ",".join(f"h.4.{i}" for i in range(13)) + """,e.4,e.5,e.6) in
+  let path : Route v q = (""" + ",".join(f"h.5.{i}" for i in range(27)) + """,e.7,e.8) in
+  let t = route v q path e.1 e.2 e.3 in
+  ripple p v q (p 832 || p 248 || p 1019) h.0 h.1 h.2 h.3 e.1 e.3 t.0 t.1 t.2 t.3 (inhibit p v ctrl e.0)
 
 pub count-pc : (p v q : Wire) → Counter p v q → Enable p v q →
   (p 832 || p 248 || p 1019) ≡ p 1139 →

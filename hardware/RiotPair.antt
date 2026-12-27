@@ -1,0 +1,89 @@
+-- Opcode fetch and dummy read at the reset vector. Both select the
+-- cartridge, but the RIOT timer still clocks on each bus cycle.
+from RattleGenerated.Prelude use
+  Bool, List, Some, false, true, cond, refl, ℕ, ◌&&◌, ◌+◌, ◌%◌, ◌≤◌, ◌≡◌
+from native.List use get_or
+from std.Path use ap, sym, ◌∙◌
+from Rattle.cpu.types use Cpu, OneByte, Sei, Cli
+from Rattle.cpu.specs.Decode use decode
+from Rattle.cpu.specs.Step use step, ahead
+from Rattle.dragster.specs.Ntsc use stall
+from Rattle.dragster.crate.proofs.Period use fetched
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Ready use pads, pad-byte
+from Rattle.dragster.crate.proofs.IoSelect use
+  DataPins, offset, address, cartridge, response, read, riot, intim
+from Rattle.dragster.crate.proofs.Fetch use Coupled
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.Timer use idle, tick
+
+-- The two one-byte opcodes differ only in bit five. Compare every
+-- architectural register with the same Step used by the game proof.
+pub mask-step : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (bit : Bool) →
+  (bus rom keys).value d c.pc ≡ cond bit 0x78 0x58 →
+  let b = bus rom keys in
+  step Machine b c d ≡
+    (record c { pc = ahead c.pc 1; irq_off = bit },
+     b.after_read (b.after_read d c.pc) (ahead c.pc 1), Some 2)
+mask-step rom keys c d true op =
+  fetched Machine (bus rom keys) c d (OneByte Sei) (ap decode op)
+mask-step rom keys c d false op =
+  fetched Machine (bus rom keys) c d (OneByte Cli) (ap decode op)
+
+abbrev Driven : List ℕ → Wire → Type 0
+Driven rom v = v 1237 ≡ true → DataPins v (get_or rom (offset v) 0)
+
+abbrev CartridgeRead : List ℕ → Inputs → Machine → Wire → Type 0
+CartridgeRead rom keys d v =
+  let dev = device rom keys in
+  (riot v ≡ false) × Coupled Machine dev d v ×
+  ((dev.after_read d (pads v)).timer ≡ tick false (idle d.timer (stall d.beam)))
+
+cart-read : (rom : List ℕ) (keys : Inputs) (d : Machine) (v : Wire) →
+  4096 ≤ pads v → v 1156 ≡ true → Driven rom v → CartridgeRead rom keys d v
+cart-read rom keys d v high rw drive =
+  let selected = (address v).3 high in
+  let byte = cartridge rom v drive high ∙
+    ap (λ i. get_or rom i 0 % 256) (address v).2 in
+  let pins-byte : pad-byte v ≡ response rom keys d v = byte ∙ grind only selected in
+  let pins = read rom keys d v rw pins-byte in
+  let off : riot v ≡ false = grind_qf only selected in
+  let skip : intim v ≡ false = grind_qf only off in
+  let ack : (v 1156 && intim v) ≡ false = grind_qf only skip in
+  (off, pins.0, pins.4 ∙ ap (λ x. tick x (idle d.timer (stall d.beam))) ack)
+
+-- Only the initial read can be held. Its release clears the hold
+-- latch before the second read, independent of the horizontal phase.
+abbrev pub PairResult : List ℕ → Inputs → Cpu → Machine → Wire → Wire → Bool → Type 0
+PairResult rom keys c d v s bit =
+  let dev = device rom keys in
+  let first = dev.after_read d (pads v) in
+  let second = dev.after_read first (pads s) in
+  let result = step Machine (bus rom keys) c d in
+  CartridgeRead rom keys d v × CartridgeRead rom keys first s ×
+  (result ≡ (record c { pc = ahead c.pc 1; irq_off = bit }, second, Some 2)) ×
+  (result.1.ram ≡ d.ram) × (result.1.beam.now ≡ release d.beam + 2) ×
+  (result.1.timer ≡ tick false (tick false (idle d.timer (stall d.beam))))
+
+pub mask-pair : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (v s : Wire) (bit : Bool) →
+  0xF000 ≤ c.pc → c.pc ≤ 0xF7FD →
+  pads v ≡ c.pc % 8192 → v 1156 ≡ true →
+  pads s ≡ (c.pc + 1) % 8192 → s 1156 ≡ true →
+  Driven rom v → Driven rom s → get_or rom (c.pc % 2048) 0 % 256 ≡ cond bit 0x78 0x58 →
+  PairResult rom keys c d v s bit
+mask-pair rom keys c d v s bit lo hi addr rw next rd fetch dummy code =
+  let dev = device rom keys in
+  let first = dev.after_read d (pads v) in
+  let selected : 4096 ≤ pads v = omega only (lo,hi,addr) in
+  let a = cart-read rom keys d v selected rw fetch in
+  let b = cart-read rom keys first s (omega only (lo,hi,next)) rd dummy in
+  let page : pads v % 2048 ≡ c.pc % 2048 = omega only addr in
+  let opcode = sym (ap (dev.value d) addr) ∙ sym a.1 ∙ cartridge rom v fetch selected ∙
+    ap (λ i. get_or rom i 0 % 256) page ∙ code in
+  let step1 = mask-step rom keys c d bit opcode in
+  let second : pads s ≡ ahead c.pc 1 % 8192 = next ∙ omega only hi in
+  let both = step1 ∙ sym (λ i. (record c { pc = ahead c.pc 1; irq_off = bit },
+    dev.after_read (dev.after_read d (addr i)) (second i), Some 2)) in
+  (a, b, both, ap (λ z. z.1.ram) both, ap (λ z. z.1.beam.now) both ∙ omega,
+   ap (λ z. z.1.timer) both ∙ b.2 ∙ ap (tick false) a.2)

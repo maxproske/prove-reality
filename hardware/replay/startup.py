@@ -366,3 +366,25 @@ for index, nodes in [(2, [539]), (3, [879]), (4, [539, 89, 1156, *addr, *db]), (
         finally:
             samples[index][node] ^= 1
 print("second opcode", hex(byte(samples[-1], ir) ^ 255))
+
+
+def check_decimal(op, decode, write):
+    assert not decode[539] and decode[1419]
+    assert write[1492] and write[348] == bool(op & 32)
+
+
+second = byte(samples[-1], ir) ^ 255
+if second in (0xD8, 0xF8):
+    decimal = [bytearray(row(base+i)[6]) for i in (27, 29)]
+    check_decimal(second, *decimal)
+    for index, node in [(0, 539), (0, 1419), (1, 1492), (1, 348)]:
+        decimal[index][node] ^= 1
+        try:
+            check_decimal(second, *decimal)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError((index, node))
+        finally:
+            decimal[index][node] ^= 1
+    print("decimal latch", decimal[1][348])

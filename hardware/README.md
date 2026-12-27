@@ -108,13 +108,14 @@ RAM and beam phase are arbitrary.
   select signal on 1662 is high and the I latch on 1553 equals opcode
   bit 5. The original ROM starts with SEI. The reset trace already has I
   set, so just observing an unchanged flag would miss a broken write.
-  For an even entry PC ($F000 on the original cartridge), the same
-  theorem uses `PcPath` and two `NextPc.Counter` instances to prove the
+  For any entry PC in the startup range $F000–$F7FD, the theorem
+  uses `PcPath` and two `NextPc.Counter` instances to prove the
   16-bit PC advances once and holds through the dummy cycle. The PC
   at sample 17 agrees with `Step`. With the address latches, buffers,
   direction driver and cartridge pin laws, the dummy cycle reads the
   byte at PC + 1 ($1001 on the original 13-bit bus). The counter
-  controls follow from the switch equations. The equations themselves
+  controls follow from the switch equations. `NextPc.count-pc-general`
+  covers both increment and hold for all 16-bit inputs, including wraparound. The equations themselves
   are premises.
   With `BytePath` and two instances of `Cells`, A, X, Y and the stack
   pointer at sample 17 also agree with `Step`. The input bytes are
@@ -127,6 +128,10 @@ RAM and beam phase are arbitrary.
   laws, the resulting `Step` triple contains the registers at sample
   17, the abstract device state after reads at the pin addresses from
   samples 9 and 15, and a count of two CPU cycles.
+  [RiotPair.mask-pair](RiotPair.antt) derives RIOT deselection and
+  agreement between pin data and bus reads at both samples. In the
+  device model RAM is unchanged, the beam advances to release + 2,
+  and the timer ticks twice without acknowledgement after any stall.
   This result is a conditional conclusion of `television`. The screen
   proof still takes CPU outputs as premises. Agreement of the physical
   RIOT and TIA with the abstract device after both reads remains open.
@@ -141,7 +146,11 @@ RAM and beam phase are arbitrary.
   instruction register at 23 equals the model's bus value at the PC
   returned by `Step`. On the original cartridge both reads at samples
   15 and 21 see $D8 at $1001. Only the latter loads the next opcode.
-  Execution of that opcode (CLD) is still open.
+  With the additional `Resume` and `DecimalPath` switch laws, the
+  same load leads to SYNC low and decoder 1419 high at 27. At 29,
+  select 1492 is high and decimal latch 348 agrees with the second
+  `Step`. CLD ($D8) clears it and SED ($F8) sets it. The remaining
+  registers, PC and device effects of this second step are open.
 * [StartupBus.deliver](StartupBus.antt) combines two separate obligations.
   `Output` requires the CPU address, data and direction for instruction-final
   TIA writes. `Transfer` requires the R/W wire, capture network and

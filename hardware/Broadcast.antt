@@ -1,7 +1,7 @@
 -- Index CPU samples from the high phase preceding the two vector reads.
 -- A reset-vector pair consumes two CPU cycles. The entry PC sample is
 -- at 14, corresponding to +5 on the running beam.
-from Rattle.dragster.crate.proofs.ResetStart use Networks, Asserted, Inhibit, force-reset, force-read, read1, read2, read3, read4, read5, read6, read7, read8, read9, read10, read11, Start, Rest, First, Following, NextPath, StatusPath, BytePath, Cells, PcPath, FlagPath, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
+from Rattle.dragster.crate.proofs.ResetStart use Networks, Asserted, Inhibit, force-reset, force-read, read1, read2, read3, read4, read5, read6, read7, read8, read9, read10, read11, Start, Rest, First, Following, NextPath, Resume, DecimalPath, StatusPath, BytePath, Cells, PcPath, FlagPath, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
 from Prim.Native.Nat use suc, zero
 from Rattle.dragster.crate.proofs.ClockPad use Phi2Pad, phi2
 from std.Path use ap, subst, sym, fun_ext, ◌∙◌
@@ -18,7 +18,7 @@ from Rattle.dragster.crate.proofs.PfStore use Stores, retained
 from Rattle.dragster.crate.proofs.Playfield use Retained as Saved, Digits, Dot, Columns, Strip as Background
 from RattleGenerated.Prelude use
   List, Bool, Some, refl, cond, ltb, true, false, not, eqb, inl, inr, ℕ, ◌||◌, ◌&&◌, ◌≡◌, ◌≤◌, ◌<◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
-from Rattle.cpu.types use Cpu, OneByte, Sei, Cli
+from Rattle.cpu.types use Cpu, OneByte, Cld, Sed
 from Rattle.cpu.specs.Decode use decode
 from Rattle.dragster.crate.proofs.Period use fetched
 from Rattle.dragster.specs.Atari use in_rom
@@ -38,6 +38,7 @@ from Rattle.dragster.crate.proofs.NextPc use Counter, AddressBus
 from Rattle.dragster.crate.proofs.ResetVector use storage as pc-low, Reset, boot, word, Sequence, Strobes, Precharge, Latch, Data, Sum, Paths, Control
 from Rattle.dragster.crate.proofs.Missile use Retained, Four, Point
 from Rattle.dragster.crate.proofs.Ready use level as cpu-level, pc-storage, pad-byte, Load, Cycle, Buffers, Select, pads
+from Rattle.dragster.crate.proofs.RiotPair use PairResult, mask-step, mask-pair
 from Rattle.dragster.crate.proofs.IoSelect use DataPins, offset, cartridge
 from native.List use get_or
 from Rattle.dragster.crate.proofs.Readout use Lane, finish, Storage, Source, Plain, origin, distance, filtered-evidence
@@ -513,23 +514,20 @@ pub from-pins : (rom : List ℕ) (raw : ℕ → Wire) →
   Pins rom (startup (vector-phase raw))
 from-pins rom raw h r = release-reset rom (prior raw) (prefix raw) h r
 
--- The two one-byte opcodes differ only in bit five. Compare every
--- architectural register with the same Step used by the game proof.
-mask-step : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (bit : Bool) →
-  (bus rom keys).value d c.pc ≡ cond bit 0x78 0x58 →
-  let b = bus rom keys in
-  step Machine b c d ≡
-    (record c { pc = ahead c.pc 1; irq_off = bit },
-     b.after_read (b.after_read d c.pc) (ahead c.pc 1), Some 2)
-mask-step rom keys c d true op =
-  fetched Machine (bus rom keys) c d (OneByte Sei) (ap decode op)
-mask-step rom keys c d false op =
-  fetched Machine (bus rom keys) c d (OneByte Cli) (ap decode op)
-
 abbrev Dummy : List ℕ → Wire → Wire → Wire → Type 0
 Dummy rom u q s =
   Latch u q s × Buffers s × Direction q s × Driver s ×
   (s 1237 ≡ true → DataPins s (get_or rom (offset s) 0))
+
+-- Bit five distinguishes SED from CLD. Compare the result at the
+-- second instruction boundary with the CPU reached by two steps.
+decimal-step : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (set : Bool) →
+  (bus rom keys).value d c.pc ≡ cond set 0xF8 0xD8 →
+  (step Machine (bus rom keys) c d).0.decimal ≡ set
+decimal-step rom keys c d true op =
+  ap (λ z. z.0.decimal) (fetched Machine (bus rom keys) c d (OneByte Sed) (ap decode op))
+decimal-step rom keys c d false op =
+  ap (λ z. z.0.decimal) (fetched Machine (bus rom keys) c d (OneByte Cld) (ap decode op))
 
 -- The dummy and opcode reads use the same ROM address. The TIA
 -- WSYNC latch and CPU SYNC and IR controls distinguish the cycles.
@@ -546,7 +544,12 @@ NextFetch rom keys c d beam cpu =
   (s 89 ≡ true) × (x 89 ≡ true) × (beam 21 1482 ≡ false) ×
   (pads x ≡ next.0.pc % 8192) × (x 1156 ≡ true) × (x 539 ≡ true) ×
   (y 879 ≡ true) × (ir y ≡ pad-byte x) ×
-  (ir y ≡ (bus rom keys).value next.1 next.0.pc)
+  (ir y ≡ (bus rom keys).value next.1 next.0.pc) ×
+  (Resume s p x → DecimalPath p x y (cpu 27) (cpu 29) →
+   (set : Bool) → get_or rom (next.0.pc % 2048) 0 % 256 ≡ cond set 0xF8 0xD8 →
+   (cpu 27 539 ≡ false) × (cpu 27 1419 ≡ true) × (cpu 29 1492 ≡ true) ×
+   (cpu 29 348 ≡ set) ×
+   ((registers (cpu 29)).decimal ≡ (step Machine (bus rom keys) next.0 next.1).0.decimal))
 
 again : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (beam cpu : ℕ → Wire) →
   Clock beam → Cable beam cpu → cpu 9 1156 ≡ true →
@@ -581,7 +584,19 @@ again rom keys c d beam cpu clk cable read phi rd path addr selected idle first 
     ap (λ n. get_or rom (n % 2048) 0 % 256) pins in
   let value : (bus rom keys).value next.1 next.0.pc ≡ get_or rom (index % 2048) 0 % 256 =
     (wiring rom keys).reads next.1 index omega ∙ grind_qf only inside in
-  (t.2,v.2,v.0,pins,read-pin x driver enabled,f.3,f.4,f.5,byte ∙ sym value)
+  let page : index % 2048 ≡ next.0.pc % 2048 = omega in
+  let read-next = value ∙ ap (λ n. get_or rom n 0 % 256) page in
+  let loaded = byte ∙ sym value in
+  (t.2,v.2,v.0,pins,read-pin x driver enabled,f.3,f.4,f.5,loaded,
+   λ resume decode-path set code.
+     let next-high = cable 27 in let next-fall = cable 29 in
+     let period = wave beam 4 clk in
+     let op = read-next ∙ code in
+     let result = f.6 (cpu 27) (cpu 29) resume decode-path
+       (next-high.0.0,next-high.0.1,next-high.1 ∙ period.0)
+       (next-fall.0.0,next-fall.0.1,next-fall.1 ∙ period.2) set (loaded ∙ op) in
+     (result.0,result.1,result.2,result.3,
+      result.3 ∙ sym (decimal-step rom keys next.0 next.1 set op)))
 
 abbrev pub Mask : List ℕ → Inputs → Cpu → Machine → Wire → (ℕ → Wire) → (ℕ → Wire) → Type 0
 Mask rom keys c d prior cpu beam =
@@ -591,14 +606,14 @@ Mask rom keys c d prior cpu beam =
   (cpu 17 1553 ≡ bit) × ((registers (cpu 17)).irq_off ≡ (step Machine (bus rom keys) c d).0.irq_off) ×
   (PcPath prior (cpu 3) (cpu 5) (cpu 9) (cpu 11) (cpu 15) (cpu 17) →
    Counter (cpu 5) (cpu 9) (cpu 11) → Counter (cpu 11) (cpu 15) (cpu 17) →
-   c.pc % 2 ≡ 0 →
    ((registers (cpu 17)).pc ≡ (step Machine (bus rom keys) c d).0.pc) ×
    AddressBus (cpu 11) × AddressBus (cpu 17) ×
    (let q = cpu 11 in let s = cpu 15 in
     Latch (cpu 9) q s → Buffers s → Direction q s → Driver s →
     (s 1237 ≡ true → DataPins s (get_or rom (offset s) 0)) →
     (pads s ≡ (c.pc + 1) % 8192) × (s 1156 ≡ true) ×
-    (pad-byte s ≡ get_or rom ((c.pc + 1) % 2048) 0 % 256)) ×
+    (pad-byte s ≡ get_or rom ((c.pc + 1) % 2048) 0 % 256) ×
+    PairResult rom keys c d (cpu 9) s bit) ×
    (BytePath (cpu 3) (cpu 5) (cpu 9) (cpu 11) (cpu 15) (cpu 17) →
     Cells (cpu 5) (cpu 9) (cpu 11) → Cells (cpu 11) (cpu 15) (cpu 17) →
     let actual = registers (cpu 17) in let expected = (step Machine (bus rom keys) c d).0 in
@@ -648,10 +663,9 @@ first-read rom keys d raw beam clk cable bound h r fall rdy f =
     let transition = mask-step rom keys c d bit (read ∙ code) in
     let model = ap (λ z. z.0) transition in
     (flag.0,flag.1,flag.2,flag.3,flag.3 ∙ sym (ap (λ z. z.irq_off) model),
-     λ path first second parity.
+     λ path first second.
        let storage = pc-low rom (startup cpu) (connect rom (startup cpu) (from-pins rom raw h r)) in
-       let even : pc-storage (running cpu 5) % 2 ≡ 0 = omega only (storage,reset,parity) in
-       let body = flag.4 path first second even in
+       let body = flag.4 path first second in
        let pc : (registers (running cpu 17)).pc ≡ ahead c.pc 1 = omega only (body.0,body.1,hi) in
        let addr1 : (h : Dummy rom (running cpu 9) (running cpu 11) (running cpu 15)) →
          pads (running cpu 15) ≡ (c.pc + 1) % 8192 =
@@ -663,8 +677,10 @@ first-read rom keys d raw beam clk cable bound h r fall rdy f =
           let gate : q 402 ≡ not (q 710 && ((q 1131 || q 248) || q 926)) = direction.0 body.6 in
           let low : s 402 ≡ false = direction.1 ∙ grind_qf only (gate,body.6,body.7) in
           let page : pads s % 2048 ≡ (c.pc + 1) % 2048 = omega only pins in
-          (pins,read-pin s driver low,cartridge rom s socket (omega only (lo,hi,pins)) ∙
-            ap (λ n. get_or rom n 0 % 256) page)),
+          let rw = read-pin s driver low in
+          (pins,rw,cartridge rom s socket (omega only (lo,hi,pins)) ∙
+            ap (λ n. get_or rom n 0 % 256) page,
+           mask-pair rom keys c d (running cpu 9) s bit lo hi addr0 a.1 pins rw f.4 socket code)),
         (λ controls left right.
           let saved = body.9 controls left right in
           let bits = saved.0 in
