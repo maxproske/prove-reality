@@ -331,7 +331,7 @@ print("""
 -- On an immediate read, 1286 pulls down 1211 and 646 pulls down
 -- 272. On an opcode fetch or implied cycle one line drives both.
 route-via : (v q : Wire) → RouteNet v q →
-  ((v 862 || v 273) || (v 1286 && v 646)) ≡ true → v 10 ≡ true →
+  (((v 862 || v 273) || (v 1286 && v 646)) || v 967) ≡ true → v 10 ≡ true →
   v 943 ≡ true → q 710 ≡ true → q 943 ≡ false →
   (q 438 ≡ true) × (q 1235 ≡ true) × (q 414 ≡ true) × (q 48 ≡ true)
 route-via v q h via ten hi lo quiet =""")
@@ -433,7 +433,7 @@ direct p v q h start hi lo low =
 pub count-via : (p v q : Wire) → Counter p v q →
   (p 710 ≡ true) → (v 943 ≡ true) → (q 710 ≡ true) → (q 943 ≡ false) →
   (p 899 ≡ false) → (p 1350 ≡ false) → (p 926 ≡ false) →
-  ((v 862 || v 273) || (v 1286 && v 646)) ≡ true → v 10 ≡ true →
+  (((v 862 || v 273) || (v 1286 && v 646)) || v 967) ≡ true → v 10 ≡ true →
   (pc-storage q ≡ (pc-storage p + cond (p 832 || p 248 || p 1019) 0 1) % 8192) ×
   (word q ≡ (word p + cond (p 832 || p 248 || p 1019) 0 1) % 65536) × AddressBus q
 count-via p v q h start hi lo quiet branch irq reset via ten =
@@ -703,4 +703,50 @@ second rom c z q s b w n a p v u y program load fetch code pre cycle low h
   let t = subst transfer (sym (ap v free)) (keep, signal.1, l) in
   let f = fetched b w n a p v u y c trace core ground phi t.0 t.1 irq rst t.2 settled in
   (signal.0, signal.1, pins, byte, f.0, f.1 ∙ ap pad-byte (ap v free) ∙ byte)
+""")
+
+# The branch decision at s controls whether the sequential read x is
+# an opcode fetch. Include both series paths through the 1172 junction.
+group("BranchSync","svqx",[
+    "s 1085 ≡ not ((on s 1085 1365 d1085 && on s 1365 558 d1085) || (on s 1085 1172 d1085 && (on s 1172 558 d1085 || (on s 1172 405 d1085 && on s 405 558 d1085))))",
+    "s 372 ≡ not (on s 372 558 d372)",
+    "s 248 ≡ false","s 646 ≡ false","s 967 ≡ true",
+    "v 1085 ≡ s 1085","on v 596 1085 d1085 ≡ true → v 596 ≡ v 1085",
+    "v 819 ≡ not (on v 819 558 d819)","v 1380 ≡ not (on v 1380 558 d1380)",
+    "v 449 ≡ false","v 1154 ≡ false","q 1380 ≡ v 1380",
+    "on q 666 1380 d1380 ≡ true → q 666 ≡ q 1380","x 666 ≡ q 666",
+    "x 862 ≡ not (on x 862 558 d862)","x 445 ≡ not (on x 445 558 d445)",
+    "x 539 ≡ not (on x 539 558 d539)"])
+print("""
+pub branch-sync : (s v q x : Wire) → BranchSync s v q x →
+  v 943 ≡ true → q 710 ≡ true → x 539 ≡ s 1544
+branch-sync s v q x h hi lo =
+  let a : s 1085 ≡ not ((s 248 && s 862) || (s 372 && (s 646 || (s 1544 && s 967)))) = h.0 in
+  let b : s 372 ≡ not (s 248) = h.1 in
+  let c : v 596 ≡ s 1085 = h.6 hi ∙ h.5 in
+  let d : v 819 ≡ not (v 449 || v 596) = h.7 in
+  let e : v 1380 ≡ not (v 819 || v 1154) = h.8 in
+  let f : x 666 ≡ v 1380 = h.13 ∙ h.12 lo ∙ h.11 in
+  let g : x 862 ≡ not (x 666) = h.14 in
+  let j : x 445 ≡ not (x 862) = h.15 in
+  let k : x 539 ≡ not ((((x 445 || x 445) || x 445) || x 445) || x 445) = h.16 in
+  grind_qf only (a,b,c,d,e,f,g,j,k,h.2,h.3,h.4,h.9,h.10)
+""")
+
+group("TargetSync","rpv",[
+    "r 1154 ≡ not (on r 1154 558 d1154)","r 248 ≡ false","r 959 ≡ false",
+    "r 1380 ≡ not (on r 1380 558 d1380)","p 1380 ≡ r 1380",
+    "on p 666 1380 d1380 ≡ true → p 666 ≡ p 1380","v 666 ≡ p 666",
+    "v 862 ≡ not (on v 862 558 d862)","v 445 ≡ not (on v 445 558 d445)",
+    "v 539 ≡ not (on v 539 558 d539)"])
+print("""
+pub target-sync : (r p v : Wire) → TargetSync r p v → p 710 ≡ true → v 539 ≡ true
+target-sync r p v h lo =
+  let a : r 1154 ≡ not (r 248 || r 959) = h.0 in
+  let b : r 1380 ≡ not (r 819 || r 1154) = h.3 in
+  let c : v 666 ≡ r 1380 = h.6 ∙ h.5 lo ∙ h.4 in
+  let d : v 862 ≡ not (v 666) = h.7 in
+  let e : v 445 ≡ not (v 862) = h.8 in
+  let f : v 539 ≡ not ((((v 445 || v 445) || v 445) || v 445) || v 445) = h.9 in
+  grind_qf only (a,b,c,d,e,f,h.1,h.2)
 """)

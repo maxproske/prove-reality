@@ -36,8 +36,8 @@ from Rattle.dragster.specs.Palette use PaletteSafe
 from Rattle.dragster.crate.proofs.Palette use Visible as Active, Lit, Values, equivalent
 from Rattle.dragster.crate.proofs.Held use values
 from Rattle.dragster.crate.proofs.Colour use Stores as Paint
-from Rattle.dragster.crate.proofs.NextPc use Direct, direct, count-via, Counter, AddressBus, Enable, count-pc-general
-from Rattle.dragster.crate.proofs.ResetVector use IncrementPath, Isolated, increment-x, ZeroPath, zero-page, binary, storage as pc-low, Reset, boot, word, Sequence, Strobes, Precharge, Latch, Data, Sum, Paths, Control
+from Rattle.dragster.crate.proofs.NextPc use TargetSync, target-sync, BranchSync, branch-sync, Direct, direct, count-via, Counter, AddressBus, Enable, count-pc-general
+from Rattle.dragster.crate.proofs.ResetVector use RelativePath, relative, IncrementPath, Isolated, increment-x, ZeroPath, zero-page, binary, storage as pc-low, Reset, boot, word, Sequence, Strobes, Precharge, Latch, Data, Sum, Paths, Control
 from Rattle.dragster.crate.proofs.Missile use Retained, Four, Point
 from Rattle.dragster.crate.proofs.Ready use clocks, level as cpu-level, pc-storage, pad-byte, Load, Cycle, Buffers, Select, pads
 from Rattle.dragster.crate.proofs.RiotPair use Indexed, indexed, PairResult, mask-step, mask-pair, Reads, read-pair, decimal-step, Operand, load-pair, LoadA, load-a, CartridgeRead, cart-read
@@ -602,7 +602,7 @@ pc-phases beam cpu n clk cable =
 abbrev Routed : Bool → Wire → Wire → Wire → Type 0
 Routed stop p v q =
   Counter p v q × (p 899 ≡ false) × (p 1350 ≡ false) × (p 926 ≡ false) ×
-  (((v 862 || v 273) || (v 1286 && v 646)) ≡ true) × (v 10 ≡ true) ×
+  ((((v 862 || v 273) || (v 1286 && v 646)) || v 967) ≡ true) × (v 10 ≡ true) ×
   ((p 832 || p 248 || p 1019) ≡ stop)
 
 routed : (stop : Bool) (p v q : Wire) → Routed stop p v q → PcPhases p v q →
@@ -713,13 +713,78 @@ branch-decision rom c cpu hi phi address h =
   let taken : not (p 1544) ≡ not (p 627) = result.2 in
   (code,grind_qf only taken)
 
+-- Both BNE outcomes present PC+6. Only the exit fetches an opcode there.
+abbrev pub BranchCycles : (ℕ → Wire) → Type 0
+BranchCycles cpu =
+  Routed false (cpu 101) (cpu 105) (cpu 107) × PresentPc (cpu 105) (cpu 107) (cpu 111) ×
+  Routed false (cpu 107) (cpu 111) (cpu 113) × PresentPc (cpu 111) (cpu 113) (cpu 117) ×
+  BranchSync (cpu 107) (cpu 111) (cpu 113) (cpu 117)
+
+-- On the taken path the sequential read is a dummy. The displacement
+-- goes through the ALU and replaces ADL while the high latches hold.
+abbrev pub Backward : List ℕ → Cpu → (ℕ → Wire) → Type 0
+Backward rom c cpu =
+  let u = cpu 111 in let q = cpu 113 in let r = cpu 117 in let p = cpu 119 in let v = cpu 123 in
+  (4096 ≤ ahead c.pc 5 % 8192) × (c.pc % 256 + 6 < 256) ×
+  (u 1237 ≡ true → DataPins u (get_or rom (offset u) 0)) ×
+  (get_or rom (ahead c.pc 5 % 2048) 0 % 256 ≡ 0xFA) ×
+  RelativePath u q r p v × Data u q × Latch r p v × Buffers v ×
+  (q 863 ≡ true) × (q 1060 ≡ true) × (q 549 ≡ true) × (q 437 ≡ true) ×
+  (r 921 ≡ true) × (p 1015 ≡ true) × (p 639 ≡ true) × (p 821 ≡ false) ×
+  Sum r × (r 1165 ≡ true) × (r 1372 ≡ false) × TargetSync r p v
+
+backward : (rom : List ℕ) (c : Cpu) (beam cpu : ℕ → Wire) → Clock beam → Cable beam cpu →
+  PresentPc (cpu 111) (cpu 113) (cpu 117) →
+  pads (cpu 111) ≡ ahead c.pc 5 % 8192 → pads (cpu 117) ≡ ahead c.pc 6 % 8192 →
+  Backward rom c cpu → (pads (cpu 123) ≡ c.pc % 8192) × (cpu 123 539 ≡ true)
+backward rom c beam cpu clk cable pins operand seq h =
+  let u = cpu 111 in let q = cpu 113 in let r = cpu 117 in let p = cpu 119 in let v = cpu 123 in
+  let phi = λ (n : ℕ). (clocks (cpu n) (cable n).0.0 (cable n).0.1).0 ∙ ap not (cable n).1 in
+  let a = pc-phases beam cpu 17 clk cable in let b = pc-phases beam cpu 18 clk cable in
+  let d = pc-phases beam cpu 19 clk cable in
+  let high : 4096 ≤ pads u = omega only (operand,h.0) in
+  let page : pads u % 2048 ≡ ahead c.pc 5 % 2048 = omega only operand in
+  let displacement = cartridge rom u h.2 high ∙ ap (λ n. get_or rom n 0 % 256) page ∙ h.3 in
+  let room : 6 ≤ pads r % 256 = omega only (seq,h.1) in
+  let result = relative u q r p v h.4 h.5 pins.0 pins.1 h.6 h.7
+    a.1 a.2 b.1 (phi 117 ∙ ap not (wave beam 19 clk).0) b.2 b.3 d.1
+    (phi 123 ∙ ap not (wave beam 20 clk).0) h.8 h.9 h.10 h.11 pins.2
+    h.12 h.13 h.14 h.15 h.16 h.17 h.18 displacement room in
+  (omega only (seq,result),target-sync r p v h.19 b.2)
+
+abbrev pub Sequential : List ℕ → Cpu → (ℕ → Wire) → Type 0
+Sequential rom c cpu =
+  (pads (cpu 111) ≡ ahead c.pc 5 % 8192) × (pads (cpu 117) ≡ ahead c.pc 6 % 8192) ×
+  (cpu 117 539 ≡ eqb ((c.x + 1) % 256) 0) ×
+  ((cpu 107 1544 ≡ false → Backward rom c cpu) → eqb ((c.x + 1) % 256) 0 ≡ false →
+    (pads (cpu 123) ≡ c.pc % 8192) × (cpu 123 539 ≡ true))
+
+branch-cycles : (rom : List ℕ) (c : Cpu) (beam cpu : ℕ → Wire) → Clock beam → Cable beam cpu →
+  pc-storage (cpu 101) ≡ ahead c.pc 4 % 8192 → cpu 107 1544 ≡ eqb ((c.x + 1) % 256) 0 →
+  BranchCycles cpu → Sequential rom c cpu
+branch-cycles rom c beam cpu clk cable start decision h =
+  let phi = λ (n : ℕ). (clocks (cpu n) (cable n).0.0 (cable n).0.1).0 ∙ ap not (cable n).1 in
+  let a = pc-phases beam cpu 16 clk cable in let b = pc-phases beam cpu 17 clk cable in
+  let d = pc-phases beam cpu 18 clk cable in
+  let first = routed false (cpu 101) (cpu 105) (cpu 107) h.0 a in
+  let second = routed false (cpu 107) (cpu 111) (cpu 113) h.2 b in
+  let operand = present-pc (cpu 105) (cpu 107) (cpu 111) h.1 first.1 a.2 b.1
+    (phi 111 ∙ ap not (wave beam 18 clk).0) in
+  let seq = present-pc (cpu 111) (cpu 113) (cpu 117) h.3 second.1 b.2 d.1
+    (phi 117 ∙ ap not (wave beam 19 clk).0) in
+  let fetch = branch-sync (cpu 107) (cpu 111) (cpu 113) (cpu 117) h.4 b.1 b.2 in
+  let op : pads (cpu 111) ≡ ahead c.pc 5 % 8192 = omega only (start,first.0,operand) in
+  let fall : pads (cpu 117) ≡ ahead c.pc 6 % 8192 = omega only (start,first.0,second.0,seq) in
+  (op,fall,fetch ∙ decision,λ path taken.
+    backward rom c beam cpu clk cable h.3 op fall (path (decision ∙ taken)))
+
 abbrev pub IncrementResult : List ℕ → Cpu → (ℕ → Wire) → Type 0
 IncrementResult rom c cpu =
   let y = (c.x + 1) % 256 in
   (pads (cpu 93) ≡ ahead c.pc 3 % 8192) × (ir (cpu 95) ≡ 0xE8) × ((registers (cpu 107)).x ≡ y) ×
   (cpu 107 627 ≡ eqb y 0) × (cpu 107 69 ≡ leb 128 y) ×
   (BranchRead rom c cpu → (pads (cpu 105) ≡ ahead c.pc 4 % 8192) ×
-    (ir (cpu 107) ≡ 0xD0) × (cpu 107 1544 ≡ eqb y 0))
+    (ir (cpu 107) ≡ 0xD0) × (cpu 107 1544 ≡ eqb y 0) × (BranchCycles cpu → Sequential rom c cpu))
 
 increment-after-stack : (rom : List ℕ) (c : Cpu) (beam cpu : ℕ → Wire) →
   Clock beam → Cable beam cpu → (registers (cpu 89)).x ≡ c.x →
@@ -753,7 +818,7 @@ increment-after-stack rom c beam cpu clk cable original start h =
        (pc-phases beam cpu 14 clk cable) (pc-phases beam cpu 15 clk cable)
        (edge 105 ∙ e.0) (phi 105 ∙ ap not e.0) pc.0 in
      let bne = branch-decision rom c cpu (edge 105 ∙ e.0) (phi 107 ∙ ap not e.2) next.1 branch in
-     (next.1,bne.0,bne.1 ∙ zero))
+     (next.1,bne.0,bne.1 ∙ zero,branch-cycles rom c beam cpu clk cable next.0 (bne.1 ∙ zero)))
 
 abbrev pub StackResult : List ℕ → Cpu → (ℕ → Wire) → Type 0
 StackResult rom c cpu =

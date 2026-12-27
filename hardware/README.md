@@ -293,9 +293,24 @@ RAM and beam phase are arbitrary.
   This uses the counter paths above, cartridge and load laws, fetch
   strobes and interrupt inhibits, X write inhibit at 95, internal
   timing, bus isolation, ALU controls and settled branch gates.
-  The trace checks all 256 increments, including the sign change and
-  wrap. The proof still needs the branch PC update, WSYNC holds and
-  a loop invariant to establish those iterations from reset.
+
+* For $D0 (BNE), `BranchCycles` continues from the same PC at 101.
+  Both outcomes put the operand address on the pins at 111 and the
+  sequential address at 117. The SYNC pad at 117 follows node 1544
+  through the 1085, 596 and 666 path. Only the wrap fetches an
+  instruction there.
+
+  When X does not wrap, `Backward` supplies the cartridge response
+  and $FA displacement, same-page range, switch equations, retained
+  values and control levels for the taken path. `ResetVector.relative`
+  follows the byte through IDB and SB to the adder. Adding $FA to
+  the low address byte subtracts six modulo 256. The high latches
+  hold. The result at 123 is the original STA address with SYNC high.
+
+  The cold trace exercises 255 taken branches and one exit. The
+  circuit proof still needs the controls derived from instruction
+  timing, the internal PC and register state for the next iteration,
+  the two WSYNC holds and a loop invariant from reset.
 * [StartupBus.deliver](StartupBus.antt) combines two separate obligations.
   `Output` requires the CPU address, data and direction for instruction-final
   TIA writes. `Transfer` requires the R/W wire, capture network and

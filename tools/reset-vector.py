@@ -750,7 +750,7 @@ storage rom cpu h =
 
 # Indexed zero-page addressing. u is the operand read, r the dummy
 # read, v the store. q and p are the intervening low phases.
-def indexed_path():
+def indexed_path(relative=False):
     terms, lines = [], []
 
     def law(term):
@@ -766,20 +766,31 @@ def indexed_path():
 
     for i, x in enumerate(family("x")):
         sb = family("sb")[i]
-        out = follow(x, 943)
-        [neg] = [g for g, m in inc(out) if m == 558]
-        assert (x, 558) in inc(neg)
-        bit("xn", f"q {neg} ≡ not (q {x})", law(gate("q", neg)[0]))
-        bit("xp", f"q {out} ≡ not (q {neg})", law(gate("q", out)[0]))
-        sb_in = switch("q", sb, 1263, out, "xsb")
-        left = switch("q", a[i], 549, sb, "sba")
-        right = switch("q", b[i], 437, ad[i], "adl")
-        direct = switch("q", ad[i], 1564, links[i], "dl")
-        bit(f"base{i}", f"q {ad[i]} ≡ u {db[i]}", f"{direct} ∙ input.{i}")
-        ha = law(f"r {a[i]} ≡ q {a[i]}")
-        hb = law(f"r {b[i]} ≡ q {b[i]}")
-        bit(f"x{i}", f"r {a[i]} ≡ q {x}", f"{ha} ∙ {left} ∙ {sb_in} ∙ grind_qf only (xn,xp)")
-        bit(f"y{i}", f"r {b[i]} ≡ u {db[i]}", f"{hb} ∙ {right} ∙ base{i}")
+        if relative:
+            idb = family("idb")[i]
+            read = switch("q", idb, 863, links[i], "dl")
+            cross = switch("q", sb, 1060, idb, "bridge")
+            left = switch("q", a[i], 549, sb, "sba")
+            right = switch("q", b[i], 437, ad[i], "adl")
+            ha = law(f"r {a[i]} ≡ q {a[i]}")
+            hb = law(f"r {b[i]} ≡ q {b[i]}")
+            bit(f"x{i}", f"r {a[i]} ≡ u {db[i]}", f"{ha} ∙ {left} ∙ {cross} ∙ {read} ∙ input.{i}")
+            bit(f"base{i}", f"q {ad[i]} ≡ r {b[i]}", f"sym ({hb} ∙ {right})")
+        else:
+            out = follow(x, 943)
+            [neg] = [g for g, m in inc(out) if m == 558]
+            assert (x, 558) in inc(neg)
+            bit("xn", f"q {neg} ≡ not (q {x})", law(gate("q", neg)[0]))
+            bit("xp", f"q {out} ≡ not (q {neg})", law(gate("q", out)[0]))
+            sb_in = switch("q", sb, 1263, out, "xsb")
+            left = switch("q", a[i], 549, sb, "sba")
+            right = switch("q", b[i], 437, ad[i], "adl")
+            direct = switch("q", ad[i], 1564, links[i], "dl")
+            bit(f"base{i}", f"q {ad[i]} ≡ u {db[i]}", f"{direct} ∙ input.{i}")
+            ha = law(f"r {a[i]} ≡ q {a[i]}")
+            hb = law(f"r {b[i]} ≡ q {b[i]}")
+            bit(f"x{i}", f"r {a[i]} ≡ q {x}", f"{ha} ∙ {left} ∙ {sb_in} ∙ grind_qf only (xn,xp)")
+            bit(f"y{i}", f"r {b[i]} ≡ u {db[i]}", f"{hb} ∙ {right} ∙ base{i}")
         choose = switch("r", mux[i], 921, sums[i], "add")
         sample = switch("r", inv[i], 943, mux[i], "high")
         hold = law(f"p 943 ≡ false → p {inv[i]} ≡ r {inv[i]}")
@@ -787,7 +798,7 @@ def indexed_path():
         bit("inverted", f"p {result[i]} ≡ not (p {inv[i]})", law(gate("p", result[i])[0]))
         drive = switch("p", ad[i], 1015, result[i], "alu")
         bit(f"sum{i}", f"p {ad[i]} ≡ not (r {sums[i]})", f"{drive} ∙ inverted ∙ ap not held")
-    for i in range(8, 13):
+    for i in (() if relative else range(8, 13)):
         g = 229 if i == 8 else 203
         bit(f"base{i}", f"q {ad[i]} ≡ false",
             switch("q", ad[i], g, 558, "zero" if i == 8 else "rest"))
@@ -803,7 +814,14 @@ def indexed_path():
             down = follow(n, 943)
             [pos] = [g for g, m in inc(down) if m == 558]
             val = (f"not (u {db[i]})" if prefix == "base" else f"r {sums[i]}") if i < 8 else "true"
-            if prefix == "sum" and i >= 8:
+            if relative and prefix == "base":
+                if i >= 8:
+                    continue
+                val = f"not (r {b[i]})"
+            if relative and i >= 8:
+                val = f"r {n}"
+                bit("lat", f"p {n} ≡ {val}", f"last.{j+6} keep off")
+            elif prefix == "sum" and i >= 8:
                 bit("lat", f"p {n} ≡ true", f"last.{j+6} keep off ∙ basebit{i}")
             else:
                 bit("inv", f"{phase} {src} ≡ not ({phase} {ad[i]})", f"{latch}.{j}")
@@ -814,6 +832,38 @@ def indexed_path():
             bit("neg", f"{phase} {down} ≡ not ({phase} {pos})", f"{latch}.{j+4}")
             bit(f"{prefix}bit{i}", f"{nxt} {n} ≡ {val}",
                 f"{latch}.{j+5} {active} {other} ∙ grind_qf only (neg,pos,lat)")
+
+    if relative:
+        group("RelativePath", "uqrpv", terms)
+        print("abbrev page : Wire → ℕ\npage r =")
+        print("  " + " + ".join(f"cond (not (r {n})) {1<<i} 0" for i,n in enumerate(cell[8:])))
+        print("""
+-- Reuse the zero-page sum and latch path. The operand comes from the
+-- cartridge, the other input is ADL, and the upper address cells hold.
+pub relative : (u q r p v : Wire) → RelativePath u q r p v → Data u q →
+  Latch u q r → Buffers r → Latch r p v → Buffers v →
+  u 943 ≡ true → q 710 ≡ true → r 943 ≡ true → r 710 ≡ false →
+  p 710 ≡ true → p 943 ≡ false → v 943 ≡ true → v 710 ≡ false →
+  q 863 ≡ true → q 1060 ≡ true → q 549 ≡ true → q 437 ≡ true → q 639 ≡ true →
+  r 921 ≡ true → p 1015 ≡ true → p 639 ≡ true → p 821 ≡ false →
+  Sum r → r 1165 ≡ true → r 1372 ≡ false → pad-byte u ≡ 0xFA →
+  6 ≤ pads r % 256 → pads v + 6 ≡ pads r
+relative u q r p v h d first fr last fv up phi high nh low off end ne
+    dl bridge sba adl lo add alu load keep sum carry decimal operand room =
+  let input = latched u q d up phi in""")
+        print("\n".join(lines))
+        for label,eq,name,count in [
+            ("lhs","left-byte r ≡ pad-byte u","x",8),
+            ("before","latches r ≡ right-byte r + 256 * page r","basebit",8),
+            ("after","latches v ≡ sum-out r + 256 * page r","sumbit",13),
+        ]:
+            args = ",".join(f"{name}{i}" for i in range(count))
+            print(f"  let {label} : {eq} = grind_qf only ({args}) in")
+        print("""  let small : right-byte r < 256 = grind_qf in
+  omega only (address r fr,address v fv,lhs,before,after,small,
+    binary r sum carry decimal,operand,room)
+""")
+        return
 
     group("ZeroPath", "uqrpv", terms)
     print("abbrev pub x-byte : Wire → ℕ\nx-byte q =")
@@ -838,6 +888,7 @@ zero-page u q r p v h d first fr last fv up phi high nh low off end ne
 
 
 indexed_path()
+indexed_path(relative=True)
 
 
 # INX takes X on SB and the complement of the isolated precharged IDB.

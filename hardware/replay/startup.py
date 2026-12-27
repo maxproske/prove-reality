@@ -594,7 +594,10 @@ def check_clear_loop():
             assert high[182] and high[272]
             assert not any(high[n] for n in (862, 273, 1286, 646, 967, 1002, 0, 236))
         else:
-            assert high[10] and (high[862] or high[273] or (high[1286] and high[646]))
+            if offset == 11:
+                assert high[10] and high[967]
+            else:
+                assert high[10] and (high[862] or high[273] or (high[1286] and high[646]))
             assert low[438] and low[1235]
 
     for x in range(256):
@@ -679,11 +682,30 @@ def check_clear_loop():
         assert branch[627] == branch[1544] == (y == 0)
         i += 6
         read(11, False)
+        count(11, True)
+        operand, transfer = row(i)[6], row(i+2)[6]
+        assert not branch[248] and not branch[646] and branch[967]
+        assert branch[1085] == operand[1085] == operand[596] == (not branch[1544])
+        assert not operand[449] and not operand[1154]
+        assert operand[1380] == transfer[1380] == transfer[666] == (y != 0)
         i += 6
         read(12, y == 0)  # Discarded unless the increment wrapped.
-        assert row(i)[6][660] == (y != 0)
+        seq = row(i)[6]
+        assert seq[660] == seq[666] == (y != 0)
+        assert seq[862] == seq[539] == branch[1544]
         if y:
+            assert all(transfer[n] for n in (863, 1060, 549, 437, 639))
+            assert byte(transfer, idb) == byte(transfer, sb_nodes) == byte(operand, db)
+            assert seq[921] and seq[1165] and not seq[1372]
+            assert byte(seq, left) == 0xFA and byte(seq, right) == 12
+            assert (byte(seq, inverted_sum) ^ 255) == 6
+            load = row(i+2)[6]
+            assert load[1015] and load[639] and not load[821]
+            assert not seq[248] and not seq[959] and seq[1154]
+            assert seq[1380] == load[1380] == load[666] == 0
             i += 6
+            target = row(i)[6]
+            assert not target[666] and target[862] and target[539]
     assert stalls == {2: 42, 66: 68}
     print("256 clear-loop iterations, WSYNC hold cycles", stalls)
 
