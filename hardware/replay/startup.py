@@ -417,13 +417,19 @@ def check_ldx(read, write):
     assert byte(read, db) == operand
     assert write[863] and write[1060] and write[1186]
     assert byte(write, x_nodes) == operand
+    assert write[754] and write[755]
+    assert not (write[1595] or write[1170] or write[781])
+    assert write[744] == write[627] == (operand == 0)
+    assert write[69] == bool(operand & 128)
+    assert write[1200] != write[69]
 
 
 if second in (0xD8, 0xF8) and (byte(decimal[4], ir) ^ 255) == 0xA2:
     read, write = (bytearray(row(base+i)[6]) for i in (39, 41))
     check_ldx(read, write)
     for sample, nodes in [(read, [1156, 539, 985, *addr, *db]),
-                          (write, [863, 1060, 1186, *x_nodes])]:
+                          (write, [863, 1060, 1186, *x_nodes, 754, 755, 1595,
+                                   1170, 781, 744, 627, 69, 1200])]:
         for node in nodes:
             sample[node] ^= 1
             try:
