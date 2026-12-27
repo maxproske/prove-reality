@@ -1,0 +1,146 @@
+-- Recover every divider phase from the previous half-clock. A
+-- closing feedback pair is used on the rising edge, never on a
+-- handover between coincident ordinary and motion clock sources.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+  ℕ, Bool, cond, ltb, leb, eqb, not, false, true, inl, inr, refl,
+  ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌≤◌, ◌<◌, ◌≡◌, ◌⊎◌, ◌&&◌, ◌||◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use
+  Wire, BallDivider, reduceBallDivider, node245, node690, node1120, node197,
+  node1351, node1187, node195, node359
+from Rattle.dragster.crate.proofs.Pads use BallDrive, ball-clock
+from Rattle.dragster.crate.proofs.RasterCircuit use Loop
+from Rattle.dragster.crate.proofs.Divider use Pair, turn, decode
+from Rattle.dragster.crate.proofs.DotWidth use state, Rise, rise, decoded
+from Rattle.dragster.crate.proofs.Positioning use Setup, ordinary
+from Rattle.dragster.crate.proofs.PlayerSerial use Rows
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Continuous use slice
+from Rattle.dragster.crate.proofs.BallClock use Raster
+from Rattle.dragster.crate.proofs.BallMotion use Circuit as Motor, stopped
+from Rattle.dragster.crate.proofs.BallReset use Quiet
+
+abbrev pub Memory : Wire → Wire → Type 0
+Memory u v =
+  (v 1977 ≡ false → Loop u v 245 node245 690 node690 × Loop u v 1120 node1120 197 node197) ×
+  (u 1977 ≡ false → v 1977 ≡ true →
+    Loop u v 1351 node1351 1187 node1187 × Loop u v 195 node195 359 node359)
+
+abbrev pub Circuit : Pads → Type 0
+Circuit b = Motor b × ((t : ℕ) → BallDrive (b t)) × ((t : ℕ) → BallDivider (b t)) ×
+  ((t : ℕ) → Memory (b t) (b (t + 1)))
+
+abbrev pub Seed : Wire → Type 0
+Seed v = (v 137 ≡ true) × (state v ≡ (false,false))
+
+abbrev pub Within : ℕ → ℕ → Type 0
+Within y t = (y < 8) × (t ≤ 456) × (456 * y + t ≤ 456 * 7 + 252)
+
+abbrev signal : ℕ → Bool
+signal t = (ltb t 4 || leb 140 t) && eqb (t % 2) 1
+
+abbrev pub phase : ℕ → Pair
+phase t = cond (leb 4 t && ltb t 140) (true,true)
+  (leb 3 (t % 8) && ltb (t % 8) 7,leb 1 (t % 8) && ltb (t % 8) 5)
+
+-- In horizontal blank the two high plates stay charged until time
+-- 140. The last slave phase is also the first of the next line.
+next : (t : ℕ) → phase (suc t) ≡ cond (signal (suc t)) (turn (phase t)) (phase t)
+next t = grind
+
+abbrev pub Timing : (ℕ → Pads) → Type 0
+Timing w = (y t : ℕ) → Within y t → (w y t 1977 ≡ signal t) × (w y t 387 ≡ false)
+
+timing : (b : Pads) (o : ℕ) (s : Setup) → Circuit b → Rows s (slice b o) →
+  Quiet b o → Seed (b (6 * o)) → Timing (slice b o)
+timing b o s net rows quiet start y t within =
+  let w = slice b o in
+  let clk = λ (i j : ℕ) (row : i < 8) (lt : j < 456).
+    ball-clock (w i j) (net.1 (6 * o + 456 * i + j)) ∙
+      ap (λ z. z || w i j 2286) (stopped b o s net.0 rows start.0 i j row lt) ∙
+      ordinary s i (w i) (rows i row) j lt in
+  let cases : (t < 456) ⊎ (t ≡ 456) = omega only within.1 in
+  (elim cases [
+     inl lt ↦ clk y t within.0 lt
+   | inr end ↦
+       let same : w y t ≡ w (suc y) 0 = ap b (omega only end) in
+       ap (λ v. v 1977) same ∙ clk (suc y) 0 (omega only (within.2,end)) omega ∙
+          ap signal (sym end) ],
+   quiet (6 * o + 456 * y + t) omega (omega only within.2))
+
+edge : (u v : Wire) → BallDivider u → BallDivider v → Memory u v →
+  u 1977 ≡ false → v 1977 ≡ true → v 387 ≡ false → Rise u v
+edge u v first last mem off on safe =
+  let loops = mem.1 off on in let h = reduceBallDivider v last in
+  (first,last,off,on,safe,
+   grind_qf only (on,safe,loops.0,h.4,h.5),
+   grind_qf only (on,safe,loops.1,h.10,h.11))
+
+move : (u v : Wire) (t : ℕ) → BallDivider u → BallDivider v → Memory u v →
+  u 1977 ≡ signal t → v 1977 ≡ signal (suc t) → v 387 ≡ false →
+  state u ≡ phase t → state v ≡ phase (suc t)
+move u v t first last mem a z safe start =
+  let cases : (v 1977 ≡ false) ⊎ (v 1977 ≡ true) = grind_qf in
+  elim cases [
+    inl off ↦
+      let loops = mem.0 off in
+      let x : v 245 ≡ u 245 = grind_qf only (off,safe,loops.0) in
+      let y : v 1120 ≡ u 1120 = grind_qf only (off,safe,loops.1) in
+      let same : state v ≡ state u = grind only (x,y) in
+      same ∙ start ∙ sym (next t ∙ grind_qf only (z,off))
+  | inr on ↦
+      let off : u 1977 ≡ false = grind only (a,z,on) in
+      rise u v (edge u v first last mem off on safe) ∙ ap turn start ∙
+        sym (next t ∙ grind_qf only (z,on)) ]
+
+walk : (b : Pads) (o y : ℕ) → Circuit b → Timing (slice b o) →
+  let w = slice b o y in state (w 0) ≡ (false,false) →
+  (t : ℕ) → Within y t → state (w t) ≡ phase t
+walk b o y net clk start zero within = start
+walk b o y net clk start (suc t) within =
+  let w = slice b o y in let a = 6 * o + 456 * y in
+  let lt : Within y t = (within.0,omega only within.1,omega only within.2) in
+  let h = clk y (suc t) within in
+  move (w t) (w (suc t)) t (net.2 (a + t)) (net.2 (a + suc t))
+    (subst (Memory (w t)) (ap b omega) (net.3 (a + t)))
+    (clk y t lt).0 h.0 h.1 (walk b o y net clk start t lt)
+
+begin : (b : Pads) (o : ℕ) → Circuit b → Timing (slice b o) → Seed (b (6 * o)) →
+  (y : ℕ) → y < 8 → state (slice b o y 0) ≡ (false,false)
+begin b o net clk start zero row = ap (λ j. state (b j)) omega ∙ start.1
+begin b o net clk start (suc y) row =
+  let prior = begin b o net clk start y (omega only row) in
+  ap (λ j. state (b j)) omega ∙
+    walk b o y net clk prior 456 (omega only row,omega,omega only row)
+
+abbrev pub Phases : (ℕ → Pads) → Type 0
+Phases w = (y t : ℕ) → Within y t → (w y t 1000, w y t 540) ≡ decode (phase t)
+
+abbrev low : ℕ → ℕ
+low i = cond (ltb i 2) (2 * i) (136 + 2 * i)
+
+pub run : (b : Pads) (o : ℕ) (s : Setup) → Circuit b → Rows s (slice b o) →
+  Quiet b o → Seed (b (6 * o)) → Raster (slice b o) × Phases (slice b o)
+run b o s net rows quiet start =
+  let w = slice b o in let clk = timing b o s net rows quiet start in
+  let first = begin b o net clk start in
+  let read = λ (y t : ℕ) (ok : Within y t). walk b o y net clk (first y ok.0) t ok in
+  let dd = λ (y t : ℕ). net.2 (6 * o + 456 * y + t) in
+  ((first 0 omega,λ y row.
+    let ok : (t : ℕ) → t ≤ low (cond (eqb y 7) 58 160) → Within y t =
+      λ t le. (row,grind only le,grind only (row,le)) in
+    ((λ t lt. (net.1 (6 * o + 456 * y + t),stopped b o s net.0 rows start.0 y t row (grind only lt))),
+     (λ i le. dd y (low i)),
+     (λ i lt.
+       let a = low i in let v = w y (a + 1) in
+       let left = ok a (grind only lt) in let right = ok (a + 1) (grind only lt) in
+       let z = clk y (a + 1) right in
+       let h = edge (w y a) v (dd y a) (dd y (a + 1))
+         (subst (Memory (w y a)) (ap b omega) (net.3 (6 * o + 456 * y + a)))
+         (grind only (clk y a left).0) (grind only z.0) z.1 in
+       let eq : phase (low (suc i)) ≡ phase (a + 1) = grind only in
+       (h.1,h.4,h.5,h.6,read y (low (suc i)) (ok (low (suc i)) (grind only lt)) ∙
+          eq ∙ sym (read y (a + 1) right))),
+     dd y 4, read y 4 (ok 4 (grind only row)) ∙ sym (read y 140 (ok 140 (grind only row))))),
+   λ y t ok. decoded (w y t) (dd y t) ∙ ap decode (read y t ok))

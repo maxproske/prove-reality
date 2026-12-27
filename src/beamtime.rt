@@ -226,6 +226,7 @@ pub fn guard(rom: &[u8], s: &State, base: u16, i: u16) -> bool
         && (index <= 267 || checked_op(op, v.wrapping_add(226), s))
         && (index <= 237 || checked_op(op, v.wrapping_add(243), s))
         && (index <= 279 || checked_op(op, v.wrapping_add(242), s))
+        && (index <= 199 || checked_op(op, v.wrapping_add(239), s))
 }
 
 #[total]
@@ -269,15 +270,28 @@ fn retrace(p: u16) -> bool
     p >= 0xF226 && p <= 0xF298
 }
 
+ghost { from Rattle.dragster.specs.BeamTime use position_call };
+
+// Leaving the first position call after TOP requires traversing HMOVE.
+// Every entry to that store comes from the immediately preceding WSYNC.
+#[total]
+fn position_call(p: u16) -> bool
+    ensures { result ≡ position_call p }
+{
+    (p >= 0xF016 && p <= 0xF055) || (p >= 0xF4E5 && p <= 0xF524)
+}
+
 #[total]
 fn passage(p: u16, q: u16) -> bool
     ensures { result ≡ passage p q }
 {
-    if retrace(p) {
+    let vertical = if retrace(p) {
         retrace(q) || p == 0xF298
     } else {
         !retrace(q) || q == 0xF226
-    }
+    };
+    vertical && (!position_call(p) || p == 0xF524 || position_call(q))
+        && (q != 0xF524 || p == 0xF522)
 }
 
 #[total]
@@ -334,7 +348,8 @@ pub fn player_at(rom: &[u8], s: &State) -> bool
     crate::palette::initial_clear(s, 0)
         || (player_test(rom, s, 11) && player_test(rom, s, 12)
             && player_test(rom, s, 37) && player_test(rom, s, 38)
-            && player_test(rom, s, 29) && player_test(rom, s, 30) && player_test(rom, s, 39))
+            && player_test(rom, s, 29) && player_test(rom, s, 30) && player_test(rom, s, 39)
+            && (s.pc == 0xF524 || player_test(rom, s, 42)))
 }
 
 ghost { from Rattle.dragster.specs.BeamTime use inside, avoids_region, issues, protected, sizes_at };
@@ -382,6 +397,38 @@ pub fn sizes_at(rom: &[u8], s: &State) -> bool
     ensures { result ≡ sizes_at rom.now s.now }
 {
     protected(rom, s, 0xF16B, 4, 6) && protected(rom, s, 0xF16F, 5, 1)
+}
+
+ghost { from Rattle.dragster.specs.BeamTime use polling, waiting, display_at };
+
+#[total]
+fn polling(p: u16) -> bool
+    ensures { result ≡ polling p }
+{
+    p >= 0xF016 && p <= 0xF04D
+}
+
+#[total]
+fn waiting(next: Next) -> bool
+    ensures { result ≡ waiting next }
+{
+    match next {
+        Next::Stuck => false,
+        Next::One(t) => polling(t.pc),
+        Next::Two(t, u) => polling(t.pc) && polling(u.pc),
+    }
+}
+
+#[total]
+pub fn display_at(rom: &[u8], s: &State) -> bool
+    ensures { result ≡ display_at rom.now s.now }
+{
+    if polling(s.pc) {
+        waiting(a_step(rom, *s)) || issues(rom, s, 1, 0)
+    } else {
+        let k = (s.pc % 2048) as usize;
+        retrace(s.pc) || checked_op(read(rom, k), read(rom, k + 1).wrapping_add(2), s)
+    }
 }
 
 #[total]

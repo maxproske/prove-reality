@@ -700,13 +700,15 @@ remaining physical conditions in `Broadcast.Screen`.
 |---|---|
 | Instruction-final writes on TIA pins | `Contact`, derived from the board |
 | Pad agreement for every access of the actual strip, including reads | `Coupled`, derived from the board |
-| Low-phase feedback, motion gates, HMP storage and two disarmed latches | [RasterCircuit.Hardware](RasterCircuit.antt) |
-| Counter transfers, local raster gates and divider feedback | `RasterCircuit.Hardware` and [PlayerSpacing.Switches](PlayerSpacing.antt) |
+| Low-phase feedback, motion gates and HMP storage | [RasterEntry.Switches](RasterEntry.antt) |
+| Counter transfers, local raster gates and divider feedback | `RasterEntry.Switches` and [PlayerSpacing.Switches](PlayerSpacing.antt) |
 | Continuous live, delayed and configuration storage, selector and serializer circuits | [PlayerClear.Electrical](PlayerClear.antt) |
 | Competing objects, palette, gaps, blanking and output switch conditions | `Cell` |
-| Decimal storage, phases, counter seeds, isolation, decoder gates and player gaps | `Network`, `Raster`, `Channels`, `Store`, `Decoder`, `Between` |
+| Output mixer, player gaps and ball decoder | [DigitCircuit.Circuit](DigitCircuit.antt) |
+| Ball counter, divider and motion switches | [BallCircuit.Circuit](BallCircuit.antt) |
+| Nine ball levels at each strip origin | [BallCircuit.Seed](BallCircuit.antt) |
+| ENABL cells and their history | `FirstBall`, `StoredBall`, `Carry` |
 | Sync transfer phases, latch settling and retention, inactive vertical sync, driver switches | `Sync.Continuous` |
-| Settled inverter and output driver equations at each sampled pin | `Ports.Output`, `Ports.Pixel` |
 
 The four `Glass.Strip` histories are now conclusions. Each uses the
 same physical register bank and bus for every pixel on a line.

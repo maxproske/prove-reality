@@ -1,0 +1,419 @@
+-- SYNC implies a read from an inductive condition on the timing
+-- latches. No opcode, address, data byte or RDY pattern is fixed.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, true, false, not, cond, [], ℕ, ◌||◌, ◌&&◌, ◌≡◌, ◌+◌, ◌*◌, ◌-◌, ◌≤◌, ◌<◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Fetch use ir
+from Rattle.dragster.crate.proofs.ReadDirection use
+  Products, refresh, memory, modify-class, causes, take, End, sync, Inputs, Clear, inactive
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use step
+from Rattle.dragster.crate.proofs.Processor use Pads, pin, Cursor, port, Valid
+from Rattle.dragster.crate.proofs.StartupLock use fetch as progress
+from Rattle.dragster.crate.proofs.FetchCycle use Core, Ready, Drive, instant
+from Rattle.dragster.crate.proofs.Bound use Fine
+from Rattle.dragster.crate.proofs.ChipPad use Edge, Tracks, drive, held
+from Rattle.dragster.crate.proofs.HeldInstruction use
+  Contacts, Timing, Stages, short, branch, indexed, stack,
+  predecode, branches, termination, vector, timing, stages
+
+abbrev active : Wire → Bool
+active v = v 1575 || v 678 || v 188 || v 378
+
+abbrev overlap : Wire → Bool
+overlap v = (v 1575 && (v 678 || v 188 || v 378)) ||
+  (v 678 && (v 188 || v 378)) || (v 188 && v 378)
+
+abbrev early : Wire → Bool
+early v = not (v 678 || v 188 || v 378) && (not (v 1575) || short v)
+
+abbrev pending : Wire → Bool
+pending v = not (v 24) || v 653 || v 1338
+
+-- The memory products one shift later, with no new instruction.
+-- A read-modify-write cannot visit another memory row on either
+-- write, even if its first request recirculates for many clocks.
+abbrev later : Wire → Bool
+later v =
+  (v 1575 && not (v 927) && not (v 1300) && v 1620) ||
+  (v 1575 && v 927 && not (v 1300) && not (v 1620)) ||
+  (v 678 && not (v 927) && not (v 1620)) ||
+  (v 188 && not (v 310) && v 1620 && v 1300)
+
+-- The early clock, page-cross bypass and vector latch are independent
+-- of the stored write requests. Keep their timing conditions separately.
+abbrev pub Phase : Wire → Type 0
+Phase v =
+  ((v 862 && (v 223 || not (v 17) || active v)) ≡ false) ×
+  (overlap v ≡ false) ×
+  ((v 17 || early v) ≡ true) ×
+  ((not (v 14) || (branch v && v 678)) ≡ true) ×
+  ((not (v 1481) || (v 24 && not (active v))) ≡ true)
+
+abbrev pub Pending : Wire → Type 0
+Pending v =
+  ((not (pending v) || (not (v 862) && v 17)) ≡ true) ×
+  (((v 24 && not (v 653)) || (modify-class v && not (memory v))) ≡ true) ×
+  ((v 24 || not (v 653 || indexed v || later v)) ≡ true) ×
+  ((not (v 1338) || v 927) ≡ true)
+
+abbrev pub State : Wire → Type 0
+State v = Phase v × Pending v
+
+-- A clean fetch is a convenient starting condition. Nothing about
+-- the data latched at this fetch or its bus direction is assumed.
+abbrev pub Start : Wire → Type 0
+Start v = (v 862 ≡ true) × (v 17 ≡ true) × (v 14 ≡ false) × End v
+
+pub start : (v q w : Wire) → Edge v q w → Start v → State v
+start v q w e h =
+  let idle = h.3 in let clear = (drive v q w e).5.7 idle.0 in
+  let empty : active v ≡ false = grind_qf only (clear.0,clear.1,clear.2,clear.3) in
+  ((grind_qf only (empty,h.1,idle.0),grind_qf only empty,grind_qf only h.1,
+    grind_qf only h.2,grind_qf only (empty,idle.1)),
+   (grind_qf only (idle.1,idle.2,idle.3),grind_qf only (idle.1,idle.2),
+    grind_qf only idle.1,grind_qf only idle.3))
+
+abbrev pub Fetch : Wire → Type 0
+Fetch w = w 862 ≡ true →
+  (w 1156 ≡ true) × (w 248 ≡ not (w 89)) × (w 223 ≡ false) × (w 17 ≡ true)
+
+-- A fetch starts on an ordinary final cycle, a resolved branch,
+-- or an already held fetch. The first two cannot have either
+-- stack or memory requests. The last inhibits the write latch.
+fetch : (v q w : Wire) → Edge v q w → Timing v q w → State v → Fetch w
+fetch v q w e t state hit =
+  let p = state.0 in let a = state.1 in let b = branches v q w e in
+  let late : (v 14 || q 430) ≡ true → v 660 ≡ true =
+    λ flag. grind only (flag,p.3,b.1,t.4) in
+  let reset : w 223 ≡ false = grind only (hit,t.0,t.1,t.5,late) in
+  let first : w 17 ≡ true = grind_qf only (hit,t.0,t.2,p.0) in
+  let last : (v 248 || not (v 17) || branch v) ≡ true =
+    grind only (hit,t.0,b.0,b.1,late) in
+  let old : (not (v 17) || branch v) ≡ true → pending v ≡ false =
+    λ fin. grind_qf only (fin,a.0,a.1,a.3) in
+  let src : (not (v 17) || branch v) ≡ true → memory v ≡ false =
+    λ fin. grind_qf only (fin,p.2) in
+  let none : (v 248 || not (causes v)) ≡ true =
+    grind only (last,p.2,old,src) in
+  let d = drive v q w e in
+  (grind_qf only (d.3,none),grind_qf only (d.4,none),reset,first)
+
+-- The bypass persists only while a branch at T3 is held. This
+-- includes mid-instruction stalls, even though WSYNC need not make one.
+phase : (v q w : Wire) → Edge v q w → Contacts v q w → Timing v q w →
+  Stages v w → Phase v → Fetch w → Phase w
+phase v q w e h t s p read =
+  let d = drive v q w e in let f = refresh v q w e.0 e.1.4 in
+  let dec = predecode v q w e h.0 in let end = termination v q w e h.0 in
+  let vec = vector v q w e h.1 in let br = branches v q w e in
+  let sticky : v 248 ≡ true → ir w ≡ ir v =
+    λ stop. f.0 ∙ f.1 (grind_qf only (d.6.0,stop)) in
+  let clean : w 862 ≡ true → w 223 ≡ false = λ on. (read on).2 in
+  let one : w 862 ≡ true → w 17 ≡ true = λ on. (read on).3 in
+  let fast : q 851 ≡ false → take v ≡ true =
+    λ lit. grind only (dec.0,d.6.0,lit) in
+  let next : (w 17 || early w) ≡ true =
+    let short-row : q 851 ≡ false → early w ≡ true = λ lit.
+      grind_qf only (fast lit,dec.1 lit,p.0,s.1,s.2,s.3) in
+    let replay : v 248 ≡ true → v 17 ≡ false → early w ≡ true = λ stop off.
+      grind_qf only (stop,off,sticky stop,p.2,s.0,s.1,s.2,s.3) in
+    grind only (t.2,s.0,s.1,s.2,s.3,short-row,replay) in
+  let old : w 14 ≡ true → (v 248 ≡ true) × ((branch v && v 678) ≡ true) =
+    λ set. (grind_qf only (set,t.3),grind only (set,t.3,p.3,t.4,br.1)) in
+  let bypass : w 14 ≡ true → (branch w && w 678) ≡ true = λ set.
+    let hold = (old set).0 in let delayed = (old set).1 in
+    let arm : q 1185 ≡ false =
+      let low : q 1185 ≡ true → v 248 ≡ false = λ high. (end.0 high).1 in
+      grind only (low,hold) in
+    let cont : w 223 ≡ true = grind_qf only (t.1,t.5,hold,vec.0,arm,delayed,p.0) in
+    grind_qf only (cont,hold,delayed,sticky hold,s.1) in
+  let retired : (not (w 1481) || (w 24 && not (active w))) ≡ true =
+    let old : v 1481 ≡ true → (v 24 && not (active v)) ≡ true =
+      λ previous. grind_qf only (previous,p.4) in
+    let off : v 378 ≡ true → (v 862 || v 1575 || v 678 || v 188) ≡ false =
+      λ last. grind_qf only (last,p.0,p.1) in
+    let empty : (w 1481 && active w) ≡ false =
+      grind only (vec.1,s.0,s.1,s.2,s.3,old,off) in
+    let clear : (w 1481 && not (w 24)) ≡ false =
+      grind_qf only (vec.1,d.6.2,d.5.1,d.5.3,p.4) in
+    grind_qf only (empty,clear) in
+  (grind only (clean,one,s.0,s.1,s.2,s.3),
+   grind_qf only (p.0,p.1,s.0,s.1,s.2,s.3),
+   next,grind only bypass,retired)
+
+abbrev launch : Wire → Bool
+launch v = not (v 24) || (memory v && modify-class v) || stack v
+
+-- None of the paths to SYNC can shortcut an RMW or the second
+-- stack write. The indexed add, vector and termination paths are
+-- all tested here, including the delay on the branch bypass.
+long : (v q w : Wire) → Edge v q w → Contacts v q w → Timing v q w →
+  State v → launch v ≡ true →
+  (v 862 ≡ false) × (w 862 ≡ false) × (w 17 ≡ true) × (ir w ≡ ir v)
+long v q w e h t state fire =
+  let p = state.0 in let a = state.1 in
+  let d = drive v q w e in let f = refresh v q w e.0 e.1.4 in
+  let end = termination v q w e h.0 in let vec = vector v q w e h.1 in
+  let br = branches v q w e in
+  let old : v 862 ≡ false = grind_qf only (fire,p.0,a.0) in
+  let before : v 17 ≡ true = grind_qf only (fire,p.2,a.0) in
+  let kind : (modify-class v || stack v) ≡ true = grind_qf only (fire,a.1) in
+  let prior : v 653 ≡ false = grind_qf only (fire,a.1,a.2) in
+  let by : branch v ≡ false = grind_qf only kind in
+  let late : q 430 ≡ false = grind only (by,t.4,br.1) in
+  let off : w 862 ≡ false = grind_qf only (old,before,late,by,br.0,p.3,t.0) in
+  let reject : indexed v ≡ false = grind_qf only (fire,a.2,p.1) in
+  let skip : q 1185 ≡ false =
+    let idx : q 1185 ≡ true → indexed v ≡ true = λ hit. (end.0 hit).0 in
+    grind only (idx,reject) in
+  let reset : q 1382 ≡ false = grind_qf only (fire,vec.0,p.4) in
+  let stack-end : stack v ≡ true → v 218 ≡ false =
+    λ push. end.2 push (grind_qf only (push,p.1)) in
+  let jump : v 218 ≡ false = grind only (kind,end.1,stack-end) in
+  let store : v 510 ≡ false = grind_qf only (kind,t.6) in
+  let n : v 180 ≡ false = grind_qf only (t.5,by,br.1,jump,prior,store) in
+  let cont : w 223 ≡ true = grind_qf only (t.1,n,skip,reset,before,old,by,br.0) in
+  let stay : q 879 ≡ false = grind_qf only (d.6.0,old) in
+  let slow = (predecode v q w e h.0).0 stay in
+  (old,off,grind_qf only (t.2,cont,slow,before),f.0 ∙ f.1 stay)
+
+mode : (v q w : Wire) → Edge v q w → v 862 ≡ false →
+  (w 310 ≡ v 310) × (w 1300 ≡ v 1300) × (w 1620 ≡ v 1620) × (w 927 ≡ v 927)
+mode v q w e off =
+  let ph = e.0 in let h = e.1.4 in
+  let idle : q 879 ≡ false = grind_qf only (off,(drive v q w e).6.0) in
+  let a : q 328 ≡ not (q 310) = h.1 in
+  let b : q 194 ≡ not (q 328) = h.2 ph.4 in
+  let c : q 1576 ≡ not (q 1620) = h.13 in
+  let d : q 1125 ≡ not (q 1576) = h.14 ph.4 in
+  let f : q 1112 ≡ not (q 927) = h.17 in
+  let g : q 26 ≡ not (q 1112) = h.18 ph.4 in
+  let bit = refresh v q w ph h in
+  (h.3 ph.5 ph.6 ∙ grind_qf only (a,b,h.0 ph.4 idle),
+   bit.2 ∙ bit.3 idle,h.15 ph.5 ph.6 ∙ grind_qf only (c,d,h.12 ph.4 idle),
+   h.19 ph.5 ph.6 ∙ grind_qf only (f,g,h.16 ph.4 idle))
+
+delayed : (v q w : Wire) → Edge v q w → Contacts v q w → Timing v q w →
+  Stages v w → State v → Pending w
+delayed v q w e h t s state =
+  let p = state.0 in let a = state.1 in let d = drive v q w e in
+  let firing : pending w ≡ true → launch v ≡ true = λ hit.
+    grind_qf only (hit,d.6.2,d.6.3,d.6.4,d.5.1,d.5.2,d.5.3) in
+  let ongoing = λ (hit : pending w ≡ true). long v q w e h t state (firing hit) in
+  let busy : pending w ≡ true → (not (w 862) && w 17) ≡ true =
+    λ hit. grind_qf only ((ongoing hit).1,(ongoing hit).2) in
+  let rmw : (not (w 24) || w 653) ≡ true →
+    (modify-class w && not (memory w)) ≡ true = λ hit.
+    let duty = ongoing (grind_qf only hit) in
+    let source : (not (v 24) || (memory v && modify-class v && not (v 248))) ≡ true =
+      grind_qf only (hit,d.6.2,d.6.3,d.5.1,d.5.3) in
+    let code : modify-class w ≡ true = grind_qf only (source,a.1,duty.3) in
+    let bits = mode v q w e duty.0 in
+    let miss : memory w ≡ false =
+      grind_qf only (source,a.1,a.2,duty.0,bits.0,bits.1,bits.2,bits.3,p.1,s.0,s.1,s.2,s.3) in
+    grind_qf only (code,miss) in
+  let first : w 24 ≡ false → (w 653 || indexed w || later w) ≡ false = λ hit.
+    let duty = ongoing (grind_qf only hit) in
+    let source : cond (v 248) (not (v 24)) (memory v && modify-class v) ≡ true =
+      grind_qf only (hit,d.6.2,d.5.1,d.5.3) in
+    let clear : w 653 ≡ false = grind_qf only (source,a.1,d.6.3,d.5.3) in
+    let bits = mode v q w e duty.0 in
+    grind_qf only (clear,source,a.2,duty.0,bits.0,bits.1,bits.2,bits.3,p.1,s.0,s.1,s.2) in
+  let push : w 1338 ≡ true → w 927 ≡ true = λ hit.
+    let duty = ongoing (grind_qf only hit) in
+    grind_qf only (hit,duty.3,d.6.4,d.5.2) in
+  (grind only busy,grind only rmw,grind only first,grind only push)
+
+pub advance : (v q w : Wire) → Edge v q w → Products w → Contacts v q w →
+  v 67 ≡ false → State v → State w × Fetch w
+advance v q w e rows h normal state =
+  let t = timing v q w e normal in let s = stages v q w e rows in
+  let read = fetch v q w e t state in
+  ((phase v q w e h t s state.0 read,delayed v q w e h t s state),read)
+
+-- These are outputs of ResetStart.Reentry on the final operand
+-- before the first clear-loop opcode. The input sample on 89 comes
+-- from the TIA clock. No interrupt or direction state is assumed.
+abbrev pub Return : Wire → Wire → Type 0
+Return v q =
+  (v 89 ≡ true) × (v 264 ≡ true) × (v 17 ≡ false) ×
+  (v 440 ≡ false) × (v 347 ≡ true) × (v 824 ≡ true) ×
+  (q 717 ≡ true) × (q 1350 ≡ false)
+
+-- Released pads force the reset, IRQ and NMI pairs. NMI is
+-- latched in the inactive position, with both inhibits clear.
+release : (v q w : Wire) → Edge v q w → Inputs v q w → Return v q →
+  (v 67 ≡ false) × Clear w
+release v q w e h ret =
+  let ph = e.0 in
+  let v312 : v 312 ≡ not (v 159) = h.3 in
+  let v995 : v 995 ≡ not (v 312) = h.4 in
+  let v1599 : v 1599 ≡ not (v 103) = h.5 in
+  let v538 : v 538 ≡ not (v 1599) = h.6 in
+  let v1392 : v 1392 ≡ not (v 1297) = h.7 in
+  let v284 : v 284 ≡ not (v 1392) = h.8 in
+  let v975 : v 975 ≡ not (v 854 || (v 995 && v 943)) = h.11 in
+  let v854 : v 854 ≡ not (v 975 || (v 312 && v 943)) = h.12 in
+  let v330 : v 330 ≡ not (v 807 || (v 538 && v 943)) = h.13 in
+  let v1032 : v 1032 ≡ not (v 297 || (v 284 && v 943)) = h.14 in
+  let save : w 1395 ≡ v 854 = h.19 ph.6 ∙ h.18 ph.3 ∙ h.15 ph.4 ph.4 in
+  let mask : w 675 ≡ v 330 = h.21 ph.6 ∙ h.20 ph.3 ∙ h.16 ph.4 ph.4 in
+  let q1032 : q 1032 ≡ v 1032 = h.17 ph.4 ph.4 in
+  let q1036 : q 1036 ≡ v 67 = h.23 ph.4 ∙ h.22 ph.1 in
+  let q717 : q 717 ≡ not (q 1036 || q 1132) = h.27 in
+  let q1693 : q 1693 ≡ true = h.30 ph.4 ∙ h.29 ph.1 ∙ ret.1 in
+  let q645 : q 645 ≡ not (q 1032) = h.31 in
+  let q1368 : q 1368 ≡ not ((q 1374 || q 1578) || q 645) = h.32 in
+  let q1312 : q 1312 ≡ not (q 1693 || q 1291) = h.33 in
+  let q264 : q 264 ≡ not (q 1312 || q 1149) = h.34 in
+  let nmi : q 1032 ≡ false = grind_qf only (q1032,v1032,v284,v1392,h.2,ph.1) in
+  (grind_qf only (ret.6,q717,q1036),
+   (grind_qf only (save,v854,v975,v995,v312,h.0,ph.1),
+    h.26 ph.6 ∙ grind_qf only (q717,ret.6),
+    grind_qf only (mask,v330,v538,v1599,h.1,ph.1),
+    h.36 ph.5 ph.6 ∙ grind_qf only (q264,q1312,q1693,h.35 ph.3,q1368,q645,nmi),
+    h.44 ph.6 ∙ h.43 ph.3 ∙ ret.7))
+
+abbrev pub Seed : Wire → Type 0
+Seed v = State v × Clear v
+
+pub prime : (u p v q w r x : Wire) → Edge u p v → Edge v q w → Edge w r x →
+  Inputs v q w → Return v q → Seed w
+prime u p v q w r x prev e next h ret =
+  let clear = release v q w e h ret in
+  let go : v 248 ≡ false = grind_qf only ((drive u p v prev).4,ret.0) in
+  let d = drive v q w e in let t = timing v q w e clear.0 in
+  let hit : w 862 ≡ true = grind_qf only (t.0,ret.2,go) in
+  let done : End w =
+    (grind_qf only (t.1,ret.2,go),grind_qf only (d.6.2,ret.3,d.5.1,d.5.5,ret.4),
+     grind_qf only (d.6.3,ret.3),grind_qf only (d.6.4,ret.5)) in
+  (start w r x next (hit,grind_qf only (hit,t.2,go),grind_qf only (t.3,go),done),
+   clear.1)
+
+abbrev pub low : Pads → ℕ → Wire
+low cpu i = cpu (6 * i + 5)
+
+abbrev pub Circuit : Pads → Type 0
+Circuit cpu = (i : ℕ) →
+  let v = pin cpu i in let q = low cpu i in let w = pin cpu (i + 1) in
+  Contacts v q w × Inputs v q w
+
+abbrev pub Signals : Pads → ℕ → Type 0
+Signals cpu i =
+  let v = pin cpu i in let q = low cpu i in let w = pin cpu (i + 1) in
+  State v × (v 67 ≡ false) × (q 926 ≡ false) × (q 1350 ≡ false) ×
+  Timing v q w × Fetch w
+
+edge : (cpu : Pads) → Tracks cpu → Circuit cpu → (i : ℕ) →
+  Seed (pin cpu i) → Seed (pin cpu (i + 1)) × Signals cpu i
+edge cpu net cell i seed =
+  let v = pin cpu i in let q = low cpu i in let w = pin cpu (i + 1) in
+  let e = net i in let h = cell i in
+  let quiet = inactive v q w e.0 h.1 seed.1 in
+  let step = advance v q w e (net (i + 1)).1.2 h.0 quiet.1 seed.0 in
+  ((step.0,quiet.0),(seed.0,quiet.1,quiet.2,quiet.3,timing v q w e quiet.1,step.1))
+
+abbrev pub Running : Pads → ℕ → Type 0
+Running cpu start = (i : ℕ) → start ≤ i → Signals cpu i
+
+pub run : (cpu : Pads) (z : ℕ) → Tracks cpu → Circuit cpu →
+  Seed (pin cpu z) → Running cpu z
+run cpu z net cell seed i le =
+  let settle = walk (i - z) in
+  (edge cpu net cell i (subst (λ k. Seed (pin cpu k)) (omega only le) settle)).1
+  where
+    walk : (n : ℕ) → Seed (pin cpu (z + n))
+    walk zero = subst (λ k. Seed (pin cpu k)) omega seed
+    walk (suc n) = subst (λ k. Seed (pin cpu k)) omega (edge cpu net cell (z + n) (walk n)).0
+
+pub cold : (cpu : Pads) → Tracks cpu → Circuit cpu → Return (cpu 51) (cpu 53) → Running cpu 9
+cold cpu net cell ret =
+  run cpu 9 net cell (prime (cpu 45) (cpu 47) (cpu 51) (cpu 53) (cpu 57) (cpu 59) (cpu 63)
+    (net 7) (net 8) (net 9) (cell 8).1 ret)
+
+-- The fetch boundary precedes the addressed high by one clock in
+-- Processor.Cursor. 862 is the internal timing signal driving SYNC.
+abbrev pub At : Pads → ℕ → ℕ → Type 0
+At cpu z t = (z ≤ t) × (pin cpu (t + 1) 862 ≡ true)
+
+abbrev pub Polarity : Wire → Wire → Type 0
+Polarity v q =
+  (v 539 ≡ true) × (v 1156 ≡ true) × (v 248 ≡ not (v 89)) ×
+  (q 879 ≡ v 89) × (v 223 ≡ false) × (v 17 ≡ true)
+
+pub polarity : (cpu : Pads) (z : ℕ) → Tracks cpu → Running cpu z →
+  (t : ℕ) → At cpu z t → Polarity (pin cpu (t + 1)) (low cpu (t + 1))
+polarity cpu z net scan t at =
+  let v = pin cpu (t + 1) in let q = low cpu (t + 1) in let w = pin cpu (t + 1 + 1) in
+  let h = (scan t at.0).5 at.1 in let e = net (t + 1) in
+  let take = (drive v q w e).6.0 in
+  (sync v e.1.7 ∙ at.1,h.0,h.1,grind_qf only (take,h.1,at.1),h.2,h.3)
+
+abbrev pub Frozen : Pads → ℕ → Type 0
+Frozen cpu t =
+  let v = pin cpu (t + 1) in let q = low cpu (t + 1) in let w = pin cpu (t + 1 + 1) in
+  (v 89 ≡ false) × (v 248 ≡ true) × (q 248 ≡ true) × (q 879 ≡ false) ×
+  (ir w ≡ ir v) × Polarity v q × Polarity w (low cpu (t + 1 + 1))
+
+pub hold : (cpu : Pads) (z : ℕ) → Tracks cpu → Running cpu z →
+  (t : ℕ) → At cpu z t → pin cpu (t + 1) 89 ≡ false → At cpu z (t + 1) × Frozen cpu t
+hold cpu z net scan t at stop =
+  let v = pin cpu (t + 1) in let q = low cpu (t + 1) in let w = pin cpu (t + 1 + 1) in
+  let e = net (t + 1) in let go = polarity cpu z net scan t at in
+  let inhibit = go.2 ∙ ap not stop in
+  let saved = held v q w e inhibit in
+  let k : z ≤ t + 1 = omega only at.0 in
+  let clk = (scan (t + 1) k).4.0 in
+  let next : At cpu z (t + 1) = (k,grind_qf only (inhibit,at.1,clk)) in
+  (next,(stop,inhibit,(drive v q w e).1 ∙ inhibit,saved.0,saved.1,go,
+    polarity cpu z net scan (t + 1) next))
+
+-- A retry count is arbitrary. No trace or assumption of eventual
+-- release is needed even to establish the final attempt's direction.
+pub retries : (cpu : Pads) (z : ℕ) → Tracks cpu → Running cpu z →
+  (t n : ℕ) → At cpu z t → ((j : ℕ) → j < n → pin cpu (t + j + 1) 89 ≡ false) →
+  At cpu z (t + n) × (ir (pin cpu (t + n + 1)) ≡ ir (pin cpu (t + 1))) ×
+  Polarity (pin cpu (t + n + 1)) (low cpu (t + n + 1))
+retries cpu z net scan t zero at low =
+  let here = subst (At cpu z) omega at in
+  (here,ap (λ i. ir (pin cpu i)) omega,polarity cpu z net scan (t + zero) here)
+retries cpu z net scan t (suc n) at low =
+  let prev = retries cpu z net scan t n at (λ j lt. low j (omega only lt)) in
+  let next = hold cpu z net scan (t + n) prev.0 (low n omega) in
+  let live = subst (At cpu z) omega next.0 in
+  (live,ap (λ i. ir (pin cpu i)) omega ∙ next.1.4 ∙ prev.1,
+   polarity cpu z net scan (t + suc n) live)
+
+abbrev pub Data : Type 1
+Data = Cpu → ℕ → Type 0
+
+abbrev pub Boundary : Pads → ℕ → Data → Data
+Boundary cpu z R c t = At cpu z t × R c t
+
+-- All control evidence is supplied to the storage proof. Retain
+-- only concerns the extra state chosen by the instruction refinement.
+abbrev pub Retain : Pads → ℕ → Data → Type 0
+Retain cpu z R = (c : Cpu) (t : ℕ) → At cpu z t → Frozen cpu t → R c t → R c (t + 1)
+
+abbrev pub Active : Pads → ℕ → Data → Type 0
+Active cpu z R = (c : Cpu) (t : ℕ) → Boundary cpu z R c t → Ready cpu t →
+  let next = step Cursor (port cpu instant) c (t,[]) in
+  Drive cpu next.1.1 × (Valid cpu instant next.1.1 → Fine next.2 →
+    (pin cpu (next.1.0 + 1) 862 ≡ true) × R next.0 next.1.0)
+
+pub core : (cpu : Pads) (z : ℕ) (R : Data) → Tracks cpu → Running cpu z →
+  Retain cpu z R → Active cpu z R → Core cpu (Boundary cpu z R)
+core cpu z R net scan save execute =
+  (λ c t state stop.
+    let next = hold cpu z net scan t state.0 stop in
+    (next.1.1,(next.0,save c t state.0 next.1 state.1)),
+   λ c t state go.
+    let next = execute c t state go in
+    let later = progress (port cpu instant) (λ d. d.0)
+      (λ d a. omega,λ d a x. omega) c (t,[]) in
+    (next.0,λ valid ok.
+     let after = next.1 valid ok in
+     ((omega only (state.0.0,later),after.0),after.1)))

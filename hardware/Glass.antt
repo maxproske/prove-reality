@@ -1,7 +1,7 @@
 -- The numbered output nodes, given the sampled switch constraints.
 -- The 151-instruction trace, its entry point and the GRP log are outputs.
-from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use leb, inl, inr
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use leb, inl, inr, ⊤, []
 from Rattle.dragster.types use video-Store as Store
 from Rattle.dragster.specs.Video use Face
 from Rattle.dragster.crate.proofs.DotStore use dot, writes
@@ -21,7 +21,7 @@ from Rattle.dragster.specs.Video use Font, Program, layout, Sequence, delta
 from Rattle.dragster.specs.Scope use Kernel, Stages, icon
 from Rattle.dragster.crate.proofs.Console use Wiring, console-bound
 from Rattle.dragster.crate.proofs.Monitor use Shown, monitor, enables
-from Rattle.dragster.crate.proofs.Strip use balls
+from Rattle.dragster.crate.proofs.Strip use balls, marks, ticks
 from Rattle.dragster.crate.proofs.StripTime use Clock, release, actual
 from Rattle.dragster.crate.proofs.Provenance use cut
 from Rattle.dragster.crate.proofs.Bound use Fine
@@ -31,7 +31,7 @@ from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty, schedule
 from Rattle.dragster.specs.Ntsc use Board
 from Rattle.dragster.crate.proofs.Bridge use fixed, wired as wiring
 from Rattle.dragster.crate.proofs.Pads use Coupled
-from Rattle.dragster.crate.proofs.Graphics use Keep0, Enable0, End0, End1, Position1, end0, end1, Sweep0, Sweep1, Gap0, Gap1, releaseGap0, releaseGap1, disabled0, disabled1, Glyph, Selector0, Selector1, reduceSelector0, reduceSelector1, Trace, Wire, Band0, Band1, band0, band1, Pixels, serial-digits
+from Rattle.dragster.crate.proofs.Graphics use Keep0, Keep1, Enable0, Enable1, reduceKeep1, reduceEnable1, End0, End1, end0, end1, Sweep0, Sweep1, Gap0, Gap1, releaseGap0, releaseGap1, disabled0, disabled1, Glyph, Selector0, Selector1, reduceSelector0, reduceSelector1, Trace, Wire, Band0, Band1, band0, band1, Pixels, serial-digits
 from Rattle.dragster.crate.proofs.Positioning use Setup, Row, starts, clocks, carrier, active
 
 from Rattle.dragster.crate.proofs.Luma use Levels as Shades, Uncoloured, fill, Circuit, Polarity, output, Visible, dark, digit, bit
@@ -49,8 +49,8 @@ highAt w t y i = w y (t + 2 * i)
 abbrev pub light : (ℕ → ℕ → Wire) → ℕ → Trace
 light w x y i t = w y (x + 2 * i + t)
 
--- Anchor each gap to the previous terminal low on the shared beam.
--- P1's first release is on the preceding line.
+-- Each offset refers to the same beam, including the high just
+-- before the first pixel on the current line.
 abbrev gap : Setup → ℕ → ℕ → ℕ → Wire
 gap s start y t = s.beam (456 * (s.n + y) + start + t)
 
@@ -91,35 +91,30 @@ phases s w start x left right fit rows y i row col =
   subst (λ v. Levels v (gap s start y (455 + 2 * x + 2 * i - start))) lo
     (subst (Levels (w y (2 * x + 2 * i))) same (levels s y (w y) h x i left right col))
 
-abbrev inactive : Bool → (ℕ → Wire) → ℕ → Wire → Type 0
-inactive false w n v = Selector1 v × Gap1 w n v
-inactive true w n v = Selector0 v × Gap0 w n v
+-- The first digit uses the eight preceding P1 countdown clocks.
+-- The other gaps start at a terminal count in this same row.
+abbrev anchor : Bool → Wire → Type 0
+anchor true v = ⊤
+anchor false v = End1 v
 
--- P0's gap starts on the last low of the first digit. P1's gaps
--- start on the last low of the third digit, here or one line earlier.
-abbrev terminal : Bool → Wire → Type 0
-terminal false v = End1 v
-terminal true v = End0 v
+abbrev terminal : Bool → ℕ → Wire → Type 0
+terminal false start v = anchor (eqb start 232) v
+terminal true start v = End0 v
 
-abbrev Initial : Setup → ℕ → ℕ → Type 0
-Initial s start y = start ≡ 232 → y ≡ 0 → Position1 (gap s start y 0) 7
+-- At a high, node 42 pulls down the input at 434. The next low
+-- must see this retained value through the enable inverter.
+abbrev pub Parked : Wire → Wire → Type 0
+Parked u v = Keep1 u × (u 42 ≡ true) × Enable1 v × (v 434 ≡ u 434)
 
-previous : (s : Setup) (w : ℕ → Wire) → Row s 0 w → ((y : ℕ) → y < 8 → End1 (gap s 688 y 0)) →
-  (y : ℕ) → y < 8 → Initial s 232 y → End1 (gap s 232 y 0)
-previous s w line ends zero row init =
-  let n = s.n + 0 in
-  let level = (clocks s 0 w line n 228 omega omega).1 in
-  let same : gap s 232 0 0 ≡ s.beam (456 * n + (228 + 4)) = ap s.beam omega in
-  (init refl refl, grind only (same, level))
-previous s w line ends (suc y) row init =
-  let same : gap s 688 y 0 ≡ gap s 232 (suc y) 0 = ap s.beam omega in
-  subst End1 same (ends y omega)
+abbrev pub Inactive : Bool → ℕ → (ℕ → Wire) → ℕ → Wire → Type 0
+Inactive false start w n v = Selector1 v × (terminal false start (w 0) → Parked (w n) v)
+Inactive true start w n v = Selector0 v × (End0 (w 0) → Gap0 w n v)
 
 abbrev CellWith : (Wire → Wire → Wire → Wire → Type 0) → Bool → Setup → ℕ → ℕ → Trace → Type 0
 CellWith mixer second s start x r = (y i : ℕ) → y < 8 → i < 8 →
   let t = r y i in
-  inactive second (gap s start y) (455 + x + 2 * i - start) (t 0) ×
-  mixer (t 0) (t 1) (t 2) (t 3) × Initial s start y
+  Inactive second start (gap s start y) (455 + x + 2 * i - start) (t 0) ×
+  mixer (t 0) (t 1) (t 2) (t 3)
 
 abbrev pub Cell : Bool → Setup → ℕ → ℕ → Trace → Type 0
 Cell = CellWith Circuit
@@ -144,24 +139,27 @@ timed s w rows x left right y i row col =
 -- Release the other serializer independently of the luminance path.
 idle : (mixer : Wire → Wire → Wire → Wire → Type 0) →
   (second : Bool) (s : Setup) (start x : ℕ) (r : Trace) → CellWith mixer second s start x r →
-  ((y : ℕ) → y < 8 → Initial s start y → terminal second (gap s start y 0)) →
+  ((y : ℕ) → y < 8 → terminal second start (gap s start y 0)) →
   ((y i : ℕ) → y < 8 → i < 8 → Levels (r y i 0) (gap s start y (455 + x + 2 * i - start))) →
   (y i : ℕ) → y < 8 → i < 8 → r y i 0 (source (not second)) ≡ false
 idle mixer false s start x r cell ends phase y i row col =
   let c = cell y i row col in
-  let quiet = releaseGap1 (gap s start y) (455 + x + 2 * i - start) (r y i 0) c.0.1 (ends y row c.2) in
-  let off = disabled1 (gap s start y) (455 + x + 2 * i - start) (r y i 0) quiet (phase y i row col).1.1 (phase y i row col).1.0 in
+  let g = c.0.1 (ends y row) in
+  let k = reduceKeep1 (gap s start y (455 + x + 2 * i - start)) g.0 in
+  let m = reduceEnable1 (r y i 0) g.2 in
+  let clk = (phase y i row col).1 in
+  let off : r y i 0 1895 ≡ true = grind_qf only (k.0,m,g.1,g.3,clk.0,clk.1) in
   let e = reduceSelector1 (r y i 0) c.0.0 in
   grind_qf only (off, e.15, e.16, e.17, e.18)
 idle mixer true s start x r cell ends phase y i row col =
   let c = cell y i row col in
-  let quiet = releaseGap0 (gap s start y) (455 + x + 2 * i - start) (r y i 0) c.0.1 (ends y row c.2) in
+  let quiet = releaseGap0 (gap s start y) (455 + x + 2 * i - start) (r y i 0) (c.0.1 (ends y row)) (ends y row) in
   let off = disabled0 (gap s start y) (455 + x + 2 * i - start) (r y i 0) quiet (phase y i row col).0.1 (phase y i row col).0.0 in
   let e = reduceSelector0 (r y i 0) c.0.0 in
   grind_qf only (off, e.15, e.16, e.17, e.18)
 
 visible : (second : Bool) (s : Setup) (start x : ℕ) (h r : Trace) → Cell second s start x r → Timed r →
-  ((y : ℕ) → y < 8 → Initial s start y → terminal second (gap s start y 0)) →
+  ((y : ℕ) → y < 8 → terminal second start (gap s start y 0)) →
   ((y i : ℕ) → y < 8 → i < 8 → Levels (r y i 0) (gap s start y (455 + x + 2 * i - start))) →
   ((y i : ℕ) → i < 8 → r y i 0 ≡ h y i 7) → Visible second h r
 visible second s start x h r cell time ends phase same y i row col =
@@ -178,7 +176,7 @@ Pattern rom d r = (y i : ℕ) → y < 8 → i < 8 →
 
 pattern : (rom : List ℕ) (d : ℕ) (second : Bool) (s : Setup) (start x : ℕ) (h r : Trace) →
   Glyph rom d (Pixels h (source second)) → PlainCell second s start x r →
-  ((y : ℕ) → y < 8 → Initial s start y → terminal second (gap s start y 0)) →
+  ((y : ℕ) → y < 8 → terminal second start (gap s start y 0)) →
   ((y i : ℕ) → y < 8 → i < 8 → Levels (r y i 0) (gap s start y (455 + x + 2 * i - start))) →
   ((y i : ℕ) → i < 8 → r y i 0 ≡ h y i 7) → Pattern rom d r
 pattern rom d second s start x h r glyph cell ends phase same y i row col =
@@ -327,7 +325,8 @@ Image D bus rom c d origin racer w =
     (Coupled (pad w 4) (pad w 5) hist →
       (y : ℕ) → y < 8 → Write (w y 334) (w y 335) 31 (dot racer.mid y)) ×
     ((schedule origin hist).ok ≡ true) × ((schedule origin hist).tick ≡ 593) ×
-    ((schedule origin hist).sync ≡ false) × Sequence face (schedule origin hist).log rom)
+    ((schedule origin hist).sync ≡ false) × Sequence face (schedule origin hist).log rom ×
+    (marks origin hist ≡ ticks 7 0 []))
 
 abbrev pub Signal : (D : Type 0) → Bus D → (D → Beam) → List ℕ → Cpu → D → ℕ → Car → Type 0
 Signal D dev timing rom cpu state n racer = racer.out ≡ 0 → 0x61 ≤ racer.far →
@@ -434,13 +433,13 @@ lane D dev ram timing sync rom cpu state n wait racer font panel shown clean ove
     let r = light w 218 in let z = light w 234 in
     (internal, λ ca cb cc cd.
       let pa = visible false setup 232 170 a p ca (timed setup w rows 85 omega omega)
-        (previous setup (w 0) (rows 0 omega) ends1) (phases setup w 232 85 omega omega omega rows) (last w 170 omega) in
+        (λ y row. tt) (phases setup w 232 85 omega omega omega rows) (last w 170 omega) in
       let pb = visible true setup 640 186 b q cb (timed setup w rows 93 omega omega)
-        (λ y row init. ends0 y row) (phases setup w 640 93 omega omega omega rows) (last w 186 omega) in
+        ends0 (phases setup w 640 93 omega omega omega rows) (last w 186 omega) in
       let pc = visible true setup 640 218 c r cc (timed setup w rows 109 omega omega)
-        (λ y row init. ends0 y row) (phases setup w 640 109 omega omega omega rows) (last w 218 omega) in
+        ends0 (phases setup w 640 109 omega omega omega rows) (last w 218 omega) in
       let pd = visible false setup 688 234 d z cd (timed setup w rows 117 omega omega)
-        (λ y row init. ends1 y row) (phases setup w 688 117 omega omega omega rows) (last w 234 omega) in
+        ends1 (phases setup w 688 117 omega omega omega rows) (last w 234 omega) in
       ((λ y i low col. bit false a p pa y i low col ∙ digits.0.1 y i low col),
        (λ y i low col. bit true b q pb y i low col ∙ digits.1.1 y i low col),
        (λ y i low col. bit true c r pc y i low col ∙ digits.2.1 y i low col),
@@ -451,17 +450,17 @@ lane D dev ram timing sync rom cpu state n wait racer font panel shown clean ove
        grind only (internal, digit false a p pa, digit true b q pb, digit true c r pc, digit false d z pd)),
      λ ca cb cc cd.
       (pattern rom face.tens false setup 232 170 a p digits.0.1 ca
-        (previous setup (w 0) (rows 0 omega) ends1) (phases setup w 232 85 omega omega omega rows) (last w 170 omega),
+        (λ y row. tt) (phases setup w 232 85 omega omega omega rows) (last w 170 omega),
        pattern rom face.ones true setup 640 186 b q digits.1.1 cb
-        (λ y row init. ends0 y row) (phases setup w 640 93 omega omega omega rows) (last w 186 omega),
+        ends0 (phases setup w 640 93 omega omega omega rows) (last w 186 omega),
        pattern rom face.tenths true setup 640 218 c r digits.2.1 cc
-        (λ y row init. ends0 y row) (phases setup w 640 109 omega omega omega rows) (last w 218 omega),
+        ends0 (phases setup w 640 109 omega omega omega rows) (last w 218 omega),
        pattern rom face.hundredths false setup 688 234 d z digits.3.1 cd
-        (λ y row init. ends1 y row) (phases setup w 688 117 omega omega omega rows) (last w 234 omega),
+        ends1 (phases setup w 688 117 omega omega omega rows) (last w 234 omega),
        claim.0, codes racer origin safe clean over face.tens face.ones face.tenths face.hundredths
          refl refl refl refl, claim.1))),
      λ coupled. writes w origin racer.mid hist coupled hit.2.3.8 hit.2.3.2,
-     hit.2.3.3, hit.2.3.4, hit.2.3.5, hit.2.3.6), hit.2.3.9))
+     hit.2.3.3, hit.2.3.4, hit.2.3.5, hit.2.3.6, hit.2.3.8), hit.2.3.9))
 
 -- Peripheral bytes may change on every read. The entry clock comes
 -- from the immediately preceding WSYNC on the same device.
@@ -516,14 +515,14 @@ unfolding lane
 selected D dev ram timing sync rom cpu state n wait racer font panel shown =
   (lane D dev ram timing sync rom cpu state n wait racer font panel shown, λ clean over. refl)
 
--- Between x=101 and x=106, P0 is still in the gap already needed
--- at x=109. P1 has just reached its terminal count at x=98.
+-- Between x=101 and x=108, P0 is still in the gap already needed
+-- at x=109. P1 reached its terminal count at x=100.
 abbrev pub Between : Setup → (ℕ → ℕ → Wire) → Type 0
 Between s w = (y i : ℕ) → y < 8 → i < 8 →
   let v = light w 202 y i 0 in
   let hi = gap s 640 y (17 + 2 * i) in
   Selector0 v × Keep0 hi × Enable0 v × (v 1400 ≡ hi 1400) ×
-  Selector1 v × Gap1 (gap s 656 y) (1 + 2 * i) v
+  Selector1 v × (End1 (gap s 656 y 0) → Gap1 (gap s 656 y) (1 + 2 * i) v)
 
 pub quiet-with : (mixer : Wire → Wire → Wire → Wire → Type 0) (s : Setup) (w : ℕ → ℕ → Wire) →
   ((y : ℕ) → y < 8 → Row s y (w y)) → (before : ℕ → Latches) →
@@ -556,11 +555,11 @@ quiet-with mixer s w rows before left right next gates y i row col =
   let done0 = subst End0 at0 (end0 (λ j. a y j 7) (highAt w 169 y) sweep0 first.0.1) in
   let done1 = subst End1 at1 (end1 (λ j. b y j 7) (highAt w 185 y) sweep1 first.1.1) in
   let h = gates y i row col in
-  let prefix = (next y 0 row omega).0.1 in
+  let prefix = (next y 0 row omega).0.1 done0 in
   let v = light w 202 y i 0 in
   let g0 = releaseGap0 (gap s 640 y) (17 + 2 * i) v
     (prefix.0, λ k le. prefix.1 k (omega only (col, le)), h.1, h.2, h.3) done0 in
-  let g1 = releaseGap1 (gap s 656 y) (1 + 2 * i) v h.5 done1 in
+  let g1 = releaseGap1 (gap s 656 y) (1 + 2 * i) v (h.5 done1) done1 in
   let clk = levels s y (w y) line 101 i omega omega col in
   let low : w y (202 + 2 * i) ≡ v = ap (w y) omega in
   let hi0 : w y (201 + 2 * i) ≡ gap s 640 y (17 + 2 * i) =
@@ -591,4 +590,4 @@ pub colour-cell : (second : Bool) (s : Setup) (start x : ℕ) (r : Trace) →
 colour-cell second s start x r plain levels y i small bit-index =
   let t = r y i in
   let h = plain y i small bit-index in
-  (h.0, fill (t 0) (t 1) (t 2) (t 3) h.1 (levels y i small bit-index), h.2)
+  (h.0, fill (t 0) (t 1) (t 2) (t 3) h.1 (levels y i small bit-index))

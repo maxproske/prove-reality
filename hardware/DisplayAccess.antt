@@ -1,0 +1,156 @@
+-- $F016 through $F04D includes both polling outcomes. The checked
+-- exit issues a zero VBLANK store. Every later CPU slot through the
+-- selected strip is accounted for, including all stalls and mirrors.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  ℕ, List, Option, Some, None, cond, true, false, inl, inr, refl,
+  ◌+◌, ◌*◌, ◌≤◌, ◌<◌, ◌≡◌, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use step, run
+from Rattle.dragster.types use lift-State as State, lift-Next as Next, One, Two, Stuck, position-Pulse as Pulse
+from Rattle.dragster.specs.Abstract use a_step, Fits, Holds, Keeps
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Bound use TOP, DRAWN, Bound, Lift, Draws, Wired, vector, machine
+from Rattle.dragster.specs.BeamTime use retrace, issues, known, avoids, polling, waiting
+from Rattle.dragster.specs.Position use Initialized, Ready
+from Rattle.dragster.specs.Scope use RasterSafe, Monitored
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Console use replay-step
+from Rattle.dragster.crate.proofs.Provenance use last
+from Rattle.dragster.crate.proofs.Sound use Steps, step-sound
+from Rattle.dragster.crate.proofs.Contact use Contact, receipt, events
+from Rattle.dragster.crate.proofs.VerticalFlow use member, path, epoch
+from Rattle.dragster.crate.proofs.VerticalSync use times, stamp
+from Rattle.dragster.crate.proofs.Processor use Pads, System, From, total, continue
+from Rattle.dragster.crate.proofs.Pads use Write
+from Rattle.dragster.crate.proofs.PortHold use NoLater
+from Rattle.dragster.crate.proofs.PaintHistory use Silent, avoiding
+from Rattle.dragster.crate.proofs.PaintFlow use Idle, before
+from Rattle.dragster.crate.proofs.Sweep use Rule, window
+from Rattle.dragster.crate.proofs.Observe use History, schedule
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.StripSelect use enter
+from Rattle.dragster.crate.proofs.Install use Installed
+
+edge : (before : ℕ → ℕ) (next : Next) (r : Cpu × Atari × Option ℕ) →
+  Steps before next r → waiting next ≡ true → polling r.0.pc ≡ true
+edge before Stuck r h ok = absurd (grind_qf only ok)
+edge before (One t) r h ok = ap polling h.0.0.0 ∙ ok
+edge before (Two t u) r h ok =
+  elim h.0 [
+    inl a ↦ ap polling a.0.0 ∙ grind_qf only ok
+  | inr b ↦ ap polling b.0.0 ∙ grind_qf only ok ]
+
+stay : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (before : ℕ → ℕ)
+  (s : State) → Holds s c → Keeps before s d.ram →
+  waiting (a_step rom s) ≡ true → polling (step Machine (bus rom keys) c d).0.pc ≡ true
+stay rom keys c d before s h keep ok =
+  let along = replay-step Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) c d in
+  let b : Atari = record { ram = d.ram; heard = 0 } in
+  let r = step Atari (machine rom along.0) c b in
+  let moves = step-sound rom along.0 before s c b h keep in
+  ap (λ u. polling u.pc) (sym along.1.0) ∙ edge before (a_step rom s) r moves ok
+
+value : (a : Option ℕ) (x : ℕ) → Fits a x → known a 0 ≡ true → x ≡ 0
+value None x h ok = absurd (grind_qf only ok)
+value (Some a) x h ok = grind only (h,ok)
+
+abbrev direct : Cpu → Pulse
+direct c = record { pc = c.pc; indexed = false; base = 1; value = 0; x = c.x; y = c.y }
+
+ready : (rom : List ℕ) (c : Cpu) (s : State) →
+  Holds s c → Monitored rom s → issues rom s 1 0 ≡ true → Ready rom (direct c) c
+ready rom c s h mon ok =
+  ((omega only (h.0,mon.0.0),omega only (h.0,mon.0.1),grind only (h.0,ok),
+     grind only (h.0,mon.0.0,mon.0.1,ok)),
+   refl,value s.a c.a h.1 (grind_qf only ok),refl,λ _. refl)
+
+abbrev Sent : Pads → ℕ → Type 0
+Sent b t = Write (b (6 * t + 4)) (b (6 * t + 5)) 1 0
+
+instruction : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (b : Pads) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom →
+  RasterSafe rom → Contact rom keys c d b →
+  (i : ℕ) → 273 ≤ i →
+  let r = λ (l : ℕ). run Machine (bus rom keys) l c d in let pc = (r i).0.pc in
+  (polling pc ≡ true → polling (r (suc i)).0.pc ≡ false → Sent b (stamp rom keys c d i)) ×
+  (polling pc ≡ false → retrace pc ≡ false → Silent 1 (events rom keys (r i).0 (r i).1))
+instruction rom keys c d b bound reset wired init graph contact i late =
+  let m = bus rom keys in let t = run Machine m 273 c d in let r = run Machine m i c d in
+  let fine = total rom keys c d bound reset wired in
+  let mem = member rom keys c d bound reset wired init graph i late in
+  let s = mem.0.0 in let h = mem.0.1 in let keep = mem.1 in
+  let mon = mem.0.2 in let ok = mon.6 in
+  let state : (run Machine m 1 r.0 r.1).0 ≡ (step Machine m r.0 r.1).0 = grind only in
+  let next = (join Machine m i 1 (suc i) c d omega (fine i)).0 ∙ state in
+  (λ on off.
+    let prev = sym (ap polling h.0) ∙ on in
+    let cur = sym (ap (λ x. polling x.pc) next) ∙ off in
+    let again = stay rom keys r.0 r.1 t.1.ram s h keep in
+    let sent : issues rom s 1 0 ≡ true = grind only (ok,prev,again,cur) in
+    let act = receipt rom keys c d i (direct r.0) (ready rom r.0 s h mon sent) in
+    act.1 b contact refl,
+   λ off active.
+    let guard : avoids rom s 1 ≡ true = grind only (ok,off,active,h.0) in
+    avoiding rom keys r.0 r.1 0 1 ((s,h,mon.0),mon.1,refl) omega guard)
+
+-- Search backward from the actual strip entry. Poll failures can
+-- repeat arbitrarily many times. Neither the choice of lane nor the
+-- origin of the timer read is constrained by the argument.
+abbrev pub Receipt : Pads → Pads → ℕ → Type 0
+Receipt b cpu o =
+  (i : ℕ) × (i ≤ o) × Sent b i × NoLater cpu 1 i (6 * o + 456 * 7 + 248)
+
+pub protect : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (b cpu : Pads)
+  (sys : System rom keys cpu) (j n x : ℕ) (h : Installed rom keys c d j n x) →
+  Bound rom → Lift rom → c.pc ≡ vector rom → Wired c → Draws rom → Initialized rom →
+  RasterSafe rom → Contact rom keys c d b → From sys c d 1028 →
+  let m = bus rom keys in let r = λ (i : ℕ). run Machine m i c d in let s = r j in
+  let a = car s.1.ram x in
+  s.0.pc ≡ TOP → ((i : ℕ) → j ≤ i → (r i).0.pc ≡ DRAWN → j + n ≤ i) →
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let o = release (run Machine m (h.0.3 clean over).0 s.0 s.1).1.beam in Receipt b cpu o
+protect rom keys c d b cpu sys j n x h bound lift reset wired draws init graph contact live top first clean over =
+  let m = bus rom keys in let r = λ (i : ℕ). run Machine m i c d in let s = r j in
+  let pc = λ (i : ℕ). (r i).0.pc in let flag = λ (i : ℕ). cond (polling (pc i)) 1 0 in
+  let fine = total rom keys c d bound reset wired in let clk = times rom keys c d bound reset wired in
+  let valid = path rom keys c d bound reset wired init graph in
+  let prev = epoch rom keys c d j (j + n) x lift draws init reset wired valid top first
+    (h.0.7 clean).3 over in
+  let late : 1028 ≤ j = omega only (prev.1,prev.2) in
+  let view = h.0.3 clean over in
+  let entry = run Machine m view.0 s.0 s.1 in let o = release entry.1.beam in
+  let stop = j + view.0 in let there = join Machine m j view.0 stop c d refl (fine j) in
+  let finish = ap (λ z. z.pc) there.0 ∙ view.2.0 in
+  let seen = last flag 1 j stop omega (grind only top) in let k = seen.0 in
+  let lo : j ≤ k = seen.3 j omega (grind only top) in
+  let hi : k < stop = grind only (seen.1,seen.2,finish) in
+  let absent : (i : ℕ) → k < i → i ≤ stop → polling (pc i) ≡ false =
+    λ i l u. grind only (l,seen.3 i u) in
+  let tested = instruction rom keys c d b bound reset wired init graph contact in
+  let stamp = stamp rom keys c d k in
+  let sent = (tested k (omega only (late,lo))).0 (grind only seen.2)
+    (absent (suc k) omega (omega only hi)) in
+  let quiet = before rom keys cpu sys c d k stop 1 1028 live (omega only (late,lo)) clk
+    (λ i l u. (tested i (omega only (late,lo,l))).1 (absent i l (omega only u))
+      (prev.4 i (omega only (lo,l,prev.2)) (omega only (u,view.1)))) in
+  let begin = ap (λ z. z.beam.now) there.1 in
+  let start : stamp ≤ o = omega only (clk.0 k,clk.1 (suc k) stop (omega only hi),begin) in
+  let entered = enter rom keys c d cpu sys fine live j view.0 late in
+  let allowed = λ (xs : History). (schedule o xs).ok ≡ true in
+  let law : Rule (Idle 1) allowed (λ z. z) =
+    (λ p rd. grind_qf only rd,λ xs ok. ok,λ xs a v p ok set.
+     (grind_qf only ok,grind only (ok,set.0))) in
+  let pixels = window rom keys cpu sys entry.0 entry.1 entered.0 entered.1
+    (Idle 1) allowed law 151 (view.2.4 b).1.3 in
+  let cut = join Machine m view.0 151 (view.0 + 151) s.0 s.1 refl
+    (continue rom keys c d fine j view.0) in
+  let end = sym (ap (λ z. z.beam.now) cut.1) ∙ view.2.2 in
+  (stamp,start,sent,λ t after limit.
+    let split : (t ≤ entry.1.beam.now) ⊎ (entry.1.beam.now < t) = omega in
+    elim split [
+      inl early ↦ quiet t after (omega only (early,begin))
+    | inr later ↦ pixels t later (omega only (limit,end)) ])

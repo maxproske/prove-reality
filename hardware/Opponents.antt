@@ -1,0 +1,254 @@
+-- A player's copy decoder is live while the other player is drawn.
+-- Use the four-clock group from the polynomial counter to rule out a
+-- new launch, and the serial counter to discharge any older one.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, true, false, refl, inl, inr, ◌⊎◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌≤◌, ◌<◌, ◌≡◌
+from std.Path use ap, subst, sym, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use
+  Wire, End0, End1, Gap0, Gap1, Keep0, Selector1,
+  reduceLaunch0, reduceLaunch1, reduceKeep0, reduceKeep1, reduceEnable1
+from Rattle.dragster.crate.proofs.PlayerSerial use
+  Network0, Network1, Hop0, Hop1, Memory0, Memory1, Rate0, Rate1, hop0, hop1, Rows, phases, Quiet1, drained1
+from Rattle.dragster.crate.proofs.PlayerSpacing use Switches, group0, group1
+from Rattle.dragster.crate.proofs.PlayerConfig use Sizes, decode0, decode1
+from Rattle.dragster.crate.proofs.Positioning use Setup, Row
+from Rattle.dragster.crate.proofs.Glass use Inactive, Parked, Between, light
+from Rattle.dragster.crate.proofs.Continuous use slice
+from Rattle.dragster.crate.proofs.Processor use Pads
+
+abbrev Low : Wire → Wire → Type 0
+Low u v = (u 90 ≡ false) × (v 90 ≡ true) × (u 1219 ≡ false) × (v 1219 ≡ true)
+
+abbrev Free1 : ℕ → Type 0
+Free1 p = ((77 ≤ p) × (p ≤ 91)) ⊎ (((100 ≤ p) × (p ≤ 107)) ⊎ ((116 ≤ p) × (p ≤ 123)))
+
+abbrev Line : Pads → Type 0
+Line w =
+  Network0 w 0 × Network1 w 0 ×
+  ((p : ℕ) → 75 ≤ p → p ≤ 124 → Low (w (2 * p)) (w (2 * p + 1))) ×
+  ((p : ℕ) → 75 ≤ p → p ≤ 124 → (w (2 * p) 2171 ≡ false) × (w (2 * p) 2135 ≡ false)) ×
+  ((p : ℕ) → 92 ≤ p → p ≤ 115 → w (2 * p) 2498 ≡ false) ×
+  ((p : ℕ) → Free1 p → w (2 * p) 2249 ≡ false)
+
+-- The final group of P1 required here starts at clock 120. The
+-- launches at 92 and 108 are outside every interval in Free1.
+line : (b : Pads) (o : ℕ) (s : Setup) (y : ℕ) → y < 8 →
+  Switches b → Sizes b o → Network0 b 0 → Network1 b 0 →
+  Row s y (slice b o y) → Line (slice b o y)
+line b o s y small switches sizes net0 net1 row =
+  let w = slice b o y in let k = 6 * o + 456 * y in
+  let a : Network0 w 0 = λ i le.
+    let h = net0 (k + i) omega in
+    (h.0,h.1,subst (Memory0 (w i)) (ap b omega) h.2,subst (Rate0 (w i)) (ap b omega) h.3) in
+  let d : Network1 w 0 = λ i le.
+    let h = net1 (k + i) omega in
+    (h.0,h.1,subst (Memory1 (w i)) (ap b omega) h.2,subst (Rate1 (w i)) (ap b omega) h.3) in
+  (a,d,phases s y w row,λ p lo hi.
+    let m = sizes (k + 2 * p) (omega only lo,omega only (small,hi)) in
+    ((decode0 (w (2 * p)) m.0).1,(decode1 (w (2 * p)) m.1).1),
+   λ p lo hi.
+    let x = 4 * (p / 4) + 1 in
+    let check = group0 b o s y x switches sizes row small (omega only lo)
+      (omega only hi) omega (p % 4) omega in
+    ap (λ t. w t 2498) omega ∙ check ∙ grind only (lo,hi),
+   λ p quiet.
+    let x = 4 * (p / 4) + 1 in
+    let check = group1 b o s y x switches sizes row small (omega only quiet)
+      (omega only quiet) omega (p % 4) omega in
+    ap (λ t. w t 2249) omega ∙ check ∙ grind only quiet)
+
+-- The width latch samples the normal size at the preceding low,
+-- then follows the high and remains unchanged at the current low.
+rate : (w : Pads) → Line w → (p : ℕ) → 76 ≤ p → p ≤ 124 →
+  (w (2 * p) 2539 ≡ false) × (w (2 * p) 2309 ≡ false)
+rate w h p lo hi =
+  let j = p - 1 in let k = 2 * j in
+  let a = h.2 j (omega only lo) (omega only hi) in let d = h.2 p (omega only lo) hi in
+  let m = h.3 j (omega only lo) (omega only hi) in
+  ((hop0 w 0 (k + 1) (2 * p) h.0 omega (omega only lo)).3 d.0 ∙
+     (hop0 w 0 k (k + 1) h.0 omega refl).4 m.0 a.0 a.1,
+   (hop1 w 0 (k + 1) (2 * p) h.1 omega (omega only lo)).3 d.2 ∙
+     (hop1 w 0 k (k + 1) h.1 omega refl).4 m.1 a.2 a.3)
+
+first : (w : Pads) → Line w → (p : ℕ) → 85 ≤ p → p ≤ 92 →
+  Parked (w (2 * p - 1)) (w (2 * p))
+first w h p lo hi =
+  let t = 2 * p - 17 in
+  let quiet : Quiet1 w t = λ i lt.
+    let j = p - 8 + i in let k = t + 2 * i in
+    let l : 77 ≤ j = omega only lo in let r : j ≤ 91 = omega only (hi,lt) in
+    let a = h.2 (j - 1) (omega only l) (omega only r) in let d = h.2 j (omega only l) (omega only r) in
+    let low : w (k + 1) ≡ w (2 * j) = ap w (omega only lo) in
+    (ap (λ n. w n 1219) (omega only lo) ∙ a.3,ap (λ v. v 1219) low ∙ d.2,
+     ap (λ n. w n 1219) (omega only lo) ∙ d.3,
+     ap (λ v. v 2309) low ∙ (rate w h j (omega only l) (omega only r)).1,
+     ap (λ v. v 2249) low ∙ h.5 j (inl (l,r))) in
+  let u = w (2 * p - 1) in let v = w (2 * p) in
+  let off : u 1895 ≡ true = ap (λ n. w n 1895) (omega only lo) ∙ drained1 w 0 t h.1 omega quiet in
+  let edge = hop1 w 0 (2 * p - 1) (2 * p) h.1 omega (omega only lo) in
+  let high : u 1219 ≡ true = ap (λ n. w n 1219) (omega only lo) ∙
+    (h.2 (p - 1) (omega only lo) (omega only hi)).3 in
+  let r = reduceLaunch1 u edge.0.1 in
+  let held : u 42 ≡ true = grind_qf only (high,off,reduceEnable1 u edge.0.2,r.4,r.6) in
+  (edge.0.3,held,edge.1.2,(edge.2.0 (h.2 p (omega only lo) (omega only hi)).2).3)
+
+-- A disabled set arm alone is insufficient to infer that the other
+-- side held. First show release at the terminal low, then follow the
+-- feedback pair on every sample, including further reset pulses.
+
+abbrev No0 : Pads → ℕ → Type 0
+No0 z n = (k : ℕ) → k ≤ n → z k 90 ≡ false → z k 2498 ≡ false
+
+stop0 : (z : Pads) (n : ℕ) → Network0 z 0 → No0 z n → End0 (z 0) → z 0 2539 ≡ false →
+  (k : ℕ) → k ≤ n → (z k 2517 ≡ true) × (z k 1126 ≡ false)
+stop0 z n net clear done rate zero le =
+  let g = (net 0 omega).0 in let l = reduceLaunch0 (z 0) g.1 in
+  let m = reduceKeep0 (z 0) g.3 in let low = clear 0 le done.1 in
+  let cut : z 0 1884 ≡ true = grind_qf only
+    (done.0.0,done.0.1,done.0.2,done.1,m.1,l.1,l.3,l.4,low,rate) in
+  (grind_qf only (cut,l.1,l.2,l.5,l.6,low),grind_qf only (cut,l.6))
+stop0 z n net clear done rate (suc k) le =
+  let old = stop0 z n net clear done rate k (omega only le) in
+  let e = hop0 z 0 k (suc k) net omega omega in
+  let l = reduceLaunch0 (z (suc k)) e.1.1 in
+  let idle : z (suc k) 1163 ≡ false = grind_qf only (clear (suc k) le,l.1,l.2) in
+  let off : z (suc k) 1126 ≡ false = grind_qf only (e.2.4 idle,old.1,l.6) in
+  (grind_qf only (off,idle,l.5),off)
+
+gap0 : (z : Pads) (n : ℕ) (v : Wire) → Network0 z 0 → No0 z n → End0 (z 0) →
+  z 0 2539 ≡ false → Hop0 (z n) v → v 90 ≡ false → Gap0 z n v
+gap0 z n v net clear done rate edge lo =
+  let held = stop0 z n net clear done rate in
+  let same = (edge.2.0 lo).3 in
+  (((net 0 omega).0.3,rate), λ k le.
+    ((net k omega).0.1, clear k le, λ pos off.
+      (held k le).0 ∙ sym (held (k - 1) (omega only le)).0),
+   edge.0.3,edge.1.2,same)
+
+abbrev No1 : Pads → ℕ → Type 0
+No1 z n = (k : ℕ) → k ≤ n → z k 1219 ≡ false → z k 2249 ≡ false
+
+stop1 : (z : Pads) (n : ℕ) → Network1 z 0 → No1 z n → End1 (z 0) → z 0 2309 ≡ false →
+  (k : ℕ) → k ≤ n → (z k 42 ≡ true) × (z k 1250 ≡ false)
+stop1 z n net clear done rate zero le =
+  let g = (net 0 omega).0 in let l = reduceLaunch1 (z 0) g.1 in
+  let m = reduceKeep1 (z 0) g.3 in let low = clear 0 le done.1 in
+  let cut : z 0 650 ≡ true = grind_qf only
+    (done.0.0,done.0.1,done.0.2,done.1,m.1,l.1,l.3,l.4,low,rate) in
+  (grind_qf only (cut,l.1,l.2,l.5,l.6,low),grind_qf only (cut,l.6))
+stop1 z n net clear done rate (suc k) le =
+  let old = stop1 z n net clear done rate k (omega only le) in
+  let e = hop1 z 0 k (suc k) net omega omega in
+  let l = reduceLaunch1 (z (suc k)) e.1.1 in
+  let idle : z (suc k) 910 ≡ false = grind_qf only (clear (suc k) le,l.1,l.2) in
+  let off : z (suc k) 1250 ≡ false = grind_qf only (e.2.4 idle,old.1,l.6) in
+  (grind_qf only (off,idle,l.5),off)
+
+gap1 : (z : Pads) (n : ℕ) (v : Wire) → Network1 z 0 → No1 z n → End1 (z 0) →
+  z 0 2309 ≡ false → Hop1 (z n) v → v 1219 ≡ false → Gap1 z n v × Parked (z n) v
+gap1 z n v net clear done rate edge lo =
+  let held = stop1 z n net clear done rate in
+  let same = (edge.2.0 lo).3 in
+  ((((net 0 omega).0.3,rate), λ k le.
+    ((net k omega).0.1, clear k le, λ pos off.
+      (held k le).0 ∙ sym (held (k - 1) (omega only le)).0),
+   edge.0.3,edge.1.2,same),
+   (edge.0.3,(held n omega).0,edge.1.2,same))
+
+abbrev gap : Setup → ℕ → ℕ → Pads
+gap s y base i = s.beam (456 * (s.n + y) + base + i)
+
+abbrev shift : Pads → ℕ → Pads
+shift w t i = w (t + i)
+
+edge0 : (w : Pads) (t : ℕ) → Network0 w 0 → Network0 (shift w t) 0
+edge0 w t net i le =
+  let h = net (t + i) omega in let u = w (t + i) in
+  (h.0,h.1,subst (Memory0 u) (ap w omega) h.2,subst (Rate0 u) (ap w omega) h.3)
+
+edge1 : (w : Pads) (t : ℕ) → Network1 w 0 → Network1 (shift w t) 0
+edge1 w t net i le =
+  let h = net (t + i) omega in let u = w (t + i) in
+  (h.0,h.1,subst (Memory1 u) (ap w omega) h.2,subst (Rate1 u) (ap w omega) h.3)
+
+-- All of P0's low samples from the terminal at x=92 up to x=115
+-- are between copy groups. The intervening highs cannot arm a copy.
+middle : (s : Setup) (y : ℕ) (w : Pads) → Row s y w → Line w →
+  (p n t : ℕ) → 93 ≤ p → p ≤ 116 → 184 + n + 1 ≡ 2 * p → t ≡ 2 * p →
+  Inactive true 640 (gap s y 640) n (w t)
+middle s y w row h p n t lo hi span eq =
+  let z = shift w 184 in let v = w t in
+  let same : z ≡ gap s y 640 = fun_ext (λ i. ap (λ f. f (184 + i)) row.10 ∙ ap s.beam omega) in
+  let clear : No0 z n = λ k le low.
+    let j = 92 + k / 2 in let high = (h.2 j omega (omega only (le,hi,span))).1 in
+    let even : 184 + k ≡ 2 * j = grind only (high,low) in
+    ap (λ l. w l 2498) even ∙ h.4 j omega (omega only (le,hi,span)) in
+  let edge = hop0 w 0 (184 + n) t h.0 omega (omega only (span,eq)) in
+  let low : v 90 ≡ false = ap (λ j. w j 90) eq ∙ (h.2 p (omega only lo) (omega only hi)).0 in
+  let normal : z 0 2539 ≡ false = (rate w h 92 omega omega).0 in
+  subst (λ u. Inactive true 640 u n v) same
+    (edge.1.4, λ done. gap0 z n v (edge0 w 184 h.0) clear done normal edge low)
+
+-- P1 releases twice on each score row, at x=100 and x=116.
+later : (s : Setup) (y : ℕ) (w : Pads) → Row s y w → Line w →
+  (m base p n t : ℕ) → (m ≡ 100) ⊎ (m ≡ 116) → base ≡ 456 + 2 * m →
+  m < p → p ≤ m + 8 → 2 * m + n + 1 ≡ 2 * p → t ≡ 2 * p →
+  let u = gap s y base in
+  Selector1 (w t) × (End1 (u 0) → Gap1 u n (w t) × Parked (u n) (w t))
+later s y w row h m base p n t which offset lo hi span eq =
+  let z = shift w (2 * m) in let v = w t in
+  let same : z ≡ gap s y base =
+    fun_ext (λ i. ap (λ f. f (2 * m + i)) row.10 ∙ ap s.beam (omega only offset)) in
+  let clear : No1 z n = λ k le low.
+    let j = m + k / 2 in
+    let high = (h.2 j (omega only which) (omega only (le,hi,span,which))).3 in
+    let even : 2 * m + k ≡ 2 * j = grind only (high,low) in
+    ap (λ l. w l 2249) even ∙ h.5 j (omega only (le,hi,span,which)) in
+  let edge = hop1 w 0 (2 * m + n) t h.1 omega (omega only (span,eq)) in
+  let low : v 1219 ≡ false = ap (λ j. w j 1219) eq ∙
+    (h.2 p (omega only (lo,which)) (omega only (hi,which))).2 in
+  let normal : z 0 2309 ≡ false =
+    ap (λ l. w l 2309) omega ∙ (rate w h m (omega only which) (omega only which)).1 in
+  (edge.1.4,subst (λ u. End1 (u 0) → Gap1 u n v × Parked (u n) v) same
+    (λ done. gap1 z n v (edge1 w (2 * m) h.1) clear done normal edge low))
+
+abbrev pub Gaps : Setup → (ℕ → Pads) → Type 0
+Gaps s w = (y i : ℕ) → y < 8 → i < 8 →
+  Inactive false 232 (gap s y 232) (455 + 170 + 2 * i - 232) (light w 170 y i 0) ×
+  Inactive true 640 (gap s y 640) (455 + 186 + 2 * i - 640) (light w 186 y i 0) ×
+  Inactive true 640 (gap s y 640) (455 + 218 + 2 * i - 640) (light w 218 y i 0) ×
+  Inactive false 688 (gap s y 688) (455 + 234 + 2 * i - 688) (light w 234 y i 0)
+
+pub gaps : (b : Pads) (o : ℕ) (s : Setup) →
+  Switches b → Sizes b o → Network0 b 0 → Network1 b 0 → Rows s (slice b o) →
+  Gaps s (slice b o) × Between s (slice b o)
+gaps b o s switches sizes net0 net1 rows =
+  let w = slice b o in
+  let at = λ (y : ℕ) (row : y < 8). line b o s y row switches sizes net0 net1 (rows y row) in
+  (λ y i row col.
+    let r = rows y row in let h = at y row in let a = w y in
+    let left = first a h (85 + i) omega (omega only col) in
+    let high : a (2 * (85 + i) - 1) ≡ gap s y 232 (455 + 170 + 2 * i - 232) =
+      ap (λ f. f (2 * (85 + i) - 1)) r.10 ∙ ap s.beam omega in
+    let low : a (2 * (85 + i)) ≡ light w 170 y i 0 = ap a omega in
+    let end = later s y a r h 116 688 (117 + i) (455 + 234 + 2 * i - 688) (234 + 2 * i + 0)
+      (inr refl) refl omega (omega only col) omega omega in
+    (((h.1 (170 + 2 * i + 0) omega).0.4, λ init.
+       subst (λ u. Parked u (light w 170 y i 0)) high (subst (Parked (a (2 * (85 + i) - 1))) low left)),
+     middle s y a r h (93 + i) (455 + 186 + 2 * i - 640) (186 + 2 * i + 0)
+       omega (omega only col) omega omega,
+     middle s y a r h (109 + i) (455 + 218 + 2 * i - 640) (218 + 2 * i + 0)
+       omega (omega only col) omega omega,
+     (end.0,λ done. (end.1 done).1)),
+   λ y i row col.
+    let r = rows y row in let h = at y row in let a = w y in
+    let part = later s y a r h 100 656 (101 + i) (1 + 2 * i) (202 + 2 * i + 0)
+      (inl refl) refl omega (omega only col) omega omega in
+    let edge = hop0 a 0 (201 + 2 * i) (202 + 2 * i + 0) h.0 omega omega in
+    let high : a (201 + 2 * i) ≡ gap s y 640 (17 + 2 * i) =
+      ap (λ f. f (201 + 2 * i)) r.10 ∙ ap s.beam omega in
+    let low : light w 202 y i 0 90 ≡ false = ap (λ t. a t 90) omega ∙
+      (h.2 (101 + i) omega (omega only col)).0 in
+    (edge.1.4,subst Keep0 high edge.0.3,edge.1.2,
+     (edge.2.0 low).3 ∙ ap (λ v. v 1400) high,part.0,λ done. (part.1 done).0))

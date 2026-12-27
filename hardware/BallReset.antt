@@ -1,0 +1,76 @@
+-- Match the RESBL select transistor to every low sample of a CPU
+-- write. The protected interval starts at instruction 199, well
+-- before either row's entry. No assumption about WSYNC hold time.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  List, ℕ, [], ◌∷◌, false, true, inr, refl, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌≤◌, ◌<◌, ◌≡◌
+from std.Path use ap
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.specs.Bound use Bound, vector, Wired
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.specs.Position use DelayCode
+from Rattle.dragster.specs.Video use Program
+from Rattle.dragster.crate.proofs.Graphics use Net, high
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Console use console-bound
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring, slice
+from Rattle.dragster.crate.proofs.PlayerConfig use Board
+from Rattle.dragster.crate.proofs.Processor use Pads, System, From
+from Rattle.dragster.crate.proofs.Readout use Lane, room
+from Rattle.dragster.crate.proofs.VerticalSync use stamp, times
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.MissileCells use lines
+from Rattle.dragster.crate.proofs.PortHold use Decoder, selected
+from Rattle.dragster.crate.proofs.RasterCommands use protected
+
+abbrev pub select : Net
+select = [
+  (2659, 387, 2229),  -- 163
+  (947, 387, 2229),   -- 1570
+  (1817, 387, 2229),  -- 2439
+  (2454, 387, 2229),  -- 2545
+  (2130, 387, 2229),  -- 2814
+  (30, 387, 2229),    -- 2990
+  (658, 387, 2229),   -- 3928
+  (2554, 387, 2229)   -- 4009
+  ]
+
+abbrev pub Circuit : Pads → Type 0
+Circuit b = (t : ℕ) → b t 387 ≡ high (b t) select 9999 387
+
+port : (b : Pads) → Circuit b → Decoder b 387 20
+port b h = (λ j up. grind_qf only (up,h j),λ j p e.
+  let l = lines p (b j) e in
+  grind only (h j,l.0,l.1,l.2,l.4,l.7,l.8,l.11,l.12))
+
+abbrev pub Quiet : Pads → ℕ → Type 0
+Quiet b o = (t : ℕ) → 6 * o ≤ t → t ≤ 6 * o + 456 * 7 + 252 → b t 387 ≡ false
+
+pub quiet : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (b cpu : Pads)
+  (sys : System rom keys cpu) (j n x : ℕ) (lane : Lane rom keys c d j n x) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Program rom → DelayCode rom →
+  From sys c d 1028 → 1028 ≤ j → Board b cpu → Circuit b →
+  let h = lane.0 in let m = bus rom keys in let s = run Machine m j c d in
+  let a = car s.1.ram x in (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  Quiet b (release (run Machine m (h.0.3 clean over).0 s.0 s.1).1.beam)
+quiet rom keys c d b cpu sys j n x lane bound reset wired program code live late board net clean over =
+  let h = lane.0 in let m = bus rom keys in let s = run Machine m j c d in
+  let o = release (run Machine m (h.0.3 clean over).0 s.0 s.1).1.beam in
+  let i = j + (h.0.0.0 + 199) in let k = h.0.0.0 + 227 in
+  let base = (console-bound Machine rom (device rom keys) (λ z. z.ram)
+    (wiring rom keys) bound d c reset wired j).0 in
+  let same = ap (λ z. z.beam.now) (join Machine m j k (j + k) c d refl base).1 in
+  let clock = times rom keys c d bound reset wired in
+  let lo : stamp rom keys c d i + 231 ≤ o =
+    omega only (clock.0 i,clock.1 (suc i) (j + k) omega,same,
+      (room rom keys c d bound reset wired code j n x h clean over).0) in
+  let blocked = protected rom keys b cpu sys c d j n x lane bound reset wired program code
+    live late clean over 199 20 (inr (inr (inr (inr (inr (inr (inr (inr (refl,refl))))))))) in
+  λ t a z.
+    let clash : b t 387 ≡ true → ⊥ = λ active.
+      let edge = selected b cpu 387 20 t board.0 board.1 board.2 board.3 (port b net)
+        (omega only (lo,a)) active in
+      let off = blocked ((t - 4) / 6) (omega only (a,lo,edge.1)) (omega only (z,edge.0)) in
+      absurd (grind_qf only (off,edge.2)) in
+    grind_qf only clash

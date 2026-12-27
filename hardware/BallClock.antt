@@ -2,7 +2,7 @@
 -- One divider state at strip entry serves all eight rows.
 from Prim.Native.Nat use zero, suc
 from RattleGenerated.Prelude use
-  ℕ, Bool, cond, eqb, leb, ltb, true, false, refl, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌≡◌, ◌||◌, ◌&&◌, ◌%◌
+  ℕ, Bool, cond, eqb, leb, ltb, true, false, refl, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌≡◌, ◌||◌, ◌&&◌, ◌%◌, ◌/◌, ◌-◌, inl, inr, ◌⊎◌
 from std.Path use ap, sym, subst, ◌∙◌
 from Rattle.dragster.crate.proofs.Graphics use Wire, BallDivider
 from Rattle.dragster.crate.proofs.Pads use BallDrive, ball-clock
@@ -16,7 +16,7 @@ abbrev low : ℕ → ℕ
 low i = cond (ltb i 2) (2 * i) (136 + 2 * i)
 
 abbrev end : ℕ → ℕ
-end y = cond (eqb y 7) 40 160
+end y = cond (eqb y 7) 58 160
 
 abbrev q : (ℕ → Wire) → ℕ → Pair
 q w i = state (w (low i))
@@ -120,3 +120,44 @@ gates s w chain raster rows y small rest =
   let c = pulses s y (w y) (rows y small) h in
   let d = run s w chain raster rows y small in
   driven (w y) (local-divider (w y) (end y) (grind only small) h c d) rest
+
+-- After the slave phase the isolated input at 2150 holds for three
+-- complete colour clocks. The high samples already see the next
+-- divider state. They must be included in the transfer argument.
+off : (w : ℕ → Wire) (n : ℕ) → Running (rotated w) n →
+  (i : ℕ) → i ≤ n → 0 < i % 4 → (decode (q w i)).1 ≡ false
+off w n run i small phase =
+  let k = i / 4 in let m = 4 * k in
+  let a = four (rotated w) n run k (omega only small) in
+  let b = run.1 m (omega only (small,phase)) ∙ ap turn a in
+  let split : (i ≡ suc m) ⊎ ((i ≡ suc (suc m)) ⊎ (i ≡ suc (suc (suc m)))) =
+    omega only phase in
+  elim split [
+    inl one ↦ grind only (one,b)
+  | inr more ↦
+      let c = run.1 (suc m) (omega only (small,more)) ∙ ap turn b in
+      elim more [
+        inl two ↦ grind only (two,c)
+      | inr three ↦
+          let d = run.1 (suc (suc m)) (omega only (small,three)) ∙ ap turn c in
+          grind only (three,d) ] ]
+
+pub closed : (s : Setup) (w : ℕ → ℕ → Wire) → Chain w → Raster w →
+  ((y : ℕ) → y < 8 → Row s y (w y)) → (y t : ℕ) →
+  y < 8 → 144 ≤ t → t ≤ 248 → 0 < t % 8 → t % 8 ≤ 6 → w y t 540 ≡ false
+closed s w chain raster rows y t row lo hi a d =
+  let h = raster.1 y row in let z = w y in let n = end y in
+  let i = (t - 135) / 2 in let fits : i ≤ n = grind only hi in
+  let clk = run s w chain raster rows y row in
+  let idle = off z n clk i fits (omega only (lo,a,d)) in
+  let split : (t % 2 ≡ 0) ⊎ (t % 2 ≡ 1) = omega in
+  elim split [
+    inl even ↦
+      let u : t ≡ low i = grind only (lo,even) in
+      ap (λ x. z x 540) u ∙ ap (λ p. p.1) (decoded (z (low i)) (h.1 i fits)) ∙ idle
+  | inr odd ↦
+      let k = i - 1 in let u : t ≡ low k + 1 = grind only (lo,odd) in
+      let e = h.2 k (omega only (fits,lo)) in
+      let v = z (low k + 1) in
+      let state : state v ≡ q z i = sym e.4 ∙ ap (q z) (omega only lo) in
+      ap (λ x. z x 540) u ∙ ap (λ p. p.1) (decoded v e.0 ∙ ap decode state) ∙ idle ]

@@ -142,7 +142,8 @@ motion_at rom s i =
   (leb i 191 || avoids rom s 10) && (leb i 199 || avoids rom s 36) &&
   (leb i 199 || avoids rom s 43) && (leb i 199 || eqb i 287 || avoids rom s 42) &&
   (leb i 225 || avoids rom s 32) && (leb i 267 || avoids rom s 33) &&
-  (leb i 237 || avoids rom s 16) && (leb i 279 || avoids rom s 17)
+  (leb i 237 || avoids rom s 16) && (leb i 279 || avoids rom s 17) &&
+  (leb i 199 || avoids rom s 20)
 
 abbrev pub paint_at : List ℕ → State → ℕ → Bool
 paint_at rom s i =
@@ -197,8 +198,16 @@ final_at rom s =
 abbrev pub retrace : ℕ → Bool
 retrace p = leb 0xF226 p && leb p 0xF298
 
+-- The first position call after TOP must cross the HMOVE at $F524.
+-- Every entry to that store comes from the immediately preceding WSYNC.
+abbrev pub position_call : ℕ → Bool
+position_call p = (leb 0xF016 p && leb p 0xF055) || (leb 0xF4E5 p && leb p 0xF524)
+
 abbrev pub passage : ℕ → ℕ → Bool
-passage p q = cond (retrace p) (retrace q || eqb p 0xF298) (not (retrace q) || eqb q 0xF226)
+passage p q =
+  cond (retrace p) (retrace q || eqb p 0xF298) (not (retrace q) || eqb q 0xF226) &&
+  (not (position_call p) || eqb p 0xF524 || position_call q) &&
+  (not (eqb q 0xF524) || eqb p 0xF522)
 
 abbrev pub passages : ℕ → Next → Bool
 passages p Stuck = false
@@ -236,7 +245,8 @@ abbrev pub player_at : List ℕ → State → Bool
 player_at rom s =
   initial_clear s 0 ||
     (tested rom s 11 && tested rom s 12 && tested rom s 37 && tested rom s 38 &&
-     tested rom s 29 && tested rom s 30 && tested rom s 39)
+     tested rom s 29 && tested rom s 30 && tested rom s 39 &&
+     (eqb s.pc 0xF524 || tested rom s 42))
 
 -- At $F177 the detour changes NUSIZ0. It returns to $F17A and skips
 -- the score. Keep the loop back to the score at $F1FE.
@@ -265,6 +275,22 @@ protected rom s lo k v =
 
 abbrev pub sizes_at : List ℕ → State → Bool
 sizes_at rom s = protected rom s 0xF16B 4 6 && protected rom s 0xF16F 5 1
+
+-- Every edge leaving the vertical wait must clear VBLANK. Outside
+-- the wait only the retrace may write the register or its mirror.
+abbrev pub polling : ℕ → Bool
+polling p = leb 0xF016 p && leb p 0xF04D
+
+abbrev pub waiting : Next → Bool
+waiting Stuck = false
+waiting (One t) = polling t.pc
+waiting (Two t u) = polling t.pc && polling u.pc
+
+abbrev pub display_at : List ℕ → State → Bool
+display_at rom s =
+  cond (polling s.pc)
+    (waiting (a_step rom s) || issues rom s 1 0)
+    (retrace s.pc || avoids rom s 1)
 
 abbrev pub Label : List ℕ → List State → List ℕ → ℕ → State → Type 0
 Label rom seen ds i s =

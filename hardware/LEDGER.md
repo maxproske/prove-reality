@@ -22,8 +22,8 @@ still required of the chip histories.
 | Device state | [Release](Release.antt) derives the cold device simulation. [SocketBus](SocketBus.antt) takes data pins for selected ROM and RAM reads with RDY high. Every other return value, including INTIM, can vary arbitrarily. [Continuous.timed](Continuous.antt) keeps the deterministic timer instance. |
 | Frame and lane | A TOP and a later draw endpoint select the latest TOP and first subsequent endpoint. Each lane uses that TOP's RAM. `clean` and `over` are the qualification tests. A visible score alone cannot establish those tests. Need to relate any qualifying observation to its actual frame and lane. |
 | Strip bus | [StripSelect](StripSelect.antt) derives both write pads and read directions including the WSYNC slots for the 151 instructions. It uses the same processor and board relations. |
-| Player positions | [RasterCommands](RasterCommands.antt) supplies the position writes. [RasterCircuit](RasterCircuit.antt) still assumes switch, feedback and retention laws plus nodes 1774 and 66 low at setup sample 4. [PlayerClear](PlayerClear.antt) builds both serializers' windows from configuration cells, storage and divider circuits. The four sampled histories follow. |
-| Video | [PaintSupply](PaintSupply.antt), [MissileCells](MissileCells.antt) and [FieldColumns](FieldColumns.antt) derive `Paint`, field stores, missile retention and columns from the bus and local circuits. `Digits`, [Output](Ports.antt) and [Timing](Composite.antt) constrain blanking, competitors, priority, switches and synchronisation. `Values` and the palette classification are conclusions. The optional decimal point also needs `Carry`, `Pixel`, `Dot`, `Between`, `Raster`, `Channels`, `Store` and `Decoder`. |
+| Player positions | [RasterCommands](RasterCommands.antt) supplies the position writes. [RasterEntry](RasterEntry.antt) recovers both comparator latches from the preceding HMOVE, so nodes 1774 and 66 are no longer inputs. `RasterEntry.Switches` still assumes switch, feedback and retention laws. [PlayerClear](PlayerClear.antt) builds both serializers' windows from configuration cells, storage and divider circuits. The four sampled histories follow. |
+| Video | [PaintSupply](PaintSupply.antt), [MissileCells](MissileCells.antt) and [FieldColumns](FieldColumns.antt) derive `Paint`, field stores, missile retention and columns. [DigitCircuit](DigitCircuit.antt) and [BallCircuit](BallCircuit.antt) derive the digit gaps, output drivers, decoder and ball counter from the local laws `Mixer` and `BallWires` and `BallSeed`, nine ball levels at the start of each strip. The optional decimal point also needs `Carry`, `FirstBall` and `StoredBall`. |
 | Reception | [Bounds](Filter.antt) restricts gain and noise. [Transmitter](Transmitter.antt) supplies both sync signals to [Acquisition](Acquisition.antt) using the clear, 16 boundary slots and continuous sync circuitry. [Calibration](Calibration.antt) handles all cartridge palettes using [Carrier.Circuit](Carrier.antt). Only the older receiver needs `Active`. The switch equations and physical NTSC justification remain. |
 | Result | Under these premises, both lanes have separate implications yielding `Recorded`, positive stop flag, glyph correspondence, timing, and `score z ≡ time a / 100` with `557 ≤ score z`. There is no end-to-end unconditional result yet. |
 
@@ -574,3 +574,47 @@ VDEL, serializer drive and local electrical laws remain conditional.
   executable as the previous CPU milestone. Regenerated and checked
   manifests agree on 228 files, SHA-256
   `8448365c5011d9c29a5cf7d9437778d4b940d813e218efae4d0f3dd14ad8a101`.
+
+### Player and ball circuits on the strip
+
+* `Screen` drops the two comparator seeds, `Digits`, `Output`,
+  `Pixel`, `Dot`, `Between`, `Raster`, `Channels`, `Store` and
+  `Decoder`. New inputs are the local switch, feedback and retention
+  laws `Mixer` and `BallWires`, the revised `PositionCircuit` and
+  `BallSeed` at each strip origin. The ENABL cells `FirstBall` and
+  `StoredBall` and the history `Carry` remain for the decimal point.
+* `BallSeed` is not a constant of the run. A recorded soft reset
+  passes through another ball launch and disturbs it for one line.
+  A power-on argument alone cannot supply it. Search back for the
+  last launch before each strip instead.
+* The startup HMOVE through mirror $6A overlaps HMCLR. Two feedback
+  equations fail there, and their domains exclude it.
+* New checks refuse RESBL writes at $0525 (operands 20 and 84) that
+  the preceding checker accepted.
+* The next candidate also derived `Carry` and the ENABL cells and
+  passed the stock build, but its executable **refused the original
+  cartridge**. The guard forbids any ENABL write on the suffix from
+  $F1BF, and that check also walks later rows through the store at
+  $F1FA. The theorem then says nothing about Dragster. It is not in
+  this tree. A passing build must be followed by `screen` on the
+  original bytes before a milestone counts.
+
+### Held fetches at any instruction
+
+* [HeldFetch.core](HeldFetch.antt) reduces `FetchCycle.Core` to two
+  duties. `Retain` preserves the chosen data relation on a frozen
+  fetch. `Active` runs one ready instruction and returns to SYNC.
+  Node 248, the read direction, the opcode and the return to a clean
+  fetch follow from an invariant on the timing latches, for all
+  opcodes and arbitrary RDY, including stalls inside an instruction.
+* This is **not yet connected** to `cold-television`, which still asks
+  for the whole `Core`. The connection needs `Tracks`, `Circuit` and
+  the seed on the cold CPU history.
+* Five proof mutations failed in `HeldFetch` and the clean version
+  passed.
+* Fresh native AnTT checked 11,100 declarations in 13.26 s on this
+  tree. The stock build in an empty directory took 314.05 s with the
+  cartridge check running. That executable proved `screen` on the
+  original in 427.93 s.
+  The 243 staged and accepted inputs regenerated to the same manifest
+  SHA-256 `62344511855d2b28fc940034216d304886a4a49f0d23d4a9ff4b95572f0f66a8`.
