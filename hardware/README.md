@@ -199,9 +199,19 @@ RAM and beam phase are arbitrary.
   takes switch and retention equations and inactive SO samples.
   Two more `Six` intervals carry the clear WSYNC latch at 33
   through both reads. With the same clock and direction signals
-  they give RDY high and WSYNC clear at 39 and 45. The opcode
-  load following LDX, physical device state and general execution
-  beyond this startup sequence remain open.
+  they give RDY high and WSYNC clear at 39 and 45.
+* `Broadcast.Fourth` follows the next fetch from that PC and the
+  model's device state after LDX. `ReturnPath` supplies the switch
+  and retention equations for the decoder and two delayed controls.
+  `ResetStart.reenter` uses the same timing and interrupt proof
+  after both implied and immediate instructions. Different PLA
+  inputs pull the same rows low. The LDX case uses nodes 194, 996,
+  1182 and 1328. At 45 the CPU reads with SYNC high. At 47 the
+  IR equals both the bus value and the selected cartridge byte
+  ($A9 at $1004 on the original cartridge). `CartridgeRead` rules
+  out RIOT selection and gives the model timer tick for that read.
+  Physical device state, execution of the fourth instruction and
+  general execution remain open.
 * [StartupBus.deliver](StartupBus.antt) combines two separate obligations.
   `Output` requires the CPU address, data and direction for instruction-final
   TIA writes. `Transfer` requires the R/W wire, capture network and

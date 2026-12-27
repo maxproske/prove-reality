@@ -2345,7 +2345,14 @@ retain(26, 1011, 943)
 nor(26, 1214, False, [1011])
 nor(26, 879, True, [1214,248])
 
-# Read and address controls from the still-latched SEI or CLI.
+# Both opcode classes inhibit these PLA rows. Leave the choice of
+# active pull-downs to the caller that knows the previous IR bits.
+def inhibited_row(n):
+    law, simple = gate("w23", n)
+    proof.append(f"  let a : {simple} = {declare(23,law)} in")
+    know(23,n,False,"grind_qf only (a,decode)")
+
+
 transfer(21, 706, 943)
 retain(22, 706, 943)
 nor(22, 472, True, [248,706], [395,1366])
@@ -2354,17 +2361,17 @@ retain(23, 1606, 710)
 nor(23, 188, False, [1606])
 nor(23, 690, True, [188])
 nor(23, 354, False, [690])
-nor(23, 1168, False, [1576])
+inhibited_row(1168)
 nor(23, 595, True, [354,1168])
 nor(23, 992, False, [595])
 nor(23, 813, True, [440,1258])
 nor(23, 46, True, [248,992])
 nor(23, 1101, False, [813,46], [1508])
-nor(23, 660, False, [1576])
+inhibited_row(660)
 nor(23, 1708, True, [660])
 nor(23, 236, False, [1708])
 nor(23, 79, True, [236])
-nor(23, 272, False, [273])
+nor(23, 272, False, [646])
 nor(23, 952, True, [272])
 nor(23, 152, False, [952])
 nor(23, 1343, True, [152,248])
@@ -2376,9 +2383,11 @@ nor(22, 720, False, [56])
 transfer(22, 1338, 710)
 retain(23, 1338, 710)
 nor(23, 462, True, [1338])
-for n, m in [(579,1112), (487,1112), (281,690), (1385,1576), (904,1576),
-             (219,1112), (607,1112), (352,1112), (932,1112)]:
-    nor(23, n, False, [m])
+for n in (579,487,281,1385,904,219,607,352,932):
+    if n == 281:
+        nor(23,n,False,[690])
+    else:
+        inhibited_row(n)
 nor(23, 824, True, [579,487])
 nor(23, 1642, False, [824,462], [1278])
 nor(23, 347, True, [281,1385,904,219,607])
@@ -2667,6 +2676,35 @@ cycle_seed = [k for k in next_seed if k not in old_ir]
 cycle_out = [k for k in resume_seed if k not in old_ir]
 for i,n in cycle_seed:
     assert facts[i+4,n] == before_next[i,n], (i,n)
+
+# The last read can be a dummy read or an operand. Keep IR-dependent
+# facts outside the common timing result so neither case assumes the
+# other instruction's decode.
+specific = {(23,n) for n in (273,1112,1576,310,1675,927)} | {(24,879)}
+bus_seed = [k for k in cycle_seed if k not in specific]
+bus_out = [k for k in cycle_out if k not in specific]
+print("""
+abbrev pub Reentry : Wire → Wire → Wire → Wire → Wire → Wire → Type 0
+Reentry w19 w20 w21 w22 w23 w24 =
+  (w25 w26 : Wire) → NextPath w19 w20 w21 w22 w23 w24 w25 w26 →
+  (Core w25 × (w25 558 ≡ false) × (w25 1171 ≡ true)) → FallingClock w26 →
+  w23 89 ≡ true → w25 89 ≡ true → Latch w23 w24 w25 → Buffers w25 → Load w25 w26 →
+  (pads w25 ≡ pc-storage w24) × (w24 710 ≡ true) × (w24 1131 ≡ true) ×
+  (w25 539 ≡ true) × (w26 879 ≡ true) × (ir w26 ≡ pad-byte w25) ×""")
+print("  (" + " × ".join(f"(w{i} {n} ≡ {literal(fetch_facts[i,n])})" for i,n in bus_out) + ")")
+print("reenter : (w19 w20 w21 w22 w23 w24 : Wire) → AddressBus w24 →")
+print("  (" + " × ".join(f"(w{i} {n} ≡ {literal(before_next[i,n])})" for i,n in bus_seed) + ") →")
+print("""  ((w23 1576 && w23 1112) || (w23 194 && w23 996 && w23 1182 && w23 1328)) ≡ true →
+  Reentry w19 w20 w21 w22 w23 w24
+reenter w19 w20 w21 w22 w23 w24 bus seed decode w25 w26 h hi lo ready23 ready25 latch drive load =""")
+for j,(i,n) in enumerate(bus_seed):
+    print(f"  let {name(i,n)} = seed.{j} in")
+print("\n".join(next_proof))
+print("""  (entry-address w23 w24 w25 bus latch drive e24x710 e25x943 e25x710 e24x639 e24x821,
+   e24x710,e24x1131,e25x539,e26x879,
+   entry-data w25 w26 load e25x943 e26x710 e26x1350 e26x926 e26x879,
+   (""" + ",".join(name(i,n) for i,n in bus_out) + """))
+""")
 # The next opcode is LDX immediate. Follow the predecode for $A2,
 # then the data latch, internal DB and SB into each X register cell.
 given, proof = [[] for _ in range(29)], []
@@ -2813,6 +2851,36 @@ nor(27,996,True,[1133])
 nor(27,1721,False,[996])
 nor(27,10,True,[467,1721,1211])
 advance_proof = proof
+proof, advance_given = [], given
+given = [[] for _ in range(29)]
+nor(25,504,True,[440],[137])
+transfer(25,1438,943)
+retain(26,1438,943)
+nor(26,1497,False,[1438])
+transfer(26,653,710)
+retain(27,653,710)
+nor(27,390,True,[653])
+nor(27,1258,False,[390])
+nor(25,191,False,[347])
+transfer(25,456,943)
+retain(26,456,943)
+nor(26,1039,True,[456,248],[2])
+transfer(26,24,710)
+retain(27,24,710)
+nor(27,440,False,[24])
+for reg,bit,inv in [(310,328,194),(1300,1384,1182)]:
+    retain(27,reg,879)
+    nor(27,bit,False,[reg])
+    nor(27,inv,True,[bit])
+for i,n in bus_seed:
+    assert facts[i+4,n] == before_next[i,n], (i,n)
+return_proof = proof
+print("""
+abbrev pub ReturnPath : Wire → Wire → Wire → Type 0
+ReturnPath w25 w26 w27 =""")
+for i in range(25,28):
+    print("  ((" + ") ×\n   (".join(given[i]) + "))" + (" ×" if i < 27 else ""))
+given = advance_given
 proof, facts = load_proof, load_facts
 print("""
 abbrev pub AdvancePath : Wire → Wire → Wire → Type 0
@@ -2939,7 +3007,8 @@ print("  ("+" × ".join(x_bits)+") ×")
 print("""  (Counter p x y → (y 710 ≡ true) × (y 1131 ≡ true) ×
    (Latch x y v → Buffers v → pads v ≡ (pc-storage p + 1) % 8192) ×
    (AdvancePath x y v → Counter y v z →
-    (word z ≡ (word p + 2) % 65536) × (pc-storage z ≡ (pc-storage p + 2) % 8192) × AddressBus z)) ×
+    (word z ≡ (word p + 2) % 65536) × (pc-storage z ≡ (pc-storage p + 2) % 8192) × AddressBus z ×
+    (ReturnPath x y v → Reentry s p x y v z))) ×
   (NzPath v z → (z 627 ≡ eqb (pad-byte v) 0) × (z 69 ≡ leb 128 (pad-byte v)) ×
    (CidvPath b s p x y v z → (z 32 ≡ p 32) × (z 1553 ≡ p 1553) ×
     (z 348 ≡ p 348) × (z 1625 ≡ p 1625))) ×
@@ -2969,7 +3038,10 @@ print("""      let b = count-via w26 w27 w28 second e26x710 e27x943 e28x710 e28x
       let next : (w26 832 || w26 248 || w26 1019) ≡ false = grind_qf only (e26x832,e26x248,e26x1019) in
       let one = ap {B = ℕ} (λ x. cond x 0 1) inc in
       let two = ap {B = ℕ} (λ x. cond x 0 1) next in
-      (omega only (first,b.1,one,two),omega only (addr,b.0,two),b.2))),
+      (omega only (first,b.1,one,two),omega only (addr,b.0,two),b.2,λ h.""")
+print("\n".join("      "+line for line in return_proof))
+print("""        reenter w23 w24 w25 w26 w27 w28 b.2 (""" + ",".join(name(i+4,n) for i,n in bus_seed) + """)
+          (grind_qf only (e27x194,e27x996,e27x1182,e27x1328))))),
    (λ h.""")
 print("\n".join("  "+line for line in nz_proof))
 print("""    let zero : w28 627 ≡ w28 744 =
@@ -2998,14 +3070,14 @@ print("refetch : (w19 w20 w21 w22 w23 w24 : Wire) → AddressBus w24 →")
 print("  (" + " × ".join(f"(w{i} {n} ≡ {literal(before_next[i,n])})" for i,n in cycle_seed) + ") →")
 print("""  Refetch w19 w20 w21 w22 w23 w24
 refetch w19 w20 w21 w22 w23 w24 bus seed w25 w26 h hi lo ready23 ready25 latch drive load =""")
-for j,(i,n) in enumerate(cycle_seed):
-    print(f"  let {name(i,n)} = seed.{j} in")
-print("\n".join(next_proof))
-print("""  (entry-address w23 w24 w25 bus latch drive e24x710 e25x943 e25x710 e24x639 e24x821,
-   e24x710,e24x1131,e25x539,e26x879,
-   entry-data w25 w26 load e25x943 e26x710 e26x1350 e26x926 e26x879,
-   (""" + ",".join(name(i,n) for i,n in cycle_out) + """),
-   immediate w22 w23 w24 w25 w26 load e26x879 (""" + ",".join(name(i,n) for i,n in cycle_out) + """))
+print("  let f = reenter w19 w20 w21 w22 w23 w24 bus (" +
+      ",".join(f"seed.{cycle_seed.index(k)}" for k in bus_seed) + ")")
+print(f"    (grind_qf only (seed.{cycle_seed.index((23,1576))},seed.{cycle_seed.index((23,1112))})) w25 w26 h hi lo ready23 ready25 latch drive load in")
+print("  let out : " + " × ".join(f"(w{i} {n} ≡ {literal(fetch_facts[i,n])})" for i,n in cycle_out) + " =")
+print("    (" + ",".join(f"f.6.{bus_out.index(k)}" if k in bus_out else
+      f"seed.{cycle_seed.index(k)}" for k in cycle_out) + ") in")
+print("""  (f.0,f.1,f.2,f.3,f.4,f.5,out,
+   immediate w22 w23 w24 w25 w26 load f.4 out)
 """)
 print("""
 -- A two-cycle implied instruction advances once, then inhibits the

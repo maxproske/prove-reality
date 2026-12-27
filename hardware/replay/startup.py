@@ -251,13 +251,13 @@ def check_reset(samples):
     print("reset wire mutations rejected", rejected)
 
 
-check_reset([(bytearray(row(i)[6]), bytearray(row(i)[7])) for i in range(582, base + 46)])
+check_reset([(bytearray(row(i)[6]), bytearray(row(i)[7])) for i in range(582, base + 48)])
 
 # The final reset window starts at 582. The CPU starts three half-clocks
-# later. Check the pre-roll through sample 45, including RES.
+# later. Check the pre-roll through sample 47, including RES.
 start = 585
 assert row(start + 67)[7][1849]
-for i in range(start, base + 46):
+for i in range(start, base + 48):
     c, t = row(i)[6:]
     assert c[1171] == t[1123] == ((i - start) % 6 in (0, 4, 5)), i
     assert c[159] == (i >= 603), i
@@ -267,8 +267,8 @@ v = row(659)[6]
 opcode = byte(v, ir) ^ 255
 assert v[879] and opcode == cart[pc % 2048]
 for shift in (-1, 1):
-    assert any(row(i)[6][1171] != row(i + shift)[7][1123] for i in range(start, base + 46))
-print("reset link samples", base + 46 - start, "first opcode", hex(opcode))
+    assert any(row(i)[6][1171] != row(i + shift)[7][1123] for i in range(start, base + 48))
+print("reset link samples", base + 48 - start, "first opcode", hex(opcode))
 
 
 # SEI and CLI share the timing path. Check the switch equations even
@@ -432,19 +432,34 @@ def check_ldx(read, write):
     assert write[1200] != write[69]
 
 
+def check_fourth(read, write, fetch, loaded):
+    assert read[89] and not read[440] and not read[1258]
+    assert all(read[n] for n in (194, 996, 1182, 1328))
+    assert not write[879] and byte(write, ir) == (0xA2 ^ 255)
+    assert fetch[89] and fetch[943] and fetch[1156] and fetch[539]
+    assert byte(fetch, addr) == byte(write, counter) % 8192
+    assert byte(fetch, db) == cart[(pc + 4) % 2048]
+    assert loaded[879] and byte(loaded, ir) == (byte(fetch, db) ^ 255)
+
+
 if second in (0xD8, 0xF8) and (byte(decimal[4], ir) ^ 255) == 0xA2:
     read, write = (bytearray(row(base+i)[6]) for i in (39, 41))
+    fetch, loaded = (bytearray(row(base+i)[6]) for i in (45, 47))
     check_ldx(read, write)
+    check_fourth(read, write, fetch, loaded)
     for sample, nodes in [(decimal[4], counter),
                           (read, [1156, 539, 985, 862, 273, 1286, 646, 10,
-                                  1211, 272, *addr, *db]),
+                                  1211, 272, 89, 440, 1258, 194, 996, 1182, 1328, *addr, *db]),
                           (write, [863, 1060, 1186, *x_nodes, 754, 755, 1595,
                                    1170, 781, 744, 627, 69, 1200,
-                                   438, 1235, 414, 48, *counter, *ldx_held])]:
+                                   438, 1235, 414, 48, *counter, *ldx_held, 879, *ir]),
+                          (fetch, [89, 943, 1156, 539, *addr, *db]),
+                          (loaded, [879, *ir])]:
         for node in nodes:
             sample[node] ^= 1
             try:
                 check_ldx(read, write)
+                check_fourth(read, write, fetch, loaded)
             except AssertionError:
                 pass
             else:
@@ -452,3 +467,4 @@ if second in (0xD8, 0xF8) and (byte(decimal[4], ir) ^ 255) == 0xA2:
             finally:
                 sample[node] ^= 1
     print("LDX operand", hex(byte(read, db)), "X", hex(byte(write, x_nodes)))
+    print("fourth opcode", hex(byte(loaded, ir) ^ 255))

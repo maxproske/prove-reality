@@ -1,7 +1,7 @@
 -- Index CPU samples from the high phase preceding the two vector reads.
 -- A reset-vector pair consumes two CPU cycles. The entry PC sample is
 -- at 14, corresponding to +5 on the running beam.
-from Rattle.dragster.crate.proofs.ResetStart use Networks, Asserted, Inhibit, force-reset, force-read, read1, read2, read3, read4, read5, read6, read7, read8, read9, read10, read11, Start, Rest, First, Following, NextPath, Resume, ImmediatePath, AdvancePath, NzPath, HoldPath, CidvPath, DecimalCounter, DecimalBytes, DecimalStatus, DecimalPath, StatusPath, BytePath, Cells, PcPath, FlagPath, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
+from Rattle.dragster.crate.proofs.ResetStart use Networks, Asserted, Inhibit, force-reset, force-read, read1, read2, read3, read4, read5, read6, read7, read8, read9, read10, read11, Start, Rest, First, Following, NextPath, Resume, ImmediatePath, AdvancePath, ReturnPath, Reentry, NzPath, HoldPath, CidvPath, DecimalCounter, DecimalBytes, DecimalStatus, DecimalPath, StatusPath, BytePath, Cells, PcPath, FlagPath, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
 from Prim.Native.Nat use suc, zero
 from Rattle.dragster.crate.proofs.ClockPad use Phi2Pad, phi2
 from std.Path use ap, subst, sym, fun_ext, ◌∙◌
@@ -36,7 +36,7 @@ from Rattle.dragster.crate.proofs.NextPc use Counter, AddressBus
 from Rattle.dragster.crate.proofs.ResetVector use storage as pc-low, Reset, boot, word, Sequence, Strobes, Precharge, Latch, Data, Sum, Paths, Control
 from Rattle.dragster.crate.proofs.Missile use Retained, Four, Point
 from Rattle.dragster.crate.proofs.Ready use level as cpu-level, pc-storage, pad-byte, Load, Cycle, Buffers, Select, pads
-from Rattle.dragster.crate.proofs.RiotPair use PairResult, mask-step, mask-pair, Reads, read-pair, decimal-step, Operand, load-pair
+from Rattle.dragster.crate.proofs.RiotPair use PairResult, mask-step, mask-pair, Reads, read-pair, decimal-step, Operand, load-pair, CartridgeRead, cart-read
 from Rattle.dragster.crate.proofs.IoSelect use DataPins, offset, cartridge
 from native.List use get_or
 from Rattle.dragster.crate.proofs.Readout use Lane, finish, Storage, Source, Plain, origin, distance, filtered-evidence
@@ -534,6 +534,45 @@ FirstRegisters rom keys c d prior cpu =
 advance-low : (pc : ℕ) → (pc % 8192 + 2) % 8192 ≡ ahead pc 2 % 8192
 advance-low pc = omega
 
+-- The operand and opcode occupy successive addresses. Both use
+-- the same CPU stream and the same device that saw the two LDX reads.
+abbrev pub Fourth : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → Type 0
+Fourth rom keys c d cpu =
+  let a = cpu 39 in let w = cpu 41 in let x = cpu 45 in let y = cpu 47 in
+  NextPath (cpu 27) (cpu 29) (cpu 33) (cpu 35) a w x y →
+  Latch a w x → Buffers x → Direction w x → Driver x → Load x y →
+  (x 1237 ≡ true → DataPins x (get_or rom (offset x) 0)) →
+  (pads x ≡ c.pc % 8192) × (x 1156 ≡ true) × (x 539 ≡ true) ×
+  (y 879 ≡ true) × (ir y ≡ pad-byte x) × (ir y ≡ (bus rom keys).value d c.pc) ×
+  (ir y ≡ get_or rom (c.pc % 2048) 0 % 256) × CartridgeRead rom keys d x
+
+fourth : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (beam cpu : ℕ → Wire) →
+  Clock beam → Cable beam cpu → cpu 39 89 ≡ true → cpu 45 89 ≡ true →
+  Reentry (cpu 27) (cpu 29) (cpu 33) (cpu 35) (cpu 39) (cpu 41) →
+  pc-storage (cpu 41) ≡ c.pc % 8192 → 4096 ≤ c.pc % 8192 →
+  Fourth rom keys c d cpu
+fourth rom keys c d beam cpu clk cable ready39 ready45 path addr high
+    laws latch buffers dir driver load socket =
+  let w = cpu 41 in let x = cpu 45 in let y = cpu 47 in
+  let hi = cable 45 in let lo = cable 47 in let phase = wave beam 7 clk in
+  let f = path x y laws (hi.0.0,hi.0.1,hi.1 ∙ phase.0)
+    (lo.0.0,lo.0.1,lo.1 ∙ phase.2) ready39 ready45 latch buffers load in
+  let pins = f.0 ∙ addr in
+  let gate : w 402 ≡ not (w 710 && ((w 1131 || w 248) || w 926)) = dir.0 f.1 in
+  let off : x 402 ≡ false = dir.1 ∙ grind_qf only (gate,f.1,f.2) in
+  let rw = read-pin x driver off in
+  let selected : 4096 ≤ pads x = omega only (pins,high) in
+  let sample = cart-read rom keys d x selected rw socket in
+  let value = f.5 ∙ sample.1 ∙ ap ((device rom keys).value d) pins in
+  let byte = f.5 ∙ cartridge rom x socket selected ∙
+    ap (λ n. get_or rom (n % 2048) 0 % 256) pins in
+  let page : c.pc % 8192 % 2048 ≡ c.pc % 2048 = omega in
+  (pins,rw,f.3,f.4,f.5,value,byte ∙ ap (λ n. get_or rom n 0 % 256) page,sample)
+
+after-load : (pc : ℕ) → 0xF000 ≤ pc → pc ≤ 0xF7FE →
+  4096 ≤ ahead (ahead pc 1) 2 % 8192
+after-load pc lo hi = omega
+
 -- The first address after the two flag instructions. Both reads on
 -- this address see the same data, but only the second loads the IR.
 abbrev pub Third : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → (ℕ → Wire) → Type 0
@@ -560,7 +599,9 @@ Third rom keys c d beam cpu =
     ((registers w).x ≡ (step Machine b two.0 two.1).0.x) ×
     (Six beam r 30 → Six beam r 36 →
      (a 89 ≡ true) × (beam 39 1482 ≡ false) ×
-     (cpu 45 89 ≡ true) × (beam 45 1482 ≡ false)) ×
+     (cpu 45 89 ≡ true) × (beam 45 1482 ≡ false) ×
+     (AdvancePath u q a → Counter q a w → ReturnPath u q a →
+      let three = step Machine b two.0 two.1 in Fourth rom keys three.0 three.1 cpu)) ×
     (AdvancePath u q a → Counter q a w →
      ((registers w).pc ≡ (step Machine b two.0 two.1).0.pc) ×
      (pc-storage w ≡ (step Machine b two.0 two.1).0.pc % 8192) × AddressBus w) ×
@@ -679,14 +720,14 @@ again rom keys c d prior beam cpu clk cable read phi rd path full addr selected 
              } in
            let previous = eq ∙ ap (λ c. record c { pc = ahead c.pc 1; decimal = set }) before ∙ sym (ap (λ z. z.0) model) in
            (previous,
-            λ dir third fourth laws latch buffers direction driver load socket.
+            λ dir third interval laws latch buffers direction driver load socket.
               let sample = cpu 27 in let z = cpu 29 in
               let u = cpu 33 in let q = cpu 35 in
               let gate : y 402 ≡ not (y 710 && ((y 1131 || y 248) || y 926)) = dir.0 count.3 in
               let low : sample 402 ≡ false = dir.1 ∙ grind_qf only (gate,count.3,count.4) in
               let span : Span beam r 5 = λ i _. (cable (3 + i)).1 in
               let hi = six beam r 5 3 omega clk span third v.0 enabled in
-              let lo = six beam r 5 4 omega clk span fourth hi.0 low in
+              let lo = six beam r 5 4 omega clk span interval hi.0 low in
               let high = cable 33 in let fall = cable 35 in let phase = wave beam 5 clk in
               let g = f.5 u q laws (high.0.0,high.0.1,high.1 ∙ phase.0)
                 (fall.0.0,fall.0.1,fall.1 ∙ phase.2) hi.2 lo.2 latch buffers load in
@@ -730,7 +771,17 @@ again rom keys c d prior beam cpu clk cable read phi rd path full addr selected 
                      let span : Span beam r 7 = λ i _. (cable (3 + i)).1 in
                      let opcode-read = six beam r 7 5 omega clk span fifth lo.0 off in
                      let operand-read = six beam r 7 6 omega clk span sixth opcode-read.0 low in
-                     (opcode-read.2,opcode-read.0,operand-read.2,operand-read.0)),
+                     (opcode-read.2,opcode-read.0,operand-read.2,operand-read.0,
+                      λ advance second back.
+                        let post = transfer.3 advance second in
+                        let three = step Machine (bus rom keys) two.0 two.1 in
+                        let address = post.1 ∙ ap (λ n. (n + 2) % 8192) (sym g.0 ∙ pins) ∙
+                          advance-low two.0.pc ∙ ap (λ n. n % 8192) pair.4 in
+                        let high : 4096 ≤ three.0.pc % 8192 =
+                          subst (λ n. 4096 ≤ n % 8192) (ap (λ n. ahead n 2) (sym pc) ∙ pair.4)
+                            (after-load next.0.pc lower upper) in
+                        fourth rom keys three.0 three.1 beam cpu clk cable opcode-read.2 operand-read.2
+                          (post.3 back) address high)),
                     (λ advance second.
                      let post = transfer.3 advance second in
                      let prior : word z ≡ two.0.pc = count.0 ∙ ap (λ n. ahead n 1) full ∙ sym pc in
