@@ -276,10 +276,32 @@ RAM and beam phase are arbitrary.
   increment inhibition, bus selection and latch laws, ROM range and
   cartridge response, opcode bytes, SYNC and RDY at 81, interrupt and
   reset inhibits, timing nodes 596 and 959 at 83, and the specified
-  switch and storage equations. In the cold replay two of 256 TXS
-  reads stall. The PC advances once on the first read. The address
-  latches hold the old address for the extra cycles through release.
-  Those holds still need to be linked to this instruction sequence.
+  switch and storage equations.
+
+  `StoreCycle` also gives `ResumedStack` under `DelayedStack` for
+  any number m of held reads. The first attempt is at 81, the
+  accepted read at 81 + 6m. For a positive wait, `WaitPort` supplies
+  board transfer, chip selection, address modulo 64 equal to 2 and
+  an interior write. This covers both $02 and $42. The same store
+  that drives the data pins gives the captured write at 76–77.
+  `WsEdge.asserted` then gives the WSYNC strobe at 77.
+
+  `WaitInputs` supplies the latch and cable equations, no horizontal
+  clear before 77 + 6m, a clear there for a positive wait and no new
+  strobe through acceptance. For zero waits it supplies an initially
+  clear latch. These conditions give the RDY levels at each read.
+  The horizontal clear timing and hence m still need to be derived.
+
+  On each blocked read, the CPU keeps reading, inhibits opcode
+  loading and holds all 13 address bits. Under `RetryPc`, the
+  internal PC advances once on the first attempt. The old stop
+  decision survives at the next low phase even if RDY has risen.
+  The retained address still selects TXS. On release the CPU loads
+  $9A with A preserved, then copies X to S while retaining X.
+  This uses register write inhibits, switch and storage equations,
+  the first read direction, opcode and ROM response, SYNC, timing
+  and interrupt controls. The proof ends at the TXS dummy cycle.
+
 * For $E8 (INX), `IncrementResult` follows that X value through
   the adder. The internal data bus precharges at 99 and stays
   isolated at 101. Its complement supplies zero. With binary carry-in
@@ -318,11 +340,31 @@ RAM and beam phase are arbitrary.
   A as the data and R/W low. With board transfer and TIA selection,
   the TIA takes the write at 142–143.
 
-  The cold trace exercises 255 taken branches and one exit. The
-  fixed offsets apply to 253 returns. Writes to $02 and $42 stall
-  the CPU for 42 and 68 cycles respectively in that trace. Deriving
-  those waits, the control levels and a loop invariant from reset
-  remains open.
+  `following-stack` moves the clock and cable forward eleven cycles
+  on the same streams. It uses the PC at 125, X at 131, A at 137
+  and write at 141 to invoke `resume-stack` again. This allows a
+  wait after the next store without assuming the LDA that precedes
+  only the first iteration. The updated record supplies PC, X and A
+  only. The other CPU fields are outside this result.
+
+  `delayed-next` starts with the PC after the accepted read. This
+  avoids counting the first increment twice. It takes the TXS
+  dummy cycle and reuses the INX and branch proofs at the shifted
+  times. `clear-loop` then proves by induction that every index i
+  from 0 through 255 writes zero to address i. At $F00C the SYNC
+  pin is high only on the wrap. All 255 earlier branches return
+  to $F006 with SYNC high. These are 13-bit pin addresses.
+
+  The induction starts with `StoreCycle` at $F006, X and A zero,
+  operand $00 and the first indexed access paths. Each subsequent
+  window advances by eleven CPU cycles plus that iteration's waits.
+  `ClearInputs` requires the read, register, timing, bus and switch
+  laws for those windows. In particular it supplies the horizontal
+  clear conditions for a proposed wait count at each iteration.
+  The cold trace gives 42 and 68 waits at $02 and $42 respectively
+  and zero elsewhere. Deriving those counts and the circuit inputs
+  from reset remains open. The theorem does not establish the state
+  of every device after those writes or discharge `CpuOutput`.
 
 * `ResetStart.read-a`, `read-x` and `read-y` cover the final read
   of all twelve LDA, LDX and LDY forms in the cartridge. The opcode

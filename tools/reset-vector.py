@@ -493,6 +493,29 @@ for i, n in enumerate(cell):
             f"{channel('p', n, mid)} ≡ false → {channel('p', n, down)} ≡ false → p {n} ≡ r {n}"
         )
 group("Latch", "rpv", latch)
+
+# During a stretched read neither bank loads. The high-bank retention
+# law is already in Latch. Add the corresponding eight low-bank laws.
+group("LowHold", "rp", [
+    f"{channel('p', n, follow(n, 639))} ≡ false → {channel('p', n, follow(n, 943))} ≡ false → p {n} ≡ r {n}"
+    for n in cell[:8]
+])
+print("""
+pub wait-address : (r p v : Wire) → Buffers r → Buffers v → Latch r p v → LowHold r p →
+  p 639 ≡ false → p 821 ≡ false → p 943 ≡ false → v 943 ≡ true → v 710 ≡ false →
+  pads v ≡ pads r
+wait-address r p v before after h held lo hi off high quiet =""")
+for i, n in enumerate(cell):
+    j = 6 * i + max(0, i - 8)
+    keep = f"held.{i} lo" if i < 8 else f"h.{j + 6} hi"
+    down = follow(n, 943)
+    pos = next(g for g, m in inc(down) if m == 558)
+    print(f"""  let saved : p {n} ≡ r {n} = {keep} off in
+  let a : p {pos} ≡ not (p {n}) = h.{j + 3} in
+  let b : p {down} ≡ not (p {pos}) = h.{j + 4} in
+  let e{i} : v {n} ≡ r {n} = h.{j + 5} high quiet ∙ grind_qf only (a,b,saved) in""")
+print("  grind_qf only (address r before,address v after," + ",".join(f"e{i}" for i in range(13)) + ")\n")
+
 print(
     """
 abbrev pub Page : Wire → Type 0

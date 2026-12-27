@@ -169,6 +169,19 @@ print("warm reset cycles", extra+2, "from TIA sample", origin)
 
 # Check Broadcast.ResetWires independently, including the half-clock
 # between the CPU direction driver and the TIA R/W input.
+def check_wsync_step(p, v):
+    if not v[1817]:
+        assert v[1813] == p[1813]
+    assert v[801] != v[1817] and v[400] != v[646]
+    assert v[1813] == (not ((v[801] and v[1563]) or
+                            (v[1817] and v[2219] and v[400])))
+    assert v[1563] != v[1813] and v[947] != v[1563]
+    assert v[332] == (not any(v[n] for n in
+                            (232, 465, 2099, 2454, 30, 947, 2304, 1817, 2659)))
+    latch = (p[1482] or v[332]) and not (v[2337] and v[232])
+    assert v[1482] == latch and v[769] != latch
+
+
 def reset_wires(samples, changed=None):
     c, t = zip(*samples)
     assert not t[0][1482] and t[0][1813] and not c[3][402]
@@ -208,16 +221,7 @@ def reset_wires(samples, changed=None):
         v, p = t[i], t[i-1]
         if i <= 3:
             assert v[646]
-        if not v[1817]:
-            assert v[1813] == p[1813]
-        assert v[801] != v[1817] and v[400] != v[646]
-        assert v[1813] == (not ((v[801] and v[1563]) or
-                                (v[1817] and v[2219] and v[400])))
-        assert v[1563] != v[1813] and v[947] != v[1563]
-        assert v[332] == (not any(v[n] for n in
-                                (232, 465, 2099, 2454, 30, 947, 2304, 1817, 2659)))
-        latch = (p[1482] or v[332]) and not (v[2337] and v[232])
-        assert v[1482] == latch and v[769] != latch
+        check_wsync_step(p, v)
         if i >= 3:
             assert c[i][89] == v[769]
 
@@ -563,6 +567,23 @@ if second in (0xD8, 0xF8) and (byte(decimal[4], ir) ^ 255) == 0xA2 and (byte(loa
         print("STA zp,X", hex(target), "byte", hex(a_value))
 
 
+# Independent prediction from specs/Ntsc.antt. Phase is measured at
+# the first opcode read, eight cycles before the first STA. The seven
+# cycles to return after each write are TXS (2), INX (2) and BNE (3).
+def predict_waits(phase, *, rsync=True, mirrors=True, select=True):
+    phase = (phase + 8) % 76
+    waits = {}
+    for x in range(256):
+        tia = x < 128 or not select
+        port = x % 64 if mirrors else x
+        phase = 75 if rsync and tia and port == 3 else (phase + 4) % 76
+        wait = (-phase) % 76 if tia and port == 2 else 0
+        if wait:
+            waits[x] = wait
+        phase = (phase + wait + 7) % 76
+    return waits
+
+
 # One continuous cold trace. Follow every PHI2 through both WSYNC holds.
 def check_clear_loop():
     s_nodes = unchanged[24:32]
@@ -639,14 +660,43 @@ def check_clear_loop():
         # following cycles keep both the new PC and the old address.
         count(8, True)
         assert row(i-4)[6][639] and row(i-4)[6][821]
+        first = i
         while not row(i)[6][89]:
             read(8, True, False)
+            v, q = row(i)[6], row(i+2)[6]
+            assert v[197] and q[197] and v[248] and q[248]
+            assert v[1384] and v[1125] and not v[879] and not q[879]
             stalls[x] = stalls.get(x, 0) + 1
             i += 6
             count(9, False)
             saved = row(i-4)[6]
             assert saved[248] and not saved[639] and not saved[821]
+        # The TIA sets WSYNC two samples after the write. Follow the
+        # feedback until horizontal clear, including the release edge.
+        write_time = first - 6
+        assert not row(write_time+1)[7][1482]
+        if first < i:
+            assert not write[1237] and not write[1493]
+            assert byte(write, addr) % 64 == 2
+            assert not row(write_time+2)[7][406]
+        for k in range(write_time+2, i+1):
+            old = row(k-1)[7]
+            c, t = row(k)[6:]
+            clear = t[2337] and t[232]
+            check_wsync_step(old, t)
+            assert c[89] == t[769]
+            if first < i:
+                if k == write_time+2:
+                    assert t[332]
+                if k < i-4:
+                    assert not clear
+                elif k == i-4:
+                    assert clear
+            if k >= i-4:
+                assert not t[332]
         read(8, True)  # TXS
+        assert row(i-4)[6][248] == (first < i) and not row(i)[6][248]
+        assert byte(row(i+2)[6], unchanged[:8]) == 0
         assert byte(row(i)[6], x_nodes) == x
         loaded = row(i+2)[6]
         assert loaded[879] and byte(loaded, ir) ^ 255 == 0x9A
@@ -729,6 +779,11 @@ def check_clear_loop():
             target = row(i)[6]
             assert not target[666] and target[862] and target[539]
     assert stalls == {2: 42, 66: 68}
+    # This identifies the phase in this capture only.
+    assert [p for p in range(76) if predict_waits(p) == stalls] == [0]
+    assert predict_waits(0, rsync=False) == {2: 42, 66: 56}
+    assert predict_waits(0, mirrors=False) == {2: 42}
+    assert predict_waits(0, select=False) == {**stalls, 130: 68, 194: 68}
     print("256 clear-loop iterations, WSYNC hold cycles", stalls)
 
 

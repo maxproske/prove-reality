@@ -45,7 +45,13 @@ zero and negative flags and next PC at samples 51 and 53.
 For STA zp,X it checks the operand, dummy read, indexed address,
 accumulator write and TIA input one half-clock after the CPU drives it.
 For the original cartridge it follows all 256 iterations of the clear
-loop, including the 42 and 68 held clocks after writes to $02 and $42.
+loop, including the 42 and 68 held CPU cycles after writes to $02 and $42.
+It checks the WSYNC feedback and RDY pin at every intervening half-clock,
+including the low phase where RDY has risen but the CPU still holds
+the previous stop decision. Of the 76 initial CPU phases, only phase
+zero predicts both waits in this trace. Ignoring RSYNC predicts 56
+cycles for the second wait. Ignoring chip select introduces two
+spurious waits at $82 and $C2.
 It checks the stack transfer (TXS), increment and flags (INX), and
 whether the read at $F00C is discarded or starts an instruction (BNE).
 
