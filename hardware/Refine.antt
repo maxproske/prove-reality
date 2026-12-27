@@ -3,7 +3,7 @@
 -- another address at the same physical time.
 from RattleGenerated.Prelude use Bool, None, Option, Some, false, true, refl, ℕ, ◌≡◌
 from Rattle.cpu.specs.Decode use decode
-from Rattle.cpu.specs.Step use After, Bus, Found, exec, find, pins13, run, step
+from Rattle.cpu.specs.Step use Bus, ahead, exec, find, step
 from Rattle.cpu.types use
     Cpu, Instr, ReadImm, ReadMem, Store, ModifyMem, ModifyA, OneByte, Branch, Pha, Php, Pla, Plp, Jmp, JmpInd, Jsr,
     Rts, Rti, Brk, Mode, Zp, ZpX, ZpY, Abs, AbsX, AbsY, IndX, IndY
@@ -81,3 +81,43 @@ first A B x y P R m c a b = go (decode (x.value a c.pc)) refl
     go None e ok = grind only (ok,e)
     go (Some i) e ok = (execute A B x y P R m i c (x.after_read a c.pc) (y.after_read b c.pc)
       (grind only (ok,e))).0
+
+-- Every decoded instruction visits PC+1 immediately after the opcode,
+-- even when it discards the value. Recover that prefix using only
+-- closure under deleting a trailing read or write.
+abbrev pub Closed : {A : Type 0} → Bus A → (A → Type 0) → Type 0
+Closed {A} b P =
+  ((d : A) (a : ℕ) → P (b.after_read d a) → P d) ×
+  ((d : A) (a v : ℕ) → P (b.after_write d a v) → P d)
+
+operand-address : {A : Type 0} (b : Bus A) (P : A → Type 0) → Closed b P →
+  (write : Bool) (k : Mode) (c : Cpu) (d : A) →
+  P (find b write k c d).bus → P (b.after_read d (ahead c.pc 1))
+operand-address b P h w Zp c d ok = grind only (h.0,ok)
+operand-address b P h w ZpX c d ok = grind only (h.0,ok)
+operand-address b P h w ZpY c d ok = grind only (h.0,ok)
+operand-address b P h w Abs c d ok = grind only (h.0,ok)
+operand-address b P h w AbsX c d ok = grind only (h.0,ok)
+operand-address b P h w AbsY c d ok = grind only (h.0,ok)
+operand-address b P h w IndX c d ok = grind only (h.0,ok)
+operand-address b P h w IndY c d ok = grind only (h.0,ok)
+
+pub operand : {A : Type 0} (b : Bus A) (P : A → Type 0) → Closed b P →
+  (i : Instr) (c : Cpu) (d : A) → P (exec b i c d).bus → P (b.after_read d (ahead c.pc 1))
+operand b P h (ReadImm op) c d ok = grind only (h.0,h.1,ok)
+operand b P h (ReadMem op k) c d ok = grind only (h.0,h.1,ok,operand-address b P h false k c d)
+operand b P h (Store r k) c d ok = grind only (h.0,h.1,ok,operand-address b P h true k c d)
+operand b P h (ModifyMem op k) c d ok = grind only (h.0,h.1,ok,operand-address b P h true k c d)
+operand b P h (ModifyA op) c d ok = grind only (h.0,h.1,ok)
+operand b P h (OneByte op) c d ok = grind only (h.0,h.1,ok)
+operand b P h (Branch x) c d ok = grind only (h.0,h.1,ok)
+operand b P h Pha c d ok = grind only (h.0,h.1,ok)
+operand b P h Php c d ok = grind only (h.0,h.1,ok)
+operand b P h Pla c d ok = grind only (h.0,h.1,ok)
+operand b P h Plp c d ok = grind only (h.0,h.1,ok)
+operand b P h Jmp c d ok = grind only (h.0,h.1,ok)
+operand b P h JmpInd c d ok = grind only (h.0,h.1,ok)
+operand b P h Jsr c d ok = grind only (h.0,h.1,ok)
+operand b P h Rts c d ok = grind only (h.0,h.1,ok)
+operand b P h Rti c d ok = grind only (h.0,h.1,ok)
+operand b P h Brk c d ok = grind only (h.0,h.1,ok)

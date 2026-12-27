@@ -1,0 +1,183 @@
+-- One 6507 direction and acceptance law at every running CPU clock.
+-- The decode is combinational in the old high phase. The interrupt
+-- inhibit is sampled in the intervening low. RDY on the new high
+-- changes the next hold decision but cannot turn a write into a read.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, true, false, not, ℕ, ◌||◌, ◌&&◌, ◌+◌, ◌*◌, ◌≡◌, ◌<◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Fetch use ir
+from Rattle.dragster.crate.proofs.FreeClock use Clock
+from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.Ready use sampled
+from Rattle.dragster.crate.proofs.ResetStart use StorePath, ReadDecode
+from Rattle.dragster.crate.proofs.ReadDirection use
+  high, low, Phases, phases, Rows, Pipe, law, causes, direction,
+  memory, store-class, modify-class, terminal, End, idle-next,
+  pipeline, refresh, Guard, interlock
+from Rattle.dragster.crate.proofs.BranchPad use Gates, Circuit, Shift, shift
+from Rattle.dragster.crate.proofs.StartupPad use driver
+
+abbrev pub Edge : Wire → Wire → Wire → Type 0
+Edge v q w = Phases v q w × Gates v q w
+
+abbrev pub Tracks : (ℕ → Wire) → Type 0
+Tracks p = (i : ℕ) → Edge (p (6 * i + 3)) (p (6 * i + 5)) (p (6 * (i + 1) + 3))
+
+-- Arbitrary origin, with no restriction on the length of the window.
+pub window : (b c p : ℕ → Wire) (z : ℕ) → Clock b → Cable b c → Circuit c →
+  ((j : ℕ) → p j ≡ c (6 * z + j)) → Tracks p
+window b c p z clk cable chip at i =
+  let v = high c z i in let q = low c z i in let w = high c z (suc i) in
+  let g : Gates v q w = subst (Gates v q) (ap c omega) (chip (z + i)) in
+  let e : Edge v q w = (phases b c z i clk cable g.0,g) in
+  let a : v ≡ p (6 * i + 3) = ap c omega ∙ sym (at (6 * i + 3)) in
+  let d : q ≡ p (6 * i + 5) = ap c omega ∙ sym (at (6 * i + 5)) in
+  let f : w ≡ p (6 * (i + 1) + 3) = ap c omega ∙ sym (at (6 * (i + 1) + 3)) in
+  subst (Edge (p (6 * i + 3)) (p (6 * i + 5))) f
+    (subst (λ t. Edge (p (6 * i + 3)) t w) d (subst (λ t. Edge t q w) a e))
+
+abbrev pub write : Wire → Wire → Bool
+write v q = not (v 248) && not (q 926) && causes v
+
+-- Request rows cover both documented and undocumented opcodes.
+-- RDY feedback is taken only after the direction latch has closed.
+abbrev pub Drive : Wire → Wire → Wire → Type 0
+Drive v q w =
+  (q 197 ≡ v 197) × (q 248 ≡ v 248) ×
+  (w 402 ≡ write v q) × (w 1156 ≡ not (write v q)) ×
+  (w 248 ≡ (not (write v q) && not (w 89))) ×
+  Rows v × Pipe v q w × Shift v w
+
+pub drive : (v q w : Wire) → Edge v q w → Drive v q w
+drive v q w e =
+  let ph = e.0 in let g = e.1 in
+  let out = law v q w ph g.1 g.2 g.3 in
+  let pad = driver w ph.2.1 in
+  let read : w 1156 ≡ not (write v q) = grind_qf only out.0 in
+  (g.1.3 ph.4,(direction v q w ph.0 ph.1 ph.2 g.1).2,
+   grind_qf only (read,pad),read,grind_qf only out.1,out.2,out.3,shift v q w ph g)
+
+pub clocks : (b c : ℕ → Wire) → Clock b → Cable b c → Circuit c →
+  (i : ℕ) → Drive (c (6 * i + 3)) (c (6 * i + 5)) (c (6 * (i + 1) + 3))
+clocks b c clk cable chip i =
+  let net = window b c c 0 clk cable chip (λ j. ap c omega) in
+  drive (c (6 * i + 3)) (c (6 * i + 5)) (c (6 * (i + 1) + 3)) (net i)
+
+-- A held CPU always issues a read. Neither an instantaneous high RDY
+-- nor a pending decoded write can invalidate the saved decision.
+pub held : (v q w : Wire) → Edge v q w → v 248 ≡ true →
+  (q 879 ≡ false) × (ir w ≡ ir v) × (w 1156 ≡ true) × (w 248 ≡ not (w 89))
+held v q w e stop =
+  let out = drive v q w e in
+  let off : q 879 ≡ false = grind_qf only (out.6.0,stop) in
+  let bits = refresh v q w e.0 e.1.4 in
+  (off,bits.0 ∙ bits.1 off,grind_qf only (out.3,stop),grind_qf only (out.4,stop))
+
+-- One normal memory store, irrespective of its addressing mode. The
+-- switch equations establish an unheld write and the first read, even
+-- if RDY is already low on the write itself.
+pub after-store : (v q w r x : Wire) → Edge v q w → Edge w r x →
+  v 24 ≡ true → v 248 ≡ false → memory v ≡ true → store-class v ≡ true →
+  q 926 ≡ false →
+  (w 1156 ≡ false) × (w 248 ≡ false) × End w × (x 1156 ≡ true) ×
+  (x 248 ≡ not (x 89))
+after-store v q w r x e f quiet go cell op clear =
+  let g = e.1 in
+  let done = terminal v q w e.0 g.1 g.2 g.3 g.6 quiet go cell op in
+  let read = idle-next w r x f.0.0 f.0.1 f.0.2 f.1.1 f.1.2 done.0 in
+  (done.1 ∙ clear,grind_qf only (done.2,clear),done.0,read,
+   (sampled r x f.0.2).1 ∙ grind_qf only read)
+
+-- Discharge the instruction-dependent part separately. A high
+-- memory index with active T3 comes from T2 or a repeated T3.
+-- The operand is not T3, so its hold decision must have been clear.
+abbrev pub Indexed : (ℕ → Wire) → Type 0
+Indexed p =
+  (ir (p 59) ≡ 0x95) × StorePath (p 59) (p 63) (p 65) (p 69) (p 71) (p 75) ×
+  ReadDecode (p 59) (p 63) (p 65) × (p 69 89 ≡ true) ×
+  (p 69 646 ≡ false) × (p 71 899 ≡ false) × (p 71 926 ≡ false)
+
+abbrev pub First : (ℕ → Wire) → Type 0
+First p =
+  (p 75 1156 ≡ false) × (p 75 248 ≡ false) × End (p 75) ×
+  (p 81 1156 ≡ true) × (p 81 248 ≡ not (p 81 89)) × (ir (p 81) ≡ 0x95)
+
+no-fetch : (v q w : Wire) → Edge v q w → v 862 ≡ false → ir w ≡ ir v
+no-fetch v q w e off =
+  let grab = (pipeline v q w e.0 e.1.1 e.1.3).0 in
+  let bits = refresh v q w e.0 e.1.4 in
+  bits.0 ∙ bits.1 (grind_qf only (off,grab))
+
+-- Ordinary indexed stores cannot insert a fetch on the write. This
+-- keeps the previous IR in the first TXS sample and in each retry.
+pub indexed : (p : ℕ → Wire) → Tracks p → Indexed p → First p
+indexed p net h =
+  let s = p 63 in let v = p 69 in let w = p 75 in let x = p 81 in
+  let edge = net 10 in let e = net 11 in let f = net 12 in
+  let g = e.1 in let k = g.5 in
+  let sta = (refresh (p 57) (p 59) s (net 9).0 (net 9).1.4).0 ∙ h.0 in
+  let operand = no-fetch s (p 65) v edge (sym (edge.1.3.14 edge.0.1) ∙ h.1.0.0) ∙ sta in
+  let store = no-fetch v (p 71) w e (sym (g.3.14 e.0.1) ∙ h.1.2.0) ∙ operand in
+  let u = drive s (p 65) v edge in
+  let line : s 678 ≡ not (s 1357 || s 644) = edge.1.2.47 in
+  let prior : s 678 ≡ false = grind_qf only (sta,line,h.2.39) in
+  let go : s 248 ≡ false = grind_qf only (u.7.0,prior,h.1.2.22) in
+  let quiet : v 24 ≡ true =
+    let other : modify-class s ≡ false = grind_qf only sta in
+    grind_qf only (u.6.2,u.5.1,other,go) in
+  let accept : v 248 ≡ false = grind_qf only (u.4,h.3) in
+  let stage : v 678 ≡ not (v 1357 || v 644) = g.2.47 in
+  let mem : memory v ≡ true = grind_qf only (stage,h.1.2.21,h.1.2.22,operand) in
+  let out = after-store v (p 71) w (p 77) x e f quiet accept mem (grind_qf only operand) h.6 in
+  let prior-net = edge.1.5 in
+  let q1718 : p 65 1718 ≡ not (p 65 248) = prior-net.38 in
+  let v671 : v 671 ≡ p 65 1718 = prior-net.40 edge.0.6 ∙ prior-net.39 edge.0.3 in
+  let v14 : v 14 ≡ not ((v 671 || v 67) || v 323) = prior-net.43 in
+  let late : v 14 ≡ false = grind_qf only (v14,v671,q1718,u.1,go) in
+  let line1 : v 646 ≡ not (v 17) = k.45 in
+  let one : v 17 ≡ true = grind_qf only (line1,h.4) in
+  let guard : Guard v = (λ _. late,λ _ _. one) in
+  let timing = interlock v (p 71) w e.0 g.1 g.2 g.3 g.4 k guard in
+  let bit : v 1384 ≡ not (v 1300) = g.2.2 in
+  let br : v 1239 ≡ not ((((v 26 || v 971) || v 1576) || v 996) || v 1384) = k.25 in
+  let a : v 636 ≡ not (v 1239) = k.46 in
+  let b : v 967 ≡ not (v 636) = k.47 in
+  let no : (v 967 && v 1544) ≡ false = grind_qf only (b,a,br,bit,operand) in
+  let by : p 71 850 ≡ not (p 71 899) = k.34 in
+  let hold = timing.6 late (k.35 (grind_qf only (by,h.5))) no in
+  let low : w 862 ≡ false = grind only (accept,one,hold) in
+  (out.0,out.1,out.2,out.3,out.4,no-fetch w (p 77) x f low ∙ store)
+
+-- A local retry index starts at the last high of the store. The
+-- same equation covers the initial read, each stall and the release.
+abbrev pub attempt : (ℕ → Wire) → ℕ → Wire
+attempt p i = p (6 * (13 + i) + 3)
+
+abbrev pub Attempt : Wire → Type 0
+Attempt v =
+  (v 1156 ≡ true) × (ir v ≡ 0x95) × (v 248 ≡ not (v 89)) ×
+  (v 1384 ≡ true) × (v 1125 ≡ true)
+
+marks : (v q w : Wire) → Edge v q w → ir v ≡ 0x95 →
+  (v 1384 ≡ true) × (v 1125 ≡ true)
+marks v q w e tag =
+  let a : v 1384 ≡ not (v 1300) = e.1.2.2 in
+  let b : v 1125 ≡ v 1620 = e.1.2.11 e.0.1 in
+  (grind_qf only (a,tag),grind_qf only (b,tag))
+
+pub retries : (p : ℕ → Wire) → Tracks p → Indexed p → (i : ℕ) →
+  ((j : ℕ) → j < i → attempt p j 89 ≡ false) → Attempt (attempt p i)
+retries p net h zero stalls =
+  let first = indexed p net h in
+  let bits = marks (p 81) (p 83) (p 87) (net 13) first.5 in
+  (first.3,first.5,first.4,bits.0,bits.1)
+retries p net h (suc i) stalls =
+  let old = retries p net h i (λ j lt. stalls j (omega only lt)) in
+  let k = 13 + i in let v = attempt p i in let q = p (6 * k + 5) in
+  let w = p (6 * (k + 1) + 3) in
+  let hold = held v q w (net k) (old.2 ∙ ap not (stalls i omega)) in
+  let code = hold.1 ∙ old.1 in
+  let bits = marks w (p (6 * (k + 1) + 5)) (p (6 * (k + 1 + 1) + 3)) (net (k + 1)) code in
+  subst Attempt (ap p omega) (hold.2,code,hold.3,bits.0,bits.1)

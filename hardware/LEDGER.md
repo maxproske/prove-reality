@@ -17,7 +17,7 @@ still required of the chip histories.
 | Cartridge | [screen](../src/scope.rt) checks the length, program, font, `Bound`, `Lift`, `Fastest 167`, stages, kernel and `Hardware`. Its inputs are the very same bytes in the machine bus, vector and glyphs. Identity of the dump against [the recorded digest](../PROOF.md) is external. |
 | Start of clocks | [GatedClock](GatedClock.antt) takes adjacent switch and retention laws and alternating CLK0. [Cable](ClockRun.antt) connects the chip clocks. `Warm` takes reset pin and cell laws, WSYNC and held-cycle wiring. The frame still requires inactive RSYNC over the initial reference interval and normalized RES release. |
 | Reset to vector | `ResetWires` supplies reset cycles and bus direction. [Networks and VectorLaws](../tools/reset-start.py) require the settled switch, precharge, retention and bus laws on the prefix, including cartridge responses. They give a reset PC and byte registers. The `First → ... Mask` result is a separate conditional branch. It does not imply the later CPU trace. |
-| Processor and board | [Processor](Processor.antt) derives `CpuOutput`. The general entry point takes a live fetch and device relation. The cold route derives the device relation. It still requires the local instruction simulation, a live fetch at count 1,028, memory responses and electrical laws. [Coupling](Coupling.antt) derives `Transfer` from circuit, pad and retention laws. |
+| Processor and board | [Processor](Processor.antt) derives `CpuOutput`. The general entry point takes a live fetch and device relation. On the cold route [FetchWait](FetchWait.antt) derives the wait function, `Instruction` and device relation. [FetchCycle.Core](FetchCycle.antt) still needs the held-fetch and unstalled instruction simulations, with a live relation at count 1,028. The startup inputs include `EntryGates`, `LoopWires` and the [direction circuit](BranchPad.antt). [Coupling](Coupling.antt) derives `Transfer` from circuit, pad and retention laws. |
 | Horizontal timing | [Sweep](Sweep.antt) excludes physical RSYNC after the second pulse by covering every intervening clock. [GatedClock](GatedClock.antt) supplies local resets, finite scan groups and both timing traces. The finite startup scans still require inactive RSYNC. |
 | Device state | [Release](Release.antt) derives the cold device simulation. [SocketBus](SocketBus.antt) takes data pins for selected ROM and RAM reads with RDY high. Every other return value, including INTIM, can vary arbitrarily. [Continuous.timed](Continuous.antt) keeps the deterministic timer instance. |
 | Frame and lane | A TOP and a later draw endpoint select the latest TOP and first subsequent endpoint. Each lane uses that TOP's RAM. `clean` and `over` are the qualification tests. A visible score alone cannot establish those tests. Need to relate any qualifying observation to its actual frame and lane. |
@@ -494,3 +494,57 @@ VDEL, serializer drive and local electrical laws remain conditional.
   on the original in 453.95 s. The 222 staged and accepted inputs
   regenerated to the same manifest SHA-256
   `48bf6d1e2dbd064e6c593b998766e3fbddd79308b97437100505706fd867d17d`.
+
+### Deriving stalls and CPU timing
+
+* The cold theorem now constructs the wait function and the
+  [processor instruction relation](Processor.antt). It no longer
+  asks for either. [Refine.operand](Refine.antt) proves that every
+  decoded operation reads PC+1, even if it discards the byte.
+  [FetchCycle](FetchCycle.antt) recovers both cartridge bytes from
+  the socket using just earlier bus accesses and the current RDY.
+  The final-write guard and WSYNC propagate RDY up to the last
+  access. Intermediate stack and read-modify-write stores have A7
+  high. A whole instruction can therefore run after one ready fetch.
+* Prove RSYNC quiet up to any finite horizon by consuming one held
+  fetch or one accepted instruction. This works even for infinitely
+  many holds. Only then use horizontal progress and the decreasing
+  release delay to prove retries terminate. [FetchWait](FetchWait.antt)
+  relates the two logs with a wait on the first read alone.
+* Removed the final branch path and per-attempt read controls from
+  the loop inputs. [ChipPad](ChipPad.antt) and [BranchPad](BranchPad.antt)
+  derive direction, stall and the six final reads, including the
+  untaken BNE, from continuous local switch and latch laws. The
+  startup loop still needs retry buffers and held cell laws.
+  Independently matched 233 nets and 429 devices to pinned channel
+  data. All 216 clauses exercised, 9,882,156 enabled checks at
+  46,365 transitions including 8,502 held, zero misses. Sampling
+  the middle phase two ticks early caused 213,271 misses.
+* The remaining CPU obligation is substantial. At instruction 1,028
+  supply a live relation B. Prove that a held fetch asserts node 248
+  and preserves B for the next clock. For an accepted fetch prove
+  the clockwise addresses, directions and write data from valid
+  prefixes, and B at the next boundary on a valid ordinary step.
+  No model of the chip currently discharges this contract.
+* All 21 proof mutations failed at their intended declarations and
+  both clean controls passed. Fresh native AnTT checked 10,738
+  declarations in 12.42 s. Both kernels accepted 23,587 items in
+  2.002 s. Stock trial 37.91 s and build 231.56 s. Identical
+  executable to the preceding original-cartridge run. The 227
+  staged and checked inputs regenerated to the same manifest
+  SHA-256 `ef34db2737c3d60f4d831d6662f2bb2c5b6939c3a9b0b2aa7b9fd5f1afc7b473`.
+
+### Review at 09:03 UTC
+
+* Fetch-only retries survived the timing proof. The slowest
+  unresolved step is now choosing a small inductive CPU relation.
+  Compare a cut just after opcode fetch, when delayed register writes
+  have landed, with the proposed 195-node prefetch cut. Test
+  preservation with unknown past charges and arbitrary inputs before
+  generating proofs. A correlation on recorded runs cannot justify
+  forgetting a node.
+* For positions use the earlier cartridge HMOVE and consequent
+  circuit recovery to remove the two comparator initial conditions.
+  For video use the gap in each player's serial output to rule out
+  its contribution to the other player's pixels. Keep new monitor
+  checks in small native trials before the full stock acceptance.

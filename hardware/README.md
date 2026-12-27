@@ -70,23 +70,43 @@ Both entry points derive `CpuOutput`, all read directions on the strip,
 and the absence of any physical RSYNC after the second one. They use
 [Processor.System](Processor.antt). The general entry point takes a
 live fetch and device relation. The cold entry point constructs the
-device relation and requires the processor relation only after 1,028
-instructions. It still requires the startup gate, timing and data
-laws in `EntryGates`, `LoopPaths` and the other arguments to `from-cold`.
+device relation and the instruction simulation with retries. It still
+requires the startup gate, timing and data laws in `EntryGates`,
+`LoopWires` and the other arguments to `from-cold`.
 The cartridge check includes all twelve startup bytes. [StartupPad](StartupPad.antt)
 uses the read driver and WSYNC feedback for the two pre-loop steps.
-`FinalBranch` covers the last six reads through the untaken BNE.
+[ReadDirection](ReadDirection.antt) and [ChipPad](ChipPad.antt)
+use the direction request, phase transfers and instruction decoder.
+They supply the read direction, held control and two opcode lines in
+the stack path. [BranchPad](BranchPad.antt) uses these same circuits
+and the last two loop iterations to derive `FinalBranch` through the
+untaken BNE.
 
-The order of the proofs matters. [Erase](Erase.antt) uses the 128
-RAM stores in the second half of the clearing loop. [Untimed](Untimed.antt)
-then restarts the cartridge graph from that CPU and RAM on a bus with
-arbitrary read delays. It excludes physical RSYNC and proves that the
-slot after any TIA write is a read. Only then is the free scan used
-to determine the wait times. [Wsync](Wsync.antt) derives RDY and the
-next hold state from the switches and local feedback. [Release](Release.antt)
-derives the device simulation. At phase 75 a WSYNC does not hold
-physical RDY low. The model sets its hold flag but assigns zero delay
-at phase zero. The next read reconciles the two.
+The order of the proofs matters.
+
+1. [Erase](Erase.antt) uses the 128 RAM stores in the second half of
+   the clearing loop. The CPU simulation starts at instruction 1,028.
+   Its open `FetchCycle.Core` obligations are a relation `B` at that
+   boundary, hold at node 248 and preservation of `B` on a stalled
+   fetch, and local output and successor laws for an instruction
+   beginning with RDY high. Each output law may use only successful
+   earlier accesses and RDY on its own clock.
+2. [FetchCycle](FetchCycle.antt) recovers the opcode and the PC+1
+   read, even for discarded operands. The checked graph puts every
+   intermediate write outside the TIA. [Wsync](Wsync.antt) therefore
+   keeps RDY high after every nonfinal access. No stall on a
+   provisional page-crossing read has to be simulated.
+3. [Untimed.certified](Untimed.antt) carries the graph and RAM
+   relation through the resulting instruction. A held fetch consumes
+   one clock and preserves RAM. Induction on the requested interval
+   proves that RSYNC remains quiet, even without a bound on retry
+   length. This is enough to derive the free-running scan.
+4. [FetchWait](FetchWait.antt) uses that scan to count down the
+   actual hold latch. It derives `Processor.Instruction` and its
+   wait function. [Release](Release.antt) derives the device
+   simulation. At phase 75 a WSYNC does not hold RDY low. The model
+   sets its hold flag but assigns zero delay at phase zero. The next
+   read reconciles the two.
 
 * `Broadcast.power-on` needs only the gated switch and retention laws,
   the common clock cable, and CPU reset cells with RES low through

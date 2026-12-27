@@ -18,10 +18,10 @@ from Rattle.dragster.crate.proofs.Coupling use Circuit as Gates, Wires, transfer
 from Rattle.dragster.crate.proofs.Coupling use slot as reset-slot, quiet as no-sync
 from Rattle.dragster.crate.proofs.Wsync use wsync, Feedback as ReadyCable
 from Rattle.dragster.crate.proofs.SocketBus use samples, Socket as Responses, memory
-from Rattle.dragster.crate.proofs.Release use start as service
+from Rattle.dragster.crate.proofs.FetchWait use connect as service
 from Rattle.dragster.crate.proofs.Erase use Clear as ClearRam, equal as cleared
 from Rattle.dragster.crate.proofs.Untimed use cut as reached-state
-from Rattle.dragster.crate.proofs.Processor use Instruction
+from Rattle.dragster.crate.proofs.FetchCycle use Core as ProcessorCore
 from Rattle.dragster.crate.proofs.Processor use System, From, At as Live, total, live, onward, output as all-writes, pin, continue
 from Rattle.dragster.crate.proofs.RasterLock use seed as epoch-time
 from Rattle.dragster.crate.proofs.Sweep use Clear as NoReset, after as beyond
@@ -29,6 +29,10 @@ from Prim.Native.Nat use suc, zero
 from Rattle.dragster.crate.proofs.ClockPad use Phi2Pad, phi2
 from std.Path use ap, subst, sym, fun_ext, ◌∙◌
 from Rattle.dragster.specs.Position use DelayCode, Initialized, Prologue, BootCode
+from Rattle.dragster.crate.proofs.BranchPad use Circuit as ReadCircuit, Inputs as LastInputs, finish as last-read
+from Rattle.dragster.crate.proofs.ChipPad use
+  Tracks as PinTracks, window as pin-tracks, Indexed as PinIndex, indexed as pin-index,
+  attempt as pin-attempt, retries as pin-retries
 from Rattle.dragster.crate.proofs.StartupPad use ReadStep, step as read-clock
 from Rattle.dragster.crate.proofs.PlayerGuard use Prefix as PlayerPrefix
 from Rattle.dragster.crate.proofs.VerticalSync use stamp as player-stamp
@@ -1231,16 +1235,31 @@ second-wait beam cpu clk cable board addr wr laws groups mirror store gates link
     store omega omega scan same (λ bad. grind only bad) gates link quiet in
   (pulse,seed,ready.0,ready.1,ready.2)
 
-abbrev pub DelayedStack : List ℕ → Cpu → (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
-DelayedStack rom c beam cpu m =
+abbrev StackBody : List ℕ → Cpu → (ℕ → Wire) → ℕ → Type 0 → Type 0
+StackBody rom c cpu m front =
   let f = high-read cpu m in let p = low-read cpu (suc m) in
   let v = high-read cpu (suc m) in let q = low-read cpu (suc (suc m)) in
-  ReadInputs (WaitPort beam cpu) beam cpu m × StorePc cpu × Cells (cpu 71) (cpu 75) (cpu 77) ×
+  front × StorePc cpu × Cells (cpu 71) (cpu 75) (cpu 77) ×
   (cpu 71 1186 ≡ false) × (cpu 77 1186 ≡ false) × (cpu 77 534 ≡ false) ×
   (4096 ≤ ahead c.pc 2 % 8192) × (f 1237 ≡ true → DataPins f (get_or rom (offset f) 0)) ×
   (get_or rom (ahead c.pc 2 % 2048) 0 % 256 ≡ 0x9A) ×
   Load f p × Cells p v q × TxsPath p v q × (p 1350 ≡ false) × (p 926 ≡ false) ×
   TxsTiming f p v × (f 539 ≡ true) × (p 596 ≡ true) × (p 959 ≡ true)
+
+abbrev pub DelayedStack : List ℕ → Cpu → (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
+DelayedStack rom c beam cpu m =
+  StackBody rom c cpu m (ReadInputs (WaitPort beam cpu) beam cpu m)
+
+-- CPU devices required by the stack proof, with direction, phases,
+-- the saved request and the two opcode lines supplied by ChipPad.
+abbrev pub RetryGates : (ℕ → Wire) → ℕ → Type 0
+RetryGates cpu m =
+  let p = low-read cpu in let v = high-read cpu in
+  ((i : ℕ) → i ≤ m → Buffers (v i) × Cells (p i) (v i) (p (suc i)) ×
+   (p (suc i) 534 ≡ false) × (p (suc i) 1186 ≡ false)) ×
+  ((i : ℕ) → i < m →
+   let r = v i in let q = p (suc i) in let s = v (suc i) in
+   Freeze r q × Latch r q s × LowHold r q)
 
 abbrev pub ResumedStack : Cpu → (ℕ → Wire) → ℕ → Type 0
 ResumedStack c cpu m =
@@ -1725,7 +1744,8 @@ StoreCycle rom keys c d beam cpu =
     Indexed rom keys c d x u r v ×
     (Six beam raw 66 → (v 89 ≡ true) × (beam 75 1482 ≡ false)) ×
     (let dest = (pad-byte u + c.x) % 256 in
-     Transfer beam cpu → tia dest ≡ true → Write (beam 76) (beam 77) dest c.a)))
+     Transfer beam cpu → tia dest ≡ true → Write (beam 76) (beam 77) dest c.a))) ×
+  (ir (cpu 59) ≡ 0x95)
 
 store-cycle : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (beam cpu : ℕ → Wire) →
   Clock beam → Cable beam cpu → beam 57 1482 ≡ false → cpu 57 402 ≡ false →
@@ -1808,7 +1828,7 @@ store-cycle rom keys c d beam cpu clk cable clear low pc acc decode index pins h
           (cycle.2,cycle.0)),
         λ transfer sel.
           let out = route beam cpu 12 dest c.a clk cable transfer sel (actual,value,store.2) in
-          capture beam cpu 72 dest c.a cable (levels beam 12 clk) sel out)))
+          capture beam cpu 72 dest c.a cable (levels beam 12 clk) sel out)),code)
 
 -- Windows advance by the actual wait plus eleven CPU cycles. There
 -- is no independent sample origin for a later iteration.
@@ -1832,15 +1852,30 @@ ClearInputs rom c beam cpu waits =
 
 -- The CPU paths can use the timing result once it has been derived
 -- from the write pins. They do not have to supply it.
-abbrev pub LoopPaths : List ℕ → Cpu → (ℕ → Wire) → (ℕ → Wire) → (ℕ → ℕ) → Type 0
-LoopPaths rom c beam cpu waits =
+abbrev LoopBody : List ℕ → Cpu → (ℕ → Wire) → (ℕ → Wire) → (ℕ → ℕ) →
+  (Cpu → (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0) → Type 0
+LoopBody rom c beam cpu waits front =
   (i : ℕ) → i < 256 →
   let x = clear-index c i in let m = waits i in
   let b = clear-frame beam waits i in let p = clear-frame cpu waits i in
   let v = skip p m in
-  (WaitInputs (WaitPort b p) b p m → DelayedStack rom x b p m) × RetryPc p m × IncrementInputs rom x v (DummyPc v) ×
+  front x b p m × RetryPc p m × IncrementInputs rom x v (DummyPc v) ×
   BranchRead rom x v × BranchCycles v ×
   (i < 255 → (v 107 1544 ≡ false → Backward rom x v) × ReturnBus rom x v × NextGates rom x v)
+
+abbrev pub LoopWires : List ℕ → Cpu → (ℕ → Wire) → (ℕ → Wire) → (ℕ → ℕ) → Type 0
+LoopWires rom c beam cpu waits =
+  LoopBody rom c beam cpu waits (λ x b p m. StackBody rom x p m (RetryGates p m))
+
+abbrev Launch : (ℕ → Wire) → Type 0
+Launch p =
+  (ir (p 59) ≡ 0x95) × StorePath (p 59) (p 63) (p 65) (p 69) (p 71) (p 75) ×
+  ReadDecode (p 59) (p 63) (p 65) × (p 69 89 ≡ true)
+
+abbrev pub LoopPaths : List ℕ → Cpu → (ℕ → Wire) → (ℕ → Wire) → (ℕ → ℕ) → Type 0
+LoopPaths rom c beam cpu waits =
+  LoopBody rom c beam cpu waits (λ x b p m.
+    WaitInputs (WaitPort b p) b p m → Launch p → DelayedStack rom x b p m)
 
 abbrev pub ClearState : Cpu → (ℕ → Wire) → (ℕ → Wire) → (ℕ → ℕ) → ℕ → Type 0
 ClearState c beam cpu waits i =
@@ -2181,7 +2216,9 @@ timed-walk rom c beam cpu waits paths timing ready start initial (suc i) lt =
     remember (clear-frame cpu waits) i (prior.0.5,prior.0.7) prior.1 (omega only le) in
   let addr = store.0.2 ∙ y in
   let delay = timing (suc i) lt carry (addr,store.0.4) saved in
-  let next = store.1 (waits (suc i)) ((paths (suc i) lt).0 delay) in
+  let launch : Launch (clear-frame cpu waits (suc i)) =
+    ((back.2 path.1).0.2,path.2.5,path.2.4.23,rd) in
+  let next = store.1 (waits (suc i)) ((paths (suc i) lt).0 delay launch) in
   ((clk,link,y,prior.0.3,prior.0.4,
     addr,store.0.3 ∙ prior.0.3,store.0.4,next),saved,carry)
 
@@ -2213,7 +2250,7 @@ timed-loop rom keys c d beam cpu waits clk cable entry pc x a operand path hold 
   let dest : pads (cpu 75) ≡ 0 = indexed.4 ∙ omega only (arg,x) in
   let delay = timing 0 omega store.4 (dest,store.7) (λ bad. grind only bad) in
   let start : ClearState c beam cpu waits 0 =
-    (clk,cable,x,a,refl,dest,store.8 ∙ a,store.7,first.2 (waits 0) ((paths 0 omega).0 delay)) in
+    (clk,cable,x,a,refl,dest,store.8 ∙ a,store.7,first.2 (waits 0) ((paths 0 omega).0 delay (store.11,path.0.15,z.23,store.3))) in
   let seen = timed-walk rom c beam cpu waits paths timing ready start store.4 i lt in
   let state = seen.0 in
   let w = timing i lt seen.2 (state.5,state.7) seen.1 in
@@ -2238,7 +2275,7 @@ pub clear-loop : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
 clear-loop rom keys c d beam cpu waits clk cable entry pc x a operand path hold z one two h i lt =
   let paths : LoopPaths rom c beam cpu waits = λ j le.
     let row = h j le in
-    ((λ _. row.0),row.1,row.2,row.3,row.4,λ small.
+    ((λ _ _. row.0),row.1,row.2,row.3,row.4,λ small.
       let next = row.5 small in (next.0,next.1,next.2.0)) in
   let ready : DummyReady beam cpu waits = λ j le _ _ _. ((h j (omega only le)).5 (omega only le)).2.1 in
   let timing : StoreTiming beam cpu waits = λ j le _ _ _. (h j le).0.0.3 in
@@ -3249,6 +3286,35 @@ television rom bound lift fastest checks font program hw keys initial chip tia e
        (λ i _. reached i),
        mirrors rom keys c d cpu sys bound pc valid hw.1.2 hw.1.4 hw.1.5 (λ i _. reached i))))
 
+-- Inputs to the final six reads. Use the branch returning to the last
+-- indexed store and its actual successor, without predicting any IR.
+last-registers : (rom : List ℕ) (c : Cpu) (b p : ℕ → Wire) (m : ℕ) → m ≡ 0 →
+  Clock b → Cable b p → ResumedStack c p m → RetryPc p m →
+  IncrementInputs rom c (skip p m) (DummyPc (skip p m)) →
+  (p 83 879 ≡ true) × (ir (p 83) ≡ 0x9A) × (p 87 539 ≡ false) ×
+  (p 95 879 ≡ true) × (ir (p 95) ≡ 0xE8) × (p 99 1011 ≡ false)
+last-registers rom c b p zero short clk cable state retry inc =
+  let out = delayed-next rom c b p 0 clk cable state retry inc in
+  (state.1,state.2,state.6,inc.10,out.1,inc.12)
+last-registers rom c b p (suc m) short clk cable state retry inc = absurd (omega only short)
+
+last-inputs : (rom : List ℕ) (c : Cpu) (beam cpu : ℕ → Wire) (w : ℕ → ℕ) (i : ℕ) →
+  i < 255 → w (suc i) ≡ 0 → LoopPaths rom c beam cpu w →
+  ClearState c beam cpu w i → ClearState c beam cpu w (suc i) →
+  let p = clear-frame cpu w (suc i) in
+  p 69 89 ≡ true → p 75 89 ≡ true → LastInputs p
+last-inputs rom c beam cpu w i small short paths prev state rdy1 rdy2 =
+  let lt : i < 256 = omega only small in
+  let branch = clear-branch rom c beam cpu w paths i lt prev in
+  let back = (paths i lt).5 small in
+  let y : ((clear-index c i).x + 1) % 256 ≡ suc i = omega only (small,prev.2) in
+  let taken = branch.3 back.0 (ap (λ n. eqb n 0) y ∙ grind_qf) in
+  let first = (taken.2 back.1).0 in
+  let j = suc i in let a = paths j (omega only small) in
+  let late = last-registers rom (clear-index c j) (clear-frame beam w j) (clear-frame cpu w j)
+    (w j) short state.0 state.1 state.8 a.1 a.2 in
+  (first.2,back.2.5,rdy1,rdy2,a.1.0.1,late.0,late.1,late.2,late.3,late.4,late.5)
+
 pub bridge : (rom : List ℕ) (keys : Inputs) (start : Cpu) (initial : Machine)
   (tia chip : ℕ → Wire) (extra : ℕ) →
   let s = window tia tia in let r = cpu-window tia chip in
@@ -3272,7 +3338,8 @@ pub bridge : (rom : List ℕ) (keys : Inputs) (start : Cpu) (initial : Machine)
   (Suffix rom keys start initial cpu → CpuOutput rom keys start initial cpu) ×
   (let after = run Machine (bus rom keys) 1028 start initial in
    CpuOutput rom keys start initial cpu ↔ CpuOutput rom keys after.0 after.1 cpu) ×
-  ((run Machine (bus rom keys) 1028 start initial).1.beam.now ≡ elapsed w 255 + 18) × StartupCode rom
+  ((run Machine (bus rom keys) 1028 start initial).1.beam.now ≡ elapsed w 255 + 18) × StartupCode rom ×
+  LastInputs (clear-frame cpu w 255)
 bridge rom keys start initial tia chip extra bytes pc origin before edges common warm transfer
     groups circuit ret quiet entry path hold z one two paths =
   let s = window tia tia in let r = cpu-window tia chip in
@@ -3293,9 +3360,10 @@ bridge rom keys start initial tia chip extra bytes pc origin before edges common
   let controls-at = controls beam cpu (elapsed w 255 + 2) board.0.0 board.0.1 quiet.0 in
   let a = controls-at 0 omega in let b = controls-at 1 omega in
   let indexed : IndexedPath rom cpu = (path,(a.0,a.1,a.2),(b.0,b.1,b.2)) in
-  let prior = (entry sta indexed one two).4 in
+  let installed = entry sta indexed one two in
+  let prior = installed.4 in
   let wait = board.1 0 omega prior (state.5,state.7) (λ bad. grind only bad) in
-  let txs = (row.0 wait).8 in
+  let txs = (row.0 wait (installed.11,path.15,z.23,installed.3)).8 in
   let inc = delayed-next rom first.0 beam cpu (w 0) state.0 state.1 state.8 row.1 row.2 in
   let taken = (inc.5 row.3).2 ∙ ap (λ x. eqb ((x + 1) % 256) 0) ready.1 in
   let displacement = (again.0 taken).3 in
@@ -3318,9 +3386,12 @@ bridge rom keys start initial tia chip extra bytes pc origin before edges common
   let seed : (release-at initial + 34) % 76 ≡ (extra + 12 + 34) % 76 =
     omega only (origin.0,origin.1) in
   let done = (wrap rom keys start initial code pc).4 in
+  let final = loop 255 omega in
+  let last = last-inputs rom first.0 beam cpu w 254 omega refl paths (loop 254 omega).0.0 final.0.0
+    (final.2 10 omega omega) (final.2 11 omega omega) in
   (stores, rdys, fetches, complete-output rom keys start initial cpu code pc physical,
    reduce-output rom keys start initial cpu code pc physical,
-   done ∙ omega only (origin.0,seed,elapsed-time extra w (elapsed w) time 255),code)
+   done ∙ omega only (origin.0,seed,elapsed-time extra w (elapsed w) time 255),code,last)
 
 abbrev pub EntryGates : List ℕ → Wire → (ℕ → Wire) → (ℕ → Wire) → Type 0
 EntryGates rom old beam cpu =
@@ -3435,7 +3506,8 @@ pub from-cold : (rom : List ℕ) (keys : Inputs) (initial : Machine) (tia chip :
   (Suffix rom keys c d cpu → CpuOutput rom keys c d cpu) ×
   (let after = run Machine (bus rom keys) 1028 c d in
    CpuOutput rom keys c d cpu ↔ CpuOutput rom keys after.0 after.1 cpu) ×
-  ((run Machine (bus rom keys) 1028 c d).1.beam.now ≡ elapsed w 255 + 18) × StartupCode rom
+  ((run Machine (bus rom keys) 1028 c d).1.beam.now ≡ elapsed w 255 + 18) × StartupCode rom ×
+  LastInputs (clear-frame cpu w 255)
 from-cold rom keys initial tia chip extra bound vector-value bytes before edges common warm
     reset networks laws first h transfer groups circuit ret quiet path hold z one two paths =
   let s = window tia tia in let r = cpu-window tia chip in
@@ -3594,6 +3666,48 @@ player-prefix rom keys c d beam cpu extra board h tail match stop =
               grind only (addr,bounds.1,bounds.2,top,sum) ]
       | inr last ↦ grind_qf only (tail-read beam cpu w board h.0 tail n last (omega only (stop,bound))) ]
 
+-- Use the switch equations on the very same CPU frame as the stack
+-- transfer. The launch is obtained inside timed-loop or timed-walk.
+-- The following RDY samples are obtained inside the TIA wait proof.
+wire-reader : (rom : List ℕ) (c : Cpu) (b p : ℕ → Wire) (m : ℕ) →
+  Clock b → Cable b p → PinTracks p → StackBody rom c p m (RetryGates p m) →
+  WaitInputs (WaitPort b p) b p m → Launch p → DelayedStack rom c b p m
+wire-reader rom c b p m clk cable tracks h wait launch =
+  let no : p 69 646 ≡ false = grind_qf only h.1.1.8 in
+  let pins : PinIndex p = (launch.0,launch.1,launch.2,launch.3,no,h.1.4.1,h.1.4.3) in
+  let out = pin-index p tracks pins in
+  let start : 0 < m → Started b = λ positive.
+    let port = wait.1 positive in
+    let addr = pads (p 75) in let val = pad-byte (p 75) in
+    let seen = route b p 12 addr val clk cable port.0 port.1 (refl,refl,out.0) in
+    let sent = capture b p 72 addr val cable (levels b 12 clk) port.1 seen in
+    wait-pulse (b 76) (b 77) (b 78) addr val sent port.2 port.3 in
+  let stops = (wait-pins b p m (wait.0,start,wait.2,wait.3,wait.4,wait.5)).0 in
+  let same : (i : ℕ) → high-read p i ≡ pin-attempt p i =
+    λ i. ap p (omega only (retry-index i)) in
+  let links : ReadInputs (WaitPort b p) b p m =
+    (out.3,
+     λ i le.
+       let a = h.0.0 i le in
+       ((tracks (retry i)).0.2,a.0,a.1,a.2,a.3),
+     λ i lt.
+       let a = h.0.1 i lt in let e = tracks (retry (suc i)) in
+       let marks = pin-retries p tracks pins i (λ j smaller.
+         sym (ap (λ v. v 89) (same j)) ∙ stops j (omega only (smaller,lt))) in
+       (e.1.1.3 e.0.4,a.0,ap (λ v. v 1384) (same i) ∙ marks.3,
+        ap (λ v. v 1125) (same i) ∙ marks.4,a.1,a.2),
+     wait) in
+  (links,h.1,h.2,h.3,h.4,h.5,h.6,h.7,h.8,h.9,h.10,h.11,h.12,h.13,h.14,h.15,h.16,h.17)
+
+pub loop-wires : (rom : List ℕ) (c : Cpu) (beam cpu : ℕ → Wire) (w : ℕ → ℕ) →
+  Board beam cpu → ReadCircuit cpu → LoopWires rom c beam cpu w → LoopPaths rom c beam cpu w
+loop-wires rom c beam cpu w board silicon devices i lt =
+  let h = devices i lt in let local = loop-board beam cpu w board i in
+  let p = clear-frame cpu w i in
+  let net = pin-tracks beam cpu p (elapsed w i) board.0 board.1 silicon (frame-sample cpu w i) in
+  (wire-reader rom (clear-index c i) (clear-frame beam w i) p (w i) local.0 local.1 net h.0,
+   h.1,h.2,h.3,h.4,h.5)
+
 -- The first unproved instruction refinement is now at the first
 -- opcode after clearing. The reset paths also cover every physical
 -- clock from the last RSYNC up to that cut.
@@ -3613,18 +3727,17 @@ pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 16
   WaitCircuit (skip beam 22) (skip cpu 22) (initial-line s row) phase →
   ReturnScan (clear-frame beam w 3) (clear-frame cpu w 3) → QuietPaths beam cpu extra →
   IndexedGates rom cpu → IndexHold cpu → ZeroSelect (cpu 59) (cpu 63) (cpu 65) (cpu 69) (cpu 71) (cpu 75) →
-  LoopPaths rom (run Machine (bus rom keys) 4 c d).0 beam cpu w →
+  LoopWires rom (run Machine (bus rom keys) 4 c d).0 beam cpu w →
   let b = bus rom keys in let after = run Machine b 1028 c d in
-  FinalBranch cpu w → Responses rom cpu d.ram → ((i : ℕ) → ReadyCable beam cpu i) →
-  (wait : ℕ → ℕ) (B : Cpu → ℕ → Type 0) →
-  Instruction cpu wait B → B after.0 after.1.beam.now →
+  ReadCircuit cpu → Responses rom cpu d.ram → ((i : ℕ) → ReadyCable beam cpu i) →
+  (B : Cpu → ℕ → Type 0) → ProcessorCore cpu B → B after.0 after.1.beam.now →
   Gates beam → Wires beam cpu → Video beam → Bounds gain noise →
   (k n : ℕ) → let pc = λ (i : ℕ). (run Machine b i c d).0.pc in
   k ≤ n → pc k ≡ TOP → pc n ≡ 0xF226 →
   Frame rom keys c d vector-cpu beam gain noise n
 cold-television rom bound lift fastest checks font program hw initial chip tia extra gain noise
-    before edges common warm reset networks laws first h groups circuit ret quiet path hold z paths
-    tail sock ready wait B proc fetch gates wires video limits k n le top end =
+    before edges common warm reset networks laws first h groups circuit ret quiet path hold z devices
+    silicon sock ready B proc fetch gates wires video limits k n le top end =
   let s = window tia tia in let beam = later (skip s (suc (suc extra))) in
   let cpu = running (vector-phase (skip (cpu-window tia chip) (suc (suc extra)))) in
   let c = registers (cpu 5) in let d = cold-state initial extra beam in
@@ -3634,6 +3747,7 @@ cold-television rom bound lift fastest checks font program hw initial chip tia e
   transmit rom bound lift fastest checks font program hw keys d chip tia extra gain noise
     before edges common warm reset networks laws (λ pc valid board.
       let clock = read-clock beam cpu board.0 board.1 gates wires ready in
+      let paths = loop-wires rom (run Machine b 4 c d).0 beam cpu w board silicon devices in
       let prefix = from-cold rom keys initial tia chip extra bound hw.1.5.0 hw.1.5.1 before edges common warm
         reset networks laws first h board.2 groups circuit ret quiet path hold z (clock 9) (clock 10) paths in
       let ok = total rom keys c d bound pc valid in
@@ -3642,6 +3756,8 @@ cold-television rom bound lift fastest checks font program hw initial chip tia e
       let on = (epoch-time rom keys c d bound pc valid hw.1.2).0 in
       let hit = prefix.0 67 omega in
       let low = hit.1 in
+      let tail : FinalBranch cpu w = last-read beam cpu (clear-frame cpu w 255) (elapsed w 255)
+        board.0 board.1 silicon (frame-sample cpu w 255) prefix.7 in
       let cold = no-more rom keys c d beam cpu extra board quiet tail prefix.0 in
       let clear : ((j : ℕ) → cut.1.beam.now < j → request-reset (pin cpu j) ≡ false) →
           NoReset rom keys cpu c d = λ later j lo.
@@ -3668,10 +3784,10 @@ cold-television rom bound lift fastest checks font program hw initial chip tia e
       let time : ClearTiming extra w (elapsed w) = (refl,λ _. refl,loop-delay extra holds refl (λ _. refl)) in
       let stamp = elapsed-time extra w (elapsed w) time in
       let distance : cut.1.beam.now ≡ q + 2073 = omega only (low,prefix.5,stamp 255,stamp 67) in
-      let boot = service rom beam cpu q d.ram cut.0 cut.1 wait B hw.1.4 placed ram sock proc fetch
+      let boot = service rom beam cpu q d.ram cut.0 cut.1 B hw.1.4 placed ram sock proc fetch
         (omega only distance) (omega only (done.6,distance)) done.5
         (λ j lo hi. (cold j (omega only (lo,low)) (omega only (hi,prefix.5))).1)
-        origin board.1 gates wires ready in
+        origin board.0 board.1 silicon gates wires ready in
       let sys = boot.0 in let at = boot.1 in
       let suffix = all-writes rom keys cpu sys cut.0 cut.1 at (continue rom keys c d ok 1028) in
       (sys,(prefix.4.1 suffix,clear boot.2,onward rom keys cpu sys c d 1028 ok at,

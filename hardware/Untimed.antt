@@ -153,9 +153,6 @@ monitor-step rom cpu wait graph c mem t placed valid rd =
     safe.1 (λ ok j lo hi. absurd (omega only (lo,hi))) rd valid in
   λ j lo hi. (no j lo hi,final j lo hi)
 
-abbrev Live : Pads → Ram → (Cpu → ℕ → Type 0) → Cpu → Raw → Type 0
-Live cpu initial B c d = (d.0 ≡ memory cpu initial d.1.0) × B c d.1.0
-
 opcode : (rom : List ℕ) (cpu : Pads) (initial : Ram) (wait : ℕ → ℕ) (B : Cpu → ℕ → Type 0) →
   Socket rom cpu initial → Instruction cpu wait B → (c : Cpu) (t : ℕ) → B c t → pin cpu (t + 1) 1156 ≡ true
 opcode rom cpu initial wait B sock processor c t live =
@@ -164,27 +161,30 @@ opcode rom cpu initial wait B sock processor c t live =
     (simulate rom cpu initial wait sock) c (t,[]) d (processor c t live).0 in
   reads cpu t (wait t) (c.pc % 8192) f.1 (t + 1) omega omega
 
-one : (rom : List ℕ) (cpu : Pads) (initial : Ram) (wait : ℕ → ℕ) (B : Cpu → ℕ → Type 0) →
-  Socket rom cpu initial → Instruction cpu wait B → (graph : RasterSafe rom) →
-  (c : Cpu) (mem : Ram) (t : ℕ) → Placed graph c mem → mem ≡ memory cpu initial t → B c t →
-  let z = step Raw (line rom cpu wait) c (mem,(t,[])) in
-  (t < z.1.1.0) × Placed graph z.0 z.1.0 × Live cpu initial B z.0 z.1 ×
-  ((j : ℕ) → t < j → j ≤ z.1.1.0 → Ordinary cpu j)
-one rom cpu initial wait B sock processor graph c mem t placed same live =
+-- Move one certified list of pins through the graph. This argument
+-- needs just the current instruction. The successor direction is
+-- consulted only to close the final TIA write.
+pub certified : (rom : List ℕ) (cpu : Pads) (initial : Ram) (wait : ℕ → ℕ) →
+  Socket rom cpu initial → (graph : RasterSafe rom) →
+  (c : Cpu) (t : ℕ) → Placed graph c (memory cpu initial t) →
+  let x = step Cursor (port cpu wait) c (t,[]) in Valid cpu wait x.1.1 →
+  (t < x.1.0) × Placed graph x.0 (memory cpu initial x.1.0) × Fine x.2 ×
+  (pin cpu (x.1.0 + 1) 1156 ≡ true → (j : ℕ) → t < j → j ≤ x.1.0 → Ordinary cpu j)
+certified rom cpu initial wait sock graph c t placed valid =
+  let mem = memory cpu initial t in
   let m = line rom cpu wait in let d : Raw = (mem,(t,[])) in let z = step Raw m c d in
-  let i = processor c t live in let p = port cpu wait in let x = step Cursor p c (t,[]) in
+  let p = port cpu wait in let x = step Cursor p c (t,[]) in
   let sim = instruction Cursor Raw p m (λ z. Valid cpu wait z.1) (Match cpu initial)
-    (simulate rom cpu initial wait sock) c (t,[]) d i.0 in
-  let h = sim.1 (refl,same) in
-  let follows = next rom cpu wait graph c d placed in
-  let ready = i.1 (subst Fine h.1.1 follows.1) in
-  let tick = fetch m (λ w. w.1.0) (λ w a. omega,λ w a v. omega) c d in
-  let new : Live cpu initial B z.0 z.1 =
-    (h.0.1 ∙ ap (λ u. memory cpu initial u.0) h.0.0,
-     subst (λ u. B u z.1.1.0) (sym h.1.0) (subst (λ u. B x.0 u.0) h.0.0 ready)) in
-  let ok = subst (λ u. Valid cpu wait u.1) h.0.0 i.0 in
-  let rd = opcode rom cpu initial wait B sock processor z.0 z.1.1.0 new.1 in
-  (tick,follows.0,new,monitor-step rom cpu wait graph c mem t placed ok rd)
+    (simulate rom cpu initial wait sock) c (t,[]) d valid in
+  let h = sim.1 (refl,refl) in let follows = next rom cpu wait graph c d placed in
+  let tick = fetch p (λ w. w.0) (λ w a. omega,λ w a v. omega) c (t,[]) in
+  let dest = subst (Placed graph x.0) h.0.1
+    (subst (λ r. Placed graph r z.1.0) h.1.0 follows.0) in
+  let ok = subst (λ u. Valid cpu wait u.1) h.0.0 valid in
+  let end = ap (λ u. u.0) h.0.0 in
+  (tick,dest,subst Fine h.1.1 follows.1,
+    λ rd j lo hi. monitor-step rom cpu wait graph c mem t placed ok
+      (ap (λ k. pin cpu (k + 1) 1156) (sym end) ∙ rd) j lo (omega only (hi,end)))
 
 cover : (rom : List ℕ) (cpu : Pads) (initial : Ram) (wait : ℕ → ℕ) (B : Cpu → ℕ → Type 0) →
   Socket rom cpu initial → Instruction cpu wait B → (graph : RasterSafe rom) →
@@ -194,13 +194,15 @@ cover : (rom : List ℕ) (cpu : Pads) (initial : Ram) (wait : ℕ → ℕ) (B : 
 cover rom cpu initial wait B sock processor graph zero c mem t placed same live j lo hi =
   absurd (omega only (lo,hi))
 cover rom cpu initial wait B sock processor graph (suc fuel) c mem t placed same live j lo hi =
-  let m = line rom cpu wait in let z = step Raw m c (mem,(t,[])) in
-  let h = one rom cpu initial wait B sock processor graph c mem t placed same live in
-  let split : (j ≤ z.1.1.0) ⊎ (z.1.1.0 < j) = omega in
+  let x = step Cursor (port cpu wait) c (t,[]) in let ins = processor c t live in
+  let h = certified rom cpu initial wait sock graph c t (subst (Placed graph c) same placed) ins.0 in
+  let state = ins.1 h.2 in
+  let rd = opcode rom cpu initial wait B sock processor x.0 x.1.0 state in
+  let split : (j ≤ x.1.0) ⊎ (x.1.0 < j) = omega in
   elim split [
-    inl here ↦ h.3 j lo here
-  | inr later ↦ cover rom cpu initial wait B sock processor graph fuel z.0 z.1.0 z.1.1.0
-      h.1 h.2.0 h.2.1 j later (omega only (hi,h.0)) ]
+    inl here ↦ h.3 rd j lo here
+  | inr later ↦ cover rom cpu initial wait B sock processor graph fuel x.0
+      (memory cpu initial x.1.0) x.1.0 h.1 refl state j later (omega only (hi,h.0)) ]
 
 -- Every slot is covered, with no upper limit on the number or length
 -- of stalls and no TIA, counter, RSYNC or WSYNC premise.
