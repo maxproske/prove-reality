@@ -156,10 +156,17 @@ RAM and beam phase are arbitrary.
   $1002 on the original cartridge. `RiotPair.read-pair` gives the
   two pin reads at 21 and 27 and their device effects starting from
   the first step's result. Two more `Six` intervals give RDY high
-  and WSYNC clear at 27 and 33. The other registers at 29 and the
-  next opcode load remain open. The switch laws and agreement of
-  physical device storage with the device model remain premises
-  or separate obligations.
+  and WSYNC clear at 27 and 33.
+  With the first instruction's register laws, `DecimalBytes`,
+  `DecimalStatus` and two more instances of `Cells`, all registers
+  at 29 equal the CPU returned by two successive calls to `Step`.
+  The first result supplies the second step's CPU and device state.
+  The old instruction bits still drive the first half of the second
+  instruction. On the second half the decimal write replaces the
+  interrupt-mask write, so the I latch has to feed back through
+  334 and 1078 with the BRK signal low. The switch laws and inactive
+  SO samples are inputs. The next opcode load and correspondence
+  between physical storage and the device model remain open.
 * [StartupBus.deliver](StartupBus.antt) combines two separate obligations.
   `Output` requires the CPU address, data and direction for instruction-final
   TIA writes. `Transfer` requires the R/W wire, capture network and

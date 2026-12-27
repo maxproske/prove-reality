@@ -2073,9 +2073,9 @@ for j in (0, 3, 7):
 for inv, bit in [(194, 328), (1320, 1328)]:
     nor(23, inv, True, [bit])
 
-for j in (21, 23):
+def byte_controls(j, inhibit):
     i = j + 1
-    # Each PLA term has an active pull-down for BRK timing or SEI/CLI.
+    # Each PLA term has an active pull-down for the current instruction and timing.
     for decode in (1455, 844, 616, 1358):
         inputs = [g for g, m in inc(decode) if m == 558]
         for n in inputs:
@@ -2084,7 +2084,7 @@ for j in (21, 23):
             witness = next(g for g, m in inc(n) if m == 558 and facts.get((j, g)))
             nor(j, n, False, [witness])
         if decode == 1358:
-            nor(j, 712, False, [971 if j == 21 else 1112])
+            nor(j, 712, False, [inhibit])
             nor(j, 383, True, [712])
             nor(j, 917, False, [383])
             terms = [g for g, m in inc(1464) if m == 558]
@@ -2113,6 +2113,10 @@ for j in (21, 23):
     eq = declare(i, f"w{i} 654 ≡ not ({channel(f'w{i}',654,558)})")
     proof.append(f"  let sel : w{i} 654 ≡ not ((w{i} 943 || w{i} 71) || w{i} 1247) = {eq} in")
     know(i, 654, True, f"grind_qf only (sel,e{i}x943,e{i}x71,e{i}x1247)")
+
+
+byte_controls(21,971)
+byte_controls(23,1112)
 
 print("""
 abbrev pub BytePath : Wire → Wire → Wire → Wire → Wire → Wire → Type 0
@@ -2154,9 +2158,11 @@ retain(22, 199, 943)
 nor(22, 781, False, [199])
 
 status = [32, 627, 348, 1625, 69]
-for j in (21, 23):
+def status_controls(j, decimal):
     i = j + 1
     for n in (1155, 1710, 1665, 301, 950, 1074, 303, 1504, 1646, 1419, 1114, 1476, 1164):
+        if n == 1419 and decimal:
+            n = 1292
         witness = next(g for g, m in inc(n) if m == 558 and facts.get((j, g)))
         nor(j, n, False, [witness])
     nor(j, 252, True, [1155, 1710, 1665, 301, 950, 1258], [591])
@@ -2175,12 +2181,12 @@ for j in (21, 23):
     nor(j, 384, True, [946,1228,1258,1412])
     nor(j, 885, False, [384])
     nor(j, 513, True, [885,1646,954])
-    nor(j, 774, True, [1419])
+    nor(j, 1065 if decimal else 774, True, [1292 if decimal else 1419])
     nor(j, 889, True, [1114])
     nor(j, 1379, True, [1476])
     nor(j, 340, True, [1164])
     nor(j, 1069, False, [1274])
-    for n in (1049, 443, 974, 1104, 215, 1283, 1177, 1436):
+    for n in (1049, 443, 1124 if decimal else 974, 1104, 215, 1283, 1177, 1436):
         transfer(j, n, 943)
         retain(i, n, 943)
     nor(i, 507, False, [1049])
@@ -2188,8 +2194,12 @@ for j in (21, 23):
     nor(i, 279, True, [253,954,507])
     nor(i, 755, False, [443])
     nor(i, 1170, True, [781,755])
-    nor(i, 1492, False, [974])
-    nor(i, 1457, True, [781,1492])
+    if decimal:
+        nor(i, 1662, False, [1124])
+        nor(i, 553, True, [781,1662])
+    else:
+        nor(i, 1492, False, [974])
+        nor(i, 1457, True, [781,1492])
     nor(i, 587, False, [1283])
     nor(i, 1111, False, [215,199], [941])
     nor(i, 1614, True, [1177,1111,1436])
@@ -2198,7 +2208,7 @@ for j in (21, 23):
 
     for n, pipe, controls in [
         (32,1051,[954,507,253,279]), (627,1607,[755,781,1170]),
-        (348,99,[1457,1492,781]), (1625,44,[1614,587,1436,1111]),
+        (1553,1078,[553,1662,781]) if decimal else (348,99,[1457,1492,781]), (1625,44,[1614,587,1436,1111]),
         (69,1442,[1595,754]),
     ]:
         [(clk, src)] = inc(pipe)
@@ -2213,6 +2223,9 @@ for j in (21, 23):
         drive = declare(i, law)
         sample = declare(i, passgate(f"w{i}",n,710))
         args = ",".join(use(i,k) for k in controls)
+        if n == 1553:
+            proof.append(f"  let reset : w{j} 334 ≡ not (w{j} 1553 || w{j} 1382) = {inv} in")
+            inv = f"grind_qf only (reset,e{j}x1382)"
         proof.extend([
             f"  let x : w{j} {n} ≡ w{j-1} {n} = {hold} e{j}x710 in",
             f"  let y : w{j} {src} ≡ not (w{j} {n}) = {inv} in",
@@ -2220,6 +2233,10 @@ for j in (21, 23):
             f"  let u : {simple} = {drive} in",
             f"  let f{i}x{n} : w{i} {n} ≡ w{j-1} {n} = {sample} e{i}x710 ∙ grind_qf only (x,y,z,u,{args}) in",
         ])
+
+
+status_controls(21,False)
+status_controls(23,False)
 
 print("""
 abbrev pub StatusPath : Wire → Wire → Wire → Wire → Wire → Wire → Wire → Type 0
@@ -2384,14 +2401,14 @@ for i in range(19,27):
 next_proof = proof
 next_seed = [(i,n) for i,ns in [
     (19,[264,943]), (20,[710,943]), (21,[678,824,943]),
-    (22,[248,710,717,943,1350]), (23,[273,440,710,732,943,1112,1258,1576]),
+    (22,[248,710,717,943,1350]), (23,[273,440,710,732,943,1112,1258,1576,310,119,1300,1620,1675,541]),
     (24,[710,943,879])
 ] for n in ns]
 # At the first instruction's dummy read the old T0 and its delayed
 # copy rearm the two-cycle decoder. Derive the same inputs as at reset
 # without assuming a new reset or fetching from a second history.
 resume_seed = [(i,n) for i,ns in [
-    (23,[943,449,596,17,646,1576,236,1708,440,347,824]), (24,[710,943,248,1380,717,1350,879]),
+    (22,[710]), (23,[710,943,449,596,17,646,1576,236,1708,440,347,824,310,119,1300,1620,1675,541]), (24,[710,943,248,1380,717,1350,879]),
     (25,[943,710,248,67,862]), (26,[710,943,248,926,1350])
 ] for n in ns]
 fetch_facts = facts
@@ -2445,7 +2462,7 @@ decimal_proof = proof
 decimal_facts = facts
 decimal_given = given
 counter_seed = [(i,n) for i,ns in [
-    (21,[1567,660,596,1708]),(22,[899,1019]),(23,[943,710,1112,1576,1125]),(24,[710,943])
+    (21,[1567,660,596,1708]),(22,[899,1019]),(23,[943,710,1112,1576,1125,328,337,1328,1320,199]),(24,[710,943,199,781])
 ] for n in ns]
 phase_base = 23
 proof, facts = [], resume_facts.copy()
@@ -2500,6 +2517,83 @@ DecimalCounter w23 w24 w25 w26 w27 w28 =""")
 for i in range(23,28):
     assert len(given[i]) > 1
     print("  ((" + ") ×\n   (".join(given[i]) + "))" + (" ×" if i < 27 else ""))
+given, proof = [[] for _ in range(29)], []
+phase_base = 24
+for j in (0,1,2,3,6,7):
+    _, _, _, reg, bit = lanes[j]
+    [inv] = [m for g, m in inc(reg) if g == 943]
+    value = facts[23,reg]
+    retain(24, reg, 879)
+    nor(24, bit, not value, [reg])
+    nor(24, inv, value, [bit])
+    eq = declare(25, f"{channel('w25', reg, inv)} ≡ true → w25 {reg} ≡ w24 {inv}")
+    know(25, reg, value, f"{eq} e25x943 ∙ {use(24, inv)}")
+    nor(25, bit, not value, [reg])
+    nor(25, inv, value, [bit])
+nor(27,194,True,[328])
+byte_controls(25,971)
+byte_controls(27,1112)
+decimal_bytes = proof
+print("""
+abbrev pub DecimalBytes : Wire → Wire → Wire → Wire → Wire → Wire → Type 0
+DecimalBytes w23 w24 w25 w26 w27 w28 =""")
+for i in range(24,29):
+    print("  ((" + ") ×\n   (".join(given[i]) + "))" + (" ×" if i < 28 else ""))
+given, proof = [[] for _ in range(29)], []
+phase_base = 22
+for i in (22, 24):
+    know(i, 1672, False, declare(i, f"w{i} 1672 ≡ false"))
+    nor(i, 1650, True, [1672])
+    transfer(i, 94, 710)
+    retain(i+1, 94, 710)
+    nor(i+1, 1024, False, [94])
+    transfer(i+1, 1699, 943)
+    retain(i+2, 1699, 943)
+    nor(i+2, 913, True, [1699])
+    transfer(i+2, 1274, 710)
+    retain(i+3, 1274, 710)
+
+nor(25,191,False,[347])
+transfer(25,456,943)
+retain(26,456,943)
+nor(26,1039,True,[456,248],[2])
+transfer(26,24,710)
+retain(27,24,710)
+nor(27,440,False,[24])
+nor(25,504,True,[440],[137])
+transfer(25,1438,943)
+retain(26,1438,943)
+nor(26,1497,False,[1438])
+transfer(26,653,710)
+retain(27,653,710)
+nor(27,390,True,[653])
+nor(27,1258,False,[390])
+nor(25,689,True,[370])
+nor(25,1465,False,[689])
+transfer(25,1126,943)
+retain(26,1126,943)
+nor(26,1290,True,[1126,248],[912])
+transfer(26,698,710)
+retain(27,698,710)
+nor(27,1481,False,[698])
+transfer(27,1452,943)
+for j in (25,27):
+    nor(j,861,True,[1452])
+    nor(j,1382,False,[861])
+nor(25,1569,False,[690])
+nor(25,1226,False,[1536])
+nor(25,327,True,[1569,1226])
+transfer(25,199,943)
+retain(26,199,943)
+nor(26,781,False,[199])
+status_controls(25,True)
+status_controls(27,True)
+decimal_status = proof
+print("""
+abbrev pub DecimalStatus : Wire → Wire → Wire → Wire → Wire → Wire → Wire → Type 0
+DecimalStatus w22 w23 w24 w25 w26 w27 w28 =""")
+for i in range(22,29):
+    print("  ((" + ") ×\n   (".join(given[i]) + "))" + (" ×" if i < 28 else ""))
 given = decimal_given
 print("""
 abbrev pub DecimalPath : Wire → Wire → Wire → Wire → Wire → Type 0
@@ -2525,8 +2619,8 @@ two-cycles t u q s p first second high low branch ready pre hold =
   (omega only (a.1,one),omega only (a.1,b.1,zero),
    omega only (a.0,one),omega only (a.0,b.0,zero),a.2,b.2)
 
-abbrev pub Decimal : Wire → Wire → Wire → Wire → Type 0
-Decimal s p x y =
+abbrev pub Decimal : Wire → Wire → Wire → Wire → Wire → Type 0
+Decimal q s p x y =
   (v z : Wire) → Resume s p x → DecimalPath p x y v z →
   (Core v × (v 558 ≡ false) × (v 1171 ≡ true)) → FallingClock z →
   (set : Bool) → ir y ≡ cond set 0xF8 0xD8 →
@@ -2534,7 +2628,10 @@ Decimal s p x y =
   (DecimalCounter s p x y v z → Counter p x y → Counter y v z →
    (word z ≡ (word p + 1) % 65536) × AddressBus y × AddressBus z ×
    (y 710 ≡ true) × (y 1131 ≡ true) ×
-   (Latch x y v → Buffers v → pads v ≡ (pc-storage p + 1) % 8192))
+   (Latch x y v → Buffers v → pads v ≡ (pc-storage p + 1) % 8192) ×
+   (DecimalBytes s p x y v z → Cells p x y → Cells y v z → SameBytes p z ×
+    (DecimalStatus q s p x y v z → (z 32 ≡ p 32) × (z 627 ≡ p 627) × (z 1553 ≡ p 1553) ×
+     (z 1625 ≡ p 1625) × (z 69 ≡ p 69))))
 
 decimal-write : (w20 w21 w22 w23 w24 : Wire) → Load w21 w22 → w22 879 ≡ true →""")
 print("  (" + " × ".join(f"(w{i} {n} ≡ {literal(post[i,n])})" for i,n in seed[:10]) + ") →")
@@ -2551,10 +2648,10 @@ print(f"""  let write : w24 348 ≡ w24 1495 = {decimal_write} e24x710 in
    grind_qf only (write,bit,saved,g1329,g1394,g503,g270,g1495,e24x1492,e24x1457,e24x781),
    ({','.join(name(i,n) for i,n in counter_seed)}))
 
-decimal : (w23 w24 w25 w26 : Wire) → Load w25 w26 → w26 879 ≡ true →""")
+decimal : (w22 w23 w24 w25 w26 : Wire) → Load w25 w26 → w26 879 ≡ true →""")
 print("  (" + " × ".join(f"(w{i} {n} ≡ {literal(fetch_facts[i,n])})" for i,n in resume_seed) + ") →")
-print("""  Decimal w23 w24 w25 w26
-decimal w23 w24 w25 w26 load active start w27 w28 h path hi lo set code =""")
+print("""  Decimal w22 w23 w24 w25 w26
+decimal w22 w23 w24 w25 w26 load active start w27 w28 h path hi lo set code =""")
 print("\n".join(resume_proof))
 print("  let d = decimal-write w24 w25 w26 w27 w28 load active (" + ",".join(name(i+4,n) for i,n in seed[:10]) + ") path hi lo set code in")
 print("""  (d.0,d.1,d.2,d.3,λ h first second.""")
@@ -2564,7 +2661,15 @@ print("""    let pair = two-cycles w24 w25 w26 w27 w28 first second
       (e26x710,e27x943,e28x710,e28x943,e26x899,e26x1350,e26x926,grind_qf only e27x273,e27x10)
       e24x832 e24x248 e24x1019 e26x1019 in
     (pair.1 ∙ pair.0,pair.4,pair.5,e26x710,e26x1131,
-     λ latch drive. entry-address w25 w26 w27 pair.4 latch drive e26x710 e27x943 e27x710 e26x639 e26x821 ∙ pair.2))""")
+     (λ latch drive. entry-address w25 w26 w27 pair.4 latch drive e26x710 e27x943 e27x710 e26x639 e26x821 ∙ pair.2),
+     λ h left right.""")
+print("\n".join("    "+line for line in decimal_bytes))
+print(f"""      let fst = preserve w24 w25 w26 left e25x943 e26x943 e26x534 e26x1186 e26x325 e25x654 e25x874 e26x654 e26x874 in
+      let snd = preserve w26 w27 w28 right e27x943 e28x943 e28x534 e28x1186 e28x325 e27x654 e27x874 e28x654 e28x874 in
+      (({','.join(f'snd.{j} ∙ fst.{j}' for j in range(len(cells)))}),
+       λ h.
+{chr(10).join('      '+line for line in decimal_status)}
+        ({','.join(f'f28x{n} ∙ f26x{n}' for n in [32,627,1553,1625,69])}))))""")
 facts = fetch_facts
 print("""
 abbrev pub Following : Wire → Wire → Wire → Wire → Wire → Wire → Type 0
@@ -2573,7 +2678,7 @@ Following b t u q s p =
   (Core x × (x 558 ≡ false) × (x 1171 ≡ true)) → FallingClock y →
   s 89 ≡ true → x 89 ≡ true → Latch s p x → Buffers x → Load x y →
   (pads x ≡ pc-storage p) × (p 710 ≡ true) × (p 1131 ≡ true) ×
-  (x 539 ≡ true) × (y 879 ≡ true) × (ir y ≡ pad-byte x) × Decimal s p x y
+  (x 539 ≡ true) × (y 879 ≡ true) × (ir y ≡ pad-byte x) × Decimal q s p x y
 
 following : (w19 w20 w21 w22 w23 w24 : Wire) → AddressBus w24 →""")
 print("  (" + " × ".join(f"(w{i} {n} ≡ {literal(before_next[i,n])})" for i,n in next_seed) + ") →")
@@ -2585,7 +2690,7 @@ print("\n".join(next_proof))
 print("""  (entry-address w23 w24 w25 bus latch drive e24x710 e25x943 e25x710 e24x639 e24x821,
    e24x710,e24x1131,e25x539,e26x879,
    entry-data w25 w26 load e25x943 e26x710 e26x1350 e26x926 e26x879,
-   decimal w23 w24 w25 w26 load e26x879 (""" + ",".join(name(i,n) for i,n in resume_seed) + """))
+   decimal w22 w23 w24 w25 w26 load e26x879 (""" + ",".join(name(i,n) for i,n in resume_seed) + """))
 """)
 
 proof = flag_proof

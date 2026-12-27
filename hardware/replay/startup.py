@@ -332,18 +332,20 @@ counter = [1139, 1022, 655, 1359, 900, 622, 377, 1611,
            1670, 292, 502, 584, 948, 49, 1551, 205]
 
 
+unchanged = [
+    737, 1234, 978, 162, 727, 858, 1136, 1653,
+    1216, 98, 1, 1648, 85, 589, 448, 777,
+    64, 1148, 573, 305, 989, 615, 115, 843,
+    1403, 183, 81, 1532, 1702, 1098, 1212, 1435,
+    32, 627, 1625, 69,
+]
+
+
 def check_following(samples):
     t, q, s, p, x, y = samples
-    preserved = [
-        737, 1234, 978, 162, 727, 858, 1136, 1653,
-        1216, 98, 1, 1648, 85, 589, 448, 777,
-        64, 1148, 573, 305, 989, 615, 115, 843,
-        1403, 183, 81, 1532, 1702, 1098, 1212, 1435,
-        32, 627, 348, 1625, 69,
-    ]
     assert byte(t, counter) == pc
     assert byte(q, counter) == byte(p, counter) == pc + 1
-    assert all(t[n] == p[n] for n in preserved)
+    assert all(t[n] == p[n] for n in [*unchanged, 348])
     assert p[1553] == bool(opcode & 32)
     expected = cart[(pc + 1) % 2048]
     for v in (s, x):
@@ -370,7 +372,8 @@ for index, nodes in [(2, [539]), (3, [879]), (4, [539, 89, 1156, *addr, *db]), (
 print("second opcode", hex(byte(samples[-1], ir) ^ 255))
 
 
-def check_decimal(op, loaded, decode, write):
+def check_decimal(op, before, loaded, decode, write):
+    assert all(before[n] == write[n] for n in [*unchanged, 1553])
     assert byte(loaded, counter) == byte(write, counter) == (pc + 2) % 65536
     assert byte(decode, addr) == (pc + 2) % 8192
     assert decode[1156] and byte(decode, db) == cart[(pc + 2) % 2048]
@@ -381,13 +384,14 @@ def check_decimal(op, loaded, decode, write):
 second = byte(samples[-1], ir) ^ 255
 if second in (0xD8, 0xF8):
     decimal = [bytearray(row(base+i)[6]) for i in (23, 27, 29)]
-    check_decimal(second, *decimal)
+    check_decimal(second, samples[3], *decimal)
     flips = [(i, n) for i in (0, 2) for n in counter]
+    flips.extend((2, n) for n in [*unchanged, 1553])
     flips.extend((1, n) for n in [539, 1419, 1156, *addr, *db])
     for index, node in flips + [(2, 1492), (2, 348)]:
         decimal[index][node] ^= 1
         try:
-            check_decimal(second, *decimal)
+            check_decimal(second, samples[3], *decimal)
         except AssertionError:
             pass
         else:
