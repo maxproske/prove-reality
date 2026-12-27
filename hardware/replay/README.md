@@ -49,6 +49,15 @@ loop, including the 42 and 68 held clocks after writes to $02 and $42.
 It checks the stack transfer (TXS), increment and flags (INX), and
 whether the read at $F00C is discarded or starts an instruction (BNE).
 
+[opcodes.py](opcodes.py) checks the two saved windows separately.
+It compares accepted fetches with the cartridge and the instruction
+register, checks the branch decision against the flags and reconstructs
+each load address from the operands, index registers and pointer reads.
+It checks the destination, data and flags on 3,737 loads. The 12,063
+fetches cover 69 of the 75 opcode bytes at the 778 starts in `Flow`.
+The windows miss $16, $36, $66, $76, $79 and $F5. These counts describe
+one run. They say nothing about what other inputs can reach.
+
 In this run there were 10,290,865 CPU clocks, including 2,065,298
 held clocks. The score in the switch simulation starts 83 colour
 clocks after the start of horizontal blanking, two clocks to the

@@ -311,6 +311,15 @@ RAM and beam phase are arbitrary.
   circuit proof still needs the controls derived from instruction
   timing, the internal PC and register state for the next iteration,
   the two WSYNC holds and a loop invariant from reset.
+* `ResetStart.read-a`, `read-x` and `read-y` cover the final read
+  of all twelve LDA, LDX and LDY forms in the cartridge. The opcode
+  in the instruction register selects the destination. The proof
+  follows the byte on the data pins through the internal buses and
+  gives the register write enable, stored byte, zero and negative
+  flags. It uses the switch and retention laws, clock phases, timing
+  node 732 and, for A, decimal adjust inputs 725 and 1499. Reaching
+  that phase with the right opcode, effective address and memory
+  response remains a separate obligation for each addressing mode.
 * [StartupBus.deliver](StartupBus.antt) combines two separate obligations.
   `Output` requires the CPU address, data and direction for instruction-final
   TIA writes. `Transfer` requires the R/W wire, capture network and

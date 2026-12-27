@@ -2730,6 +2730,10 @@ def drive_high(n, source, low):
     know(28,n,True,f"{law} {use(28,source)} ({off})")
 
 
+adjust = {1:(36,735,320,1322),2:(613,1159,1580,1656),3:(345,1097,432,1686),
+              5:(753,1629,1135,1203),6:(739,479,61,1554),7:(1205,260,852,1454)}
+
+
 def load_path(opcode):
     assert opcode in (0xA2, 0xA9)
     accumulator = opcode == 0xA9
@@ -2777,62 +2781,9 @@ def load_path(opcode):
         _,_,_,reg,bit = lanes[j]
         retain(27,reg,879)
         nor(27,bit,not facts[27,reg],[reg])
-    nor(27,1320,False,[1328])
-    nor(27,1394,False,[1329])
-    for n in (43,1247):
-        discharge(28,n,710)
-    if accumulator:
-        nor(27,194,False,[328])
-        nor(27,1420,True,[1536,337,1320,194,1394])
-        nor(27,1455,False,[1420])
-        transfer(27,1505,943)
-        retain(28,1505,943)
-        nor(28,830,True,[1505,43])
-        nor(28,1047,False,[830])
-        drive_high(534,830,[1247,943,1047])
-    else:
-        nor(27,702,False,[1626])
-        nor(27,985,True,[1536,337,1320,702,1394])
-        nor(27,844,False,[985])
-        transfer(27,459,943)
-        retain(28,459,943)
-        nor(28,625,True,[459,43])
-        nor(28,662,False,[625])
-        drive_high(1186,625,[1247,943,662])
-    nor(27,17,False,[732])
-    nor(27,646,True,[17])
-    nor(27,773,False,[646])
-    if not accumulator:
-        nor(27,1125,True,[1576])
-    nor(27,1006,False,[328 if accumulator else 1125])
-    nor(27,664,True,[1006])
-    nor(27,1697,False,[664])
-    nor(27,275,True,[773,1697])
-    nor(27,104,False,[275])
-    transfer(27,1221,943)
-    retain(28,1221,943)
-    nor(28,1566,True,[1221])
-    nor(28,1240,False,[1566])
-    drive_high(863,1566,[1240])
-    if accumulator:
-        nor(27,1412,True,[1455])
-    else:
-        nor(27,946,True,[844],[454])
-    nor(27,384,False,[1412 if accumulator else 946])
-    nor(27,303,False,[1328])
-    nor(27,1504,False,[1328])
-    nor(27,669,True,[303,1504])
-    nor(27,1228,False,[669])
-    nor(27,550,True,[384,1228])
-    nor(27,1347,False,[550])
-    transfer(27,1527,943)
-    retain(28,1527,943)
-    nor(28,1295,True,[1527])
-    nor(28,1238,False,[1295])
-    drive_high(1060,1295,[1238])
+    target = "a" if accumulator else "x"
+    load_controls(target)
     # On LDA the decimal adjust network must pass six bits unchanged.
-    adjust = {1:(36,735,320,1322),2:(613,1159,1580,1656),3:(345,1097,432,1686),
-              5:(753,1629,1135,1203),6:(739,479,61,1554),7:(1205,260,852,1454)}
     if accumulator:
         nor(25,787,False,[1536])
         off = declare(25,f"{channel('w25',29,51)} ≡ false → w25 29 ≡ true")
@@ -2853,29 +2804,108 @@ def load_path(opcode):
         transfer(26,1450,710)
         retain(27,1450,710)
         nor(27,1499,True,[1450])
-        up = declare(27,f"{channel('w27',1201,657)} ≡ true → w27 1201 ≡ true")
-        know(27,1201,True,f"{up} e27x1499")
-        nor(27,1179,False,[725])
-        nor(27,306,False,[725])
-        nor(27,700,False,[1201])
-        nor(27,695,True,[700],[619])
-        for n in (393,1341,581,1565):
-            transfer(27,n,943)
-            retain(28,n,943)
-        nor(28,551,True,[393])
-        nor(28,8,False,[551])
-        nor(28,600,False,[1341])
-        nor(28,838,True,[581])
-        nor(28,811,False,[838])
-        nor(28,1218,True,[1565])
-        nor(28,1257,False,[1218])
-        for n,support,extra in [(36,[8,600],[]),(613,[600,8],[1362,150]),
-                (345,[8,600],[1584,1279]),(753,[811,1257],[]),
-                (739,[1257,811],[711,1080]),(1205,[811,1257],[569,100])]:
-            nor(28,n,True,support,extra)
+        load_adjust()
+    return load_bits(target)
+
+
+def load_controls(target):
+    nor(27,1320,False,[1328])
+    nor(27,1394,False,[1329])
+    for n in (43,1247):
+        discharge(28,n,710)
+    if target == "a":
+        nor(27,194,False,[328])
+        nor(27,1420,True,[1536,337,1320,194,1394])
+        nor(27,1455,False,[1420])
+        transfer(27,1505,943)
+        retain(28,1505,943)
+        nor(28,830,True,[1505,43])
+        nor(28,1047,False,[830])
+        drive_high(534,830,[1247,943,1047])
+    elif target == "x":
+        nor(27,702,False,[1626])
+        nor(27,985,True,[1536,337,1320,702,1394])
+        nor(27,844,False,[985])
+        transfer(27,459,943)
+        retain(28,459,943)
+        nor(28,625,True,[459,43])
+        nor(28,662,False,[625])
+        drive_high(1186,625,[1247,943,662])
+    else:
+        # LDY immediate and zp select 286. The indexed form selects 665.
+        nor(27,1133,True,[328,1626])
+        nor(27,996,False,[1133])
+        inputs = [1536,337,1320,996,1394]
+        for n in (1112,1384,1182,286,665,616):
+            law, simple = gate("w27",n)
+            proof.append(f"  let g{n} : {simple} = {declare(27,law)} in")
+        args = ",".join(use(27,n) for n in inputs)
+        know(27,616,False,f"grind_qf only (code,g1112,g1384,g1182,g286,g665,g616,{args})")
+        transfer(27,460,943)
+        retain(28,460,943)
+        nor(28,692,True,[460,43])
+        nor(28,441,False,[692])
+        drive_high(325,692,[1247,943,441])
+    nor(27,17,False,[732])
+    nor(27,646,True,[17])
+    nor(27,773,False,[646])
+    if target != "a":
+        nor(27,1125,True,[1576])
+    nor(27,1006,False,[328 if target == "a" else 1125])
+    nor(27,664,True,[1006])
+    nor(27,1697,False,[664])
+    nor(27,275,True,[773,1697])
+    nor(27,104,False,[275])
+    transfer(27,1221,943)
+    retain(28,1221,943)
+    nor(28,1566,True,[1221])
+    nor(28,1240,False,[1566])
+    drive_high(863,1566,[1240])
+    if target == "a":
+        nor(27,1412,True,[1455])
+    else:
+        nor(27,946,True,[844 if target == "x" else 616],[454])
+    nor(27,384,False,[1412 if target == "a" else 946])
+    nor(27,303,False,[1328])
+    nor(27,1504,False,[1328])
+    nor(27,669,True,[303,1504])
+    nor(27,1228,False,[669])
+    nor(27,550,True,[384,1228])
+    nor(27,1347,False,[550])
+    transfer(27,1527,943)
+    retain(28,1527,943)
+    nor(28,1295,True,[1527])
+    nor(28,1238,False,[1295])
+    drive_high(1060,1295,[1238])
+
+
+def load_adjust():
+    up = declare(27,f"{channel('w27',1201,657)} ≡ true → w27 1201 ≡ true")
+    know(27,1201,True,f"{up} e27x1499")
+    nor(27,1179,False,[725])
+    nor(27,306,False,[725])
+    nor(27,700,False,[1201])
+    nor(27,695,True,[700],[619])
+    for n in (393,1341,581,1565):
+        transfer(27,n,943)
+        retain(28,n,943)
+    nor(28,551,True,[393])
+    nor(28,8,False,[551])
+    nor(28,600,False,[1341])
+    nor(28,838,True,[581])
+    nor(28,811,False,[838])
+    nor(28,1218,True,[1565])
+    nor(28,1257,False,[1218])
+    for n,support,extra in [(36,[8,600],[]),(613,[600,8],[1362,150]),
+            (345,[8,600],[1584,1279]),(753,[811,1257],[]),
+            (739,[1257,811],[711,1080]),(1205,[811,1257],[569,100])]:
+        nor(28,n,True,support,extra)
+
+
+def load_bits(target):
     bits = []
-    write = 534 if accumulator else 1186
-    target = "a" if accumulator else "x"
+    accumulator = target == "a"
+    write = {"a": 534, "x": 1186, "y": 325}[target]
     nodes = {key.strip(): val for key, val in names.items()}
     for j in range(8):
         db, idb, idl, sb, x = (nodes[k+str(j)] for k in ("db","idb","idl","sb",target))
@@ -3934,5 +3964,59 @@ print("""  let zero : w28 627 ≡ w28 744 =
   let neg : w28 69 ≡ w28 493 =
     p69 ∙ grind_qf only (g1181,e28x1595,e28x754,g1200) in
   (e26x1186,e28x1186,
+   zero ∙ grind_qf only (g744,idb0,idb1,idb2,idb3,idb4,idb5,idb6,idb7),
+   neg ∙ idb7 ∙ grind_qf)""")
+
+
+# The final operand read is shared across addressing modes. Keep the
+# switches separate from the decode and effective address obligations.
+phase_base = 27
+for target, codes in [
+    ("a", [0xA9,0xA5,0xB5,0xAD,0xBD,0xB9,0xB1]),
+    ("x", [0xA2,0xA6]),
+    ("y", [0xA0,0xA4,0xB4]),
+]:
+    code = fold([f"(eqb (ir w27) 0x{op:02X})" for op in codes])
+    proof, given, facts = [], [[] for _ in range(29)], {}
+    for i,n,value,arg in [(27,943,True,"hi"), (28,710,True,"lo"), (28,943,False,"off")]:
+        know(i,n,value,arg)
+    know(27,732,True,"timing")
+    down = declare(27,passgate("w27",1536,732))
+    know(27,1536,False,f"{down} (grind_qf only e27x732)")
+    for j in {"a":[0,5,6,7], "x":[1,3,5,6,7], "y":[0,1,3,5,6,7]}[target]:
+        _,_,_,reg,bit = lanes[j]
+        level = bool(codes[0] & (1 << j))
+        assert all(bool(op & (1 << j)) == level for op in codes)
+        know(27,reg,not level,"grind_qf only code")
+        nor(27,bit,level,[reg])
+    load_controls(target)
+    if target == "a":
+        for n in (725,1499):
+            know(27,n,True,declare(27,f"w27 {n} ≡ true"))
+        load_adjust()
+    load_bits(target)
+    label = "Read" + target.upper()
+    print(f"\nabbrev pub {label} : Wire → Wire → Type 0\n{label} w27 w28 =")
+    for i in (27,28):
+        print("  ((" + ") ×\n   (".join(given[i]) + ")) ×")
+    print("  NzPath w27 w28")
+    nodes = {key.strip(): val for key, val in names.items()}
+    write = {"a":534,"x":1186,"y":325}[target]
+    value = " + ".join(f"cond (w28 {nodes[target+str(i)]}) {1<<i} 0" for i in range(8))
+    print(f"""
+pub read-{target} : (w27 w28 : Wire) → {label} w27 w28 →
+  w27 943 ≡ true → w28 710 ≡ true → w28 943 ≡ false →
+  w27 732 ≡ true → {code} ≡ true →
+  (w28 {write} ≡ true) × ({value} ≡ pad-byte w27) ×
+  (w28 627 ≡ eqb (pad-byte w27) 0) × (w28 69 ≡ leb 128 (pad-byte w27))
+read-{target} w27 w28 h hi lo off timing code =""")
+    print("\n".join(proof))
+    print("  let h = h.2 in")
+    print("\n".join(nz_proof))
+    print(f"""  let zero : w28 627 ≡ w28 744 =
+    p627 ∙ grind_qf only (g566,e28x755,e28x1170,e28x781,g1268) in
+  let neg : w28 69 ≡ w28 493 =
+    p69 ∙ grind_qf only (g1181,e28x1595,e28x754,g1200) in
+  (e28x{write},grind_qf only (result0,result1,result2,result3,result4,result5,result6,result7),
    zero ∙ grind_qf only (g744,idb0,idb1,idb2,idb3,idb4,idb5,idb6,idb7),
    neg ∙ idb7 ∙ grind_qf)""")

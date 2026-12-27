@@ -26,4 +26,5 @@ out=$PWD
 tail -8 events
 if grep -q 'max iterations' run.log; then cat run.log; exit 1; fi
 uv run --no-project python "$src/startup.py" "$rom" boot.bin
+uv run --no-project python "$src/opcodes.py" "$rom"
 uv run --no-project python "$src/compare.py" "$rom"
