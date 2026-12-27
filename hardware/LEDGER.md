@@ -17,9 +17,9 @@ still required of the chip histories.
 | Cartridge | [screen](../src/scope.rt) checks the length, program, font, `Bound`, `Lift`, `Fastest 167`, stages, kernel and `Hardware`. Its inputs are the very same bytes in the machine bus, vector and glyphs. Identity of the dump against [the recorded digest](../PROOF.md) is external. |
 | Start of clocks | [Before and Edges](FreeClock.antt) require the initial colour and divider behavior, oscillator edges and inactivity conditions. [Cable](ClockRun.antt) connects the TIA clock and the CPU clock pins. `Warm` supplies reset assertion, inhibition and held cycles. |
 | Reset to vector | `ResetWires` supplies reset cycles and bus direction. [Networks and VectorLaws](../tools/reset-start.py) require the settled switch, precharge, retention and bus laws on the prefix, including cartridge responses. They give a reset PC and byte registers. The `First → ... Mask` result is a separate conditional branch. It does not imply the later CPU trace. |
-| Processor and board | [Processor](Processor.antt) derives `CpuOutput` via a live fetch relation, an instruction on the CPU input pins and a responding device relation. Both local simulations remain to prove. [Coupling](Coupling.antt) derives `Transfer` from circuit, pad and retention laws. |
+| Processor and board | [Processor](Processor.antt) derives `CpuOutput`. The general entry point takes a live fetch and device relation. The cold route derives the device relation. It still requires the local instruction simulation, a live fetch at count 1,028, memory responses and electrical laws. [Coupling](Coupling.antt) derives `Transfer` from circuit, pad and retention laws. |
 | Horizontal timing | [Sweep](Sweep.antt) excludes physical RSYNC after the second pulse by covering every intervening clock. [Deflection](Deflection.antt) derives `Local`, `Trace` and `CpuTrace`. Clock, continuous switch and charge equations remain. |
-| Device state | [Continuous](Continuous.antt) fixes ROM, RAM, timer, WSYNC and open peripheral responses. Arbitrary replies overapproximate controllers. A physical execution must still refine one such history. Matching the initial divider phase, WSYNC latch, RAM and timer is required for a joint witness. |
+| Device state | [Release](Release.antt) derives the cold device simulation. [SocketBus](SocketBus.antt) takes data pins for selected ROM and RAM reads with RDY high. Every other return value, including INTIM, can vary arbitrarily. [Continuous.timed](Continuous.antt) keeps the deterministic timer instance. |
 | Frame and lane | A TOP and a later draw endpoint select the latest TOP and first subsequent endpoint. Each lane uses that TOP's RAM. `clean` and `over` are the qualification tests. A visible score alone cannot establish those tests. Need to relate any qualifying observation to its actual frame and lane. |
 | Strip bus | [StripSelect](StripSelect.antt) derives both write pads and read directions including the WSYNC slots for the 151 instructions. It uses the same processor and board relations. |
 | Player positions | [Storage](Readout.antt), [CircuitRow](Positioning.antt), both selector circuits at four locations and their shared latches require storage, motion, counter and pixel equations. The model supplies register writes and times, not their complete transistor history. |
@@ -254,3 +254,61 @@ itself rule out an extra write on a stall.
   Stock Rattle took 62.80 s for the trial and 271.08 s for the build.
   All 192 compiler inputs matched. The executable was byte-identical
   to the one that passed the preceding full cartridge check.
+
+### Cold device simulation
+
+* [Quiet.resume](../proofs/Quiet.antt) carries a reached graph state
+  and its reference RAM across a change of bus. [Untimed](Untimed.antt)
+  runs the suffix with arbitrary delays and arbitrary non-memory data.
+  The proof counts retries, advances by at least a fetch and covers every
+  clock. After the last clearing group there is no physical RSYNC and
+  the clock after every TIA write is a read. No horizontal or device
+  timing premise is needed for this step.
+* [Erase](Erase.antt) proves agreement with the RAM defined by the
+  physical writes, including every alias. The CPU starts the suffix
+  2,073 clocks after the horizontal origin. [Wsync](Wsync.antt) derives
+  the four relevant node 406 levels, six latch updates and RDY.
+  [Release](Release.antt) counts the retries to the actual release.
+  At a phase-75 WSYNC the model sets hold while the physical latch
+  clears. Allowing another write at phase zero would break agreement.
+  The graph guarantees a read, which takes zero extra clocks.
+* The cold proof now constructs the device simulation and picks the
+  open peripheral inputs. There is no assumption about RIOT timer
+  accuracy. The instruction law and initial fetch relation at the cut
+  are still inputs. The remaining memory assumptions are the cartridge
+  and RAM data pads at selected, ready reads.
+* A private constructive test built unbounded clock, cable, coupling
+  and WSYNC feedback histories with a single strobe at an arbitrary
+  clock. Both kernels checked 21,063 items. Forcing a positive hold
+  at every phase failed. This witnesses only that electrical interface.
+  The boot and late captures agreed on 28,948 ready cartridge reads,
+  3,627 RAM reads with known prior writes, 278,184 latch transitions
+  and 227 wait lengths. The late window had 457 more RAM reads with
+  unknown contents. Flipping the stored bit, shifting the ROM address
+  or moving the phase broke agreement. Restoring them passed.
+* Fresh native elaboration took 12.10 s for 9,382 declarations and
+  both kernels checked 20,948 items in 1.82 s. All 17 changed proofs
+  failed, including wrong RAM, hold, RDY, successor, transfer and cut
+  laws. The original passed again. The stock trial took 61.99 s and
+  the full build 221.73 s. The 197 inputs regenerated from the staged
+  tree matched individually. The executable was byte-identical to
+  the one checked on the original image.
+
+### Review at 07:03 UTC
+
+The graph and inverse bus argument now remove the global output and
+device assumptions on the cold route. The slowest unresolved proof is
+instruction refinement. An immediate register comparison at the fetch
+boundary is suspect because of late writeback. Separate pending results
+from committed registers. Test a switch evaluator with unknown nodes
+against the pinned switch graph and actual sink and pullup rules. A
+private pilot found a candidate pattern with definite control for 120
+of 151 opcodes. It skips branches and indexed reads and has no checked
+soundness result. Its scheduling also differs from synchronous rounds.
+Use [symbolic trajectory evaluation](https://www.cs.cmu.edu/~bryant/pubdir/tcad99.pdf)
+to test shared control and separate datapath obligations. Abandon this
+route if a necessary definite node has a concrete counterexample.
+In parallel, investigate palette alternatives at the receiver, player
+position and continuous graphics storage. The scalar channel still
+needs calibration and the full set of chip premises still lacks a
+joint witness.

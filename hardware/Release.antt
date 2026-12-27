@@ -1,0 +1,160 @@
+-- Relate RDY to a behavioral wait only after ruling out disruptive
+-- resets. The processor did not need any of these timing facts to do so.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, true, false, cond, eqb, not, refl, ℕ,
+  ◌&&◌, ◌||◌, ◌≡◌, ◌+◌, ◌-◌, ◌%◌, ◌≤◌, ◌<◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.dragster.types use ntsc-Beam as Beam
+from Rattle.dragster.specs.Ntsc use tia, on_write, stall
+from Rattle.dragster.crate.proofs.SocketBus use
+  Ram, Socket, memory, change, response, samples, reading, writing, released
+from Rattle.dragster.crate.proofs.Continuous use Machine, bus
+from Rattle.dragster.crate.proofs.Processor use
+  Pads, Read, Instruction, Device, System, At, pin
+from Rattle.dragster.crate.proofs.StartupBus use Store
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.Untimed use Ordinary, Placed, continuous
+from Rattle.dragster.specs.Scope use RasterSafe
+from Rattle.dragster.crate.proofs.Wsync use H, Rule, wsync, Feedback, timed
+from Rattle.dragster.crate.proofs.Coupling use Circuit, Wires, reset
+from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.PhaseLock use Origin
+
+abbrev pub Running : Pads → Pads → ℕ → Type 0
+Running b c q = (t : ℕ) → q ≤ t → Rule b c t (t - q)
+
+pub running : (b c : Pads) (q : ℕ) → Origin b q → Cable b c →
+  Circuit b → Wires b c → ((n : ℕ) → Feedback b c n) → Running b c q
+running b c q origin cable net wire feedback t lo =
+  timed b c q t origin lo cable net wire (feedback (t + 1))
+
+abbrev delay : Pads → ℕ → ℕ → ℕ
+delay b q t = cond (H b t) ((76 - (t - q) % 76) % 76) 0
+
+-- Each stalled clock removes exactly one tick of the countdown. The
+-- last one clears the latch on the first low colour of the next line.
+retry : (b c : Pads) (q t : ℕ) → Running b c q → q ≤ t →
+  let v = pin c (t + 1) in v 1156 ≡ true → v 89 ≡ false →
+  delay b q t ≡ delay b q (t + 1) + 1
+retry b c q t run lo rd off =
+  let h = run t lo in
+  let hold : H b t ≡ true = grind_qf only (h.0,off) in
+  let p = (t - q) % 76 in
+  let pos : 0 < p = grind_qf only (hold,h.2) in
+  let next : H b (t + 1) ≡ not (eqb (((t - q) + 1) % 76) 0) =
+    grind_qf only (h.1,hold) in
+  let eq : t + 1 - q ≡ t - q + 1 = omega only lo in
+  grind_qf only (hold,next,pos,eq)
+
+count : (b c : Pads) (q t : ℕ) → Running b c q → q ≤ t → (n : ℕ) →
+  ((j : ℕ) → j < n → let v = pin c (t + j + 1) in (v 1156 ≡ true) × (v 89 ≡ false)) →
+  delay b q t ≡ delay b q (t + n) + n
+count b c q t run lo zero h =
+  let e : t + 0 ≡ t = omega in omega only (ap (delay b q) e)
+count b c q t run lo (suc n) h =
+  let prev = count b c q t run lo n (λ j lt. h j (omega only lt)) in
+  let last = h n omega in
+  let tick = retry b c q (t + n) run (omega only lo) last.0 last.1 in
+  let e : t + suc n ≡ t + n + 1 = omega in
+  omega only (prev,tick,ap (delay b q) e)
+
+-- The physical latch need not equal the model hold bit at phase zero.
+-- A WSYNC on phase 75 leaves the model bit set for a zero-length wait.
+-- The instruction monitor proves that the following slot is a read.
+abbrev pub Aligned : Pads → Pads → ℕ → Beam → Type 0
+Aligned b c q d =
+  (q ≤ d.now) × (d.phase % 76 ≡ (d.now - q) % 76) ×
+  (H b d.now ≡ (d.hold && not (eqb (d.phase % 76) 0))) ×
+  (d.hold ≡ true → pin c (d.now + 1) 1156 ≡ true)
+
+wait : (b c : Pads) (q : ℕ) (d : Beam) (n a : ℕ) → Running b c q →
+  Aligned b c q d → Read c d.now n a →
+  (stall d ≡ n) × (H b (release d + 1) ≡ false)
+wait b c q d n a run frame h =
+  let t = d.now in let u = t + n in
+  let same : stall d ≡ delay b q t = grind_qf only (frame.1,frame.2) in
+  let measured = count b c q t run frame.0 n h.0 in
+  let tick = run u (omega only frame.0) in
+  let free : H b u ≡ false = grind_qf only (h.2,tick.0) in
+  let d0 : delay b q u ≡ 0 = grind_qf only free in
+  let eq : stall d ≡ n = omega only (same,measured,d0) in
+  let off : H b (u + 1) ≡ false = grind_qf only (free,tick.1,h.1) in
+  (eq,ap (H b) (omega only eq) ∙ off)
+
+abbrev pub Relation : Pads → Pads → ℕ → ℕ → Ram → Machine → Type 0
+Relation b c q start initial d =
+  (start ≤ d.beam.now) × (d.ram ≡ memory c initial d.beam.now) × Aligned b c q d.beam
+
+-- No equality of clock ordinals or horizontal phases is presumed
+-- between instructions. The two transition proofs preserve it.
+pub device : (rom : List ℕ) (b c : Pads) (q start : ℕ) (initial : Ram) (n : ℕ → ℕ) →
+  Socket rom c initial → Running b c q → ((j : ℕ) → start < j → Ordinary c j) →
+  Device rom (samples c) c n (Relation b c q start initial)
+device rom b c q start initial n sock run regular =
+  let m = bus rom (samples c) in
+  (λ d a r h.
+     let t = d.beam.now in let w = n t in let u = m.after_read d a in
+     let elapsed = wait b c q d.beam w (a % 8192) run r.2 h in
+     let value = reading rom c initial sock d.ram t w (a % 8192) r.1 h in
+     let phase : u.beam.phase % 76 ≡ (u.beam.now - q) % 76 = omega only (r.2.0,r.2.1) in
+     let clock : t + w + 1 ≡ u.beam.now = omega only elapsed.0 in
+     (elapsed.0,released rom c d a w elapsed.0 ∙ value.0,
+      (omega only r.0, value.1 ∙ ap (memory c initial) clock,
+       (omega only r.2.0,phase,grind_qf only elapsed.1,λ bad. absurd (grind_qf only bad)))),
+   λ d a byte r h.
+     let t = d.beam.now in let u = m.after_write d a byte in let v = pin c (t + 1) in
+     let step = run t r.2.0 in let allowed = regular (t + 1) (omega only r.0) in
+     let empty : d.beam.hold ≡ false = grind_qf only (h.2,r.2.3) in
+     let no : (tia (a % 8192) && eqb (a % 8192 % 64) 3) ≡ false =
+       grind_qf only (h.0,h.2,allowed.0) in
+     let phase : u.beam.phase % 76 ≡ (u.beam.now - q) % 76 =
+       grind_qf only (no,r.2.0,r.2.1) in
+     let hold : u.beam.hold ≡ wsync v = grind_qf only (empty,h.0,h.2) in
+     let fresh : H b t ≡ false = grind_qf only (empty,r.2.2) in
+     let after : u.beam.phase % 76 ≡ (t - q + 1) % 76 = omega only (phase,r.2.0) in
+     let matches : H b u.beam.now ≡ (u.beam.hold && not (eqb (u.beam.phase % 76) 0)) =
+       grind_qf only (hold,step.1,after,fresh) in
+     (omega only r.0,
+      ap (λ mem. change mem (a % 8192) byte) r.1 ∙ sym (writing c initial t (a % 8192) byte h),
+      (omega only r.2.0,phase,matches,λ high. allowed.1 (grind_qf only (hold,high)))))
+
+-- After the last RSYNC the next active counter phase clears 1482.
+-- No WSYNC in the remainder of the clear can set it again.
+pub clear : (b c : Pads) (q : ℕ) → Running b c q → (k : ℕ) →
+  ((j : ℕ) → q < j → j ≤ q + k → wsync (pin c j) ≡ false) →
+  H b (q + k) ≡ false
+clear b c q run zero off =
+  let h = run (q + 0) omega in h.2 (grind_qf only)
+clear b c q run (suc k) off =
+  let h = run (q + k) omega in
+  let prev = clear b c q run k (λ j lo hi. off j lo (omega only hi)) in
+  let inactive = off (q + k + 1) omega omega in
+  let step : H b (q + k + 1) ≡ false = grind_qf only (h.1,prev,inactive) in
+  ap (H b) omega ∙ step
+
+-- The counter proof is a consumer of the no-reset result. It
+-- cannot be used to establish the ordering that result needs.
+pub start : (rom : List ℕ) (b c : Pads) (q : ℕ) (initial : Ram)
+  (x : Cpu) (d : Machine) (n : ℕ → ℕ) (B : Cpu → ℕ → Type 0) →
+  (graph : RasterSafe rom) → Placed graph x d.ram → d.ram ≡ memory c initial d.beam.now →
+  Socket rom c initial → Instruction c n B → B x d.beam.now →
+  q ≤ d.beam.now → d.beam.phase % 76 ≡ (d.beam.now - q) % 76 → d.beam.hold ≡ false →
+  ((j : ℕ) → q < j → j ≤ d.beam.now → wsync (pin c j) ≡ false) →
+  (((j : ℕ) → d.beam.now < j → reset (pin c j) ≡ false) → Origin b q) →
+  Cable b c → Circuit b → Wires b c → ((i : ℕ) → Feedback b c i) →
+  (sys : System rom (samples c) c) × At sys x d × ((j : ℕ) → d.beam.now < j → reset (pin c j) ≡ false)
+start rom b c q initial x d n B graph placed ram sock proc live lo phase empty stopped origin
+    cable net wire feedback =
+  let t = d.beam.now in
+  let order = continuous rom c initial n B sock proc graph x d.ram t placed ram live in
+  let scan = origin (λ j late. (order j late).0) in
+  let run = running b c q scan cable net wire feedback in
+  let erased = clear b c q run (t - q) (λ j start end. stopped j start (omega only (lo,end))) in
+  let off : H b t ≡ false = ap (H b) (omega only lo) ∙ erased in
+  let handshake = device rom b c q t initial n sock run order in
+  let sys : System rom (samples c) c = record {
+    wait = n; B = B; S = Relation b c q t initial; processor = proc; board = handshake;
+  } in
+  (sys,((omega,ram,(lo,phase,grind_qf only (off,empty),λ bad. absurd (grind_qf only (bad,empty)))),live),λ j late. (order j late).0)

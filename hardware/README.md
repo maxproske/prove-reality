@@ -68,14 +68,25 @@ from the reset interval and samples the hold bit on the running TIA.
 behavioral bus. Both branches use the same ROM, CPU history and beam.
 Both entry points derive `CpuOutput`, all read directions on the strip,
 and the absence of any physical RSYNC after the second one. They use
-[Processor.System](Processor.antt). Its two remaining refinement laws
-are a step from a live fetch using the sampled CPU inputs and a device
-transition for each address actually presented. The cold entry point
-needs these laws live only after 1,028 instructions. It still requires
+[Processor.System](Processor.antt). The general entry point takes a
+live fetch and device relation. The cold entry point constructs the
+device relation and requires the processor relation only after 1,028
+instructions. It still requires
 the startup gate, timing and data laws in `EntryGates`, `LoopPaths` and
 the other arguments to `from-cold`. The latter six loop bytes still
 occur in those paths. `FinalBranch` covers the last six reads through
 the untaken BNE.
+
+The order of the proofs matters. [Erase](Erase.antt) uses the 128
+RAM stores in the second half of the clearing loop. [Untimed](Untimed.antt)
+then restarts the cartridge graph from that CPU and RAM on a bus with
+arbitrary read delays. It excludes physical RSYNC and proves that the
+slot after any TIA write is a read. Only then is the free scan used
+to determine the wait times. [Wsync](Wsync.antt) derives RDY and the
+next hold state from the switches and local feedback. [Release](Release.antt)
+derives the device simulation. At phase 75 a WSYNC does not hold
+physical RDY low. The model sets its hold flag but assigns zero delay
+at phase zero. The next read reconciles the two.
 
 * [FreeClock](FreeClock.antt) starts from the TIA divider equations,
   alternating clock and retained pulses. For all four clock phases and
@@ -159,9 +170,9 @@ the untaken BNE.
   agreement between pin data and bus reads at both samples. In the
   device model RAM is unchanged, the beam advances to release + 2,
   and the timer ticks twice without acknowledgement after any stall.
-  This result is a conditional conclusion of `television`. The screen
-  proof still takes CPU outputs as premises. Agreement of the physical
-  RIOT and TIA with the abstract device after both reads remains open.
+  This result is a conditional conclusion of `television`. Agreement of
+  every physical register and timer with the device after these reads
+  is a separate question.
 * `Broadcast.NextFetch` follows the same clock cable into the next
   instruction. `released` supplies the inactive WSYNC latch at beam
   sample 9 as a conclusion of `television`. Two more `Six` intervals
@@ -501,8 +512,8 @@ the untaken BNE.
   `LoopPaths` specifies CPU paths at offsets computed from reset
   duration, including TXS after the derived wait. Deriving those
   paths and the first store's prerequisites from chip operation
-  remains open. The prefix establishes the clearing writes, leaving
-  the device state and processor relation at the next fetch to prove.
+  remains open. The prefix establishes the clearing writes. Relating
+  CPU registers and pending writeback at the next fetch remains open.
 
 * `ResetStart.read-a`, `read-x` and `read-y` cover the final read
   of all twelve LDA, LDX and LDY forms in the cartridge. The opcode
@@ -564,7 +575,7 @@ the untaken BNE.
 * [FieldWrite](FieldWrite.antt) traces the three zero stores to PF0,
   PF1 and PF2. [PfStore](PfStore.antt) and [Playfield](Playfield.antt)
   use storage and column transfer equations to exclude playfield ink.
-* The two local refinement laws, row and latch equations, register
+* The local processor law, memory pin responses, row and latch equations, register
   retention, palette mode, priority, output gates and sync circuitry
   are still conditional. In particular the
   proof does not inductively derive every instruction from CPU
@@ -680,11 +691,16 @@ The CPU starts with byte registers at the ROM reset vector. Flags, RAM,
 timer state and horizontal phase are arbitrary. `power` gives one
 normalized instance. `device` fixes the cartridge, decodes memory,
 advances the tick timer during WSYNC waits and acknowledges INTIM at
-release. Other peripheral reads may return any byte as a function
-of time and address. There is no replay length or input tape bound.
+release. `Continuous.timed` gives the instance with this timer's
+replies. The general proof allows any reply even at INTIM.
+[SocketBus](SocketBus.antt) instantiates all peripheral replies with
+the sampled data pins at release. Only the cartridge and RIOT RAM
+need explicit data-pin laws on ready reads. RAM contents are defined
+by preceding writes to any mirror. There is no replay length or input
+tape bound.
 The proof constructs the wiring, WSYNC and clock laws for this device.
 The CPU still executes [Step](../cpu/specs/Step.antt). The reset
-proof reaches the initial PC. The RIOT switches and the subsequent
+proof reaches the initial PC. The memory wiring and the subsequent
 6507 execution producing all these accesses remain open.
 
 Given a TOP and a subsequent draw endpoint, the theorem picks the

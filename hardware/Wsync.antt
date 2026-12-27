@@ -1,0 +1,266 @@
+-- WSYNC data paths and hold latch at every running clock.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, eqb, ltb, true, false, not, refl, ℕ, inl, inr, ◌⊎◌, ◌/◌, ◌-◌,
+  ◌&&◌, ◌||◌, ◌≡◌, ◌+◌, ◌*◌, ◌%◌, ◌≤◌, ◌<◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use
+  Wire, advance as latch-step, capture, Stable, Retain, Captured, writing,
+  address2, behavior, clear, pad-high, slot, at-color, first-four, other-colors
+from Rattle.dragster.crate.proofs.ClockPad use phi2-pin
+from Rattle.dragster.crate.proofs.ClockRun use Cable, Aligned, advance
+from Rattle.dragster.crate.proofs.FreeClock use Clock, wave
+from Rattle.dragster.crate.proofs.Pads use Address
+from Rattle.dragster.crate.proofs.Retention use Low, low as retain
+from Rattle.dragster.crate.proofs.Coupling use Circuit, Wires, port, strobe
+from Rattle.dragster.crate.proofs.BoardSync use line, middle
+from Rattle.dragster.crate.proofs.PhaseLock use Origin, lock
+
+-- The clock index n refers to the CPU pin sample at 6*n+3.
+-- t counts completed clocks, so n = t+1. H is the physical latch,
+-- including the horizontal clear at the sampling instant.
+abbrev pub H : (ℕ → Wire) → ℕ → Bool
+H b t = b (6 * (t + 1) + 3) 1482
+
+abbrev pub wsync : Wire → Bool
+wsync = strobe 2
+
+-- Static equations admit either fixed point of the WSYNC latch.
+-- Resolve it using the previous value at 1482 when evaluating 1907.
+-- Only the current slot's RDY connection and six forward edges enter.
+abbrev pub Feedback : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
+Feedback b c n =
+  let k = 6 * n in
+  (c (k + 3) 89 ≡ b (k + 3) 769) ×
+  ((j : ℕ) → k + 3 ≤ j → j < k + 9 → b (j + 1) 1482 ≡ latch-step (b (j + 1)) (b j 1482))
+
+-- Only the low colour samples at offsets 3, 5, 7 and 9 can clear
+-- the latch. p is the phase before the clock, relative to the anchor.
+abbrev pub Horizontal : (ℕ → Wire) → ℕ → ℕ → Type 0
+Horizontal b n p =
+  let k = 6 * n in let z = eqb (p % 76) 0 in let y = eqb ((p + 1) % 76) 0 in
+  (z ≡ true → b (k + 3) 406 ≡ true) ×
+  (b (k + 5) 406 ≡ true → (z || y) ≡ true) ×
+  ((b (k + 7) 406 || b (k + 9) 406) ≡ y)
+
+pub exact : (b : ℕ → Wire) (n p : ℕ) →
+  let k = 6 * n in let z = eqb (p % 76) 0 in let y = eqb ((p + 1) % 76) 0 in
+  b (k + 3) 406 ≡ z → b (k + 5) 406 ≡ (z || y) →
+  b (k + 7) 406 ≡ y → b (k + 9) 406 ≡ y → Horizontal b n p
+exact b n p t f g h =
+  (λ yes. t ∙ yes,λ on. sym f ∙ on,grind_qf only (g,h))
+
+-- PH0 and the colour clock on a complete CPU cycle. The latter
+-- alternates every sample and has no dependency on RSYNC.
+abbrev pub Wave : (ℕ → Wire) → ℕ → Type 0
+Wave b n =
+  let k = 6 * n in
+  (b (k + 3) 1123 ≡ true) × (b (k + 4) 1123 ≡ false) ×
+  (b (k + 5) 1123 ≡ false) × (b (k + 6) 1123 ≡ false) ×
+  (b (k + 7) 1123 ≡ true) × (b (k + 8) 1123 ≡ true)
+
+pub colour : (b : ℕ → Wire) (n : ℕ) → Clock b →
+  let k = 6 * n in
+  (b (k + 3) 2461 ≡ false) × (b (k + 4) 2461 ≡ true) ×
+  (b (k + 5) 2461 ≡ false) × (b (k + 6) 2461 ≡ true) ×
+  (b (k + 7) 2461 ≡ false) × (b (k + 8) 2461 ≡ true) × (b (k + 9) 2461 ≡ false)
+colour b n h =
+  let i = 3 * n in let a = h.0.1 i in let p = h.0.1 (i + 1) in
+  let q = h.0.1 (i + 2) in let r = h.0.1 (i + 3) in
+  (ap (λ j. b j 2461) omega ∙ a.0,ap (λ j. b j 2461) omega ∙ a.1,
+   ap (λ j. b j 2461) omega ∙ p.0,ap (λ j. b j 2461) omega ∙ p.1,
+   ap (λ j. b j 2461) omega ∙ q.0,ap (λ j. b j 2461) omega ∙ q.1,
+   ap (λ j. b j 2461) omega ∙ r.0)
+
+-- The decoded write-select and all six address bits survive until
+-- the third low sample. This matters on the first clock of a line.
+save : (b : ℕ → Wire) → Circuit b → (i j : ℕ) → j ≡ i + 1 →
+  b j 124 ≡ false → Retain (b i) (b j)
+save b net i j adj lo =
+  retain (b i) (b j) (net.0 i).0
+    (subst (Low (b i)) (sym (ap b adj)) (net.1 i (sym (ap (λ t. b t 124) adj) ∙ lo)).0)
+
+copy : (p u v : Wire) → Captured p u → Retain u v → Captured p v
+copy p u v first next =
+  (next.0 ∙ first.0,next.1 ∙ first.1,next.2 ∙ first.2,next.3 ∙ first.3,
+   next.4 ∙ first.4,next.5 ∙ first.5,next.6 ∙ first.6)
+
+abbrev pub Signals : (ℕ → Wire) → ℕ → Type 0
+Signals b n =
+  let k = 6 * n in
+  (b (k + 4) 124 ≡ true) × (b (k + 5) 124 ≡ false) × (b (k + 6) 124 ≡ false) ×
+  (b (k + 7) 124 ≡ false) × (b (k + 8) 124 ≡ true) × (b (k + 9) 124 ≡ true)
+
+pub signals : (b c : ℕ → Wire) (n : ℕ) → Wave b n → Cable b c → Signals b n
+signals b c n wave cable =
+  let k = 6 * n in
+  let pin = λ (i : ℕ). phi2-pin b c i (i + 1) (cable i) in
+  (ap (λ j. b j 124) omega ∙ pin (k + 3) ∙ wave.0,
+   ap (λ j. b j 124) omega ∙ pin (k + 4) ∙ wave.1,
+   ap (λ j. b j 124) omega ∙ pin (k + 5) ∙ wave.2,
+   ap (λ j. b j 124) omega ∙ pin (k + 6) ∙ wave.3,
+   ap (λ j. b j 124) omega ∙ pin (k + 7) ∙ wave.4,
+   ap (λ j. b j 124) omega ∙ pin (k + 8) ∙ wave.5)
+
+-- This pulse law is independent of horizontal phase and old RDY.
+abbrev pub Pulses : (ℕ → Wire) → ℕ → Bool → Type 0
+Pulses b n write =
+  let k = 6 * n in
+  (b (k + 4) 332 ≡ false) ×
+  (b (k + 5) 332 ≡ (write && not (b (k + 5) 406))) ×
+  (b (k + 6) 332 ≡ (write && not (b (k + 6) 406))) ×
+  (b (k + 7) 332 ≡ (write && not (b (k + 7) 406))) ×
+  (b (k + 8) 332 ≡ false) × (b (k + 9) 332 ≡ false)
+
+pub pulses : (b c : ℕ → Wire) (n : ℕ) → Clock b → Wave b n → Cable b c → Circuit b → Wires b c →
+  Pulses b n (wsync (c (6 * n + 3)))
+pulses b c n clk wave cable net wire =
+  let k = 6 * n in let u = b (k + 4) in let p = b (k + 5) in
+  let q = b (k + 6) in let r = b (k + 7) in
+  let levels = signals b c n wave cable in
+  let off = λ (i : ℕ) (on : b i 124 ≡ true).
+    let s = (net.0 i).0 in
+    let quiet : b i 332 ≡ false =
+      (behavior (b i) (b i) s (capture (b i) s on)).0 ∙ grind_qf only on in
+    quiet in
+  let a = capture u (net.0 (k + 4)).0 levels.0 in
+  let d = copy u u p a (save b net (k + 4) (k + 5) omega levels.1) in
+  let e = copy u p q d (save b net (k + 5) (k + 6) omega levels.2) in
+  let f = copy u q r e (save b net (k + 6) (k + 7) omega levels.3) in
+  let addr : address2 u ≡ eqb (Address u) 2 = grind_qf in
+  let selected : (writing u && address2 u) ≡ wsync (c (k + 3)) =
+    ap (λ a. writing u && a) addr ∙ ap (λ j. writing (b j) && eqb (Address (b j)) 2) omega ∙
+    port b c n 2 clk cable wire in
+  (off (k + 4) levels.0,
+   (behavior u p (net.0 (k + 5)).0 d).0 ∙ grind_qf only (selected,levels.1),
+   (behavior u q (net.0 (k + 6)).0 e).0 ∙ grind_qf only (selected,levels.2),
+   (behavior u r (net.0 (k + 7)).0 f).0 ∙ grind_qf only (selected,levels.3),
+   off (k + 8) levels.4,off (k + 9) levels.5)
+
+-- Ordered evaluation first discharges 1907 from the old latch or
+-- the new strobe. The 2337/232 stack then has priority at 1482.
+pub update : (p v : Wire) → Stable v → v 1482 ≡ latch-step v (p 1482) →
+  v 1482 ≡ ((p 1482 || v 332) && not (clear v))
+update p v s law =
+  let a : v 1942 ≡ not (v 2461) = s.4 in
+  let d : v 1132 ≡ not (v 1942) = s.7 in
+  let e : v 2337 ≡ not (v 1132) = s.6 in
+  let f : v 1267 ≡ not (v 406) = s.8 in
+  let g : v 232 ≡ not (v 1267 || (v 2057 && false)) = s.10 in
+  let l : v 1482 ≡ not (not (p 1482 || v 332) || (v 2337 && v 232)) = law in
+  grind_qf only (a,d,e,f,g,l)
+
+abbrev pub Raw : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
+Raw b c n =
+  let k = 6 * n in let t = b (k + 3) in let v = c (k + 3) in
+  (v 89 ≡ not (t 1482)) ×
+  (t 406 ≡ true → t 1482 ≡ false) ×
+  (b (k + 9) 1482 ≡ (((t 1482 && not (b (k + 5) 406)) || wsync v) &&
+      not (b (k + 7) 406 || b (k + 9) 406)))
+
+-- No scanline phase assumption is used here. The middle low-PHI2
+-- sample may set 1482, but the last one can always set it again or
+-- clear it. Thus its exact 406 value drops out of the final equation.
+pub raw : (b c : ℕ → Wire) (n : ℕ) → Clock b → Wave b n → Cable b c →
+  Circuit b → Wires b c → Feedback b c n → Raw b c n
+raw b c n clk wave cable net wire h =
+  let k = 6 * n in let t = b (k + 3) in let v = c (k + 3) in
+  let levels = colour b n clk in let st = (net.0 (k + 3)).0 in
+  let pin : v 89 ≡ not (t 1482) =
+    let a : t 950 ≡ not (t 2146) = st.57 in
+    let d : t 2146 ≡ not (t 1482) = st.58 in
+    let e : t 769 ≡ not (t 950) = st.59 in
+    grind_qf only (a,d,e,h.0) in
+  let off : t 406 ≡ true → t 1482 ≡ false =
+    λ boundary. (pad-high t st (grind_qf only (levels.0,boundary))).0 in
+  let edge = λ (i j : ℕ) (a : k + 3 ≤ i) (d : i < k + 9) (eq : i + 1 ≡ j).
+    update (b i) (b j) (net.0 j).0
+      (subst (λ y. y 1482 ≡ latch-step y (b i 1482)) (ap b eq) (h.1 i a d)) in
+  let u4 = edge (k + 3) (k + 4) omega omega omega in
+  let u5 = edge (k + 4) (k + 5) omega omega omega in
+  let u6 = edge (k + 5) (k + 6) omega omega omega in
+  let u7 = edge (k + 6) (k + 7) omega omega omega in
+  let u8 = edge (k + 7) (k + 8) omega omega omega in
+  let u9 = edge (k + 8) (k + 9) omega omega omega in
+  let strobe = pulses b c n clk wave cable net wire in
+  let first : b (k + 5) 1482 ≡ ((t 1482 || wsync v) && not (b (k + 5) 406)) =
+    grind_qf only (u4,u5,levels.1,levels.2,strobe.0,strobe.1) in
+  let last : b (k + 7) 1482 ≡ ((b (k + 5) 1482 || wsync v) && not (b (k + 7) 406)) =
+    grind_qf only (u6,u7,levels.3,levels.4,strobe.2,strobe.3) in
+  (pin,off,grind_qf only (first,last,u8,u9,levels.5,levels.6,strobe.4,strobe.5))
+
+-- The physical hold bit is normalized at phase zero. A WSYNC on
+-- phase 75 produces no extra read. A phase-zero WSYNC can still
+-- start a hold even if 406 blocks the first low sample.
+abbrev pub Rule : (ℕ → Wire) → (ℕ → Wire) → ℕ → ℕ → Type 0
+Rule b c t p =
+  let v = c (6 * (t + 1) + 3) in
+  (v 89 ≡ not (H b t)) ×
+  (H b (t + 1) ≡ ((H b t || wsync v) && not (eqb ((p + 1) % 76) 0))) ×
+  (eqb (p % 76) 0 ≡ true → H b t ≡ false)
+
+pub local : (b c : ℕ → Wire) (t p : ℕ) → Raw b c (t + 1) →
+  Horizontal b (t + 1) p → Rule b c t p
+local b c t p h phase =
+  let z : eqb (p % 76) 0 ≡ true → H b t ≡ false = λ active. h.1 (phase.0 active) in
+  let back : H b (t + 1) ≡ b (6 * (t + 1) + 9) 1482 = ap (λ j. b j 1482) omega in
+  (h.0,grind_qf only (back,h.2,z,phase.1,phase.2),z)
+
+-- Only offsets 0, 2, 4 and 6 within an eight-sample group are low.
+point : (b : ℕ → Wire) (o n j : ℕ) → j < 4 →
+  slot (line b o) (middle b o) n j ≡ b (o + 8 * n + 2 * j)
+point b o n zero lt = ap b omega
+point b o n (suc zero) lt = ap b omega
+point b o n (suc (suc zero)) lt = ap b omega
+point b o n (suc (suc (suc zero))) lt = ap b omega
+point b o n (suc (suc (suc (suc i)))) lt = absurd (omega only lt)
+
+window : (b : ℕ → Wire) (o i : ℕ) → Aligned b o → i < 228 →
+  clear (b (o + 2 * i)) ≡ ltb i 4
+window b o i h lt =
+  let a = line b o in let u = middle b o in
+  let at : at-color a u 0 i ≡ b (o + 2 * i) =
+    point b o (0 + i / 4) (i % 4) omega ∙ ap b omega in
+  let split : (i < 4) ⊎ (4 ≤ i) = omega in
+  ap clear (sym at) ∙ elim split [
+    inl lo ↦ first-four a u 0 i h.0 h.2 lo ∙ grind_qf only lo
+  | inr hi ↦ other-colors a u 0 i h.0 h.2 hi lt ∙ grind_qf only hi ]
+
+pub pulse : (b : ℕ → Wire) (q i : ℕ) → Origin b q →
+  b (6 * q + 5 + 2 * i) 406 ≡ ltb (i % 228) 4
+pulse b q i origin =
+  let a = 6 * q + 5 in let o = a + 456 * (i / 228) in
+  let h = advance b a (i / 228) (lock b q origin) in
+  let lo : b (a + 2 * i) 2461 ≡ false =
+    ap (λ j. b j 2461) omega ∙ (origin.0.0.1 (3 * q + 1 + i)).0 in
+  let active : clear (b (a + 2 * i)) ≡ ltb (i % 228) 4 =
+    ap (λ j. clear (b j)) omega ∙ window b o (i % 228) h omega in
+  grind_qf only (lo,active)
+
+-- These are the four low-colour samples touched by one latch update.
+-- At phase 75 the last three are high. At phase 0 the first two are.
+abbrev pub Pattern : (ℕ → Wire) → ℕ → ℕ → Type 0
+Pattern b q t =
+  let k = 6 * (t + 1) in let p = t - q in
+  let z = eqb (p % 76) 0 in let y = eqb ((p + 1) % 76) 0 in
+  (b (k + 3) 406 ≡ z) × (b (k + 5) 406 ≡ (z || y)) ×
+  (b (k + 7) 406 ≡ y) × (b (k + 9) 406 ≡ y)
+
+pub pattern : (b : ℕ → Wire) (q t : ℕ) → Origin b q → q ≤ t → Pattern b q t
+pattern b q t origin after =
+  let p = t - q in let k = 6 * (t + 1) in
+  let read = λ (j r : ℕ) (index : k + j ≡ 6 * q + 5 + 2 * (3 * p + r)).
+    ap (λ x. b x 406) index ∙ pulse b q (3 * p + r) origin in
+  (read 3 2 (omega only after) ∙ grind_qf, read 5 3 (omega only after) ∙ grind_qf,
+   read 7 4 (omega only after) ∙ grind_qf, read 9 5 (omega only after) ∙ grind_qf)
+
+pub horizontal : (b : ℕ → Wire) (q t : ℕ) → Origin b q → q ≤ t → Horizontal b (t + 1) (t - q)
+horizontal b q t origin after =
+  let h = pattern b q t origin after in
+  exact b (t + 1) (t - q) h.0 h.1 h.2 h.3
+
+pub timed : (b c : ℕ → Wire) (q t : ℕ) → Origin b q → q ≤ t → Cable b c →
+  Circuit b → Wires b c → Feedback b c (t + 1) → Rule b c t (t - q)
+timed b c q t origin after cable net wire fb =
+  local b c t (t - q) (raw b c (t + 1) origin.0 (wave b (t + 1) origin.0) cable net wire fb)
+    (horizontal b q t origin after)

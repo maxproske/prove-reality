@@ -16,6 +16,13 @@ from Rattle.dragster.crate.proofs.VerticalSync use model as clear-window
 from Rattle.dragster.crate.proofs.VerticalMargins use margins as sides
 from Rattle.dragster.crate.proofs.Coupling use Circuit as Gates, Wires, transfer as connected, reset as request-reset
 from Rattle.dragster.crate.proofs.Deflection use Network
+from Rattle.dragster.crate.proofs.Coupling use slot as reset-slot
+from Rattle.dragster.crate.proofs.Wsync use wsync, Feedback as ReadyCable
+from Rattle.dragster.crate.proofs.SocketBus use samples, Socket as Responses, memory
+from Rattle.dragster.crate.proofs.Release use start as service
+from Rattle.dragster.crate.proofs.Erase use Clear as ClearRam, equal as cleared
+from Rattle.dragster.crate.proofs.Untimed use cut as reached-state
+from Rattle.dragster.crate.proofs.Processor use Instruction
 from Rattle.dragster.crate.proofs.Processor use System, From, At as Live, total, live, onward, output as all-writes, pin, continue
 from Rattle.dragster.crate.proofs.RasterLock use seed as epoch-time
 from Rattle.dragster.crate.proofs.Sweep use locked, Clear as NoReset, after as beyond
@@ -63,7 +70,7 @@ from Rattle.dragster.crate.proofs.IoSelect use DataPins, offset, cartridge
 from native.List use get_or
 from Rattle.dragster.crate.proofs.Readout use Lane, finish, Storage, Source, Plain, origin, distance, Evidence
 from Rattle.dragster.crate.proofs.ClockRun use Cable
-from Rattle.dragster.crate.proofs.StartupBus use sample as bus-sample, shift-transfer, route, capture, decoder as reset-decoder, Writes, Output as CpuOutput, Transfer, deliver, contact
+from Rattle.dragster.crate.proofs.StartupBus use Store as CpuStore, sample as bus-sample, shift-transfer, route, capture, decoder as reset-decoder, Writes, Output as CpuOutput, Transfer, deliver, contact
 from Rattle.dragster.crate.proofs.FreeClock use levels, Before, origin as start-index, found, reference, Clock, Edges, early, skip, shifted, later, running as run-clock, wave
 from Rattle.dragster.crate.proofs.StripSelect use Reads as StripReads, Writes as StripWrites, writes as strip-writes, reads as strip-reads, combine, connect as strip-pins
 from Rattle.dragster.crate.proofs.StripBoard use Gaps
@@ -3020,16 +3027,16 @@ transmit : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   ResetWires source raw → Networks (prior raw) (prefix raw) → VectorLaws rom (startup cpu) →
   let c = registers (running cpu 5) in
   let d = record initial { beam = record initial.beam { now = 0 } } in
-  (sys : System rom keys (running cpu)) →
   (c.pc ≡ vector rom → Wired c → Board beam (running cpu) →
-    CpuOutput rom keys c d (running cpu) × NoReset rom keys (running cpu) c d × From sys c d 1028) →
+    (sys : System rom keys (running cpu)) ×
+    (CpuOutput rom keys c d (running cpu) × NoReset rom keys (running cpu) c d × From sys c d 1028)) →
   Gates beam → Wires beam (running cpu) → Network beam → Video beam → Bounds gain noise →
   (k n : ℕ) → let b = bus rom keys in
   let pc = λ (i : ℕ). (run Machine b i c d).0.pc in
   k ≤ n → pc k ≡ TOP → pc n ≡ 0xF226 →
   Frame rom keys c d cpu beam gain noise n
 transmit rom bound lift fastest checks font program hw keys initial chip tia extra gain noise before edges common warm bus-reset networks laws
-    sys establish gates wires banks video limits k n le top end =
+    establish gates wires banks video limits k n le top end =
   let r = cpu-window tia chip in let s = window tia tia in
   let pair = common-clock tia chip extra common in
   let span = pair.0 in let cable = pair.1 in
@@ -3053,7 +3060,8 @@ transmit rom bound lift fastest checks font program hw keys initial chip tia ext
   let start = boot rom (startup cpu) (connect rom (startup cpu) reset) in
   let pins = wired (running cpu 5) in
   let transfer = connected beam (running cpu) cable gates wires in
-  let actual = establish start pins (run-clock source clk,cable,transfer) in
+  let evidence = establish start pins (run-clock source clk,cable,transfer) in
+  let sys = evidence.0 in let actual = evidence.1 in
   let drives = deliver rom keys c d beam (running cpu) (run-clock source clk) cable transfer actual.0 in
   let board : Writes rom keys c d beam (running cpu) = (run-clock source clk,drives) in
   let dec = λ (i : ℕ).
@@ -3101,12 +3109,12 @@ television rom bound lift fastest checks font program hw keys initial chip tia e
   let cpu = running (vector-phase (skip (cpu-window tia chip) (suc (suc extra)))) in
   let c = registers (cpu 5) in let d = record initial { beam = record initial.beam { now = 0 } } in
   transmit rom bound lift fastest checks font program hw keys initial chip tia extra gain noise
-    before edges common warm reset networks laws sys (λ pc valid board.
+    before edges common warm reset networks laws (λ pc valid board.
       let ok = total rom keys c d bound pc valid in
       let reached = live rom keys cpu sys c d entry ok in
-      (all-writes rom keys cpu sys c d entry ok,
+      (sys,(all-writes rom keys cpu sys c d entry ok,
        beyond rom keys cpu sys c d bound pc valid hw.1.2 hw.1.4 273 omega (reached 273),
-       λ i _. reached i))
+       λ i _. reached i)))
 
 pub bridge : (rom : List ℕ) (keys : Inputs) (start : Cpu) (initial : Machine)
   (tia chip : ℕ → Wire) (extra : ℕ) →
@@ -3132,7 +3140,7 @@ pub bridge : (rom : List ℕ) (keys : Inputs) (start : Cpu) (initial : Machine)
   (Suffix rom keys start initial cpu → CpuOutput rom keys start initial cpu) ×
   (let after = run Machine (bus rom keys) 1028 start initial in
    CpuOutput rom keys start initial cpu ↔ CpuOutput rom keys after.0 after.1 cpu) ×
-  ((run Machine (bus rom keys) 1028 start initial).1.beam.now ≡ elapsed w 255 + 18)
+  ((run Machine (bus rom keys) 1028 start initial).1.beam.now ≡ elapsed w 255 + 18) × StartupCode rom
 bridge rom keys start initial tia chip extra bytes pc origin before edges common warm transfer
     groups circuit ret quiet entry path hold z one two paths =
   let s = window tia tia in let r = cpu-window tia chip in
@@ -3180,7 +3188,7 @@ bridge rom keys start initial tia chip extra bytes pc origin before edges common
   let done = (wrap rom keys start initial code pc).4 in
   (stores, rdys, fetches, complete-output rom keys start initial cpu code pc physical,
    reduce-output rom keys start initial cpu code pc physical,
-   done ∙ omega only (origin.0,seed,elapsed-time extra w (elapsed w) time 255))
+   done ∙ omega only (origin.0,seed,elapsed-time extra w (elapsed w) time 255),code)
 
 abbrev pub EntryGates : List ℕ → Wire → (ℕ → Wire) → (ℕ → Wire) → Type 0
 EntryGates rom old beam cpu =
@@ -3299,7 +3307,7 @@ pub from-cold : (rom : List ℕ) (keys : Inputs) (initial : Machine) (tia chip :
   (Suffix rom keys c d cpu → CpuOutput rom keys c d cpu) ×
   (let after = run Machine (bus rom keys) 1028 c d in
    CpuOutput rom keys c d cpu ↔ CpuOutput rom keys after.0 after.1 cpu) ×
-  ((run Machine (bus rom keys) 1028 c d).1.beam.now ≡ elapsed w 255 + 18)
+  ((run Machine (bus rom keys) 1028 c d).1.beam.now ≡ elapsed w 255 + 18) × StartupCode rom
 from-cold rom keys initial tia chip extra bound vector-value bytes before edges common warm
     reset networks laws first h transfer groups circuit ret quiet path hold z one two paths =
   let s = window tia tia in let r = cpu-window tia chip in
@@ -3361,7 +3369,7 @@ no-more : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (beam cpu : �
   Board beam cpu → QuietPaths beam cpu extra → FinalBranch cpu w →
   ((i : ℕ) → i < 256 → Matched rom keys c d cpu (clear-frame cpu w) w (elapsed w) i) →
   (n : ℕ) → elapsed w 67 + 12 < n → n ≤ elapsed w 255 + 18 →
-  request-reset (pin cpu n) ≡ false
+  (request-reset (pin cpu n) ≡ false) × (wsync (pin cpu n) ≡ false)
 no-more rom keys c d beam cpu extra board h tail match n lo hi =
   let w = startup-waits extra in let e = elapsed w in
   let time : ClearTiming extra w e = (refl,λ _. refl,loop-delay extra holds refl (λ _. refl)) in
@@ -3389,16 +3397,40 @@ no-more rom keys c d beam cpu extra board h tail match n lo hi =
           grind only (addr,bounds.0,bounds.1) ]
   | inr last ↦ grind_qf only (tail-read beam cpu w board h.0 tail n last hi) ]
 
+ram-cut : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (beam cpu : ℕ → Wire) (extra : ℕ) →
+  let w = startup-waits extra in
+  Board beam cpu → QuietPaths beam cpu extra → FinalBranch cpu w →
+  StartupCode rom → c.pc ≡ 0xF000 →
+  ((i : ℕ) → i < 256 → Matched rom keys c d cpu (clear-frame cpu w) w (elapsed w) i) →
+  let stop = (run Machine (bus rom keys) 1028 c d).1 in
+  stop.beam.now ≡ elapsed w 255 + 18 → stop.ram ≡ memory cpu d.ram stop.beam.now
+ram-cut rom keys c d beam cpu extra board h tail code pc match stop =
+  let w = startup-waits extra in let e = elapsed w in
+  let timing : ClearTiming extra w e = (refl,λ _. refl,loop-delay extra holds refl (λ _. refl)) in
+  let phase = elapsed-time extra w e timing in
+  let time = λ (i : ℕ). e (i - 1) + 12 in
+  let body : ClearRam cpu time = λ i large small.
+    let step : e i ≡ e (i - 1) + 11 = grind only (phase i,phase (i - 1),large) in
+    let next : time (suc i) ≡ e i + 12 = ap (λ j. e j + 12) omega in
+    let hit = match i small in
+    let write : CpuStore (pin cpu (time (suc i))) i 0 =
+      subst (λ v. CpuStore v i 0) (ap cpu (omega only (next,hit.1))) hit.4 in
+    (omega only (next,step),
+     λ j lt. ap (λ t. pin cpu t 1156) (omega only step) ∙
+       gap-read beam cpu extra board h i (j + 2) (omega only large) small omega (omega only lt),write) in
+  cleared rom keys c d code pc cpu time body (omega only stop)
+    (λ j lt. tail-read beam cpu w board h.0 tail (time 256 + j + 1) omega (omega only lt))
+
 -- The first unproved instruction refinement is now at the first
 -- opcode after clearing. The reset paths also cover every physical
 -- clock from the last RSYNC up to that cut.
 pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
-  (keys : Inputs) (initial : Machine) (chip tia : ℕ → Wire) (extra : ℕ) (gain noise : Stream) →
+  (initial : Machine) (chip tia : ℕ → Wire) (extra : ℕ) (gain noise : Stream) →
   let s = window tia tia in let r = cpu-window tia chip in
   let source = skip s (suc (suc extra)) in let raw = skip r (suc (suc extra)) in
   let beam = later source in let vector-cpu = vector-phase raw in
-  let cpu = running vector-cpu in let w = startup-waits extra in
+  let cpu = running vector-cpu in let w = startup-waits extra in let keys = samples cpu in
   let d = cold-state initial extra beam in let c = registers (cpu 5) in
   let row = (extra + 46) / 76 in let phase = (extra + 46) % 76 in
   Before tia → Edges s → Cable tia chip → Warm s r extra →
@@ -3411,33 +3443,60 @@ pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 16
   let v = λ (j : ℕ). cpu (3 + j) in
   Six beam v 54 → Six beam v 60 → LoopPaths rom (run Machine (bus rom keys) 4 c d).0 beam cpu w →
   let b = bus rom keys in let after = run Machine b 1028 c d in
-  FinalBranch cpu w → (sys : System rom keys cpu) → Live sys after.0 after.1 →
+  FinalBranch cpu w → Responses rom cpu d.ram → ((i : ℕ) → ReadyCable beam cpu i) →
+  (wait : ℕ → ℕ) (B : Cpu → ℕ → Type 0) →
+  Instruction cpu wait B → B after.0 after.1.beam.now →
   Gates beam → Wires beam cpu → Network beam → Video beam → Bounds gain noise →
   (k n : ℕ) → let pc = λ (i : ℕ). (run Machine b i c d).0.pc in
   k ≤ n → pc k ≡ TOP → pc n ≡ 0xF226 →
   Frame rom keys c d vector-cpu beam gain noise n
-cold-television rom bound lift fastest checks font program hw keys initial chip tia extra gain noise
+cold-television rom bound lift fastest checks font program hw initial chip tia extra gain noise
     before edges common warm reset networks laws first h groups circuit ret quiet path hold z one two paths
-    tail sys at gates wires banks video limits k n le top end =
+    tail sock ready wait B proc fetch gates wires banks video limits k n le top end =
   let s = window tia tia in let beam = later (skip s (suc (suc extra))) in
   let cpu = running (vector-phase (skip (cpu-window tia chip) (suc (suc extra)))) in
   let c = registers (cpu 5) in let d = cold-state initial extra beam in
+  let keys = samples cpu in
   let b = bus rom keys in let cut = run Machine b 1028 c d in
   let w = startup-waits extra in
   transmit rom bound lift fastest checks font program hw keys d chip tia extra gain noise
-    before edges common warm reset networks laws sys (λ pc valid board.
+    before edges common warm reset networks laws (λ pc valid board.
       let prefix = from-cold rom keys initial tia chip extra bound hw.1.5.0 hw.1.5.1 before edges common warm
         reset networks laws first h board.2 groups circuit ret quiet path hold z one two paths in
       let ok = total rom keys c d bound pc valid in
-      let suffix = all-writes rom keys cpu sys cut.0 cut.1 at (continue rom keys c d ok 1028) in
+      let q = epoch rom keys c d in
+      let start = pc ∙ hw.1.5.0 in
       let on = (epoch-time rom keys c d bound pc valid hw.1.2).0 in
-      let low = (prefix.0 67 omega).1 in
+      let hit = prefix.0 67 omega in
+      let low = hit.1 in
       let cold = no-more rom keys c d beam cpu extra board quiet tail prefix.0 in
-      let later = beyond rom keys cpu sys c d bound pc valid hw.1.2 hw.1.4 1028 omega at in
-      let clear : NoReset rom keys cpu c d = λ j lo.
+      let clear : ((j : ℕ) → cut.1.beam.now < j → request-reset (pin cpu j) ≡ false) →
+          NoReset rom keys cpu c d = λ later j lo.
         let split : (j ≤ cut.1.beam.now) ⊎ (cut.1.beam.now < j) = omega in
         elim split [
-          inl early ↦ cold j (omega only (lo,on,low)) (omega only (early,prefix.5))
+          inl early ↦ (cold j (omega only (lo,on,low)) (omega only (early,prefix.5))).0
         | inr late ↦ later j late ] in
-      (prefix.4.1 suffix,clear,onward rom keys cpu sys c d 1028 ok at))
+      let pulse : beam (6 * q - 1) 826 ≡ true =
+        let j = elapsed w 67 + 12 in
+        let mark = reset-slot beam cpu j board.0 board.1 gates wires in
+        let wr : CpuStore (pin cpu j) 67 0 =
+          subst (λ v. CpuStore v 67 0) (ap cpu (omega only low)) hit.4 in
+        ap (λ i. beam i 826) (omega only low) ∙ mark.2 ∙ grind_qf only (wr.0,wr.2) in
+      let origin : ((j : ℕ) → cut.1.beam.now < j → request-reset (pin cpu j) ≡ false) → Origin beam q = λ later.
+        let stable = locked rom keys cpu beam c d (clear later) bound pc valid hw.1.2
+          board.0 board.1 gates wires banks pulse in
+        restart beam q omega board.0 stable.1 stable.2 stable.0 pulse in
+      let placed = reached-state rom keys c d bound pc valid hw.1.2 hw.1.4 1028 omega in
+      let ram = ram-cut rom keys c d beam cpu extra board quiet tail prefix.6 start prefix.0 prefix.5 in
+      let done = wrap rom keys c d prefix.6 start in
+      let time : ClearTiming extra w (elapsed w) = (refl,λ _. refl,loop-delay extra holds refl (λ _. refl)) in
+      let stamp = elapsed-time extra w (elapsed w) time in
+      let distance : cut.1.beam.now ≡ q + 2073 = omega only (low,prefix.5,stamp 255,stamp 67) in
+      let boot = service rom beam cpu q d.ram cut.0 cut.1 wait B hw.1.4 placed ram sock proc fetch
+        (omega only distance) (omega only (done.6,distance)) done.5
+        (λ j lo hi. (cold j (omega only (lo,low)) (omega only (hi,prefix.5))).1)
+        origin board.1 gates wires ready in
+      let sys = boot.0 in let at = boot.1 in
+      let suffix = all-writes rom keys cpu sys cut.0 cut.1 at (continue rom keys c d ok 1028) in
+      (sys,(prefix.4.1 suffix,clear boot.2,onward rom keys cpu sys c d 1028 ok at)))
     gates wires banks video limits k n le top end

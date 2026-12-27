@@ -1,0 +1,95 @@
+-- The RIOT exposes only seven cell bits. Agreement at the end of the
+-- clear requires no information about earlier writes to those cells.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  List, true, false, eqb, cond, refl, ℕ, ◌+◌, ◌-◌, ◌%◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌, inl, inr
+from std.Path use ap, sym, subst, fun_ext, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.StartupMatch use Code, entry, index, ram-step
+from Rattle.dragster.crate.proofs.SocketBus use Ram, change, memory, held, writing
+from Rattle.dragster.crate.proofs.IoSelect use address
+from Rattle.dragster.crate.proofs.StartupBus use Store
+from Rattle.dragster.crate.proofs.Processor use Pads, pin
+
+-- The high indices are padding in a total mathematical function.
+abbrev Erased : Ram → Ram → ℕ → Type 0
+Erased initial m i = (k : ℕ) →
+  (128 ≤ k → m k ≡ initial k) × (k < 128 → 128 + k < i → m k ≡ 0)
+
+advance : (initial m : Ram) (i : ℕ) → i < 256 → Erased initial m i →
+  Erased initial (change m i 0) (suc i)
+advance initial m i lt h k =
+  let before = h k in
+  (λ high. grind_qf only (high,before.0 high),
+   λ low passed.
+     let split : (128 + k < i) ⊎ (128 + k ≡ i) = omega only passed in
+     elim split [
+       inl earlier ↦ grind_qf only (before.1 low earlier)
+     | inr now ↦ grind_qf only (now,low) ])
+
+model : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Code rom → c.pc ≡ 0xF000 → (i : ℕ) → i ≤ 256 →
+  Erased d.ram (run Machine (bus rom keys) (index i) c d).1.ram i
+model rom keys c d code pc zero le =
+  let h = entry rom keys c d (code.0,code.1,code.2,code.3,code.4,code.5) pc in
+  λ k. (λ high. ap (λ z. z.ram k) h.3,λ low bad. absurd (omega only bad))
+model rom keys c d code pc (suc i) le =
+  let r = run Machine (bus rom keys) (index i) c d in
+  let lt : i < 256 = omega only le in
+  let eq = ram-step rom keys c d code pc i lt in
+  let narrow : i % 8192 ≡ i = omega only lt in
+  let step = eq ∙ ap (λ j. change r.1.ram j 0) narrow in
+  subst (λ m. Erased d.ram m (suc i)) (sym step)
+    (advance d.ram r.1.ram i lt (model rom keys c d code pc i (omega only le)))
+
+padding : (cpu : Pads) (initial : Ram) (t k : ℕ) → 128 ≤ k →
+  memory cpu initial t k ≡ initial k
+padding cpu initial zero k hi = refl
+padding cpu initial (suc t) k hi =
+  let v = pin cpu (t + 1) in
+  grind_qf only (hi,(address v).1,padding cpu initial t k hi)
+
+abbrev pub Clear : Pads → (ℕ → ℕ) → Type 0
+Clear cpu time = (i : ℕ) → 128 ≤ i → i < 256 →
+  (time (suc i) ≡ time i + 11) ×
+  ((j : ℕ) → j < 10 → pin cpu (time i + j + 1) 1156 ≡ true) ×
+  Store (pin cpu (time (suc i))) i 0
+
+actual : (cpu : Pads) (initial : Ram) (time : ℕ → ℕ) → Clear cpu time →
+  (i : ℕ) → i ≤ 256 → Erased initial (memory cpu initial (time i)) i
+actual cpu initial time h zero le =
+  λ k. (padding cpu initial (time zero) k,λ low bad. absurd (omega only bad))
+actual cpu initial time h (suc i) le =
+  let split : (i < 128) ⊎ (128 ≤ i) = omega in
+  elim split [
+    inl low ↦ λ k. (padding cpu initial (time (suc i)) k,λ small bad. absurd (omega only (bad,low)))
+  | inr high ↦
+    let lt : i < 256 = omega only le in
+    let last = h i high lt in
+    let t = time i + 10 in
+    let match : time (suc i) ≡ t + 1 = omega only last.0 in
+    let wr = subst (λ u. Store (pin cpu u) i 0) match last.2 in
+    let same = held cpu initial (time i) 10 last.1 in
+    let step = ap (memory cpu initial) match ∙ writing cpu initial t i 0 wr ∙
+      ap (λ m. change m i 0) same in
+    subst (λ m. Erased initial m (suc i)) (sym step)
+      (advance initial (memory cpu initial (time i)) i lt (actual cpu initial time h i (omega only le))) ]
+
+pub equal : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Code rom → c.pc ≡ 0xF000 → (cpu : Pads) (time : ℕ → ℕ) → Clear cpu time →
+  let end = (run Machine (bus rom keys) 1028 c d).1 in
+  end.beam.now ≡ time 256 + 6 →
+  ((j : ℕ) → j < 6 → pin cpu (time 256 + j + 1) 1156 ≡ true) →
+  end.ram ≡ memory cpu d.ram end.beam.now
+equal rom keys c d code pc cpu time h stop tail =
+  let end = (run Machine (bus rom keys) 1028 c d).1 in
+  let same : end.ram ≡ memory cpu d.ram (time 256) = fun_ext (λ k.
+    let x = model rom keys c d code pc 256 omega k in
+    let y = actual cpu d.ram time h 256 omega k in
+    let split : (k < 128) ⊎ (128 ≤ k) = omega in
+    elim split [
+      inl low ↦ x.1 low (omega only low) ∙ sym (y.1 low (omega only low))
+    | inr high ↦ x.0 high ∙ sym (y.0 high) ]) in
+  same ∙ sym (ap (memory cpu d.ram) stop ∙ held cpu d.ram (time 256) 6 tail)
