@@ -263,13 +263,23 @@ RAM and beam phase are arbitrary.
   stack refresh and leaves X alone. At 89 both X and S equal the X
   used to index the store.
 
-  This covers the unstalled timing. It assumes the next fetch address,
-  cartridge response, opcode, SYNC and RDY at 81, interrupt and reset
-  inhibits, timing nodes 596 and 959 at 83, and the specified switch
-  and storage equations. It does not derive every other register,
-  the successor PC or a general TXS step. In the cold replay the TXS
-  transfer occurs 256 times. Two transfers follow WSYNC holds and
-  require extra cycles between the store and fetch.
+  `StorePc` follows the PC from the STA operand through the write.
+  While the address buses carry the zero-page accesses, the counter
+  feeds its result back through switches 898 and 741. The same carry
+  chain advances the PC once and holds it through the dummy read and
+  write. The address latches then drive the TXS address at 81.
+  `ImpliedPc` follows each fetch and dummy read pair, giving the INX
+  address at 93 and BNE address at 105. All three addresses are
+  conclusions on the same wires as the register transfers.
+
+  The proof uses the unstalled timing, counter controls including
+  increment inhibition, bus selection and latch laws, ROM range and
+  cartridge response, opcode bytes, SYNC and RDY at 81, interrupt and
+  reset inhibits, timing nodes 596 and 959 at 83, and the specified
+  switch and storage equations. In the cold replay two of 256 TXS
+  reads stall. The PC advances once on the first read. The address
+  latches hold the old address for the extra cycles through release.
+  Those holds still need to be linked to this instruction sequence.
 * For $E8 (INX), `IncrementResult` follows that X value through
   the adder. The internal data bus precharges at 99 and stays
   isolated at 101. Its complement supplies zero. With binary carry-in
@@ -280,7 +290,7 @@ RAM and beam phase are arbitrary.
   instruction register at 107. `Pla.branch-switches` gives node 1544
   high exactly when the increment wraps, so BNE exits on that value.
 
-  This uses the fetch addresses, cartridge and load laws, fetch
+  This uses the counter paths above, cartridge and load laws, fetch
   strobes and interrupt inhibits, X write inhibit at 95, internal
   timing, bus isolation, ALU controls and settled branch gates.
   The trace checks all 256 increments, including the sign change and

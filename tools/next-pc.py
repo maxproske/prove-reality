@@ -174,7 +174,10 @@ def derive_bits(indices, limit, bank):
         if t!=inv:
             print(f"  let u{i} : q {inv} ≡ not (v {a}) = {bank}.{j} ∙ ap not x{i} in")
             j+=1
-        print(f"  let y{i} : q {n} ≡ not (q {inv}) = {bank}.{j+2} {'sl' if i<8 else 'sh'} ∙ {bank}.{j+1} {'dl' if i<8 else 'dh'} ∙ {bank}.{j} in")
+        if general:
+            print(f"  let y{i} : q {n} ≡ not (q {inv}) = source.{i} ∙ {bank}.{j} in")
+        else:
+            print(f"  let y{i} : q {n} ≡ not (q {inv}) = {bank}.{j+2} {'sl' if i<8 else 'sh'} ∙ {bank}.{j+1} {'dl' if i<8 else 'dh'} ∙ {bank}.{j} in")
         j+=3
         proof=[f"b{i}",f"y{i}",f"x{i}" if t==inv else f"u{i}","b0","ipc"]+[f"r{k}" for k in list(gates)[:list(gates).index(a)+1]]
         if general:
@@ -229,12 +232,23 @@ overflow : (c : Bool) (k : ℕ) → cond c k 0 ≡ k * cond c 1 0
 overflow true k = omega
 overflow false k = omega
 
-ripple : (p v q : Wire) (stop : Bool) → Increment v → Banks p v q → Upper v → Top p v q →
-  v 943 ≡ true → q 943 ≡ false → q 438 ≡ true → q 1235 ≡ true →
-  q 414 ≡ true → q 48 ≡ true → v 379 ≡ stop →
+""")
+# Both routes take the same counter output. The direct path leaves
+# the address buses free for indexed operands and effective addresses.
+group("Source","q",[f"q {n} ≡ q {o}" for n,o in zip(pc,pp)])
+feedback = []
+for i,(n,o) in enumerate(zip(pc,pp)):
+    direct = 898 if i < 8 else 741
+    sel = bits[i][5]
+    assert sorted(inc(n)) == sorted([(direct,o),(sel,bits[i][3])])
+    feedback.append(f"q {sel} ≡ false → on q {n} {o} bit{i} ≡ true → q {n} ≡ q {o}")
+group("Feedback","q",feedback)
+print("""
+propagate : (p v q : Wire) (stop : Bool) → Increment v → Banks p v q → Upper v → Top p v q →
+  v 943 ≡ true → q 943 ≡ false → Source q → v 379 ≡ stop →
   (pc-storage q ≡ (pc-storage p + cond stop 0 1) % 8192) ×
-  (word q ≡ (word p + cond stop 0 1) % 65536) × AddressBus q
-ripple p v q stop h k upper top hi low dl dh sl sh ipc =""")
+  (word q ≡ (word p + cond stop 0 1) % 65536)
+propagate p v q stop h k upper top hi low source ipc =""")
 derive_bits(range(16), len(gates), None)
 print("  let one = unit-carry stop in")
 for width, value in [(13, "pc-storage"), (16, "word")]:
@@ -244,7 +258,25 @@ for width, value in [(13, "pc-storage"), (16, "word")]:
     print(f"  let small{width} : {value} q < {bound} = omega only ({bounds}) in")
     print(f"  let total{width} : {value} q + cond carry{width} {bound} 0 ≡ {value} p + cond stop 0 1 = omega only (one, {evidence}) in")
     print(f"  let mod{width} : {value} q ≡ ({value} p + cond stop 0 1) % {bound} = omega only (small{width}, total{width}, overflow carry{width} {bound}) in")
-print("  (mod13, mod16, ("+", ".join(
+print("  (mod13,mod16)")
+print("""
+ripple : (p v q : Wire) (stop : Bool) → Increment v → Banks p v q → Upper v → Top p v q →
+  v 943 ≡ true → q 943 ≡ false → q 438 ≡ true → q 1235 ≡ true →
+  q 414 ≡ true → q 48 ≡ true → v 379 ≡ stop →
+  (pc-storage q ≡ (pc-storage p + cond stop 0 1) % 8192) ×
+  (word q ≡ (word p + cond stop 0 1) % 65536) × AddressBus q
+ripple p v q stop h k upper top hi low dl dh sl sh ipc =
+  let source : Source q =""")
+via_bus = []
+for i,j in enumerate(paths):
+    bank = "k" if i < 13 else "top"
+    if i >= 13:
+        j -= end
+    sl,dl = ("sl","dl") if i < 8 else ("sh","dh")
+    via_bus.append(f"{bank}.{j} {sl} ∙ {bank}.{j-1} {dl}")
+print("    (" + ",\n     ".join(via_bus) + ") in")
+print("  let result = propagate p v q stop h k upper top hi low source ipc in")
+print("  (result.0,result.1,("+", ".join(
     f"k.{paths[i]} " + ("sl" if i < 8 else "sh") for i in range(13))+"))")
 
 pc, pp = pc[:13], pp[:13]
@@ -333,6 +365,48 @@ edge p v q h e =
   step p v q h.0 h.1 h.5 h.7 t.0 t.1 t.2 t.3 (inhibit p v h.2 h.4 ∙ e)
 """)
 
+# When both PC buses are busy, 182 and 272 turn off the address
+# switches and their complements enable the two local feedback paths.
+refresh = [gate(n,"v") for n in (442,952)]
+for n,m in [(509,442),(1509,952)]:
+    assert inc(n) == [(943,m)]
+    refresh += [f"on v {n} {m} d{m} ≡ true → v {n} ≡ v {m}",
+                f"q 943 ≡ false → q {n} ≡ v {n}"]
+refresh += [gate(n,"q") for n in (1270,1518,611,255)]
+for n in (898,741):
+    device(f"d{n}",records([n]))
+    refresh.append(f"q {n} ≡ not (on q {n} 558 d{n})")
+group("Refresh","vq",refresh)
+print("""
+local-route : (v q : Wire) → RouteNet v q → Refresh v q →
+  v 943 ≡ true → q 710 ≡ true → q 943 ≡ false →
+  (v 862 || v 273 || v 1286 || v 646 || v 967 || v 1002 || v 0 || v 236) ≡ false →
+  (q 414 ≡ false) × (q 48 ≡ false) × (q 898 ≡ true) × (q 741 ≡ true)
+local-route v q h r hi lo quiet free =""")
+for i,n in enumerate(early+late):
+    if i not in (0,2,3,4) and i<11:continue
+    w="v" if n in early else "q"
+    e=fold([f"({w} {g})" for g,m in inc(n) if m==558])
+    if n==182:e=f"({e} || v 236 && v 1262)"
+    print(f"  let r{n} : {w} {n} ≡ not {e} = h.{i} in")
+print("""  let a : v 182 ≡ true = grind_qf only (r182,r1655,r1211,free) in
+  let b : v 272 ≡ true = grind_qf only (r272,free) in
+  let c : q 265 ≡ true = h.23 ∙ h.19 hi ∙ a in
+  let d : q 1162 ≡ true = h.24 ∙ h.20 hi ∙ b in
+  let l : q 509 ≡ false = r.3 quiet ∙ r.2 hi ∙ r.0 ∙ ap not a in
+  let u : q 1509 ≡ false = r.5 quiet ∙ r.4 hi ∙ r.1 ∙ ap not b in
+  let pl : q 1270 ≡ not (q 509 || q 43) = r.6 in
+  let nl : q 1518 ≡ not (q 1270) = r.7 in
+  let ph : q 611 ≡ not (q 43 || q 1509) = r.8 in
+  let nh : q 255 ≡ not (q 611) = r.9 in
+  let dl : q 898 ≡ not ((q 1247 || q 943) || q 1518) = r.10 in
+  let dh : q 741 ≡ not ((q 943 || q 255) || q 1247) = r.11 in
+  (grind_qf only (c,r818,r1043,r414),
+   grind_qf only (d,r21,r228,r48),
+   grind_qf only (l,pl,nl,dl,r43,r1247,lo,quiet),
+   grind_qf only (u,ph,nh,dh,r43,r1247,lo,quiet))
+""")
+
 print("""
 abbrev pub Counter : Wire → Wire → Wire → Type 0
 Counter p v q = Increment v × Banks p v q × Upper v × Top p v q × ControlNet p v × RouteNet v q
@@ -340,6 +414,21 @@ Counter p v q = Increment v × Banks p v q × Upper v × Top p v q × ControlNet
 abbrev pub Enable : Wire → Wire → Wire → Type 0
 Enable p v q = (p 710 ≡ true) × (v 943 ≡ true) × (q 710 ≡ true) × (q 943 ≡ false) ×
   (p 899 ≡ false) × (p 1350 ≡ false) × (p 926 ≡ false) × ((v 862 || v 273) ≡ true) × (v 10 ≡ true)
+
+abbrev pub Direct : Wire → Wire → Wire → Type 0
+Direct p v q = Increment v × Banks p v q × Upper v × Top p v q × Control p v × Feedback q ×
+  RouteNet v q × Refresh v q ×
+  ((v 862 || v 273 || v 1286 || v 646 || v 967 || v 1002 || v 0 || v 236) ≡ false)
+
+pub direct : (p v q : Wire) → Direct p v q →
+  p 710 ≡ true → v 943 ≡ true → q 710 ≡ true → q 943 ≡ false →
+  (pc-storage q ≡ (pc-storage p + cond (p 832 || p 248 || p 1019) 0 1) % 8192) ×
+  (word q ≡ (word p + cond (p 832 || p 248 || p 1019) 0 1) % 65536)
+direct p v q h start hi lo low =
+  let route = local-route v q h.6 h.7 hi lo low h.8 in
+  let source : Source q =
+    (""" + ",\n     ".join(f"h.5.{i} " + ("route.0 route.2" if i<8 else "route.1 route.3") for i in range(16)) + """) in
+  propagate p v q (p 832 || p 248 || p 1019) h.0 h.1 h.2 h.3 hi low source (inhibit p v h.4 start)
 
 pub count-via : (p v q : Wire) → Counter p v q →
   (p 710 ≡ true) → (v 943 ≡ true) → (q 710 ≡ true) → (q 943 ≡ false) →

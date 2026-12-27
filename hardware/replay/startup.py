@@ -581,23 +581,54 @@ def check_clear_loop():
         assert byte(v, addr) == (pc + offset) % 8192
         assert byte(v, db) == cart[(pc + offset) % 2048]
 
+    def count(offset, advance, direct=False):
+        prior, high, low = (row(i+t)[6] for t in (-4, 0, 2))
+        assert prior[710] and high[943] and low[710] and not low[943]
+        assert not any(prior[n] for n in (899, 1350, 926))
+        assert (prior[832] or prior[248] or prior[1019]) == (not advance)
+        assert byte(prior, counter) == byte(high, counter) == pc + offset
+        assert byte(low, counter) == pc + offset + advance
+        assert low[898] == low[741] == direct
+        assert low[414] == low[48] == (not direct)
+        if direct:
+            assert high[182] and high[272]
+            assert not any(high[n] for n in (862, 273, 1286, 646, 967, 1002, 0, 236))
+        else:
+            assert high[10] and (high[862] or high[273] or (high[1286] and high[646]))
+            assert low[438] and low[1235]
+
     for x in range(256):
         read(6, True)
+        # Later iterations arrive via the taken branch bypass.
+        if x == 0:
+            count(6, True)
+        else:
+            assert row(i-4)[6][899] and byte(row(i+2)[6], counter) == pc + 7
         i += 6
         read(7, False)
+        count(7, True, direct=True)
         i += 6
         dummy = row(i)[6]
         assert dummy[421] and dummy[89] and dummy[1156] and not dummy[539]
         assert byte(dummy, addr) == 0
+        count(8, False, direct=True)
         i += 6
         write = row(i)[6]
         assert write[421] and not write[1156] and not write[539]
         assert byte(write, addr) == x and byte(write, db) == 0
+        count(8, False)
         i += 6
+        # The first TXS read advances PC even when RDY is low. The
+        # following cycles keep both the new PC and the old address.
+        count(8, True)
+        assert row(i-4)[6][639] and row(i-4)[6][821]
         while not row(i)[6][89]:
             read(8, True, False)
             stalls[x] = stalls.get(x, 0) + 1
             i += 6
+            count(9, False)
+            saved = row(i-4)[6]
+            assert saved[248] and not saved[639] and not saved[821]
         read(8, True)  # TXS
         assert byte(row(i)[6], x_nodes) == x
         loaded = row(i+2)[6]
@@ -605,6 +636,7 @@ def check_clear_loop():
         assert not loaded[1350] and not loaded[926] and loaded[596] and loaded[959]
         i += 6
         read(9, False)
+        count(9, False)
         dummy = row(i)[6]
         assert dummy[245] and not dummy[1011] and not dummy[1536]
         txs = row(i+2)[6]
@@ -614,11 +646,13 @@ def check_clear_loop():
         assert byte(txs, x_nodes) == byte(txs, sb_nodes) == byte(txs, s_nodes) == x
         i += 6
         read(9, True)  # INX
+        count(9, True)
         loaded = row(i+2)[6]
         assert loaded[879] and (byte(loaded, ir) ^ 255) == 0xE8
         assert not any(loaded[n] for n in (1186, 1180, 1350, 926))
         i += 6
         read(10, False)
+        count(10, False)
         dummy = row(i)[6]
         inc = row(i+2)[6]
         assert not dummy[1011] and inc[1180] and not inc[1186]
@@ -629,6 +663,7 @@ def check_clear_loop():
         assert byte(inc, x_nodes) == byte(inc, sb_nodes) == x
         i += 6
         read(10, True)  # BNE
+        count(10, True)
         alu = row(i)[6]
         y = (x + 1) % 256
         assert byte(alu, left) == x and byte(alu, right) == 0
