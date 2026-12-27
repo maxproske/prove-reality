@@ -60,6 +60,17 @@ The four 8-bit registers and the six status bits are read from storage
 nodes. The tick count starts at zero. The initial RIOT model state,
 RAM and beam phase are arbitrary.
 
+[Broadcast.cold-television](Broadcast.antt) reaches the same `Frame`
+conclusion using the startup circuit path. It derives the beam phase
+from the reset interval and samples the hold bit on the running TIA.
+[StartupMatch](StartupMatch.antt) links the first four instructions,
+256 iterations of the clearing loop and the next fetch to the actual
+behavioral bus. Both branches use the same ROM, CPU history and beam.
+The cold theorem needs `CpuOutput` only from the state after instruction
+count 1,028. It still requires the startup gate, timing and data laws
+in `EntryGates`, `LoopPaths` and the other arguments to `from-cold`.
+In particular, the latter six loop bytes still occur in those paths.
+
 * [FreeClock](FreeClock.antt) starts from the TIA divider equations,
   alternating clock and retained pulses. For all four clock phases and
   all 64 initial counter values, the divider reaches a terminal count

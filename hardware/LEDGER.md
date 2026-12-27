@@ -136,3 +136,32 @@ writes between score stores and support the receiver's vertical sync
 argument. Continue testing the actual switch equations through the two
 startup resets. An exact timestamp on a logged instruction cannot by
 itself rule out an extra write on a stall.
+
+### Cold-start correspondence
+
+* [StartupMatch](StartupMatch.antt) proves that for all 76 initial phases
+  a zero release delay and the phase `(extra + 12) % 76` are necessary
+  and sufficient for the 256 store timestamps to agree with the startup
+  schedule. [Broadcast.from-cold](Broadcast.antt) obtains these conditions
+  from the common clock, initial divider and clear latch. It proves
+  correspondence for stores, retries and subsequent fetches without
+  reading a trace. The reset vector and first six bytes are checked in
+  [position](../src/position.rt). The next six bytes are projections of
+  the physical loop path premises and should move into the ROM check.
+* The new cold theorem invokes the general theorem on this same state.
+  Its remaining output obligation starts at $F00C after 1,028 instructions,
+  2,823 active CPU cycles and the two WSYNC delays. Phase is 21, A and X
+  are zero and the hold bit is clear. The startup paths still contain
+  opcode, direction, control and timing assumptions. The CPU divider
+  holds on a synchronising pulse also need verification from power-on.
+* A diagnostic compared all 2,934 cold cycles through the next fetch,
+  including 256 writes and 110 retries. Shifting either way by one cycle
+  produced 512 direction errors. An independent phase sweep checked
+  19,456 scheduled stores. No joint witness for the entire theorem yet.
+* Native AnTT accepted 9,059 declarations, then both kernels checked
+  20,186 items. Changing the startup phase, exit phase, PC, store time,
+  RDY at read release, fetch address, cycle count or instruction
+  cut failed. The stock trial took 72.8 s and the full build 624.7 s,
+  with all 182 compiler inputs matched. The original passed `screen` in
+  469.1 s. Each single low-bit flip at offsets 0 through 5, $7FC and
+  $7FD failed `position`. The unchanged input passed on either side.
