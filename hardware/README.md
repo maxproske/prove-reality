@@ -436,12 +436,19 @@ RAM and beam phase are arbitrary.
   before it uses the timing proof. It saves the $03 pins for the
   $42 case.
 
-  For the 254 ordinary stores, `ordinary-wait` uses the captured
-  address and chip select for three low samples. PHI2 inhibits the
-  decoder for the next two. `QuietPaths` still needs the inactive
-  latch just before each of these windows, its physical gate and
-  retention laws and the pin connections. The other two stores
-  use `first-wait` and `second-wait`.
+  `timed-walk` carries the cleared WSYNC latch from each accepted
+  TXS read into the next iteration. Sample 81 plus the wait becomes
+  sample 15 there. `through-store` follows ten read cycles to sample
+  75 and proves the latch is still clear at 76. The first iteration
+  starts at sample 69 from the entry proof and needs just one read.
+  `startup-loop` also returns RDY high at each following cycle boundary.
+
+  This removes 254 separate initial latch assumptions. `GapReads`
+  still requires the CPU read select (node 1131), direction and
+  driver laws, TIA gate behavior and pin connections. For each
+  ordinary store, `ordinary-wait` uses the captured address and chip
+  select for three low samples. PHI2 inhibits the decoder for the
+  next two. The other two stores use `first-wait` and `second-wait`.
 
   `LoopPaths` specifies CPU paths at offsets computed from reset
   duration, including TXS after the derived wait. Deriving those

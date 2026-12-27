@@ -704,7 +704,22 @@ def check_clear_loop():
         # The TIA sets WSYNC two samples after the write. Follow the
         # feedback until horizontal clear, including the release edge.
         write_time = first - 6
-        assert not row(write_time+1)[7][1482]
+        # First dummy read, then the accepted TXS of the preceding
+        # iteration. Follow the latch across every intervening edge.
+        gap_start = write_time - (6 if x == 0 else 60)
+        assert not row(gap_start)[7][1482]
+        for j in range(gap_start, write_time, 6):
+            low, high = row(j-4)[6], row(j)[6]
+            assert low[710] and low[1131] and low[402] == high[402] == 0
+            assert row(j+1)[7][646] == high[1156] == 1
+            for t in (j+5, j+6):
+                assert row(t)[6][89] == row(t)[7][769] == 1
+        for j in range(gap_start+1, write_time+2):
+            prev, old = row(j-1)[6:]
+            tia = row(j)[7]
+            check_wsync_step(old, tia)
+            assert prev[421] == prev[1171] == old[1123] == tia[124]
+            assert not tia[332] and not tia[1482]
         if x == 3:
             rsync_time = write_time + 2
             assert row(rsync_time)[7][826]
