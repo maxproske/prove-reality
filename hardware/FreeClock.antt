@@ -1,8 +1,8 @@
--- PH0 from the CPU divider alone, including the two startup RSYNC
--- writes. No horizontal scan phase or condition on node 826 is needed.
+-- PH0 after synchronisation. GatedClock establishes Regular from the
+-- switch and retention laws, including across subsequent RSYNC writes.
 from Prim.Native.Nat use zero, suc
 from RattleGenerated.Prelude use
-  Bool, refl, true, false, not, ℕ, ◌≤◌, ◌≡◌, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌&&◌, ◌||◌
+  Bool, refl, true, false, not, ℕ, ◌≤◌, ◌≡◌, ◌+◌, ◌*◌, ◌%◌, ◌&&◌, ◌||◌
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.dragster.crate.proofs.Tia use Color, color, Four, four, CpuFour, Phase, count, Certificate, terminal, until-clear, divider-low, Wire, CpuEdge, CpuNet, third, cpu-low, cpu-edge
 
@@ -12,16 +12,25 @@ lo beam i = beam (3 + 2 * i)
 abbrev hi : (ℕ → Wire) → ℕ → Wire
 hi beam i = beam (4 + 2 * i)
 
--- Require only that a divider sync pulse persists through the following
--- low sample. Do not impose a horizontal divider hold across RSYNC.
+-- Earlier backwards argument. This stronger hypothesis excludes a
+-- first pulse that changes 846 between the high and low samples.
 abbrev pub Edges : (ℕ → Wire) → Type 0
 Edges beam =
   ((i : ℕ) → CpuEdge (lo beam i) (hi beam i) (lo beam (suc i))) ×
   ((i : ℕ) → (lo beam i 2461 ≡ false) × (hi beam i 2461 ≡ true) ×
     (hi beam i 1849 ≡ true → lo beam (suc i) 1849 ≡ true))
 
+-- Once locked, sync can be masked by RSYNC on the following low.
+-- Its high phase is still safe for the running CPU divider.
+abbrev pub Regular : (ℕ → Wire) → Type 0
+Regular beam =
+  ((i : ℕ) → CpuEdge (lo beam i) (hi beam i) (lo beam (suc i))) ×
+  ((i : ℕ) → (lo beam i 2461 ≡ false) × (hi beam i 2461 ≡ true) ×
+    (hi beam i 1849 ≡ true → third (lo beam i) ≡ true) ×
+    (hi beam i 1849 ≡ true → lo beam (suc i) 826 ≡ false → lo beam (suc i) 1849 ≡ true))
+
 abbrev pub Clock : (ℕ → Wire) → Type 0
-Clock beam = Edges beam × (third (lo beam 0) ≡ true)
+Clock beam = Regular beam × (third (lo beam 0) ≡ true)
 
 -- On CLK0 low, sync forces 1465 low and therefore 846 high. The
 -- preceding high sample retains that 846 level. Its 174 input must
@@ -47,11 +56,21 @@ safe beam i h =
   aligned (lo beam i) (hi beam i) (lo beam (suc i)) (h.0 i)
     (h.0 (suc i)).0 p.0 p.1 (h.1 (suc i)).0 p.2
 
-pub advance : (beam : ℕ → Wire) (i : ℕ) → Edges beam →
+regular : (beam : ℕ → Wire) → Edges beam → Regular beam
+regular beam h = (h.0,λ i. ((h.1 i).0,(h.1 i).1,safe beam i h,λ e _. (h.1 i).2 e))
+
+-- Recover the old persistence condition wherever no RSYNC can mask a
+-- high pulse. This condition is not required to derive the waveform.
+pub unmasked : (beam : ℕ → Wire) → Clock beam →
+  ((i : ℕ) → hi beam i 1849 ≡ true → lo beam (suc i) 826 ≡ false) → Edges beam
+unmasked beam h clear =
+  (h.0.0,λ i. let p = h.0.1 i in (p.0,p.1,λ e. p.3 e (clear i e)))
+
+pub advance : (beam : ℕ → Wire) (i : ℕ) → Regular beam →
   let u = lo beam i in let v = hi beam i in let t = lo beam (suc i) in
   (t 846 ≡ third u) × (t 1968 ≡ u 846) × (u 1123 ≡ not (u 846)) × (v 1123 ≡ not (u 846 || third u))
 advance beam i h = cpu-edge (lo beam i) (hi beam i) (lo beam (suc i))
-  (h.0 i) (h.1 i).0 (h.1 i).1 (safe beam i h)
+  (h.0 i) (h.1 i).0 (h.1 i).1 (h.1 i).2
 
 cycle : (beam : ℕ → Wire) (n : ℕ) → Clock beam → third (lo beam (3 * n)) ≡ true
 cycle beam zero h = h.1
@@ -86,16 +105,16 @@ back : (beam : ℕ → Wire) (n : ℕ) → Edges beam →
   third (lo beam (3 * suc n)) ≡ true → third (lo beam (3 * n)) ≡ true
 back beam n h pulse =
   let i = 3 * n in
-  let a = advance beam i h in
-  let b = advance beam (suc i) h in
-  let c = advance beam (suc (suc i)) h in
+  let a = advance beam i (regular beam h) in
+  let b = advance beam (suc i) (regular beam h) in
+  let c = advance beam (suc (suc i)) (regular beam h) in
   let r : third (lo beam (suc (suc (suc i)))) ≡ true =
     ap (λ j. third (lo beam j)) omega ∙ pulse in
   grind_qf only (r,a.0,a.1,b.0,b.1,c.0,c.1)
 
 rewind : (beam : ℕ → Wire) (n : ℕ) → Edges beam →
   third (lo beam (3 * n)) ≡ true → Clock beam
-rewind beam zero h pulse = (h,pulse)
+rewind beam zero h pulse = (regular beam h,pulse)
 rewind beam (suc n) h pulse = rewind beam n h (back beam n h pulse)
 
 pub oscillator : (beam : ℕ → Wire) → Edges beam → beam 70 1849 ≡ true → Clock beam
@@ -122,7 +141,9 @@ shifted beam n h =
     λ i. let p = h.0.1 (3 * n + i) in
       (ap (λ v. v 2461) (sym (x i)) ∙ p.0,
        ap (λ v. v 2461) (sym (y i)) ∙ p.1,
-       λ e. ap (λ v. v 1849) (sym (z i)) ∙ p.2 (ap (λ v. v 1849) (y i) ∙ e))),
+       λ e. ap third (sym (x i)) ∙ p.2 (ap (λ v. v 1849) (y i) ∙ e),
+       λ e idle. ap (λ v. v 1849) (sym (z i)) ∙
+         p.3 (ap (λ v. v 1849) (y i) ∙ e) (ap (λ v. v 826) (z i) ∙ idle))),
     ap third (sym (x 0)) ∙ ap (λ j. third (lo beam j)) omega ∙ cycle beam n h)
 
 pub running : (beam : ℕ → Wire) → Clock beam → Clock (later beam)
@@ -210,6 +231,45 @@ origin b = lead b + 8 * distance b
 
 abbrev pub Before : (ℕ → Wire) → Type 0
 Before b = Colors b × Groups b (lead b) (distance b)
+
+even : (x y : Bool) → offset x y % 2 ≡ 0
+even false false = refl
+even false true = refl
+even true false = refl
+even true true = refl
+
+short : (x y : Bool) → offset x y ≤ 6
+short false false = omega
+short false true = omega
+short true false = omega
+short true true = omega
+
+-- This numerical bound is unconditional, even if an RSYNC disrupts
+-- the selected groups before a normal terminal count can be reached.
+pub latest : (b : ℕ → Wire) → origin b ≤ 502
+latest b = omega only (short (b 3 56) (b 3 398),(until-clear (count (b (lead b + 3)))).1)
+
+pub parity : (b : ℕ → Wire) → origin b % 2 ≡ 0
+parity b = omega only (even (b 3 56) (b 3 398))
+
+-- The sampled phase of each group is obtained from its predecessor.
+-- The switch model only needs to supply a group at this known phase.
+abbrev Supply : (ℕ → Wire) → Type 0
+Supply b = (i : ℕ) → i % 2 ≡ 0 → i ≤ origin b → Phase (b (i + 3)) → Group b i
+
+collect : (b : ℕ → Wire) → Supply b → (i n : ℕ) → i % 2 ≡ 0 →
+  i + 8 * n ≡ origin b → Phase (b (i + 3)) → Groups b i n
+collect b supply i zero low eq phase = refl
+collect b supply i (suc n) low eq phase =
+  let g = supply i low (omega only eq) phase in
+  let t = four (b (i + 3)) (b (i + 4)) (b (i + 5)) (b (i + 6)) (b (i + 7))
+    (b (i + 8)) (b (i + 9)) (b (i + 10)) (b (i + 8 + 3)) g phase in
+  (g,collect b supply (i + 8) n (omega only low) (omega only eq) t.0)
+
+pub prepare : (b : ℕ → Wire) → Colors b → Supply b → Before b
+prepare b colors supply =
+  let a = select b (b 3 56) (b 3 398) refl refl colors in
+  (colors,collect b supply (lead b) (distance b) (even (b 3 56) (b 3 398)) refl a.1)
 
 pub found : (b : ℕ → Wire) → Before b → (origin b ≤ 502) × Hit (b (origin b + 3))
 found b h =

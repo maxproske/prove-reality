@@ -15,10 +15,10 @@ still required of the chip histories.
 | Boundary | Evidence and remaining obligations |
 | --- | --- |
 | Cartridge | [screen](../src/scope.rt) checks the length, program, font, `Bound`, `Lift`, `Fastest 167`, stages, kernel and `Hardware`. Its inputs are the very same bytes in the machine bus, vector and glyphs. Identity of the dump against [the recorded digest](../PROOF.md) is external. |
-| Start of clocks | [Before and Edges](FreeClock.antt) require the initial colour and divider behavior, oscillator edges and inactivity conditions. [Cable](ClockRun.antt) connects the TIA clock and the CPU clock pins. `Warm` supplies reset assertion, inhibition and held cycles. |
+| Start of clocks | [GatedClock](GatedClock.antt) takes adjacent switch and retention laws and alternating CLK0. [Cable](ClockRun.antt) connects the chip clocks. `Warm` takes reset pin and cell laws, WSYNC and held-cycle wiring. The frame still requires inactive RSYNC over the initial reference interval and normalized RES release. |
 | Reset to vector | `ResetWires` supplies reset cycles and bus direction. [Networks and VectorLaws](../tools/reset-start.py) require the settled switch, precharge, retention and bus laws on the prefix, including cartridge responses. They give a reset PC and byte registers. The `First → ... Mask` result is a separate conditional branch. It does not imply the later CPU trace. |
 | Processor and board | [Processor](Processor.antt) derives `CpuOutput`. The general entry point takes a live fetch and device relation. The cold route derives the device relation. It still requires the local instruction simulation, a live fetch at count 1,028, memory responses and electrical laws. [Coupling](Coupling.antt) derives `Transfer` from circuit, pad and retention laws. |
-| Horizontal timing | [Sweep](Sweep.antt) excludes physical RSYNC after the second pulse by covering every intervening clock. [Deflection](Deflection.antt) derives `Local`, `Trace` and `CpuTrace`. Clock, continuous switch and charge equations remain. |
+| Horizontal timing | [Sweep](Sweep.antt) excludes physical RSYNC after the second pulse by covering every intervening clock. [GatedClock](GatedClock.antt) supplies local resets, finite scan groups and both timing traces. The finite startup scans still require inactive RSYNC. |
 | Device state | [Release](Release.antt) derives the cold device simulation. [SocketBus](SocketBus.antt) takes data pins for selected ROM and RAM reads with RDY high. Every other return value, including INTIM, can vary arbitrarily. [Continuous.timed](Continuous.antt) keeps the deterministic timer instance. |
 | Frame and lane | A TOP and a later draw endpoint select the latest TOP and first subsequent endpoint. Each lane uses that TOP's RAM. `clean` and `over` are the qualification tests. A visible score alone cannot establish those tests. Need to relate any qualifying observation to its actual frame and lane. |
 | Strip bus | [StripSelect](StripSelect.antt) derives both write pads and read directions including the WSYNC slots for the 151 instructions. It uses the same processor and board relations. |
@@ -335,3 +335,27 @@ VDEL, serializer drive and local electrical laws remain conditional.
   The executable matched the previously checked screen binary.
   Input manifest SHA-256
   `e92331936ed05d3c3e8d8a5c4a88c0dfc6e78c0b59e63c24532fb8e8cf2f9e93`.
+
+### Clock acquisition and reset
+
+* The closed witness `GatedClock.correction` refutes unconditional
+  slave retention on an active correcting edge. Neither television
+  theorem requires `Before`, `Edges`, startup `Groups` or a separate
+  `Deflection.Network`. Both use the same adjacent gated switch laws,
+  including on the two startup RSYNCs. The later quiet interval is
+  derived. The finite initial intervals are still inputs.
+* Allowing arbitrary RSYNC activity, `Broadcast.power-on` proves the
+  repeating PH0 high by sample 517 and loaded reset and read mode by
+  sample 527 under held RES, switch laws and clock wiring. This bound
+  alone does not put an arbitrary release in the required vector slot.
+* Independently walked the pinned channels and checked the retention
+  and divider equations on 139,422 colour transitions, including both
+  reset writes. Checked the adjacent CPU cells through sample 602.
+  Neither recording exercises the exceptional transition in the
+  closed witness. Nine proof mutations failed, including unrestricted
+  retention, early acquisition, shifted release and a wrong RSYNC cut.
+* Clean native AnTT checked 9,549 declarations in 16.44 s. Both
+  kernels accepted 21,401 items in 1.72 s. Stock trial 57.28 s,
+  build 240.74 s. The screen binary was unchanged. The 200-file
+  input manifest SHA-256 was
+  `51f5a61343be4fd68472f2578b59520570030111a940b3eea964eadf8a85b6c0`.

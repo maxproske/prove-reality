@@ -88,20 +88,30 @@ derives the device simulation. At phase 75 a WSYNC does not hold
 physical RDY low. The model sets its hold flag but assigns zero delay
 at phase zero. The next read reconciles the two.
 
-* [FreeClock](FreeClock.antt) starts from the TIA divider equations,
-  alternating clock and retained pulses. For all four clock phases and
-  all 64 initial counter values, the divider reaches a terminal count
-  within 62 shifts after alignment. This uses normal scanning only until
-  that group, allowing later RSYNC writes. Given the pulse circuit
-  equations, `Broadcast.first-pulse` derives a reference pulse by sample
-  512. Both histories shift by the same computed offset, placing the
-  pulse at sample 10 in the reset window.
-  `Broadcast.settle` uses that pulse, the horizontal divider and latch
-  equations to clear WSYNC at sample 15. The CPU starts three
-  half-clocks after the TIA origin. With RES held low the first
-  complete cycle loads reset node 1036 and the second discharges
-  direction node 402. This requires the sampled reset pin, transistor
-  equations, charge retention and clock wiring.
+* `Broadcast.power-on` needs only the gated switch and retention laws,
+  the common clock cable, and CPU reset cells with RES low through
+  sample 527. With any RSYNC activity allowed by those switches, the
+  first high of a repeating PH0 waveform occurs by sample 517 and
+  the CPU has loaded reset and inhibited writes by 527. These are
+  sufficient bounds. The frame proof also needs a horizontal origin.
+* [FreeClock](FreeClock.antt) computes an even origin `O` from the
+  horizontal divider and counter. All four phases and all 64 words
+  reach a terminal count within 62 shifts after phase acquisition.
+  [GatedClock](GatedClock.antt) assumes alternating CLK0 with sample 1
+  low and switch and retention laws at each low/high/low transfer.
+  For this origin node 826 must be inactive from sample 3 through
+  `O + 11`. The first CPU divider phase is arbitrary.
+  `Broadcast.first-pulse` proves a high
+  pulse at `O + 10 ≤ 512` and a synchronized low at `O + 11`.
+  [The gated update](TIA.md#power-up-and-rsync) carries the running
+  clock forward through later RSYNC writes.
+* [ResetHold](ResetHold.antt) uses the pin and adjacent CPU switch
+  samples. Relative to `O`, the proof samples a PH0 high at
+  `k = 1` if node 846 at sample 3 is high, otherwise `k = 3`.
+  PH0 is low at `k + 3`, high at `k + 6`, low at 12 and high at 13.
+  Reset node 1036 is high and direction node 402 low from 13 through
+  the last asserted RES sample. `Broadcast.settle` clears WSYNC at 15.
+  The three-half-clock CPU offset applies to the reset sequencer.
 * `Broadcast.common-clock` takes one clock cable from cold sample zero.
   It derives the reset PH0 links and the running PH0 and PHI2 links
   from it. CPU and TIA samples now use the same absolute index.
@@ -111,6 +121,10 @@ at phase zero. The next read reconciles the two.
 * Any number of additional reset cycles may follow. `unblocked`
   propagates the clear through each of them. The final reset window
   uses the same two histories shifted by `6 * (extra + 2)` half-clocks.
+  `Broadcast.release-slot` exposes the normalization. RES must be low
+  from `O + 1` through `O + 32 + 6 * extra`, then high one sample
+  later. Both samples bracketing the release have PH0 high. An
+  arbitrary asynchronous release is outside this result.
   `Broadcast.drive` and `vectors` use PH0 to derive the 24 reset samples
   and the six vector clock levels. The first opcode fetch reuses the
   final cycle and takes the next falling clock, ground and inverter
@@ -345,7 +359,7 @@ at phase zero. The next read reconciles the two.
 
   `first-alignment` starts at the terminal word found by
   `FreeClock.found`. The first reference group seeds the counter at
-  offset 11. Given the intervening divider steps, the $02 strobe
+  offset 11. With RSYNC idle across the intervening scans, the $02 strobe
   slot after two unstalled iterations has phase (extra + 46) mod 76.
   Here `extra` counts reset cycles beyond the first two. The replay
   has extra = 64, hence phase 34. The lemma locates the slot and
@@ -364,7 +378,7 @@ at phase zero. The next read reconciles the two.
   the held attempts and high on the next. `unique-wait` rules out
   two distinct such counts on one CPU trace. The proof still takes
   the $02 write at the expected slot, the clock and transfer laws,
-  divider steps and `WaitCircuit`.
+  finite RSYNC inactivity and `WaitCircuit`.
 
   For both positive waits, `release-mask` takes the seed proved
   at the end of the scan and reuses the phase-zero argument. The
@@ -378,9 +392,9 @@ at phase zero. The next read reconciles the two.
   complete lines consume 4,104 of the 4,152 half-clocks from that seed
   to the WSYNC pulse. The remaining 48 give phase 8, so RDY is low
   for 68 read attempts and high on the next. The proof needs the
-  board and clock laws, local reset circuitry, ten lines of counter
-  steps, the first group of the following line, clear gates, latch
-  and RDY links. It takes no independent seed for any of those lines.
+  board and clock laws, RSYNC inactivity for ten lines and the first
+  group of the following line, clear gates, latch and RDY links.
+  The local reset, line seeds and counter steps are derived.
 
   On each blocked read, the CPU keeps reading, inhibits opcode
   loading and holds all 13 address bits. Under `RetryPc`, the
@@ -545,9 +559,10 @@ at phase zero. The next read reconciles the two.
   lifts closure to arbitrary run lengths. [BeamPins](../proofs/BeamPins.antt)
   covers all the bus accesses of a step, including stack and dummy writes.
   [Sweep](Sweep.antt) covers every physical slot after the cut, including
-  retries. [Deflection](Deflection.antt) derives scanning and counter
-  startup from the RSYNC pulse, the subsequent silence and the divider,
-  gate and charge equations.
+  retries. [Coupling.quiet](Coupling.antt) then rules out every later
+  physical RSYNC. [GatedClock.origin](GatedClock.antt) derives the
+  local reset and both timing traces using the same switch laws
+  that govern power-up.
 * [FinalWrite](../proofs/FinalWrite.antt) uses the same graph to check
   both writes of modifying instructions and both JSR pushes. After
   instruction 272 all intermediate writes have A7 high. Every TIA write

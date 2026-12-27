@@ -86,35 +86,59 @@ assert edges == (count-base)//6 and transfers and off_edge
 print("falling edges with retained address and RSYNC decoder", edges)
 print("selected falling-edge transfers", transfers, "off-edge data mismatches", off_edge)
 
-# In this capture the earlier divider pulse is at 196. The board
-# proof allows an arbitrary number of extra cycles after the clear.
+def gated(a, b, d):
+    assert not a[2461] and b[2461] and not d[2461]
+    assert all(a[n] == b[n] for n in (174, 109, 1151, 1367))
+    for v in (a, b, d):
+        assert v[1849] == (not (v[56] or v[398] or v[1899]))
+        assert v[1465] == (not (v[109] and v[1132] or v[1849] or v[846]))
+        assert v[1968] == (not (v[1288] or v[1367] and v[1132] or v[1849]))
+    assert b[124] == a[1123] == (not a[846])
+    assert b[846] == (not (a[846] or a[1968]))
+    assert b[1968] == (a[846] and not b[1849])
+    assert b[1123] == (not (a[846] or b[846]))
+    assert d[846] == (b[846] or d[1849])
+    assert d[1968] == (b[1968] and not d[1849])
+
+
+def reset_cell(u, v):
+    assert not v[159] and v[312] and not v[558]
+    assert v[943] == v[1171] != v[710]
+    assert v[67] != v[1395]
+    assert v[717] == (not (v[1036] or v[1132]))
+    assert v[926] != v[717]
+    if v[943]:
+        assert v[854] == (not (v[975] or v[312] and v[943]))
+        assert v[1395] == u[1395] and v[1036] == v[67]
+        assert v[402] == u[402]
+    else:
+        assert v[854] == u[854] and v[1395] == v[854]
+        assert v[1036] == u[1036]
+        assert v[402] == (not (v[1131] or v[248] or v[926]))
+
+
+# The first pulse can shorten a PH0 high or extend a low. Follow every
+# reset cell to the final asserted sample, including intermediate holds.
 def warm(samples, extra):
     c, t = zip(*samples)
-    r = c[3:]
-    assert len(r) == 6*(extra+2)+1
+    end = 15 + 6*extra
+    assert len(c) == end+18
     assert t[10][1849] and not t[10][2371]
     assert t[10][693] and t[10][1131] and not t[10][1899]
-    assert t[11][693] and not t[11][1899] and t[11][406]
+    assert t[11][693] and not t[11][1899] and t[11][406] and t[11][1849]
     for i in (11, 13):
         assert all(t[i][n] == t[i+2][n] for n in (953, 701, 906, 1293, 1631, 1213, 406))
     assert not t[15][2461] and t[15][2337] and t[15][232] and not t[15][1482]
-    for i in range(3, len(t)-1, 2):
-        a, b, d = t[i:i+3]
-        assert not a[2461] and b[2461] and not d[2461]
-        assert all(a[n] == b[n] for n in (174, 109, 1151, 1367))
-        assert all(b[n] == d[n] for n in (846, 1968))
-        assert not b[1849] or d[1849]
-    for i in range(0, len(r)-1, 6):
-        a, b, d = r[i], r[i+3], r[i+6]
-        assert a[943] and not a[159] and a[312] and not a[854]
-        assert b[710] and not b[943] and b[1395] == b[854] == a[854]
-        assert d[943] and not d[710] and d[1395] == b[1395]
-        assert d[1036] == d[67] == (not d[1395])
-        if i >= 6:
-            assert b[1036] == a[1036] and b[717] == (not (b[1036] or b[1132]))
-            assert b[926] != b[717]
-            assert d[402] == b[402] == (not (b[1131] or b[248] or b[926]))
-    for i in range(15, len(t)-1):
+    for i in range(1, len(t)-2, 2):
+        gated(*t[i:i+3])
+    k = 1 if t[3][846] else 3
+    assert [t[i][1123] for i in (k, k+3, k+6, 12, 13)] == [1, 0, 1, 0, 1]
+    for i in range(1, len(c)):
+        assert c[i][1171] == t[i][1123]
+        reset_cell(c[i-1], c[i])
+        if i >= 13:
+            assert c[i][1036] and not c[i][402]
+    for i in range(15, end):
         p, v = t[i:i+2]
         assert c[i][421] == c[i][1171] == p[1123] == v[124] == v[1817]
         if (i-15) % 6 == 0:
@@ -151,9 +175,26 @@ origin = pulse_origin()
 extra, remainder = divmod(582-origin, 6)
 assert not remainder and extra >= 2
 extra -= 2
-history = [(bytearray(row(i)[6]), bytearray(row(i)[7])) for i in range(origin, 586)]
+release = origin + 6*extra + 33
+assert not row(release-1)[6][159] and row(release)[6][159]
+assert row(release-1)[6][1171] and row(release)[6][1171]
+assert all(not row(i)[7][826] for i in range(3, origin+12))
+for i in range(1, count-2, 2):
+    gated(row(i)[7], row(i+1)[7], row(i+2)[7])
+# The independent power-on bound counts from the shared cold sample zero.
+assert release > 527
+for i in range(1, release):
+    v = row(i)[6]
+    reset_cell(row(i-1)[6], v)
+    if i >= 527:
+        assert v[1036] and not v[402]
+history = [(bytearray(row(i)[6]), bytearray(row(i)[7])) for i in range(origin, release)]
 warm(history, extra)
-for i, chip, node in ((10, 1, 1849), (15, 1, 1482), (3, 0, 159), (9, 0, 1036),
+warm(history[:33], 0)
+for i, chip, node in ((1, 1, 846), (10, 1, 1849), (10, 1, 1465), (10, 1, 846),
+                      (11, 1, 1849), (11, 1, 846), (11, 1, 1968),
+                      (15, 1, 1482), (3, 0, 159), (9, 0, 1036), (10, 0, 1395),
+                      (11, 0, 854), (12, 0, 926), (13, 0, 402), (-1, 0, 159),
                       (15, 0, 402), (200, 1, 332), (399, 0, 1036), (399, 0, 402)):
     history[i][chip][node] ^= 1
     try:
@@ -164,6 +205,7 @@ for i, chip, node in ((10, 1, 1849), (15, 1, 1482), (3, 0, 159), (9, 0, 1036),
         raise AssertionError((i, chip, node))
     finally:
         history[i][chip][node] ^= 1
+warm(history, extra)
 print("warm reset cycles", extra+2, "from TIA sample", origin)
 
 
