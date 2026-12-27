@@ -251,13 +251,13 @@ def check_reset(samples):
     print("reset wire mutations rejected", rejected)
 
 
-check_reset([(bytearray(row(i)[6]), bytearray(row(i)[7])) for i in range(582, base + 34)])
+check_reset([(bytearray(row(i)[6]), bytearray(row(i)[7])) for i in range(582, base + 46)])
 
 # The final reset window starts at 582. The CPU starts three half-clocks
-# later. Check the pre-roll through sample 33, including RES.
+# later. Check the pre-roll through sample 45, including RES.
 start = 585
 assert row(start + 67)[7][1849]
-for i in range(start, base + 34):
+for i in range(start, base + 46):
     c, t = row(i)[6:]
     assert c[1171] == t[1123] == ((i - start) % 6 in (0, 4, 5)), i
     assert c[159] == (i >= 603), i
@@ -267,8 +267,8 @@ v = row(659)[6]
 opcode = byte(v, ir) ^ 255
 assert v[879] and opcode == cart[pc % 2048]
 for shift in (-1, 1):
-    assert any(row(i)[6][1171] != row(i + shift)[7][1123] for i in range(start, base + 34))
-print("reset link samples", base + 34 - start, "first opcode", hex(opcode))
+    assert any(row(i)[6][1171] != row(i + shift)[7][1123] for i in range(start, base + 46))
+print("reset link samples", base + 46 - start, "first opcode", hex(opcode))
 
 
 # SEI and CLI share the timing path. Check the switch equations even

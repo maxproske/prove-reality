@@ -197,7 +197,10 @@ RAM and beam phase are arbitrary.
   and overflow. Together these give equality of the entire CPU
   register record at 41 with the third `Step`. The proof still
   takes switch and retention equations and inactive SO samples.
-  The next fetch, physical device state and general execution
+  Two more `Six` intervals carry the clear WSYNC latch at 33
+  through both reads. With the same clock and direction signals
+  they give RDY high and WSYNC clear at 39 and 45. The opcode
+  load following LDX, physical device state and general execution
   beyond this startup sequence remain open.
 * [StartupBus.deliver](StartupBus.antt) combines two separate obligations.
   `Output` requires the CPU address, data and direction for instruction-final
