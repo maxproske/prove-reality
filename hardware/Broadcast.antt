@@ -1,7 +1,7 @@
 -- Index CPU samples from the high phase preceding the two vector reads.
 -- A reset-vector pair consumes two CPU cycles. The entry PC sample is
 -- at 14, corresponding to +5 on the running beam.
-from Rattle.dragster.crate.proofs.ResetStart use InxDecode, inx-decode, entry-data, TxsTiming, txs-timing, StackHold, stack-hold, txs, TxsPath, XIdle, x-idle, keep-a, keep-x, entry-address, StorePath, store-pins, Networks, Asserted, Inhibit, force-reset, force-read, read1, read2, read3, read4, read5, read6, read7, read8, read9, read10, read11, Start, Rest, First, Following, NextPath, Resume, AccumulatorPath, accumulator, ImmediatePath, AdvancePath, ReturnPath, Reentry, NzPath, HoldPath, CidvPath, DecimalCounter, DecimalBytes, DecimalStatus, DecimalPath, StatusPath, BytePath, Cells, PcPath, FlagPath, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
+from Rattle.dragster.crate.proofs.ResetStart use branch-address, InxDecode, inx-decode, entry-data, TxsTiming, txs-timing, StackHold, stack-hold, txs, TxsPath, XIdle, x-idle, keep-a, keep-x, entry-address, StorePath, store-pins, Networks, Asserted, Inhibit, force-reset, force-read, read1, read2, read3, read4, read5, read6, read7, read8, read9, read10, read11, Start, Rest, First, Following, NextPath, Resume, AccumulatorPath, accumulator, ImmediatePath, AdvancePath, ReturnPath, Reentry, NzPath, HoldPath, CidvPath, DecimalCounter, DecimalBytes, DecimalStatus, DecimalPath, StatusPath, BytePath, Cells, PcPath, FlagPath, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
 from Prim.Native.Nat use suc, zero
 from Rattle.dragster.crate.proofs.ClockPad use Phi2Pad, phi2
 from std.Path use ap, subst, sym, fun_ext, ◌∙◌
@@ -36,7 +36,7 @@ from Rattle.dragster.specs.Palette use PaletteSafe
 from Rattle.dragster.crate.proofs.Palette use Visible as Active, Lit, Values, equivalent
 from Rattle.dragster.crate.proofs.Held use values
 from Rattle.dragster.crate.proofs.Colour use Stores as Paint
-from Rattle.dragster.crate.proofs.NextPc use TargetSync, target-sync, BranchSync, branch-sync, Direct, direct, count-via, Counter, AddressBus, Enable, count-pc-general
+from Rattle.dragster.crate.proofs.NextPc use Increment as PcIncrement, Banks, Control as PcControl, inhibit, branch-bank, Bypass, Reaccept, reaccept, resume-count, TargetSync, target-sync, BranchSync, branch-sync, Direct, direct, count-via, Counter, AddressBus, Enable, count-pc-general
 from Rattle.dragster.crate.proofs.ResetVector use RelativePath, relative, IncrementPath, Isolated, increment-x, ZeroPath, zero-page, binary, storage as pc-low, Reset, boot, word, Sequence, Strobes, Precharge, Latch, Data, Sum, Paths, Control
 from Rattle.dragster.crate.proofs.Missile use Retained, Four, Point
 from Rattle.dragster.crate.proofs.Ready use clocks, level as cpu-level, pc-storage, pad-byte, Load, Cycle, Buffers, Select, pads
@@ -752,17 +752,137 @@ backward rom c beam cpu clk cable pins operand seq h =
     h.12 h.13 h.14 h.15 h.16 h.17 h.18 displacement room in
   (omega only (seq,result),target-sync r p v h.19 b.2)
 
-abbrev pub Sequential : List ℕ → Cpu → (ℕ → Wire) → Type 0
-Sequential rom c cpu =
+-- The dummy read and the target read use different sources for ADL.
+-- The branch bypass can advance the counter even with 832 high.
+abbrev pub ReturnBus : List ℕ → Cpu → (ℕ → Wire) → Type 0
+ReturnBus rom c cpu =
+  let q = cpu 113 in let r = cpu 117 in let p = cpu 119 in let v = cpu 123 in let t = cpu 125 in
+  PcIncrement r × Banks q r p × PcControl q r × (q 832 ≡ true) ×
+  (p 1235 ≡ true) × (p 414 ≡ true) × (p 48 ≡ true) ×
+  Counter p v t × Bypass r p × Reaccept v t × (t 248 ≡ false) ×
+  (p 1350 ≡ false) × (p 926 ≡ false) × (v 10 ≡ true) ×
+  PresentPc v t (cpu 129) ×
+  (4096 ≤ c.pc % 8192) × (v 1237 ≡ true → DataPins v (get_or rom (offset v) 0)) ×
+  (get_or rom (c.pc % 2048) 0 % 256 ≡ 0x95) ×
+  Load v t × (t 1350 ≡ false) × (t 926 ≡ false)
+
+abbrev pub Returned : Cpu → (ℕ → Wire) → Type 0
+Returned c cpu =
+  (pc-storage (cpu 119) ≡ c.pc % 8192) × (cpu 119 899 ≡ true) ×
+  (ir (cpu 125) ≡ 0x95) × (pc-storage (cpu 125) ≡ ahead c.pc 1 % 8192) ×
+  (pads (cpu 129) ≡ ahead c.pc 1 % 8192)
+
+return-bus : (rom : List ℕ) (c : Cpu) (beam cpu : ℕ → Wire) → Clock beam → Cable beam cpu →
+  PresentPc (cpu 111) (cpu 113) (cpu 117) → AddressBus (cpu 113) →
+  Backward rom c cpu → pads (cpu 123) ≡ c.pc % 8192 → cpu 123 539 ≡ true →
+  ReturnBus rom c cpu → Returned c cpu
+return-bus rom c beam cpu clk cable pins prior back address sync h =
+  let phi = λ (n : ℕ). (clocks (cpu n) (cable n).0.0 (cable n).0.1).0 ∙ ap not (cable n).1 in
+  let q = cpu 113 in let r = cpu 117 in let p = cpu 119 in let v = cpu 123 in let t = cpu 125 in
+  let a = pc-phases beam cpu 18 clk cable in let b = pc-phases beam cpu 19 clk cable in
+  let d = pc-phases beam cpu 20 clk cable in
+  let stop : r 379 ≡ true = inhibit q r h.2 a.0 ∙ grind_qf only h.3 in
+  let bank = branch-bank q r p h.0 h.1 a.1 a.3 h.4 h.5 h.6 stop in
+  let same = branch-address (cpu 111) q r p v prior bank.1 bank.0 pins.0 back.6 back.7
+    a.0 a.1 (phi 117 ∙ ap not (wave beam 19 clk).0) pins.3 a.2 a.3 b.1
+    (phi 123 ∙ ap not (wave beam 20 clk).0) back.14 back.15 in
+  let base = sym same ∙ address in
+  let accepted = reaccept r p v t back.19 h.9 sync b.1 b.3 h.10 in
+  let count = resume-count r p v t h.7 h.8 a.1 a.3 b.0 b.1 b.2 b.3 h.11 h.12 accepted.0 h.13 in
+  let operand = present-pc v t (cpu 129) h.14 count.2 b.2 d.1
+    (phi 129 ∙ ap not (wave beam 21 clk).0) in
+  let advanced : pc-storage t ≡ ahead c.pc 1 % 8192 = omega only (base,count.1) in
+  let high : 4096 ≤ pads v = omega only (address,h.15) in
+  let page : pads v % 2048 ≡ c.pc % 2048 = omega only address in
+  let opcode = cartridge rom v h.16 high ∙ ap (λ n. get_or rom n 0 % 256) page ∙ h.17 in
+  let code = entry-data v t h.18 b.1 b.2 h.19 h.20 accepted.1 ∙ opcode in
+  (base,count.0,code,advanced,operand ∙ advanced)
+
+-- Retain the byte driven by the first STA, and the X written by INX,
+-- up to the phases where the next STA uses them.
+abbrev pub LoopHold : (ℕ → Wire) → Type 0
+LoopHold cpu =
+  (n : ℕ) → 11 ≤ n → n ≤ 21 →
+  let p = cpu (6 * n + 5) in let v = cpu (6 * (n + 1) + 3) in let q = cpu (6 * (n + 1) + 5) in
+  Cells p v q × (q 534 ≡ false) × (17 ≤ n → n ≤ 20 → q 1186 ≡ false)
+
+loop-hold : (beam cpu : ℕ → Wire) → Clock beam → Cable beam cpu → LoopHold cpu →
+  ((registers (cpu 137)).a ≡ (registers (cpu 71)).a) ×
+  ((registers (cpu 131)).x ≡ (registers (cpu 107)).x)
+loop-hold beam cpu clk cable h =
+  let a = λ (n : ℕ) (lower : 11 ≤ n) (upper : n ≤ 21).
+    let e = pc-phases beam cpu n clk cable in
+    let c = h n lower upper in
+    held-a (cpu (6 * n + 5)) (cpu (6 * (n + 1) + 3)) (cpu (6 * (n + 1) + 5)) c.0 e.1 e.3 c.1 in
+  let x = λ (n : ℕ) (lower : 17 ≤ n) (upper : n ≤ 20).
+    let e = pc-phases beam cpu n clk cable in
+    let c = h n omega omega in
+    held-x (cpu (6 * n + 5)) (cpu (6 * (n + 1) + 3)) (cpu (6 * (n + 1) + 5)) c.0 e.1 e.3 (c.2 lower upper) in
+  (a 21 omega omega ∙ a 20 omega omega ∙ a 19 omega omega ∙ a 18 omega omega ∙
+   a 17 omega omega ∙ a 16 omega omega ∙ a 15 omega omega ∙ a 14 omega omega ∙
+   a 13 omega omega ∙ a 12 omega omega ∙ a 11 omega omega,
+   x 20 omega omega ∙ x 19 omega omega ∙ x 18 omega omega ∙ x 17 omega omega)
+
+abbrev pub NextStore : List ℕ → Cpu → (ℕ → Wire) → Type 0
+NextStore rom c cpu =
+  let u = cpu 129 in let q = cpu 131 in let r = cpu 135 in let p = cpu 137 in let v = cpu 141 in
+  LoopHold cpu × (4096 ≤ ahead c.pc 1 % 8192) ×
+  (u 1237 ≡ true → DataPins u (get_or rom (offset u) 0)) ×
+  (get_or rom (ahead c.pc 1 % 2048) 0 % 256 ≡ 0) ×
+  ZeroSelect u q r p v × StorePath (cpu 125) u q r p v × (r 89 ≡ true)
+
+abbrev pub NextWrite : Cpu → (ℕ → Wire) → (ℕ → Wire) → Type 0
+NextWrite c beam cpu =
+  let y = (c.x + 1) % 256 in
+  ((registers (cpu 131)).x ≡ y) × ((registers (cpu 137)).a ≡ c.a) ×
+  (pads (cpu 141) ≡ y) × (pad-byte (cpu 141) ≡ c.a) × (cpu 141 1156 ≡ false) ×
+  (Transfer beam cpu → tia y ≡ true → Write (beam 142) (beam 143) y c.a)
+
+next-write : (rom : List ℕ) (c : Cpu) (beam cpu : ℕ → Wire) → Clock beam → Cable beam cpu →
+  (registers (cpu 71)).a ≡ c.a → (registers (cpu 107)).x ≡ (c.x + 1) % 256 →
+  Returned c cpu → NextStore rom c cpu → NextWrite c beam cpu
+next-write rom c beam cpu clk cable acc next result h =
+  let u = cpu 129 in let q = cpu 131 in let r = cpu 135 in let p = cpu 137 in let v = cpu 141 in
+  let kept = loop-hold beam cpu clk cable h.0 in
+  let xval = kept.1 ∙ next in let aval = kept.0 ∙ acc in
+  let high : 4096 ≤ pads u = omega only (result.4,h.1) in
+  let page : pads u % 2048 ≡ ahead c.pc 1 % 2048 = omega only result.4 in
+  let operand = cartridge rom u h.2 high ∙ ap (λ n. get_or rom n 0 % 256) page ∙ h.3 in
+  let cr = cable 135 in let cp = cable 137 in let cv = cable 141 in
+  let b = wave beam 22 clk in let e = wave beam 23 clk in
+  let store = store-pins (cpu 125) u q r p v h.5 (cr.0.0,cr.0.1,cr.1 ∙ b.0)
+    (cp.0.0,cp.0.1,cp.1 ∙ b.2) (cv.0.0,cv.0.1,cv.1 ∙ e.0) h.6 result.2 in
+  let bits = store.3 in
+  let driven : pad-byte v ≡ (registers p).a =
+    grind_qf only (bits.0,bits.1,bits.2,bits.3,bits.4,bits.5,bits.6,bits.7) in
+  let value = driven ∙ aval in
+  let z = h.4 in let a = pc-phases beam cpu 20 clk cable in let d = pc-phases beam cpu 21 clk cable in
+  let addr = zero-page u q r p v z.0 z.1 z.2 z.3 z.4 z.5 a.1 a.2 d.1
+    ((clocks r cr.0.0 cr.0.1).0 ∙ ap not (cr.1 ∙ b.0)) d.2 d.3
+    ((clocks v cv.0.0 cv.0.1).1 ∙ cv.1 ∙ e.0)
+    ((clocks v cv.0.0 cv.0.1).0 ∙ ap not (cv.1 ∙ e.0))
+    z.7 z.8 z.9 z.10 z.11 z.12 z.13 z.14 z.15 z.16 z.17 z.18 in
+  let y = (c.x + 1) % 256 in
+  let sum = binary r z.6 z.19 z.20 in
+  let actual : pads v ≡ y = addr.3 ∙ sum ∙
+    (λ i. ((addr.1 ∙ xval) i + (addr.2 ∙ operand) i) % 256) ∙ omega in
+  (xval,aval,actual,value,store.2,λ transfer sel.
+    let out = route beam cpu 23 y c.a clk cable transfer sel (actual,value,store.2) in
+    capture beam cpu 138 y c.a cable (levels beam 23 clk) sel out)
+
+abbrev pub Sequential : List ℕ → Cpu → (ℕ → Wire) → (ℕ → Wire) → Type 0
+Sequential rom c beam cpu =
   (pads (cpu 111) ≡ ahead c.pc 5 % 8192) × (pads (cpu 117) ≡ ahead c.pc 6 % 8192) ×
   (cpu 117 539 ≡ eqb ((c.x + 1) % 256) 0) ×
   ((cpu 107 1544 ≡ false → Backward rom c cpu) → eqb ((c.x + 1) % 256) 0 ≡ false →
-    (pads (cpu 123) ≡ c.pc % 8192) × (cpu 123 539 ≡ true))
+    (pads (cpu 123) ≡ c.pc % 8192) × (cpu 123 539 ≡ true) ×
+    (ReturnBus rom c cpu → Returned c cpu × (NextStore rom c cpu → NextWrite c beam cpu)))
 
 branch-cycles : (rom : List ℕ) (c : Cpu) (beam cpu : ℕ → Wire) → Clock beam → Cable beam cpu →
   pc-storage (cpu 101) ≡ ahead c.pc 4 % 8192 → cpu 107 1544 ≡ eqb ((c.x + 1) % 256) 0 →
-  BranchCycles cpu → Sequential rom c cpu
-branch-cycles rom c beam cpu clk cable start decision h =
+  (registers (cpu 71)).a ≡ c.a → (registers (cpu 107)).x ≡ (c.x + 1) % 256 →
+  BranchCycles cpu → Sequential rom c beam cpu
+branch-cycles rom c beam cpu clk cable start decision acc next h =
   let phi = λ (n : ℕ). (clocks (cpu n) (cable n).0.0 (cable n).0.1).0 ∙ ap not (cable n).1 in
   let a = pc-phases beam cpu 16 clk cable in let b = pc-phases beam cpu 17 clk cable in
   let d = pc-phases beam cpu 18 clk cable in
@@ -776,20 +896,25 @@ branch-cycles rom c beam cpu clk cable start decision h =
   let op : pads (cpu 111) ≡ ahead c.pc 5 % 8192 = omega only (start,first.0,operand) in
   let fall : pads (cpu 117) ≡ ahead c.pc 6 % 8192 = omega only (start,first.0,second.0,seq) in
   (op,fall,fetch ∙ decision,λ path taken.
-    backward rom c beam cpu clk cable h.3 op fall (path (decision ∙ taken)))
+    let back = path (decision ∙ taken) in
+    let target = backward rom c beam cpu clk cable h.3 op fall back in
+    (target.0,target.1,λ bus.
+      let result = return-bus rom c beam cpu clk cable h.3 second.1 back target.0 target.1 bus in
+      (result,next-write rom c beam cpu clk cable acc next result)))
 
-abbrev pub IncrementResult : List ℕ → Cpu → (ℕ → Wire) → Type 0
-IncrementResult rom c cpu =
+abbrev pub IncrementResult : List ℕ → Cpu → (ℕ → Wire) → (ℕ → Wire) → Type 0
+IncrementResult rom c beam cpu =
   let y = (c.x + 1) % 256 in
   (pads (cpu 93) ≡ ahead c.pc 3 % 8192) × (ir (cpu 95) ≡ 0xE8) × ((registers (cpu 107)).x ≡ y) ×
   (cpu 107 627 ≡ eqb y 0) × (cpu 107 69 ≡ leb 128 y) ×
   (BranchRead rom c cpu → (pads (cpu 105) ≡ ahead c.pc 4 % 8192) ×
-    (ir (cpu 107) ≡ 0xD0) × (cpu 107 1544 ≡ eqb y 0) × (BranchCycles cpu → Sequential rom c cpu))
+    (ir (cpu 107) ≡ 0xD0) × (cpu 107 1544 ≡ eqb y 0) × (BranchCycles cpu → Sequential rom c beam cpu))
 
 increment-after-stack : (rom : List ℕ) (c : Cpu) (beam cpu : ℕ → Wire) →
   Clock beam → Cable beam cpu → (registers (cpu 89)).x ≡ c.x →
-  pc-storage (cpu 77) ≡ ahead c.pc 2 % 8192 → Increment rom c cpu → IncrementResult rom c cpu
-increment-after-stack rom c beam cpu clk cable original start h =
+  pc-storage (cpu 77) ≡ ahead c.pc 2 % 8192 → (registers (cpu 71)).a ≡ c.a →
+  Increment rom c cpu → IncrementResult rom c beam cpu
+increment-after-stack rom c beam cpu clk cable original start acc h =
   let edge = λ (n : ℕ). (clocks (cpu n) (cable n).0.0 (cable n).0.1).1 ∙ (cable n).1 in
   let phi = λ (n : ℕ). (clocks (cpu n) (cable n).0.0 (cable n).0.1).0 ∙ ap not (cable n).1 in
   let f = cpu 93 in let a = cpu 95 in let u = cpu 99 in
@@ -818,20 +943,21 @@ increment-after-stack rom c beam cpu clk cable original start h =
        (pc-phases beam cpu 14 clk cable) (pc-phases beam cpu 15 clk cable)
        (edge 105 ∙ e.0) (phi 105 ∙ ap not e.0) pc.0 in
      let bne = branch-decision rom c cpu (edge 105 ∙ e.0) (phi 107 ∙ ap not e.2) next.1 branch in
-     (next.1,bne.0,bne.1 ∙ zero,branch-cycles rom c beam cpu clk cable next.0 (bne.1 ∙ zero)))
+     (next.1,bne.0,bne.1 ∙ zero,branch-cycles rom c beam cpu clk cable next.0 (bne.1 ∙ zero) acc value))
 
-abbrev pub StackResult : List ℕ → Cpu → (ℕ → Wire) → Type 0
-StackResult rom c cpu =
+abbrev pub StackResult : List ℕ → Cpu → (ℕ → Wire) → (ℕ → Wire) → Type 0
+StackResult rom c beam cpu =
   (pads (cpu 81) ≡ ahead c.pc 2 % 8192) × (ir (cpu 83) ≡ 0x9A) × (cpu 87 539 ≡ false) × ((registers (cpu 89)).x ≡ c.x) ×
   ((registers (cpu 89)).s ≡ c.x) ×
-  (Increment rom c cpu → IncrementResult rom c cpu)
+  (Increment rom c cpu → IncrementResult rom c beam cpu)
 
 stack-transfer : (rom : List ℕ) (c : Cpu) (beam cpu : ℕ → Wire) →
   Clock beam → Cable beam cpu → Cells (cpu 65) (cpu 69) (cpu 71) →
   ((cpu 69 1609 ≡ true) × (cpu 69 1675 ≡ true)) → cpu 69 1011 ≡ false →
   pc-storage (cpu 59) ≡ ahead c.pc 1 % 8192 →
-  (registers (cpu 65)).x ≡ c.x → StackPath rom c cpu → StackResult rom c cpu
-stack-transfer rom c beam cpu clk cable cells decode idle start index h =
+  (registers (cpu 65)).x ≡ c.x → (registers (cpu 71)).a ≡ c.a →
+  StackPath rom c cpu → StackResult rom c beam cpu
+stack-transfer rom c beam cpu clk cable cells decode idle start index acc h =
   let edge = λ (n : ℕ). (clocks (cpu n) (cable n).0.0 (cable n).0.1).1 ∙ (cable n).1 in
   let phi = λ (n : ℕ). (clocks (cpu n) (cable n).0.0 (cable n).0.1).0 ∙ ap not (cable n).1 in
   let f = cpu 81 in let p = cpu 83 in let v = cpu 87 in let q = cpu 89 in
@@ -857,7 +983,7 @@ stack-transfer rom c beam cpu clk cable cells decode idle start index h =
   let write : (registers q).s ≡ (registers p).x =
     grind_qf only (s.0,s.1,s.2,s.3,s.4,s.5,s.6,s.7) in
   let kept = held-x p v q h.2 hi lo t.1 ∙ original in
-  (pc.1,t.0,timing.3,kept,write ∙ original,increment-after-stack rom c beam cpu clk cable kept pc.0)
+  (pc.1,t.0,timing.3,kept,write ∙ original,increment-after-stack rom c beam cpu clk cable kept pc.0 acc)
 
 abbrev pub StoreCycle : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → (ℕ → Wire) → Type 0
 StoreCycle rom keys c d beam cpu =
@@ -870,7 +996,7 @@ StoreCycle rom keys c d beam cpu =
   (pad-byte v ≡ c.a) ×
   (Transfer beam cpu → tia (pads v) ≡ true → Write (beam 76) (beam 77) (pads v) c.a) ×
   (IndexHold cpu → ((registers (cpu 65)).x ≡ c.x) ×
-   (StackPath rom c cpu → StackResult rom c cpu) ×
+   (StackPath rom c cpu → StackResult rom c beam cpu) ×
    (ZeroSelect u (cpu 65) r (cpu 71) v →
     Indexed rom keys c d x u r v ×
     (Six beam raw 66 → (v 89 ≡ true) × (beam 75 1482 ≡ false)) ×
@@ -928,7 +1054,7 @@ store-cycle rom keys c d beam cpu clk cable clear low pc acc decode index pins h
      let op-x = held-x w x y h.9 h.1.1 h.1.3 idle.2 in
      let arg-x = held-x y u q h.10 hi ((clocks q cq.0.0 cq.0.1).1 ∙ cq.1 ∙ a.2) idle.3 in
      let xval = arg-x ∙ op-x ∙ index hold idle.0 idle.1 in
-     (xval,stack-transfer rom c beam cpu clk cable h.11 store.4 h.15.2.0 start xval,λ z.
+     (xval,stack-transfer rom c beam cpu clk cable h.11 store.4 h.15.2.0 start xval (right ∙ middle ∙ left ∙ acc),λ z.
        let phi = (clocks q cq.0.0 cq.0.1).0 ∙ ap not (cq.1 ∙ a.2) in
        let addr = zero-page u q r p v z.0 z.1 z.2 z.3 z.4 z.5 hi phi
          ((clocks r cr.0.0 cr.0.1).1 ∙ cr.1 ∙ b.0)

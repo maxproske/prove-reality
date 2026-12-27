@@ -64,7 +64,7 @@ from Rattle.dragster.crate.proofs.Ready use level, Core, clocks, Cycle, Phi1, Ph
 from Rattle.dragster.crate.proofs.IoSelect use DataPins, offset, cartridge
 from native.List use get_or
 from Rattle.dragster.crate.proofs.Fetch use ir
-from Rattle.dragster.crate.proofs.NextPc use Counter, Enable, count-pc-general, count-via, AddressBus
+from Rattle.dragster.crate.proofs.NextPc use SamePage, Counter, Enable, count-pc-general, count-via, AddressBus
 from Rattle.dragster.crate.proofs.ResetVector use x-byte, Reset, word, boot as vector-boot,
     Sequence, Strobes, Precharge, Latch, Data, Sum, Paths, Control, storage, control, decode
 from Rattle.dragster.specs.Bound use vector
@@ -1614,31 +1614,55 @@ print("  (" + ", ".join(
     f"paths.{13 * (i % 8) + (10 if i < 8 else 12)} {'pcl' if i < 8 else 'pch'}"
     for i in range(13)) + ")")
 print("""
-pub entry-address : (s t u : Wire) → AddressBus t → Latch s t u → Buffers u →
+""")
+def address_bits(branch):
+    for i, n in enumerate(rv["cell"]):
+        c = rv["pc"][i]
+        ad = rv["ad"][i]
+        load = 639 if i < 8 else 821
+        j = 6 * i + max(0, i - 8)
+        mid = rv["follow"](n, load)
+        src = rv["follow"](mid, 710)
+        down = rv["follow"](n, 943)
+        pos = next(g for g, m in inc(down) if m == 558)
+        if branch and i >= 8:
+            print(f"""  let same : q {c} ≡ q {ad} = first.{i} in
+      let a : q {src} ≡ not (q {ad}) = prior.{j} in
+      let b : q {mid} ≡ not (q {c}) = prior.{j+1} early ∙ a ∙ ap not (sym same) in
+      let d0 : q {n} ≡ not (q {c}) = prior.{j+2} upper ∙ b in
+      let f0 : q {pos} ≡ not (q {n}) = prior.{j+3} in
+      let g0 : q {down} ≡ not (q {pos}) = prior.{j+4} in
+      let saved : s {n} ≡ not (q {c}) = prior.{j+5} sample idle ∙ grind_qf only (g0,f0,d0) in
+      let d : t {n} ≡ not (t {c}) = h.{j+6} keep quiet ∙ saved ∙ ap not (sym page.{i-8}) in""")
+        else:
+            print(f"""  let same : t {c} ≡ t {ad} = paths.{i} in
+      let a : t {src} ≡ not (t {ad}) = h.{j} in
+      let b : t {mid} ≡ not (t {c}) = h.{j + 1} low ∙ a ∙ ap not (sym same) in
+      let d : t {n} ≡ not (t {c}) = h.{j + 2} {"lo" if i < 8 else "hi"} ∙ b in""")
+        print(f"""  let f : t {pos} ≡ not (t {n}) = h.{j + 3} in
+      let g : t {down} ≡ not (t {pos}) = h.{j + 4} in
+      let bit{i} : u {n} ≡ not (t {c}) = h.{j + 5} high off ∙ grind_qf only (g,f,d) in""")
+    print(
+        "  address u drive ∙ grind_qf only ("
+        + ", ".join(f"bit{i}" for i in range(13))
+        + ")"
+    )
+
+print("""pub entry-address : (s t u : Wire) → AddressBus t → Latch s t u → Buffers u →
   t 710 ≡ true → u 943 ≡ true → u 710 ≡ false →
   t 639 ≡ true → t 821 ≡ true → pads u ≡ pc-storage t
 entry-address s t u paths h drive low high off lo hi =""")
-for i, n in enumerate(rv["cell"]):
-    c = rv["pc"][i]
-    ad = rv["ad"][i]
-    load = 639 if i < 8 else 821
-    j = 6 * i + max(0, i - 8)
-    mid = rv["follow"](n, load)
-    src = rv["follow"](mid, 710)
-    down = rv["follow"](n, 943)
-    pos = next(g for g, m in inc(down) if m == 558)
-    print(f"""  let same : t {c} ≡ t {ad} = paths.{i} in
-  let a : t {src} ≡ not (t {ad}) = h.{j} in
-  let b : t {mid} ≡ not (t {c}) = h.{j + 1} low ∙ a ∙ ap not (sym same) in
-  let d : t {n} ≡ not (t {c}) = h.{j + 2} {"lo" if i < 8 else "hi"} ∙ b in
-  let f : t {pos} ≡ not (t {n}) = h.{j + 3} in
-  let g : t {down} ≡ not (t {pos}) = h.{j + 4} in
-  let bit{i} : u {n} ≡ not (t {c}) = h.{j + 5} high off ∙ grind_qf only (g,f,d) in""")
-print(
-    "  address u drive ∙ grind_qf only ("
-    + ", ".join(f"bit{i}" for i in range(13))
-    + ")"
-)
+address_bits(False)
+print("""
+-- The branch replaces ADL but the previous upper address latches
+-- still drive the pads. Check their agreement with the refreshed PCH.
+pub branch-address : (v q s t u : Wire) → AddressBus q → AddressBus t → SamePage q t →
+  Latch v q s → Latch s t u → Buffers u →
+  q 710 ≡ true → s 943 ≡ true → s 710 ≡ false → q 821 ≡ true →
+  t 710 ≡ true → t 943 ≡ false → u 943 ≡ true → u 710 ≡ false →
+  t 639 ≡ true → t 821 ≡ false → pads u ≡ pc-storage t
+branch-address v q s t u first paths page prior h drive early sample idle upper low quiet high off lo keep =""")
+address_bits(True)
 print("""
 pub entry-data : (u w : Wire) → Load u w → u 943 ≡ true → w 710 ≡ true →
   w 1350 ≡ false → w 926 ≡ false → w 879 ≡ true → ir w ≡ pad-byte u

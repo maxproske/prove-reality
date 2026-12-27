@@ -307,10 +307,23 @@ RAM and beam phase are arbitrary.
   the low address byte subtracts six modulo 256. The high latches
   hold. The result at 123 is the original STA address with SYNC high.
 
+  Under `ReturnBus`, the low 13 bits of the stored PC are back at
+  the STA address at 119. Nodes 832 and 899 are both high. The
+  bypass lets the counter advance as the CPU accepts $95 at 125.
+  The operand address appears on the pins at 129.
+
+  Under `NextStore`, including register retention and the $00
+  operand, `next-write` follows the incremented X and unchanged A
+  through the next STA. At 141 the CPU drives X as the address,
+  A as the data and R/W low. With board transfer and TIA selection,
+  the TIA takes the write at 142–143.
+
   The cold trace exercises 255 taken branches and one exit. The
-  circuit proof still needs the controls derived from instruction
-  timing, the internal PC and register state for the next iteration,
-  the two WSYNC holds and a loop invariant from reset.
+  fixed offsets apply to 253 returns. Writes to $02 and $42 stall
+  the CPU for 42 and 68 cycles respectively in that trace. Deriving
+  those waits, the control levels and a loop invariant from reset
+  remains open.
+
 * `ResetStart.read-a`, `read-x` and `read-y` cover the final read
   of all twelve LDA, LDX and LDY forms in the cartridge. The opcode
   in the instruction register selects the destination. The proof

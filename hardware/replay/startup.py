@@ -606,7 +606,18 @@ def check_clear_loop():
         if x == 0:
             count(6, True)
         else:
-            assert row(i-4)[6][899] and byte(row(i+2)[6], counter) == pc + 7
+            # At this boundary 832 still inhibits the ordinary increment.
+            # The carry from adding $FA selects the branch bypass instead.
+            load, target, accepted = (row(i+t)[6] for t in (-4, 0, 2))
+            assert load[899] and load[832] and not load[850]
+            assert not load[1110] and load[771] and not load[1446]
+            assert load[1146] and not load[206] and load[465] and load[430]
+            assert not target[1581] and target[1570] and target[1472] and not target[379]
+            assert target[862] and target[10] and target[1011]
+            assert accepted[1011] and not accepted[1214] and not accepted[248] and accepted[879]
+            assert (byte(accepted, ir) ^ 255) == 0x95
+            assert byte(load, counter) == byte(target, counter) == pc + 6
+            assert byte(accepted, counter) == pc + 7
         i += 6
         read(7, False)
         count(7, True, direct=True)
@@ -617,6 +628,9 @@ def check_clear_loop():
         count(8, False, direct=True)
         i += 6
         write = row(i)[6]
+        source_row = i - 4
+        source = row(source_row)[6]
+        assert not source[534] and byte(source, unchanged[:8]) == 0
         assert write[421] and not write[1156] and not write[539]
         assert byte(write, addr) == x and byte(write, db) == 0
         count(8, False)
@@ -701,6 +715,14 @@ def check_clear_loop():
             assert (byte(seq, inverted_sum) ^ 255) == 6
             load = row(i+2)[6]
             assert load[1015] and load[639] and not load[821]
+            assert transfer[832] and seq[379] and not seq[770] and not seq[1708]
+            assert seq[19] and seq[899] and load[414] and load[48] and load[1235]
+            # Include every intervening PHI1, even during a WSYNC hold.
+            for t in range(source_row + 6, i + 21, 6):
+                cells = row(t)[6]
+                assert not cells[534] and byte(cells, unchanged[:8]) == 0
+                if i - 4 <= t <= i + 14:
+                    assert not cells[1186] and byte(cells, x_nodes) == y
             assert not seq[248] and not seq[959] and seq[1154]
             assert seq[1380] == load[1380] == load[666] == 0
             i += 6

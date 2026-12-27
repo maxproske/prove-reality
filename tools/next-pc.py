@@ -160,7 +160,7 @@ def derive_bits(indices, limit, bank):
     general = bank is None
     if general:
         print("  let carry0 = not stop in")
-    j=0
+    j = paths[indices[0]-1]+1 if bank == "k" and indices[0] else 0
     for i,(n,o) in enumerate(zip(pc,pp)):
         if i not in indices: continue
         if general:
@@ -179,7 +179,7 @@ def derive_bits(indices, limit, bank):
         else:
             print(f"  let y{i} : q {n} ≡ not (q {inv}) = {bank}.{j+2} {'sl' if i<8 else 'sh'} ∙ {bank}.{j+1} {'dl' if i<8 else 'dh'} ∙ {bank}.{j} in")
         j+=3
-        proof=[f"b{i}",f"y{i}",f"x{i}" if t==inv else f"u{i}","b0","ipc"]+[f"r{k}" for k in list(gates)[:list(gates).index(a)+1]]
+        proof=[f"b{i}",f"y{i}",f"x{i}" if t==inv else f"u{i}","ipc"]+([] if indices[0]==8 else ["b0"])+[f"r{k}" for k in list(gates)[:list(gates).index(a)+1]]
         if general:
             proof.extend(f"b{j}" for j in range(1,i))
             print(f"  let carry{i+1} = carry{i} && p {n} in")
@@ -277,6 +277,19 @@ for i,j in enumerate(paths):
 print("    (" + ",\n     ".join(via_bus) + ") in")
 print("  let result = propagate p v q stop h k upper top hi low source ipc in")
 print("  (result.0,result.1,("+", ".join(
+    f"k.{paths[i]} " + ("sl" if i < 8 else "sh") for i in range(13))+"))")
+
+# A taken same-page branch selects the ALU for ADL. Only the upper
+# byte follows the inhibited incrementer. The low cells sample ADL.
+group("SamePage","pq",[f"q {n} ≡ p {n}" for n in pc[8:13]])
+print("""
+pub branch-bank : (p v q : Wire) → Increment v → Banks p v q →
+  v 943 ≡ true → q 943 ≡ false → q 1235 ≡ true →
+  q 414 ≡ true → q 48 ≡ true → v 379 ≡ true →
+  SamePage p q × AddressBus q
+branch-bank p v q h k hi low dh sl sh ipc =""")
+derive_bits(range(8,13), split, "k")
+print("  ((z8,z9,z10,z11,z12),("+", ".join(
     f"k.{paths[i]} " + ("sl" if i < 8 else "sh") for i in range(13))+"))")
 
 pc, pp = pc[:13], pp[:13]
@@ -749,4 +762,63 @@ target-sync r p v h lo =
   let e : v 445 ≡ not (v 862) = h.8 in
   let f : v 539 ≡ not ((((v 445 || v 445) || v 445) || v 445) || v 445) = h.9 in
   grind_qf only (a,b,c,d,e,f,h.1,h.2)
+""")
+
+# Backward displacement and carry select 465 through 771 instead of
+# grounding the short circuit through 850. Sample it into 1570.
+device("bypass",records([19,899,771,1446,206,465]))
+group("Bypass","sp",[
+    "s 1708 ≡ not (on s 1708 558 d1708)",
+    "s 19 ≡ not (on s 19 558 bypass)",
+    "on s 899 19 bypass ≡ true → s 899 ≡ s 19",
+    "p 943 ≡ false → p 899 ≡ s 899",
+    "p 771 ≡ not (on p 771 558 bypass)",
+    "p 1446 ≡ not (on p 1446 558 bypass)",
+    "p 1446 ≡ false → p 206 ≡ not (on p 206 558 bypass)",
+    "p 465 ≡ not (on p 465 558 bypass)",
+    "on p 430 558 short ≡ false → on p 430 206 short ≡ false → on p 430 465 short ≡ true → p 430 ≡ p 465",
+    "s 660 ≡ true","s 770 ≡ false","p 1110 ≡ false","p 1146 ≡ true"])
+print("""
+pub resume-count : (s p v q : Wire) → Counter p v q → Bypass s p →
+  s 943 ≡ true → p 943 ≡ false → p 710 ≡ true → v 943 ≡ true →
+  q 710 ≡ true → q 943 ≡ false → p 1350 ≡ false → p 926 ≡ false →
+  v 862 ≡ true → v 10 ≡ true →
+  (p 899 ≡ true) × (pc-storage q ≡ (pc-storage p + 1) % 8192) × AddressBus q
+resume-count s p v q h b sample off start hi lo quiet irq reset fetch ten =
+  let a : s 1708 ≡ not (s 660) = b.0 in
+  let c : s 19 ≡ not (s 770 || s 1708) = b.1 in
+  let active : p 899 ≡ true = b.3 off ∙ b.2 sample ∙ grind_qf only (a,c,b.9,b.10) in
+  let d : p 850 ≡ not (p 899) = h.4.0 in
+  let e : p 771 ≡ not (p 1110) = b.4 in
+  let f : p 1446 ≡ not (p 850 || p 771) = b.5 in
+  let back : p 771 ≡ true = e ∙ ap not b.11 in
+  let forward : p 1446 ≡ false = grind_qf only (f,back) in
+  let g : p 206 ≡ not (p 1146) = b.6 forward in
+  let k : p 465 ≡ not (p 206) = b.7 in
+  let path : p 430 ≡ true = b.8 (d ∙ ap not active) forward back ∙ k ∙ ap not (g ∙ ap not b.12) in
+  let x : v 1570 ≡ true = h.4.10 ∙ h.4.7 start ∙ path in
+  let y : v 1472 ≡ not (p 1350 || p 926) = h.4.12 ∙ h.4.9 start ∙ h.4.2 in
+  let z : v 379 ≡ not (false || ((v 1581 || v 1570) && v 1472) || ((v 1581 || v 1570) && v 1472)) = h.4.5 in
+  let run : v 379 ≡ false = grind_qf only (x,y,z,irq,reset) in
+  let t = route-via v q h.5 (grind_qf only fetch) ten hi lo quiet in
+  let r = ripple p v q false h.0 h.1 h.2 h.3 hi quiet t.0 t.1 t.2 t.3 run in
+  (active,r.0,r.2)
+""")
+
+group("Reaccept","vq",[
+    "on v 1011 862 d862 ≡ true → v 1011 ≡ v 862",
+    "q 943 ≡ false → q 1011 ≡ v 1011",
+    "q 1214 ≡ not (on q 1214 558 d1214)",gate(879,"q")])
+print("""
+pub reaccept : (r p v q : Wire) → TargetSync r p v → Reaccept v q →
+  v 539 ≡ true → v 943 ≡ true → q 943 ≡ false → q 248 ≡ false →
+  (v 862 ≡ true) × (q 879 ≡ true)
+reaccept r p v q sync h pad hi off ready =
+  let a : v 445 ≡ not (v 862) = sync.8 in
+  let b : v 539 ≡ not ((((v 445 || v 445) || v 445) || v 445) || v 445) = sync.9 in
+  let trigger : v 862 ≡ true = grind_qf only (a,b,pad) in
+  let c : q 1011 ≡ true = h.1 off ∙ h.0 hi ∙ trigger in
+  let d : q 1214 ≡ not (q 1011) = h.2 in
+  let e : q 879 ≡ not (q 1214 || q 248) = h.3 in
+  (trigger,grind_qf only (c,d,e,ready))
 """)
