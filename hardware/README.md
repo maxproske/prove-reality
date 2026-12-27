@@ -89,10 +89,11 @@ The order of the proofs matters.
 
 1. [Erase](Erase.antt) uses the 128 RAM stores in the second half of
    the clearing loop. The CPU simulation starts at instruction 1,028.
-   Its open `FetchCycle.Core` obligations are a relation `B` at that
-   boundary, hold at node 248 and preservation of `B` on a stalled
-   fetch, and local output and successor laws for an instruction
-   beginning with RDY high. Each output law may use only successful
+   [HeldFetch](HeldFetch.antt) supplies the hold at node 248 and the
+   clean fetch boundary. What stays open is a data relation `R` at
+   that boundary, its preservation on a stalled fetch (`Retain`), and
+   local output and successor laws for an instruction beginning with
+   RDY high (`Active`). Each output law may use only successful
    earlier accesses and RDY on its own clock.
 2. [FetchCycle](FetchCycle.antt) recovers the opcode and the PC+1
    read, even for discarded operands. The checked graph puts every

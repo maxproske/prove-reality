@@ -22,6 +22,11 @@ from Rattle.dragster.crate.proofs.FetchWait use connect as service
 from Rattle.dragster.crate.proofs.Erase use Clear as ClearRam, equal as cleared
 from Rattle.dragster.crate.proofs.Untimed use cut as reached-state
 from Rattle.dragster.crate.proofs.FetchCycle use Core as ProcessorCore
+from Rattle.dragster.crate.proofs.HeldFetch use
+  Circuit as HeldCircuit, Data as HeldData, Retain as HeldRetain,
+  Active as HeldActive, Boundary as HeldBoundary, At as HeldAt,
+  Return as HeldReturn, cold as held-cold, core as held-core
+from Rattle.dragster.crate.proofs.ReadDirection use sync as pad-sync
 from Rattle.dragster.crate.proofs.Processor use System, From, At as Live, total, live, onward, output as all-writes, pin, continue
 from Rattle.dragster.crate.proofs.RasterLock use seed as epoch-time
 from Rattle.dragster.crate.proofs.Sweep use Clear as NoReset, after as beyond
@@ -60,7 +65,7 @@ from Rattle.dragster.crate.proofs.Playfield use Retained as Saved
 from Rattle.dragster.crate.proofs.FieldColumns use Circuit as FieldCircuit, strip as field-strip
 from RattleGenerated.Prelude use
   List, Bool, Some, refl, cond, ltb, true, false, not, eqb, leb, inl, inr, ◌⊎◌, ℕ, ◌||◌, ◌&&◌, ◌≡◌, ◌≤◌, ◌<◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
-from Rattle.dragster.specs.Ntsc use tia
+from Rattle.dragster.specs.Ntsc use tia, stall
 from Rattle.dragster.crate.proofs.Pads use Address, Write, strobes
 from Rattle.cpu.types use Cpu
 from Rattle.dragster.specs.Atari use in_rom
@@ -2390,7 +2395,8 @@ Fifth rom keys c d beam cpu =
   (pads x ≡ c.pc % 8192) × (x 1156 ≡ true) × (x 539 ≡ true) ×
   (y 879 ≡ true) × (ir y ≡ pad-byte x) × (ir y ≡ (bus rom keys).value d c.pc) ×
   (ir y ≡ get_or rom (c.pc % 2048) 0 % 256) × CartridgeRead rom keys d x ×
-  (get_or rom (c.pc % 2048) 0 % 256 ≡ 0x95 → StoreCycle rom keys c d beam cpu)
+  (get_or rom (c.pc % 2048) 0 % 256 ≡ 0x95 → StoreCycle rom keys c d beam cpu) ×
+  HeldReturn s p
 
 fifth : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (beam cpu : ℕ → Wire) →
   Clock beam → Cable beam cpu → cpu 51 89 ≡ true → cpu 57 89 ≡ true →
@@ -2417,8 +2423,9 @@ fifth rom keys c d beam cpu clk cable ready51 ready57 path addr high clear acc d
   let page : c.pc % 8192 % 2048 ≡ c.pc % 2048 = omega in
   let opcode = byte ∙ ap (λ n. get_or rom n 0 % 256) page in
   (pins,rw,f.3,f.4,f.5,value,opcode,sample,
-   λ code. store-cycle rom keys c d beam cpu clk cable clear off addr acc decode index pins operand
-     (opcode ∙ code) (sym value ∙ opcode ∙ code))
+   (λ code. store-cycle rom keys c d beam cpu clk cable clear off addr acc decode index pins operand
+     (opcode ∙ code) (sym value ∙ opcode ∙ code)),
+   (ready51,f.6.1,f.6.6,f.6.10,f.6.11,f.6.12,f.6.17,f.6.18))
 
 -- The operand and opcode occupy successive addresses. Both use
 -- the same CPU stream and the same device that saw the two LDX reads.
@@ -3511,7 +3518,8 @@ pub bridge : (rom : List ℕ) (keys : Inputs) (start : Cpu) (initial : Machine)
   ((j : ℕ) → j < n → Idle (initial-line s j) 456) →
   WaitCircuit (skip beam 22) (skip cpu 22) (initial-line s n) phase →
   ReturnScan (clear-frame beam w 3) (clear-frame cpu w 3) → StoreContacts beam cpu extra →
-  (get_or rom 6 0 % 256 ≡ 0x95 → StoreCycle rom keys c d beam cpu × PinEntry cpu) →
+  (get_or rom 6 0 % 256 ≡ 0x95 → StoreCycle rom keys c d beam cpu × PinEntry cpu ×
+   HeldReturn (cpu 51) (cpu 53)) →
   IndexedCells rom cpu → IndexHold cpu → ZeroCells (cpu 63) (cpu 65) (cpu 69) (cpu 71) (cpu 75) →
   ReadCircuit cpu → ReadClocks beam cpu → LoopPaths rom c beam cpu w →
   ((i : ℕ) → i < 256 → Matched rom keys start initial cpu (clear-frame cpu w) w (elapsed w) i) ×
@@ -3521,7 +3529,8 @@ pub bridge : (rom : List ℕ) (keys : Inputs) (start : Cpu) (initial : Machine)
   (let after = run Machine (bus rom keys) 1028 start initial in
    CpuOutput rom keys start initial cpu ↔ CpuOutput rom keys after.0 after.1 cpu) ×
   ((run Machine (bus rom keys) 1028 start initial).1.beam.now ≡ elapsed w 255 + 18) × StartupCode rom ×
-  LastInputs (clear-frame cpu w 255) × Directions cpu w × TailPins cpu w
+  LastInputs (clear-frame cpu w 255) × Directions cpu w × TailPins cpu w ×
+  HeldReturn (cpu 51) (cpu 53)
 bridge rom keys start initial tia chip extra bytes pc origin before edges common warm transfer
     groups circuit ret quiet entry storage hold zeros silicon clock paths =
   let s = window tia tia in let r = cpu-window tia chip in
@@ -3578,7 +3587,7 @@ bridge rom keys start initial tia chip extra bytes pc origin before edges common
   (stores, rdys, fetches, complete-output rom keys start initial cpu code pc physical,
    reduce-output rom keys start initial cpu code pc physical,
    done ∙ omega only (origin.0,seed,elapsed-time extra w (elapsed w) time 255),code,last,λ i lt. (loop i lt).3.0,
-   tail-pins (clear-frame cpu w 255) final-net final.4)
+   tail-pins (clear-frame cpu w 255) final-net final.4,(entry sta).2)
 
 abbrev pub EntryCells : List ℕ → Wire → (ℕ → Wire) → Type 0
 EntryCells rom old cpu =
@@ -3612,7 +3621,8 @@ pub bridge-entry : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
   (old : Wire) (beam cpu : ℕ → Wire) →
   Prologue rom → c.pc ≡ 0xF000 → Mask rom keys c d old cpu beam → beam 9 1482 ≡ false →
   EntryCells rom old cpu → PinTracks cpu → ReadClocks beam cpu → get_or rom 6 0 % 256 ≡ 0x95 →
-  let first = run Machine (bus rom keys) 4 c d in StoreCycle rom keys first.0 first.1 beam cpu × PinEntry cpu
+  let first = run Machine (bus rom keys) 4 c d in StoreCycle rom keys first.0 first.1 beam cpu × PinEntry cpu ×
+  HeldReturn (cpu 51) (cpu 53)
 bridge-entry rom keys c d old beam cpu code pc first clear h net clock sta =
   let op = nested rom keys c d code pc sta in
   let flag = h.0 in let fetch2 = h.1 in let dec = h.2 in let fetch3 = h.3 in
@@ -3637,7 +3647,7 @@ bridge-entry rom keys c d old beam cpu code pc first clear h net clock sta =
     (ldx.6 ∙ op.2,(ldx.7 op.2 index.0 index.1).0,lda.3,lda.6 ∙ op.3,(lda.8 op.3 acc.0 acc.1).0,
      step5.3,step5.6 ∙ op.4) in
   (subst (λ (t : Cpu × Machine). StoreCycle rom keys t.0 t.1 beam cpu) (λ k. (op.5 k,op.6 k)) (step5.8 op.4),
-   signals)
+   signals,step5.9)
 
 -- The first low sample lies at CPU phase (extra + 12) % 76 on the
 -- line seeded by FreeClock, under the very same groups as first-alignment.
@@ -3702,7 +3712,8 @@ pub from-cold : (rom : List ℕ) (keys : Inputs) (initial : Machine) (tia chip :
   (let after = run Machine (bus rom keys) 1028 c d in
    CpuOutput rom keys c d cpu ↔ CpuOutput rom keys after.0 after.1 cpu) ×
   ((run Machine (bus rom keys) 1028 c d).1.beam.now ≡ elapsed w 255 + 18) × StartupCode rom ×
-  LastInputs (clear-frame cpu w 255) × Directions cpu w × TailPins cpu w
+  LastInputs (clear-frame cpu w 255) × Directions cpu w × TailPins cpu w ×
+  HeldReturn (cpu 51) (cpu 53)
 from-cold rom keys initial tia chip extra bound vector-value bytes before edges common warm
     reset networks laws first h transfer groups circuit ret quiet path hold z silicon clock paths =
   let s = window tia tia in let r = cpu-window tia chip in
@@ -3915,14 +3926,15 @@ pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 16
   LoopWires rom (run Machine (bus rom keys) 4 c d).0 beam cpu w →
   let b = bus rom keys in let after = run Machine b 1028 c d in
   ReadCircuit cpu → Responses rom cpu d.ram → ((i : ℕ) → ReadyCable beam cpu i) →
-  (B : Cpu → ℕ → Type 0) → ProcessorCore cpu B → B after.0 after.1.beam.now →
+  HeldCircuit cpu → (R : HeldData) → HeldRetain cpu 9 R → HeldActive cpu 9 R →
+  R after.0 after.1.beam.now →
   Gates beam → Wires beam cpu → Video beam → Bounds gain noise →
   (k n : ℕ) → let pc = λ (i : ℕ). (run Machine b i c d).0.pc in
   k ≤ n → pc k ≡ TOP → pc n ≡ 0xF226 →
   Frame rom keys c d vector-cpu beam gain noise n
 cold-television rom bound lift fastest checks font program hw initial chip tia extra gain noise
     before edges common warm reset networks laws first h groups circuit ret quiet path hold z devices
-    silicon sock ready B proc fetch gates wires video limits k n le top end =
+    silicon sock ready cell R save execute seed gates wires video limits k n le top end =
   let s = window tia tia in let beam = later (skip s (suc (suc extra))) in
   let cpu = running (vector-phase (skip (cpu-window tia chip) (suc (suc extra)))) in
   let c = registers (cpu 5) in let d = cold-state initial extra beam in
@@ -3967,6 +3979,21 @@ cold-television rom bound lift fastest checks font program hw initial chip tia e
       let time : ClearTiming extra w (elapsed w) = (refl,λ _. refl,loop-delay extra holds refl (λ _. refl)) in
       let stamp = elapsed-time extra w (elapsed w) time in
       let distance : cut.1.beam.now ≡ q + 2073 = omega only (low,prefix.5,stamp 255,stamp 67) in
+      let tracks = pin-tracks beam cpu cpu 0 board.0 board.1 silicon (λ j. ap cpu omega) in
+      let scan = held-cold cpu tracks cell prefix.10 in
+      let B = HeldBoundary cpu 9 R in
+      let proc = held-core cpu 9 R tracks scan save execute in
+      -- The final fetch is the wrap fetch at 255. Its SYNC level gives 862.
+      let loaded = prefix.2 255 omega in
+      let off : stall cut.1.beam ≡ 0 = grind only (done.5) in
+      let rel : release cut.1.beam ≡ cut.1.beam.now = grind_qf only off in
+      let same : 6 * (cut.1.beam.now + 1) + 3 ≡ 6 * release cut.1.beam + 9 = omega only rel in
+      let high : pin cpu (cut.1.beam.now + 1) 539 ≡ true =
+        ap (λ t. cpu t 539) same ∙ loaded.1 in
+      let sync = pad-sync (pin cpu (cut.1.beam.now + 1)) (tracks (cut.1.beam.now + 1)).1.7 in
+      let at : HeldAt cpu 9 cut.1.beam.now =
+        (omega only prefix.5,sym sync ∙ high) in
+      let fetch : B cut.0 cut.1.beam.now = (at,seed) in
       let boot = service rom beam cpu q d.ram cut.0 cut.1 B hw.1.4 placed ram sock proc fetch
         (omega only distance) (omega only (done.6,distance)) done.5
         (λ j lo hi. (cold j (omega only (lo,low)) (omega only (hi,prefix.5))).1)

@@ -17,7 +17,7 @@ still required of the chip histories.
 | Cartridge | [screen](../src/scope.rt) checks the length, program, font, `Bound`, `Lift`, `Fastest 167`, stages, kernel and `Hardware`. Its inputs are the very same bytes in the machine bus, vector and glyphs. Identity of the dump against [the recorded digest](../PROOF.md) is external. |
 | Start of clocks | [GatedClock](GatedClock.antt) takes adjacent switch and retention laws and alternating CLK0. [Cable](ClockRun.antt) connects the chip clocks. `Warm` takes reset pin and cell laws, WSYNC and held-cycle wiring. The frame still requires inactive RSYNC over the initial reference interval and normalized RES release. |
 | Reset to vector | `ResetWires` supplies reset cycles and bus direction. [Networks and VectorLaws](../tools/reset-start.py) require the settled switch, precharge, retention and bus laws on the prefix, including cartridge responses. They give a reset PC and byte registers. The `First → ... Mask` result is a separate conditional branch. It does not imply the later CPU trace. |
-| Processor and board | [Processor](Processor.antt) derives `CpuOutput`. The general entry point takes a live fetch and device relation. On the cold route [FetchWait](FetchWait.antt) derives the wait function, `Instruction` and device relation. [FetchCycle.Core](FetchCycle.antt) still needs the held-fetch and unstalled instruction simulations, with a live relation at count 1,028. The startup inputs include `EntryCells`, `IndexedCells`, `ZeroCells`, `StoreContacts`, `LoopWires` and the [direction circuit](BranchPad.antt). [Coupling](Coupling.antt) derives `Transfer` from circuit, pad and retention laws. |
+| Processor and board | [Processor](Processor.antt) derives `CpuOutput`. The general entry point takes a live fetch and device relation. On the cold route [FetchWait](FetchWait.antt) derives the wait function, `Instruction` and device relation. [HeldFetch.core](HeldFetch.antt) derives `FetchCycle.Core` from its timing circuit. `Retain` and `Active` for one chosen data relation, and that relation at count 1,028, are still premises. The startup inputs include `EntryCells`, `IndexedCells`, `ZeroCells`, `StoreContacts`, `LoopWires` and the [direction circuit](BranchPad.antt). [Coupling](Coupling.antt) derives `Transfer` from circuit, pad and retention laws. |
 | Horizontal timing | [Sweep](Sweep.antt) excludes physical RSYNC after the second pulse by covering every intervening clock. [GatedClock](GatedClock.antt) supplies local resets, finite scan groups and both timing traces. The finite startup scans still require inactive RSYNC. |
 | Device state | [Release](Release.antt) derives the cold device simulation. [SocketBus](SocketBus.antt) takes data pins for selected ROM and RAM reads with RDY high. Every other return value, including INTIM, can vary arbitrarily. [Continuous.timed](Continuous.antt) keeps the deterministic timer instance. |
 | Frame and lane | A TOP and a later draw endpoint select the latest TOP and first subsequent endpoint. Each lane uses that TOP's RAM. `clean` and `over` are the qualification tests. A visible score alone cannot establish those tests. Need to relate any qualifying observation to its actual frame and lane. |
@@ -607,9 +607,21 @@ VDEL, serializer drive and local electrical laws remain conditional.
   Node 248, the read direction, the opcode and the return to a clean
   fetch follow from an invariant on the timing latches, for all
   opcodes and arbitrary RDY, including stalls inside an instruction.
-* This is **not yet connected** to `cold-television`, which still asks
-  for the whole `Core`. The connection needs `Tracks`, `Circuit` and
-  the seed on the cold CPU history.
+* `cold-television` now uses it. In place of the whole `Core` it takes
+  the switch laws `HeldFetch.Circuit`, the two duties for one data
+  relation, and that relation at instruction 1,028. `Tracks`, the
+  first clean return (cycle 9) and SYNC at instruction 1,028 are
+  derived on the cold CPU history.
+* `Inputs` in that circuit assumes the RES, IRQ and NMI pins stay
+  released on the running CPU. All other clauses are local switch laws.
+  Every clause held on 11,994 settled windows of random stalled
+  programs, and its tables match the pinned channel data.
+* Three mutations of the connection failed at their intended places.
+  Native AnTT checked 11,100 declarations in 16.58 s. The stock build
+  took 561.56 s and its executable, unchanged at SHA-256
+  `745580c2fe52bf2ad80d8dfe0d7d658edb48554c3c9133b0a081997d7b347854`,
+  proved `screen` on the original in 546 s. The 243 inputs have
+  manifest SHA-256 `66ef20aa433a7ad14f3e510b4fbb0ef4fbdb3366d208405cd763af0d963509f3`.
 * Five proof mutations failed in `HeldFetch` and the clean version
   passed.
 * Fresh native AnTT checked 11,100 declarations in 13.26 s on this
