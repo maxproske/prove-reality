@@ -23,8 +23,8 @@ still required of the chip histories.
 | Frame and lane | A TOP and a later draw endpoint select the latest TOP and first subsequent endpoint. Each lane uses that TOP's RAM. `clean` and `over` are the qualification tests. A visible score alone cannot establish those tests. Need to relate any qualifying observation to its actual frame and lane. |
 | Strip bus | [StripSelect](StripSelect.antt) derives both write pads and read directions including the WSYNC slots for the 151 instructions. It uses the same processor and board relations. |
 | Player positions | [Storage](Readout.antt), [CircuitRow](Positioning.antt), [PlayerStrip.Storage and Windows](PlayerStrip.antt) require motion, counter, bank feedback, selector, VDEL and serializer equations. The four sampled histories follow from these laws and the bus. |
-| Video | `Paint`, palette `Active`, missile `Retained`, field `Stores`, `Columns`, `Digits`, [Output](Ports.antt) and [Timing](Composite.antt) constrain latches, blanking, competitors, priority, switches and synchronisation. `Values` and the palette equivalence are conclusions. Attract mode matters. The optional decimal point also needs `Carry`, `Pixel`, `Dot`, `Between`, `Raster`, `Channels`, `Store` and `Decoder`. |
-| Reception | [Bounds](Filter.antt) restricts gain and noise. [Transmitter](Transmitter.antt) supplies both sync signals to [Acquisition](Acquisition.antt) using the clear, 16 boundary slots and continuous sync circuitry. The switch equations and physical NTSC justification remain. |
+| Video | `Paint`, missile `Retained`, field `Stores`, `Columns`, `Digits`, [Output](Ports.antt) and [Timing](Composite.antt) constrain latches, blanking, competitors, priority, switches and synchronisation. `Values` and the palette classification are conclusions. The optional decimal point also needs `Carry`, `Pixel`, `Dot`, `Between`, `Raster`, `Channels`, `Store` and `Decoder`. |
+| Reception | [Bounds](Filter.antt) restricts gain and noise. [Transmitter](Transmitter.antt) supplies both sync signals to [Acquisition](Acquisition.antt) using the clear, 16 boundary slots and continuous sync circuitry. [Calibration](Calibration.antt) handles all cartridge palettes using [Carrier.Circuit](Carrier.antt). Only the older receiver needs `Active`. The switch equations and physical NTSC justification remain. |
 | Result | Under these premises, both lanes have separate implications yielding `Recorded`, positive stop flag, glyph correspondence, timing, and `score z ≡ time a / 100` with `557 ≤ score z`. There is no end-to-end unconditional result yet. |
 
 ## Architecture trials
@@ -383,3 +383,52 @@ VDEL, serializer drive and local electrical laws remain conditional.
   309.98 s, 201 files, input manifest SHA-256
   `8c629d78e16e04ec07f3d23fcef692345aa2f526d28cff5013ca1668ebae851d`.
   The same executable proved `screen` on the original in 411.61 s.
+
+### Review at 08:03 UTC
+
+* The CPU bottleneck is a simulation on legal pin sequences. A
+  synthetic page-crossing indexed read on the pinned perfect6502
+  changed from $1210 to $1310 while RDY was low. With one or two
+  holds the resumed address differed from the provisional one.
+  Without a hold the cycle sequence matched. Rebuilt the simulator
+  and repeated the test. This defeats a blanket claim about stalls on
+  any read. It supplies no cartridge counterexample.
+* Focus the CPU proof on fetch stalls. Use the checked final-write
+  invariant and the WSYNC latch to show that all other reads in the
+  predicted schedule are ready. A forward argument must use only the
+  prefix of pin responses, so it cannot appeal to absence of future
+  RSYNCs derived from a completed CPU simulation. A proposed 195-node
+  fetch abstraction still needs an inductive preservation proof.
+* On the output side, recovering relative contrast within the line
+  bypasses a false fixed-contrast invariant for parked cars. The next
+  target is simultaneous player and colour register history from the
+  graph and continuous cell feedback. Stock Rattle and the full ROM
+  check remain the long loop. Exercise candidate monitors on the
+  original cartridge early, separately from checking their proofs.
+
+### Calibrated reception for all cartridge palettes
+
+* Both television entries prove the four glyphs, blank or recorded
+  result, and the same-lane lower bound through a causal receiver
+  without a palette or contrast premise. Under the decimal point
+  circuit laws a recorded result has a located emission. The reference
+  is recovered from sync and a checked property of all eleven glyphs.
+  The new circuit premise covers settled colour taps, DEL and closed
+  luminance and blanking latches on the following half-cycle.
+* Independently enumerated the 514 byte pairs and 113,358 possible
+  pairs of ADC values with the previous mix allowed to range from
+  52 to 168. Same-colour differences were at most 10, opposite ones
+  at least 14. Thresholds 9 and 14 both fail. In 256 palettes ink
+  is brighter than the background.
+* Checked 49 nets and 108 additional devices on the pinned switch
+  data. All 9,341,341 tests on 139,423 phase pairs passed. Using the
+  earlier phase caused 76,651 misses. In a separate late recording,
+  four of 506 sync windows had the marker and nonblank digits, with
+  554, 554, 557 and 554 and no glyph bit errors. Moving the reference
+  one sample lost every marker. These readings include live timers.
+* Thirteen independent proof mutations failed. Fresh native AnTT
+  checked 9,695 declarations in 15.16 s and both kernels checked
+  21,665 items in 2.07 s. Stock trial 49.93 s, build 218.22 s.
+  The original passed `screen` in about 394 s. The 204-file manifest
+  SHA-256 was
+  `f93528c94f586c0fd5451aa5b665974f9643dcf275ce43ea3b7e2d50818d1043`.

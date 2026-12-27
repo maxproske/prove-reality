@@ -7,7 +7,7 @@ modules=(Pla Tia Ready Fetch Timer Startup Graphics Luma Ball Divider Blank Moti
 modules+=(VerticalFlow VerticalSync VerticalMargins TopPalette)
 modules+=(Deflection Coupling Refine Processor Sweep Transmitter)
 modules+=(SocketBus Untimed Wsync Release Erase)
-modules+=(PlayerStrip)
+modules+=(PlayerStrip Spectrum Carrier Calibration)
 for module in "${modules[@]}"; do
     if [[ -e proofs/$module.antt ]] || grep -qx "pub mod $module" proofs/Lib.antt; then
         echo "Use a clean checkout. Found $module" >&2

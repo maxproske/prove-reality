@@ -1397,3 +1397,64 @@ move{index} a v ports h =
    grind only (feedback, h.3, h.4, h.5),
    grind only (feedback, h.6, h.7, h.8))""")
 print(f"-- {len(used)-start} additional transistor records for colour storage")
+
+# Settled digital colour delay line. DEL supplies the pull-ups in
+# the inverting pairs. At one phase every tap agrees, irrespective
+# of the hue decoder. Account for both paths to the shared tap.
+start = len(used)
+assert names[37] == "del" and inc(37) == [(1082, G, G)]
+assert pu[1016] == pu[1381] == 1
+assert len(inc(1016)) == 16 and len(inc(1381)) == 1 and gate(1381, G) == 207
+middle = sorted({m for _, _, m in inc(1016)})
+assert len(middle) == 15
+enables = {}
+select_ids = [i for i, _, _ in inc(1016)]
+for m in middle:
+    assert not pu[m] and all(k in (G, 1016) for _, _, k in inc(m))
+    enable = gate(m, G)
+    assert pu[enable] == 1 and len(inc(enable)) == 1
+    enables[gate(enable, G)] = enable
+    select_ids.append(device(m, G, enable))
+
+chain = [1381]
+while len(chain) < 29:
+    [tap] = [n for g, a, b in ts if g == chain[-1] and G in (a, b)
+             for n in [a + b - G] if pu[n] == 0 and (37, V) in [(k, r) for _, k, r in inc(n)]]
+    assert len(inc(tap)) == 2 and gate(tap, V) == 37 and gate(tap, G) == chain[-1]
+    chain.append(tap)
+assert len(set(chain)) == 29 and set(chain[::2]) == set(enables)
+assert all(pu[n] == 1 and len(inc(n)) == 1 for n in [974, 1416, 603])
+assert [gate(n, G) for n in [974, 1416, 603, 2452]] == [1016, 974, 1416, 1416]
+assert not pu[2452] and len(inc(2452)) == 2 and gate(2452, V) == 603
+
+# For the ratioed stages use ground priority with DEL high.
+# The final two output transistors are complementary.
+laws = ["v 37 ≡ true"]
+steps = []
+for n in chain + list(enables.values()) + [1016, 974, 1416, 603, 2452]:
+    ids = select_ids if n == 1016 else [i for i, _, _ in inc(n)]
+    net(f"ch{n}", ids)
+    h = f"h.{len(laws)}"
+    f = f"high v ch{n} 9999 {n}"
+    if n in chain[1:]:
+        laws.append(f"v 37 ≡ true → v {n} ≡ {f}")
+        h += " h.0"
+    else:
+        laws.append(f"v {n} ≡ {f}")
+    if n == 1016:
+        gates = ", ".join(f"p{k}" for k in enables.values())
+        steps.append(f"let p1016 : v 1016 ≡ true = {h} ∙ (grind_qf only ({gates})) in")
+    else:
+        g = gate(n, G)
+        target = "true" if (n in chain[::2] or n == 1416) else "false"
+        steps.append(f"let p{n} : v {n} ≡ {target} = {h} ∙ ap not p{g} in")
+laws.append("v 2452 ≡ v 603")
+print(f"""abbrev pub Chroma : Wire → Type 0
+Chroma v =
+  {product(laws)}
+pub common-phase : (v : Wire) → Chroma v → v 207 ≡ false → high v pinCOL 9999 1168 ≡ true
+common-phase v h p207 =""")
+for step in steps:
+    print("  " + step)
+print("  ap not p2452")
+print(f"-- {len(used)-start} additional transistor records for colour phase")

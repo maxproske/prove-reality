@@ -685,6 +685,24 @@ the decoder. The transmitter proof identifies when the receiver sees
 this particular lane. A blank readout gives `None`. The same scalar
 stream can contain another lane with a different value.
 
+[Calibration](Calibration.antt) adds a causal contrast stage for all
+cartridge palettes. The checker inspects all 88 glyph rows for a clear
+left edge. At sample n, the stage finds the preceding sync edge at or
+before n−1 by looking back at most 208 steps. For a glyph sample, the
+edge is at offset 44 and the background reference is at offset 174 of
+the same scanline. A difference exceeding 11 counts indicates ink.
+The receiver consumes this normalized stream with one sample of delay.
+No palette, phase or row information is passed to the algorithm.
+
+[Spectrum](Spectrum.antt) derives the light and blanking pins for ink
+and paper. [Carrier](Carrier.antt) follows those outputs through the
+next latch phase. It uses a high DEL input and settled switch laws
+for the delay taps, the colour selector and the feedback paths.
+The resulting levels differ by at least 24 counts. After the channel
+each reading can be six counts low or five high. These are bounds in
+the normalized signal model. Neither physical settling times nor the
+response of a particular NTSC receiver have been established.
+
 [VerticalFlow](VerticalFlow.antt) follows the last retrace before a
 qualified TOP. [VerticalSync.both](VerticalSync.antt) proves that the
 cartridge wrote zero to VSYNC at least 231 CPU clocks before release.
@@ -1002,9 +1020,10 @@ every other instruction with RAM cells 4 and 5 marked relative to
 their current values. The other cells retain their meanings, including
 stack bytes read by RTS. The proof admits both normal pairs and
 arbitrary phase with mask $07 or $F7. The latter two masks occur in
-attract mode. The fixed threshold receiver still requires the normal
-contrast condition, separately from its nonblank check and the car's
-finish and disqualification tests.
+attract mode. Only the fixed threshold branch requires the normal
+contrast condition. The calibrated branch in both television theorems
+uses all four masks and handles reversed contrast. Both branches keep
+the nonblank check and the car's finish and disqualification tests.
 
 On both captured lanes the loads were $00, $CC and $00 in execution
 order. The switch check matched 154,188 cell transitions. Flipping

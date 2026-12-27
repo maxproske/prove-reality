@@ -25,7 +25,7 @@ from Rattle.dragster.crate.proofs.Strip use balls
 from Rattle.dragster.crate.proofs.StripTime use Clock, release, actual
 from Rattle.dragster.crate.proofs.Provenance use cut
 from Rattle.dragster.crate.proofs.Bound use Fine
-from Rattle.dragster.crate.proofs.Picture use Result, clock
+from Rattle.dragster.crate.proofs.Picture use Readable, Result, clock
 from Rattle.dragster.crate.proofs.Scan use Latches, readout
 from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty, schedule
 from Rattle.dragster.specs.Ntsc use Board
@@ -35,6 +35,10 @@ from Rattle.dragster.crate.proofs.Graphics use Keep0, Enable0, End0, End1, Posit
 from Rattle.dragster.crate.proofs.Positioning use Setup, Row, starts, clocks, carrier, active
 
 from Rattle.dragster.crate.proofs.Luma use Levels as Shades, Uncoloured, fill, Circuit, Polarity, output, Visible, dark, digit, bit
+from RattleGenerated.Prelude use not, ◌||◌
+from Rattle.dragster.specs.Video use row as font-row
+from Rattle.dragster.crate.proofs.Graphics use bit as column
+from Rattle.dragster.crate.proofs.Luma use source
 
 -- Each digit uses alternating phases of the same scanline. The first
 -- high sample is the last half-clock before the first low pixel.
@@ -111,17 +115,23 @@ previous s w line ends (suc y) row init =
   let same : gap s 688 y 0 ≡ gap s 232 (suc y) 0 = ap s.beam omega in
   subst End1 same (ends y omega)
 
-abbrev pub Cell : Bool → Setup → ℕ → ℕ → Trace → Type 0
-Cell second s start x r = (y i : ℕ) → y < 8 → i < 8 →
+abbrev CellWith : (Wire → Wire → Wire → Wire → Type 0) → Bool → Setup → ℕ → ℕ → Trace → Type 0
+CellWith mixer second s start x r = (y i : ℕ) → y < 8 → i < 8 →
   let t = r y i in
   inactive second (gap s start y) (455 + x + 2 * i - start) (t 0) ×
-  Circuit (t 0) (t 1) (t 2) (t 3) × Initial s start y
+  mixer (t 0) (t 1) (t 2) (t 3) × Initial s start y
+
+abbrev pub Cell : Bool → Setup → ℕ → ℕ → Trace → Type 0
+Cell = CellWith Circuit
+
+abbrev pub PlainCell : Bool → Setup → ℕ → ℕ → Trace → Type 0
+PlainCell = CellWith Uncoloured
 
 abbrev Timed : Trace → Type 0
 Timed r = (y i : ℕ) → y < 8 → i < 8 →
   let t = r y i in Polarity (t 0) (t 1) (t 2) (t 3)
 
-timed : (s : Setup) (w : ℕ → ℕ → Wire) → ((y : ℕ) → y < 8 → Row s y (w y)) →
+pub timed : (s : Setup) (w : ℕ → ℕ → Wire) → ((y : ℕ) → y < 8 → Row s y (w y)) →
   (x : ℕ) → 85 ≤ x → x ≤ 117 → Timed (light w (2 * x))
 timed s w rows x left right y i row col =
   let sample = λ (j : ℕ) (small : j < 4).
@@ -131,26 +141,51 @@ timed s w rows x left right y i row col =
    sample 2 omega ∙ grind, sample 3 omega ∙ grind,
    active s y (w y) (rows y row) (2 * x + 2 * i + 0) (omega only left) (omega only (right, col)))
 
+-- Release the other serializer independently of the luminance path.
+idle : (mixer : Wire → Wire → Wire → Wire → Type 0) →
+  (second : Bool) (s : Setup) (start x : ℕ) (r : Trace) → CellWith mixer second s start x r →
+  ((y : ℕ) → y < 8 → Initial s start y → terminal second (gap s start y 0)) →
+  ((y i : ℕ) → y < 8 → i < 8 → Levels (r y i 0) (gap s start y (455 + x + 2 * i - start))) →
+  (y i : ℕ) → y < 8 → i < 8 → r y i 0 (source (not second)) ≡ false
+idle mixer false s start x r cell ends phase y i row col =
+  let c = cell y i row col in
+  let quiet = releaseGap1 (gap s start y) (455 + x + 2 * i - start) (r y i 0) c.0.1 (ends y row c.2) in
+  let off = disabled1 (gap s start y) (455 + x + 2 * i - start) (r y i 0) quiet (phase y i row col).1.1 (phase y i row col).1.0 in
+  let e = reduceSelector1 (r y i 0) c.0.0 in
+  grind_qf only (off, e.15, e.16, e.17, e.18)
+idle mixer true s start x r cell ends phase y i row col =
+  let c = cell y i row col in
+  let quiet = releaseGap0 (gap s start y) (455 + x + 2 * i - start) (r y i 0) c.0.1 (ends y row c.2) in
+  let off = disabled0 (gap s start y) (455 + x + 2 * i - start) (r y i 0) quiet (phase y i row col).0.1 (phase y i row col).0.0 in
+  let e = reduceSelector0 (r y i 0) c.0.0 in
+  grind_qf only (off, e.15, e.16, e.17, e.18)
+
 visible : (second : Bool) (s : Setup) (start x : ℕ) (h r : Trace) → Cell second s start x r → Timed r →
   ((y : ℕ) → y < 8 → Initial s start y → terminal second (gap s start y 0)) →
   ((y i : ℕ) → y < 8 → i < 8 → Levels (r y i 0) (gap s start y (455 + x + 2 * i - start))) →
   ((y i : ℕ) → i < 8 → r y i 0 ≡ h y i 7) → Visible second h r
-visible false s start x h r cell time ends phase same y i row col =
-  let c = cell y i row col in
+visible second s start x h r cell time ends phase same y i row col =
   let t = r y i in
-  let light = output (t 0) (t 1) (t 2) (t 3) c.1 (time y i row col) in
-  let quiet = releaseGap1 (gap s start y) (455 + x + 2 * i - start) (r y i 0) c.0.1 (ends y row c.2) in
-  let off = disabled1 (gap s start y) (455 + x + 2 * i - start) (r y i 0) quiet (phase y i row col).1.1 (phase y i row col).1.0 in
-  let e = reduceSelector1 (r y i 0) c.0.0 in
-  (ap (λ (v : Wire). v 1790) (same y i col), grind_qf only (off, e.15, e.16, e.17, e.18), light.0, light.1)
-visible true s start x h r cell time ends phase same y i row col =
-  let c = cell y i row col in
-  let t = r y i in
-  let light = output (t 0) (t 1) (t 2) (t 3) c.1 (time y i row col) in
-  let quiet = releaseGap0 (gap s start y) (455 + x + 2 * i - start) (r y i 0) c.0.1 (ends y row c.2) in
-  let off = disabled0 (gap s start y) (455 + x + 2 * i - start) (r y i 0) quiet (phase y i row col).0.1 (phase y i row col).0.0 in
-  let e = reduceSelector0 (r y i 0) c.0.0 in
-  (ap (λ (v : Wire). v 2115) (same y i col), grind_qf only (off, e.15, e.16, e.17, e.18), light.0, light.1)
+  let light = output (t 0) (t 1) (t 2) (t 3) (cell y i row col).1 (time y i row col) in
+  (ap (λ (v : Wire). v (source second)) (same y i col),
+   idle Circuit second s start x r cell ends phase y i row col, light.0, light.1)
+
+-- Before colour selection, the OR of the two serial lines is the
+-- addressed ROM bit even when both colours have equal luminance.
+abbrev pub Pattern : List ℕ → ℕ → Trace → Type 0
+Pattern rom d r = (y i : ℕ) → y < 8 → i < 8 →
+  (r y i 0 1790 || r y i 0 2115) ≡ column (font-row rom d y) i
+
+pattern : (rom : List ℕ) (d : ℕ) (second : Bool) (s : Setup) (start x : ℕ) (h r : Trace) →
+  Glyph rom d (Pixels h (source second)) → PlainCell second s start x r →
+  ((y : ℕ) → y < 8 → Initial s start y → terminal second (gap s start y 0)) →
+  ((y i : ℕ) → y < 8 → i < 8 → Levels (r y i 0) (gap s start y (455 + x + 2 * i - start))) →
+  ((y i : ℕ) → i < 8 → r y i 0 ≡ h y i 7) → Pattern rom d r
+pattern rom d second s start x h r glyph cell ends phase same y i row col =
+  let off = idle Uncoloured second s start x r cell ends phase y i row col in
+  let pick = ap (λ (v : Wire). v (source second)) (same y i col) in
+  let mark = ap (λ z. eqb z 1) (glyph y i row col) in
+  grind_qf only (off,pick,mark)
 
 -- At a pixel, clamp future bus events to the sampled low. A GRP
 -- transfer is sampled five half-clocks after its CPU tick.
@@ -280,7 +315,15 @@ Image D bus rom c d origin racer w =
       Glyph rom face.tens (dark p) × Glyph rom face.ones (dark q) ×
      Glyph rom face.tenths (dark r) × Glyph rom face.hundredths (dark s) ×
      Codes racer face (readout (dark p)) (readout (dark q)) (readout (dark r)) (readout (dark s)) ×
-     Result racer (readout (dark p)) (readout (dark q)) (readout (dark r)) (readout (dark s))))) ×
+     Result racer (readout (dark p)) (readout (dark q)) (readout (dark r)) (readout (dark s))) ×
+    (let p = light w 170 in let q = light w 186 in
+     let r = light w 218 in let s = light w 234 in
+     PlainCell false setup 232 170 p → PlainCell true setup 640 186 q →
+     PlainCell true setup 640 218 r → PlainCell false setup 688 234 s →
+     Pattern rom face.tens p × Pattern rom face.ones q ×
+     Pattern rom face.tenths r × Pattern rom face.hundredths s ×
+     Readable face × Codes racer face face.tens face.ones face.tenths face.hundredths ×
+     Result racer face.tens face.ones face.tenths face.hundredths))) ×
     (Coupled (pad w 4) (pad w 5) hist →
       (y : ℕ) → y < 8 → Write (w y 334) (w y 335) 31 (dot racer.mid y)) ×
     ((schedule origin hist).ok ≡ true) × ((schedule origin hist).tick ≡ 593) ×
@@ -405,7 +448,18 @@ lane D dev ram timing sync rom cpu state n wait racer font panel shown clean ove
        codes racer origin safe clean over (readout (dark p)) (readout (dark q)) (readout (dark r)) (readout (dark z))
          (digit false a p pa ∙ digits.0.0) (digit true b q pb ∙ digits.1.0)
          (digit true c r pc ∙ digits.2.0) (digit false d z pd ∙ digits.3.0),
-       grind only (internal, digit false a p pa, digit true b q pb, digit true c r pc, digit false d z pd)))),
+       grind only (internal, digit false a p pa, digit true b q pb, digit true c r pc, digit false d z pd)),
+     λ ca cb cc cd.
+      (pattern rom face.tens false setup 232 170 a p digits.0.1 ca
+        (previous setup (w 0) (rows 0 omega) ends1) (phases setup w 232 85 omega omega omega rows) (last w 170 omega),
+       pattern rom face.ones true setup 640 186 b q digits.1.1 cb
+        (λ y row init. ends0 y row) (phases setup w 640 93 omega omega omega rows) (last w 186 omega),
+       pattern rom face.tenths true setup 640 218 c r digits.2.1 cc
+        (λ y row init. ends0 y row) (phases setup w 640 109 omega omega omega rows) (last w 218 omega),
+       pattern rom face.hundredths false setup 688 234 d z digits.3.1 cd
+        (λ y row init. ends1 y row) (phases setup w 688 117 omega omega omega rows) (last w 234 omega),
+       claim.0, codes racer origin safe clean over face.tens face.ones face.tenths face.hundredths
+         refl refl refl refl, claim.1))),
      λ coupled. writes w origin racer.mid hist coupled hit.2.3.8 hit.2.3.2,
      hit.2.3.3, hit.2.3.4, hit.2.3.5, hit.2.3.6), hit.2.3.9))
 
@@ -471,14 +525,14 @@ Between s w = (y i : ℕ) → y < 8 → i < 8 →
   Selector0 v × Keep0 hi × Enable0 v × (v 1400 ≡ hi 1400) ×
   Selector1 v × Gap1 (gap s 656 y) (1 + 2 * i) v
 
-pub quiet : (s : Setup) (w : ℕ → ℕ → Wire) →
+pub quiet-with : (mixer : Wire → Wire → Wire → Wire → Type 0) (s : Setup) (w : ℕ → ℕ → Wire) →
   ((y : ℕ) → y < 8 → Row s y (w y)) → (before : ℕ → Latches) →
   Strip Selector0 444 Drive0 before 85 (historyAt w 170) (highAt w 169) →
   Strip Selector1 389 Drive1 before 93 (historyAt w 186) (highAt w 185) →
-  Cell true s 640 218 (light w 218) → Between s w →
+  CellWith mixer true s 640 218 (light w 218) → Between s w →
   (y i : ℕ) → y < 8 → i < 8 →
   let v = light w 202 y i 0 in (v 1790 ≡ false) × (v 2115 ≡ false)
-quiet s w rows before left right next gates y i row col =
+quiet-with mixer s w rows before left right next gates y i row col =
   let line = rows y row in
   let first = starts s y (w y) line in
   let a = historyAt w 170 in
@@ -522,11 +576,14 @@ quiet s w rows before left right next gates y i row col =
   (grind_qf only (off0, p.15, p.16, p.17, p.18),
    grind_qf only (off1, q.15, q.16, q.17, q.18))
 
-abbrev pub PlainCell : Bool → Setup → ℕ → ℕ → Trace → Type 0
-PlainCell second s start x r = (y i : ℕ) → y < 8 → i < 8 →
-  let t = r y i in
-  inactive second (gap s start y) (455 + x + 2 * i - start) (t 0) ×
-  Uncoloured (t 0) (t 1) (t 2) (t 3) × Initial s start y
+pub quiet : (s : Setup) (w : ℕ → ℕ → Wire) →
+  ((y : ℕ) → y < 8 → Row s y (w y)) → (before : ℕ → Latches) →
+  Strip Selector0 444 Drive0 before 85 (historyAt w 170) (highAt w 169) →
+  Strip Selector1 389 Drive1 before 93 (historyAt w 186) (highAt w 185) →
+  Cell true s 640 218 (light w 218) → Between s w →
+  (y i : ℕ) → y < 8 → i < 8 →
+  let v = light w 202 y i 0 in (v 1790 ≡ false) × (v 2115 ≡ false)
+quiet = quiet-with Circuit
 
 pub colour-cell : (second : Bool) (s : Setup) (start x : ℕ) (r : Trace) →
   PlainCell second s start x r → ((y i : ℕ) → y < 8 → i < 8 → Shades (r y i 2)) →

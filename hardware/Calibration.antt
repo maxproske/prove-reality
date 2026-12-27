@@ -1,0 +1,205 @@
+-- A causal contrast stage for the free-running scalar receiver.
+-- There are no lane, frame, hue or font inputs to 'adapt'. At the
+-- next sample use the sync edge to find the left glyph border.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, Option, None, Some, false, cond, eqb, ltb, refl,
+  inl, inr, ◌⊎◌, ◌&&◌, ◌||◌, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from std.Path use ap, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream, lines, edge, first, seek, seek-same, upper
+from Rattle.dragster.crate.proofs.Acquisition use
+  frame, sample, reading, emitted, lock, Locked, accepted, Dot, Located, locate, inspect, Blank
+from Rattle.dragster.crate.proofs.Composite use sync, mask, score, Visible
+from Rattle.dragster.crate.proofs.Carrier use
+  level, Band, Source, Feed, Line, sample as sense
+from Rattle.dragster.crate.proofs.Positioning use Setup
+from Rattle.dragster.crate.proofs.Spectrum use Digit, Pins, Panel, Separator, decimal-point
+from Rattle.dragster.crate.proofs.Graphics use Wire, Glyph, asNat, bit
+from Rattle.dragster.crate.proofs.Glass use light
+from Rattle.dragster.crate.proofs.Ports use Pixel, Output
+from Rattle.dragster.crate.proofs.TopPalette use Choice
+from Rattle.dragster.crate.proofs.Scan use pixel, recognize
+from Rattle.dragster.crate.proofs.Picture use value
+from Rattle.dragster.crate.proofs.Point use level as point-level
+from Rattle.dragster.types use frame-Car as Car
+from Rattle.dragster.specs.Scope use Border
+from Rattle.dragster.specs.Bound use Recorded, time
+from Rattle.dragster.specs.Video use Font, row, tens_index
+
+abbrev pub different : ℕ → ℕ → Bool
+different x y = ltb (x + 11) y || ltb (y + 11) x
+
+abbrev age : Stream → ℕ → ℕ
+age a t = seek (λ i. edge a (t - i)) 0 208
+
+-- The first edge is at 44. The reference is at 174. Hence for
+-- a sample at t + 1 the distance to the reference is age(t) - 129.
+abbrev pub adapt : Stream → Stream
+adapt a n =
+  let t = n - 1 in
+  let back = age a t - 129 in
+  cond (sync (a t)) 24 (cond (different (a n) (a (n - back))) 60 132)
+
+abbrev pub display : Stream → ℕ → Option ℕ
+display a = reading (adapt a)
+
+-- Even before lock, each output uses only a finite trailing window.
+pub causal : (a b : Stream) (n : ℕ) →
+  ((k : ℕ) → n - 209 ≤ k → k ≤ n → a k ≡ b k) → adapt a n ≡ adapt b n
+causal a b n same =
+  let t = n - 1 in
+  let p : age a t ≡ age b t =
+    seek-same (λ i. edge a (t - i)) (λ i. edge b (t - i)) 0 208 (λ j l r.
+      grind_qf only (same (t - j - 1) (omega only r) omega, same (t - j) (omega only r) omega)) in
+  let l : age a t ≤ 208 = upper (λ i. edge a (t - i)) 0 208 in
+  let r = same (n - (age a t - 129)) (omega only l) omega in
+  grind_qf only (p,r,same t omega omega,same n omega omega)
+
+pub retime : (a : Stream) (start : ℕ) → Locked a start → Locked (adapt a) (start + 1)
+retime a start rx =
+  let p = accepted a start rx.1 in
+  lock (adapt a) (start + 1) (λ y t low col.
+    let k = start + 1 + 456 * y + t in
+    let shift : k - 1 ≡ start + 456 * y + t = omega in
+    let same = ap (λ m. sync (a m)) shift in
+    let syncs : sync (adapt a k) ≡ sync (a (k - 1)) = grind in
+    syncs ∙ same ∙ p y t low col)
+
+reference : (a : Stream) (start y t : ℕ) → Locked a start → y < 8 → 173 ≤ t → t ≤ 251 →
+  age a (start + 456 * y + t) ≡ t - 44
+reference a start y t rx low left right =
+  let k = start + 456 * y + t in
+  first (λ i. edge a (k - i)) 0 208 (t - 44) omega (omega only right)
+    (λ j l r.
+      let same : k - j ≡ start + 456 * y + (t - j) = omega only r in
+      ap (edge a) same ∙ rx.3 y (t - j) low (omega only right) ∙ (grind only r))
+    (let same : k - (t - 44) ≡ start + 456 * y + 44 = omega only left in
+     ap (edge a) same ∙ rx.3 y 44 low omega)
+
+pub threshold : (flip m : ℕ) (mark : Bool) (x z : ℕ) →
+  Band (level flip m mark) x → Band (level flip m false) z → different x z ≡ mark
+threshold flip m mark x z p q = grind only (p.0,p.1,q.0,q.1)
+
+-- The receiver obtains both operands at their actual ADC indices.
+compare : (a : Stream) (start k y i : ℕ) → Locked a start →
+  170 ≤ k → k ≤ 234 → y < 8 → i < 8 →
+  mask (frame (adapt a) (start + 1 + 3648)) k y i ≡
+    asNat (different (lines a start y (k + 2 * i + 3 + 1)) (lines a start y 174))
+compare a start k y i rx left right low col =
+  let t = k + 2 * i + 3 in
+  let n = start + 1 + 456 * y + t in
+  let l : 173 ≤ t = omega only left in
+  let h : t ≤ 251 = omega only (right,col) in
+  let shift : n - 1 ≡ start + 456 * y + t = omega in
+  let count = ap (age a) shift ∙ reference a start y t rx low l h in
+  let border : n - (age a (n - 1) - 129) ≡ start + 456 * y + 174 = omega only (count,l) in
+  let adc : n ≡ start + 456 * y + (t + 1) = omega in
+  let porch : sync (a (n - 1)) ≡ false = ap (λ j. sync (a j)) shift ∙
+    accepted a start rx.1 y t low (omega only h) ∙ (grind only l) in
+  let same = sample (adapt a) (start + 1) y t low (omega only h) in
+  let gate : ltb (adapt a n) 108 ≡ different (a n) (a (n - (age a (n - 1) - 129))) =
+    grind only porch in
+  ap (λ x. asNat (ltb x 108)) same ∙ ap asNat gate ∙
+    ap (λ j. asNat (different (a n) (a j))) border ∙
+    ap (λ j. asNat (different (a j) (lines a start y 174))) adc
+
+abbrev Reference : Stream → ℕ → ℕ → ℕ → Type 0
+Reference a start flip m =
+  (y : ℕ) → y < 8 → Band (level flip m false) (lines a start y 174)
+
+background : (rom : List ℕ) (b : ℕ → Wire) (start : ℕ) (s : Setup)
+  (g n : Stream) (flip m d : ℕ) → Border rom → d < 11 →
+  Source b start s g n → Choice flip m →
+  let w = Line b start in
+  Pixel (light w 170) → Digit rom d w 170 flip m → Reference (Feed b g n) start flip m
+background rom b start s g n flip m d margin index src choice drivers drawn y low =
+  let p : bit (row rom d y) 0 ≡ false = grind only (margin d index y low) in
+  let h = sense b start s g n flip m y 173 (bit (row rom d y) 0)
+    src choice low omega omega refl (drivers y 0 low omega) (drawn y 0 low omega) in
+  subst (λ t. Band (level flip m t) (lines (Feed b g n) start y 174)) p h
+
+recover : (b : ℕ → Wire) (start : ℕ) (s : Setup) (g n : Stream)
+  (flip m k y i : ℕ) (mark : Bool) → Source b start s g n → Choice flip m →
+  let w = Line b start in let a = Feed b g n in
+  Locked a start → Reference a start flip m → 170 ≤ k → k ≤ 234 → k % 2 ≡ 0 →
+  y < 8 → i < 8 → Pixel (light w k) → Pins (w y (k + 2 * i + 3)) flip m mark →
+  mask (frame (adapt a) (start + 1 + 3648)) k y i ≡ asNat mark
+recover b start s g n flip m k y i mark src choice rx ref left right even low col drivers pins =
+  let t = k + 2 * i + 3 in let a = Feed b g n in
+  let h = sense b start s g n flip m y t mark src choice low
+    (omega only left) (omega only (right,col)) (omega only even) (drivers y i low col) pins in
+  compare a start k y i rx left right low col ∙ ap asNat
+    (threshold flip m mark (lines a start y (t + 1)) (lines a start y 174) h (ref y low))
+
+pub glyph : (rom : List ℕ) (b : ℕ → Wire) (start : ℕ) (s : Setup) (g n : Stream)
+  (flip m k d : ℕ) → Source b start s g n → Choice flip m →
+  let w = Line b start in let a = Feed b g n in
+  Locked a start → Reference a start flip m → 170 ≤ k → k ≤ 234 → k % 2 ≡ 0 →
+  Pixel (light w k) → Digit rom d w k flip m →
+  Glyph rom d (mask (frame (adapt a) (start + 1 + 3648)) k)
+glyph rom b start s g n flip m k d src choice rx ref left right even drivers drawn y i low col =
+  recover b start s g n flip m k y i (bit (row rom d y) i) src choice rx ref
+    left right even low col drivers (drawn y i low col) ∙
+    (let convert : (u j : ℕ) → asNat (bit u j) ≡ pixel u j = λ u j. grind in convert (row rom d y) i)
+
+-- Neither palette nor brightness is an input to the report. A numeric
+-- result is tied to the registered race even without assuming that
+-- the decimal-point circuit worked. Prove emission as well when it did.
+abbrev pub Report : List ℕ → Car → Stream → ℕ → Type 0
+Report rom c a start =
+  let now = start + 1 + 3648 in let z = frame (adapt a) now in
+  Locked (adapt a) (start + 1) ×
+  Glyph rom (tens_index c.high) (mask z 170) × Glyph rom (c.high % 16) (mask z 186) ×
+  Glyph rom (c.mid / 16) (mask z 218) × Glyph rom (c.mid % 16) (mask z 234) ×
+  ((v : ℕ) → display a now ≡ Some v → Recorded c × (0 < c.off) × (v ≡ time c / 100) × (557 ≤ v)) ×
+  ((Blank z × (display a now ≡ None) × (Recorded c → ⊥)) ⊎
+   (Visible z × Recorded c × (0 < c.off) × (score z ≡ time c / 100) × (557 ≤ score z))) ×
+  (Recorded c → Dot z → Located (adapt a) now × (display a now ≡ Some (time c / 100)))
+
+pub result : (rom : List ℕ) (c : Car) (b : ℕ → Wire) (start : ℕ) (s : Setup)
+  (g n : Stream) (flip m : ℕ) → Font rom → Border rom → Source b start s g n → Choice flip m →
+  let w = Line b start in let a = Feed b g n in
+  Locked a start → Output w → Panel rom c w flip m →
+  Report rom c a start ×
+  (Recorded c → Pixel (light w 202) → Separator w c.mid flip m →
+    Dot (frame (adapt a) (start + 1 + 3648)))
+result rom c b start s g n flip m font margin src choice rx drivers panel =
+  let a = Feed b g n in let w = Line b start in
+  let now = start + 1 + 3648 in let z = frame (adapt a) now in
+  let got = retime a start rx in
+  let p = tens_index c.high in let q = c.high % 16 in let r = c.mid / 16 in let u = c.mid % 16 in
+  let ref = background rom b start s g n flip m p margin panel.4.0 src choice drivers.0 panel.0 in
+  let one = glyph rom b start s g n flip m 170 p src choice rx ref omega omega refl drivers.0 panel.0 in
+  let two = glyph rom b start s g n flip m 186 q src choice rx ref omega omega refl drivers.1 panel.1 in
+  let three = glyph rom b start s g n flip m 218 r src choice rx ref omega omega refl drivers.2 panel.2 in
+  let four = glyph rom b start s g n flip m 234 u src choice rx ref omega omega refl drivers.3 panel.3 in
+  let left = recognize rom font p panel.4.0 (mask z 170) one in
+  let second = recognize rom font q panel.4.1 (mask z 186) two in
+  let third = recognize rom font r panel.4.2 (mask z 218) three in
+  let right = recognize rom font u panel.4.3 (mask z 234) four in
+  let exact : score z ≡ value p q r u = grind_qf only (left,second,third,right) in
+  let live : Recorded c → Visible z = λ record-ok bad. omega only (second,bad.1,record-ok.0.1) in
+  let read : Visible z → Recorded c × (score z ≡ time c / 100) × (557 ≤ score z) =
+    λ visible.
+      let real : (p ≡ 10) × (q ≡ 10) × (r ≡ 10) × (u ≡ 10) → ⊥ = λ clear.
+        visible (left ∙ clear.0,second ∙ clear.1,third ∙ clear.2,right ∙ clear.3) in
+      elim panel.7 [
+        inl empty ↦ absurd (real empty)
+      | inr hit ↦ (panel.6 real,exact ∙ hit.0,omega only (exact,hit.1))
+      ] in
+  ((got,one,two,three,four,
+    λ v hit.
+      let sent = emitted (adapt a) now v hit in
+      let proof = read sent.4 in
+      (proof.0,panel.5,sent.5 ∙ proof.1,omega only (sent.5,proof.2)),
+    elim (inspect (adapt a) now) [
+      inl blank ↦ inl (blank.0,blank.1,λ done. live done blank.0)
+    | inr visible ↦
+      let proof = read visible in
+      inr (visible,proof.0,panel.5,proof.1,proof.2)
+    ],
+    λ done shape.
+      let found = locate (adapt a) (start + 1) got (live done) shape in
+      (found,found.1 ∙ ap Some (read (live done)).1)),
+   λ done point dot y i low col.
+     recover b start s g n flip m 202 y i ((eqb i 3 || eqb i 4) && point-level false y)
+       src choice rx ref omega omega refl low col point (decimal-point w (c.mid) flip m dot done.1.0 y i low col))
