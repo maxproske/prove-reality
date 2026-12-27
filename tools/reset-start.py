@@ -2408,8 +2408,8 @@ next_seed = [(i,n) for i,ns in [
 # copy rearm the two-cycle decoder. Derive the same inputs as at reset
 # without assuming a new reset or fetching from a second history.
 resume_seed = [(i,n) for i,ns in [
-    (22,[710]), (23,[710,943,449,596,17,646,1576,236,1708,440,347,824,310,119,1300,1620,1675,541]), (24,[710,943,248,1380,717,1350,879]),
-    (25,[943,710,248,67,862]), (26,[710,943,248,926,1350])
+    (22,[710]), (23,[264,710,943,449,596,17,646,1576,236,1708,440,347,824,310,119,1300,1620,1675,541]), (24,[710,943,248,1380,717,1350,879]),
+    (25,[943,710,248,67,862]), (26,[710,943,248,926,1350,717])
 ] for n in ns]
 fetch_facts = facts
 facts = {k: fetch_facts[k] for k in resume_seed}
@@ -2462,7 +2462,7 @@ decimal_proof = proof
 decimal_facts = facts
 decimal_given = given
 counter_seed = [(i,n) for i,ns in [
-    (21,[1567,660,596,1708]),(22,[899,1019]),(23,[943,710,1112,1576,1125,328,337,1328,1320,199]),(24,[710,943,199,781])
+    (21,[678,1567,660,596,1708]),(22,[899,1019]),(23,[943,710,732,1112,1576,1125,328,337,1328,1320,199]),(24,[710,943,199,781])
 ] for n in ns]
 phase_base = 23
 proof, facts = [], resume_facts.copy()
@@ -2600,6 +2600,34 @@ abbrev pub DecimalPath : Wire → Wire → Wire → Wire → Wire → Type 0
 DecimalPath w20 w21 w22 w23 w24 =""")
 for i in range(20,25):
     print("  ((" + ") ×\n   (".join(given[i]) + "))" + (" ×" if i < 24 else ""))
+# Both implied instructions finish with the same bus timing. Keep
+# the old IR bits out of the shared control proof: bit 7 changes.
+old_ir = {(23,n) for n in (310,119,1300,1620,1675,541)} | {(24,879)}
+cycle_seed = [k for k in next_seed if k not in old_ir]
+cycle_out = [k for k in resume_seed if k not in old_ir]
+for i,n in cycle_seed:
+    assert facts[i+4,n] == before_next[i,n], (i,n)
+print("""
+abbrev pub Refetch : Wire → Wire → Wire → Wire → Wire → Wire → Type 0
+Refetch w19 w20 w21 w22 w23 w24 =
+  (w25 w26 : Wire) → NextPath w19 w20 w21 w22 w23 w24 w25 w26 →
+  (Core w25 × (w25 558 ≡ false) × (w25 1171 ≡ true)) → FallingClock w26 →
+  w23 89 ≡ true → w25 89 ≡ true → Latch w23 w24 w25 → Buffers w25 → Load w25 w26 →
+  (pads w25 ≡ pc-storage w24) × (w24 710 ≡ true) × (w24 1131 ≡ true) ×
+  (w25 539 ≡ true) × (w26 879 ≡ true) × (ir w26 ≡ pad-byte w25) ×""")
+print("  (" + " × ".join(f"(w{i} {n} ≡ {literal(fetch_facts[i,n])})" for i,n in cycle_out) + ")")
+print("refetch : (w19 w20 w21 w22 w23 w24 : Wire) → AddressBus w24 →")
+print("  (" + " × ".join(f"(w{i} {n} ≡ {literal(before_next[i,n])})" for i,n in cycle_seed) + ") →")
+print("""  Refetch w19 w20 w21 w22 w23 w24
+refetch w19 w20 w21 w22 w23 w24 bus seed w25 w26 h hi lo ready23 ready25 latch drive load =""")
+for j,(i,n) in enumerate(cycle_seed):
+    print(f"  let {name(i,n)} = seed.{j} in")
+print("\n".join(next_proof))
+print("""  (entry-address w23 w24 w25 bus latch drive e24x710 e25x943 e25x710 e24x639 e24x821,
+   e24x710,e24x1131,e25x539,e26x879,
+   entry-data w25 w26 load e25x943 e26x710 e26x1350 e26x926 e26x879,
+   (""" + ",".join(name(i,n) for i,n in cycle_out) + """))
+""")
 print("""
 -- A two-cycle implied instruction advances once, then inhibits the
 -- increment on its dummy read. The same rule covers odd entry PCs.
@@ -2629,9 +2657,10 @@ Decimal q s p x y =
    (word z ≡ (word p + 1) % 65536) × AddressBus y × AddressBus z ×
    (y 710 ≡ true) × (y 1131 ≡ true) ×
    (Latch x y v → Buffers v → pads v ≡ (pc-storage p + 1) % 8192) ×
+   (pc-storage z ≡ (pc-storage p + 1) % 8192) ×
    (DecimalBytes s p x y v z → Cells p x y → Cells y v z → SameBytes p z ×
     (DecimalStatus q s p x y v z → (z 32 ≡ p 32) × (z 627 ≡ p 627) × (z 1553 ≡ p 1553) ×
-     (z 1625 ≡ p 1625) × (z 69 ≡ p 69))))
+     (z 1625 ≡ p 1625) × (z 69 ≡ p 69) × Refetch s p x y v z)))
 
 decimal-write : (w20 w21 w22 w23 w24 : Wire) → Load w21 w22 → w22 879 ≡ true →""")
 print("  (" + " × ".join(f"(w{i} {n} ≡ {literal(post[i,n])})" for i,n in seed[:10]) + ") →")
@@ -2661,7 +2690,7 @@ print("""    let pair = two-cycles w24 w25 w26 w27 w28 first second
       (e26x710,e27x943,e28x710,e28x943,e26x899,e26x1350,e26x926,grind_qf only e27x273,e27x10)
       e24x832 e24x248 e24x1019 e26x1019 in
     (pair.1 ∙ pair.0,pair.4,pair.5,e26x710,e26x1131,
-     (λ latch drive. entry-address w25 w26 w27 pair.4 latch drive e26x710 e27x943 e27x710 e26x639 e26x821 ∙ pair.2),
+     (λ latch drive. entry-address w25 w26 w27 pair.4 latch drive e26x710 e27x943 e27x710 e26x639 e26x821 ∙ pair.2),pair.3 ∙ pair.2,
      λ h left right.""")
 print("\n".join("    "+line for line in decimal_bytes))
 print(f"""      let fst = preserve w24 w25 w26 left e25x943 e26x943 e26x534 e26x1186 e26x325 e25x654 e25x874 e26x654 e26x874 in
@@ -2669,7 +2698,8 @@ print(f"""      let fst = preserve w24 w25 w26 left e25x943 e26x943 e26x534 e26x
       (({','.join(f'snd.{j} ∙ fst.{j}' for j in range(len(cells)))}),
        λ h.
 {chr(10).join('      '+line for line in decimal_status)}
-        ({','.join(f'f28x{n} ∙ f26x{n}' for n in [32,627,1553,1625,69])}))))""")
+        ({','.join(f'f28x{n} ∙ f26x{n}' for n in [32,627,1553,1625,69])},
+         refetch w23 w24 w25 w26 w27 w28 pair.5 ({','.join(name(i+4,n) for i,n in cycle_seed)})))))""")
 facts = fetch_facts
 print("""
 abbrev pub Following : Wire → Wire → Wire → Wire → Wire → Wire → Type 0
@@ -2684,14 +2714,10 @@ following : (w19 w20 w21 w22 w23 w24 : Wire) → AddressBus w24 →""")
 print("  (" + " × ".join(f"(w{i} {n} ≡ {literal(before_next[i,n])})" for i,n in next_seed) + ") →")
 print("""  Following w19 w20 w21 w22 w23 w24
 following w19 w20 w21 w22 w23 w24 bus seed w25 w26 h hi lo ready23 ready25 latch drive load =""")
-for j,(i,n) in enumerate(next_seed):
-    print(f"  let {name(i,n)} = seed.{j} in")
-print("\n".join(next_proof))
-print("""  (entry-address w23 w24 w25 bus latch drive e24x710 e25x943 e25x710 e24x639 e24x821,
-   e24x710,e24x1131,e25x539,e26x879,
-   entry-data w25 w26 load e25x943 e26x710 e26x1350 e26x926 e26x879,
-   decimal w22 w23 w24 w25 w26 load e26x879 (""" + ",".join(name(i,n) for i,n in resume_seed) + """))
-""")
+print("  let a = refetch w19 w20 w21 w22 w23 w24 bus (" +
+      ",".join(f"seed.{next_seed.index(k)}" for k in cycle_seed) + ") w25 w26 h hi lo ready23 ready25 latch drive load in")
+print("  (a.0,a.1,a.2,a.3,a.4,a.5,decimal w22 w23 w24 w25 w26 load a.4 (" +
+      ",".join(f"a.6.{cycle_out.index(k)}" if k in cycle_out else f"seed.{next_seed.index(k)}" for k in resume_seed) + "))")
 
 proof = flag_proof
 

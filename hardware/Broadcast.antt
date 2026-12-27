@@ -531,6 +531,22 @@ FirstRegisters rom keys c d prior cpu =
       step Machine (bus rom keys) c d ≡
         (actual, dev.after_read (dev.after_read d (pads (cpu 9))) (pads (cpu 15)), Some 2)))
 
+-- The first address after the two flag instructions. Both reads on
+-- this address see the same data, but only the second loads the IR.
+abbrev pub Third : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → (ℕ → Wire) → Type 0
+Third rom keys c d beam cpu =
+  let r = λ (i : ℕ). cpu (3 + i) in
+  let v = cpu 27 in let z = cpu 29 in let u = cpu 33 in let q = cpu 35 in
+  let b = bus rom keys in let one = step Machine b c d in
+  let two = step Machine b one.0 one.1 in
+  Direction (cpu 23) v → Six beam r 18 → Six beam r 24 →
+  NextPath (cpu 15) (cpu 17) (cpu 21) (cpu 23) v z u q →
+  Latch v z u → Buffers u → Direction z u → Driver u → Load u q →
+  (u 1237 ≡ true → DataPins u (get_or rom (offset u) 0)) →
+  (pads u ≡ two.0.pc % 8192) × (u 1156 ≡ true) × (u 539 ≡ true) ×
+  (q 879 ≡ true) × (ir q ≡ pad-byte u) × (ir q ≡ b.value two.1 two.0.pc) ×
+  (ir q ≡ get_or rom (two.0.pc % 2048) 0 % 256)
+
 -- The dummy and opcode reads use the same ROM address. The TIA
 -- WSYNC latch and CPU SYNC and IR controls distinguish the cycles.
 abbrev pub NextFetch : List ℕ → Inputs → Cpu → Machine → Wire → (ℕ → Wire) → (ℕ → Wire) → Type 0
@@ -559,7 +575,8 @@ NextFetch rom keys c d prior beam cpu =
      StatusPath prior (cpu 3) (cpu 5) (cpu 9) (cpu 11) s p →
      DecimalBytes s p x y (cpu 27) (cpu 29) → Cells p x y → Cells y (cpu 27) (cpu 29) →
      DecimalStatus (cpu 11) s p x y (cpu 27) (cpu 29) →
-     registers (cpu 29) ≡ (step Machine (bus rom keys) next.0 next.1).0) ×
+     (registers (cpu 29) ≡ (step Machine (bus rom keys) next.0 next.1).0) ×
+     Third rom keys c d beam cpu) ×
     (Dummy rom x y (cpu 27) →
      (pads (cpu 27) ≡ (next.0.pc + 1) % 8192) × (cpu 27 1156 ≡ true) ×
      Reads rom keys next.0 next.1 x (cpu 27) (record next.0 { pc = ahead next.0.pc 1; decimal = set }) ×
@@ -617,9 +634,9 @@ again rom keys c d prior beam cpu clk cable read phi rd path full addr selected 
       λ controls left right.
         let count = result.4 controls left right in
         (count.0 ∙ ap (λ pc. ahead pc 1) full ∙ sym (ap (λ z. z.0.pc) model),
-         (λ old l r status controls a b flags.
-           let before = ((initial old l r).4 status).0 in
-           let saved = count.6 controls a b in
+         (λ old l right0 status controls a b flags.
+           let before = ((initial old l right0).4 status).0 in
+           let saved = count.7 controls a b in
            let bits = saved.0 in
            let f = saved.1 flags in
            let ra : (registers (cpu 29)).a ≡ (registers p).a =
@@ -636,7 +653,33 @@ again rom keys c d prior beam cpu clk cable read phi rd path full addr selected 
                carry = f.0 i; zero = f.1 i; irq_off = f.2 i; decimal = result.3 i;
                overflow = f.3 i; negative = f.4 i
              } in
-           eq ∙ ap (λ c. record c { pc = ahead c.pc 1; decimal = set }) before ∙ sym (ap (λ z. z.0) model)),
+           (eq ∙ ap (λ c. record c { pc = ahead c.pc 1; decimal = set }) before ∙ sym (ap (λ z. z.0) model),
+            λ dir third fourth laws latch buffers direction driver load socket.
+              let sample = cpu 27 in let z = cpu 29 in
+              let u = cpu 33 in let q = cpu 35 in
+              let gate : y 402 ≡ not (y 710 && ((y 1131 || y 248) || y 926)) = dir.0 count.3 in
+              let low : sample 402 ≡ false = dir.1 ∙ grind_qf only (gate,count.3,count.4) in
+              let span : Span beam r 5 = λ i _. (cable (3 + i)).1 in
+              let hi = six beam r 5 3 omega clk span third v.0 enabled in
+              let lo = six beam r 5 4 omega clk span fourth hi.0 low in
+              let high = cable 33 in let fall = cable 35 in let phase = wave beam 5 clk in
+              let g = f.5 u q laws (high.0.0,high.0.1,high.1 ∙ phase.0)
+                (fall.0.0,fall.0.1,fall.1 ∙ phase.2) hi.2 lo.2 latch buffers load in
+              let two = step Machine (bus rom keys) next.0 next.1 in
+              let pc : two.0.pc ≡ ahead next.0.pc 1 = ap (λ t. t.0.pc) model in
+              let pins : pads u ≡ two.0.pc % 8192 = g.0 ∙ omega only (count.6,addr,pc,upper) in
+              let gate : z 402 ≡ not (z 710 && ((z 1131 || z 248) || z 926)) = direction.0 g.1 in
+              let off : u 402 ≡ false = direction.1 ∙ grind_qf only (gate,g.1,g.2) in
+              let index = two.0.pc % 8192 in
+              let selected : 4096 ≤ index = omega only (pc,lower,upper) in
+              let inside : in_rom index ≡ true = grind only selected in
+              let byte = g.5 ∙ cartridge rom u socket (omega only (selected,pins)) ∙
+                ap (λ n. get_or rom (n % 2048) 0 % 256) pins in
+              let value : (bus rom keys).value two.1 two.0.pc ≡ get_or rom (index % 2048) 0 % 256 =
+                (wiring rom keys).reads two.1 index omega ∙ grind_qf only inside in
+              let page : index % 2048 ≡ two.0.pc % 2048 = omega in
+              (pins,read-pin u driver off,g.3,g.4,g.5,byte ∙ sym value,
+               byte ∙ ap (λ n. get_or rom n 0 % 256) page))),
          λ dummy.
            let sample = cpu 27 in
            let index : pads sample ≡ (next.0.pc + 1) % 8192 =

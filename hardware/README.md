@@ -165,8 +165,17 @@ RAM and beam phase are arbitrary.
   instruction. On the second half the decimal write replaces the
   interrupt-mask write, so the I latch has to feed back through
   334 and 1078 with the BRK signal low. The switch laws and inactive
-  SO samples are inputs. The next opcode load and correspondence
-  between physical storage and the device model remain open.
+  SO samples are inputs.
+* `Broadcast.Third` follows those same wires to the fetch after
+  the two flag instructions. Both boundaries use the same
+  `ResetStart.Refetch` proof. It carries forward the timing and
+  interrupt latches without fixing bit 7 of the old opcode. That bit
+  changes between SEI and CLD. With the next instance of `NextPath`
+  and the latch, driver and cartridge laws, sample 33 is a read
+  with SYNC high. The instruction register at 35 loads the byte
+  addressed by the PC after two steps, $A2 at $1002 on the original
+  cartridge. Execution of LDX and correspondence between physical
+  storage and the device model remain open.
 * [StartupBus.deliver](StartupBus.antt) combines two separate obligations.
   `Output` requires the CPU address, data and direction for instruction-final
   TIA writes. `Transfer` requires the R/W wire, capture network and

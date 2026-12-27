@@ -326,8 +326,6 @@ def check_mask(op, t, u, q, s, p):
 check_mask(cart[pc % 2048], *(row(base+i)[6] for i in (5, 9, 11, 15, 17)))
 
 
-# The two $1001 reads have the same data. Check SYNC and the IR load
-# separately so the dummy cycle cannot stand in for the next fetch.
 counter = [1139, 1022, 655, 1359, 900, 622, 377, 1611,
            1670, 292, 502, 584, 948, 49, 1551, 205]
 
@@ -347,12 +345,18 @@ def check_following(samples):
     assert byte(q, counter) == byte(p, counter) == pc + 1
     assert all(t[n] == p[n] for n in [*unchanged, 348])
     assert p[1553] == bool(opcode & 32)
-    expected = cart[(pc + 1) % 2048]
+    check_refetch(pc + 1, opcode, s, p, x, y)
+
+
+# Both reads see the same data. SYNC and the IR strobe distinguish
+# the opcode fetch from the preceding dummy cycle.
+def check_refetch(target, previous, s, p, x, y):
+    expected = cart[(target) % 2048]
     for v in (s, x):
         assert v[89] and v[1156] and v[943]
-        assert byte(v, addr) == (pc + 1) % 8192
+        assert byte(v, addr) == (target) % 8192
         assert byte(v, db) == expected
-    assert not s[539] and not p[879] and byte(p, ir) == (opcode ^ 255)
+    assert not s[539] and not p[879] and byte(p, ir) == (previous ^ 255)
     assert x[539] and y[879] and byte(y, ir) == (expected ^ 255)
 
 
@@ -372,22 +376,23 @@ for index, nodes in [(2, [539]), (3, [879]), (4, [539, 89, 1156, *addr, *db]), (
 print("second opcode", hex(byte(samples[-1], ir) ^ 255))
 
 
-def check_decimal(op, before, loaded, decode, write):
+def check_decimal(op, before, loaded, decode, write, fetch, following):
+    check_refetch(pc + 2, op, decode, write, fetch, following)
     assert all(before[n] == write[n] for n in [*unchanged, 1553])
     assert byte(loaded, counter) == byte(write, counter) == (pc + 2) % 65536
-    assert byte(decode, addr) == (pc + 2) % 8192
-    assert decode[1156] and byte(decode, db) == cart[(pc + 2) % 2048]
-    assert not decode[539] and decode[1419]
+    assert decode[1419]
     assert write[1492] and write[348] == bool(op & 32)
 
 
 second = byte(samples[-1], ir) ^ 255
 if second in (0xD8, 0xF8):
-    decimal = [bytearray(row(base+i)[6]) for i in (23, 27, 29)]
+    decimal = [bytearray(row(base+i)[6]) for i in (23, 27, 29, 33, 35)]
     check_decimal(second, samples[3], *decimal)
     flips = [(i, n) for i in (0, 2) for n in counter]
     flips.extend((2, n) for n in [*unchanged, 1553])
-    flips.extend((1, n) for n in [539, 1419, 1156, *addr, *db])
+    flips.extend((i, n) for i in (1, 3) for n in [539, 89, 1156, 943, *addr, *db])
+    flips.extend((i, n) for i in (2, 4) for n in [879, *ir])
+    flips.append((1, 1419))
     for index, node in flips + [(2, 1492), (2, 348)]:
         decimal[index][node] ^= 1
         try:
@@ -399,3 +404,4 @@ if second in (0xD8, 0xF8):
         finally:
             decimal[index][node] ^= 1
     print("decimal latch", decimal[2][348])
+    print("third opcode", hex(byte(decimal[4], ir) ^ 255))
