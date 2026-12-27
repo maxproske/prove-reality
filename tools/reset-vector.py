@@ -251,17 +251,17 @@ carry-weight : (b : Bool) → cond b 256 0 ≡ 256 * cond b 1 0
 carry-weight true = refl
 carry-weight false = refl
 
-pub binary : (v : Wire) → Sum v → v 1165 ≡ true → v 1372 ≡ false →
-  sum-out v ≡ (left-byte v + right-byte v) % 256
-binary v h cin dc =""")
+pub binary-carry : (v : Wire) → Sum v → v 1372 ≡ false →
+  sum-out v ≡ (left-byte v + right-byte v + cond (not (v 1165)) 1 0) % 256
+binary-carry v h dc =""")
 print("\n".join(facts))
 for i, (x, y, s) in enumerate(zip(a, b, sums)):
-    c = f"(v {carries[i-1]})" if i else "false"
+    c = f"(v {carries[i-1]})" if i else "(not (v 1165))"
     src = f"(v {x}) (v {y}) {c}"
     d = f"(v {carries[i]})" if i < 7 else f"(next-carry {src})"
     lo = cone.index(sums[i - 2]) + 1 if i > 1 else 0
     hi = max(cone.index(s), cone.index(carries[i])) if i < 7 else cone.index(s)
-    evidence = ", ".join(["cin", "dc"] + [f"e{n}" for n in cone[lo:hi + 1]])
+    evidence = ", ".join(["dc"] + [f"e{n}" for n in cone[lo:hi + 1]])
     print(f"  let bit{i} : not (v {s}) ≡ sum-bit {src} = grind_qf only ({evidence}) in")
     carry = "refl"
     if i < 7:
@@ -269,9 +269,23 @@ for i, (x, y, s) in enumerate(zip(a, b, sums)):
         print(f"  let {carry} : {d} ≡ next-carry {src} = grind_qf only ({evidence}) in")
     print(f"  let add{i} = full-add {src} (not (v {s})) {d} {1<<i} bit{i} {carry} in")
 print(f"""  let small : sum-out v < 256 = grind_qf in
-  let total : sum-out v + cond {d} 256 0 ≡ left-byte v + right-byte v =
+  let total : sum-out v + cond {d} 256 0 ≡ left-byte v + right-byte v + cond (not (v 1165)) 1 0 =
     omega only (add0,add1,add2,add3,add4,add5,add6,add7) in
   omega only (small,total,carry-weight {d})
+""")
+
+print("""
+pub binary : (v : Wire) → Sum v → v 1165 ≡ true → v 1372 ≡ false →
+  sum-out v ≡ (left-byte v + right-byte v) % 256
+binary v h cin dc =
+  let zero = ap {B = ℕ} (λ b. cond (not b) 1 0) cin in
+  omega only (binary-carry v h dc,zero)
+
+pub increment : (v : Wire) → Sum v → v 1165 ≡ false → v 1372 ≡ false →
+  right-byte v ≡ 0 → sum-out v ≡ (left-byte v + 1) % 256
+increment v h cin dc zero =
+  let one = ap {B = ℕ} (λ b. cond (not b) 1 0) cin in
+  omega only (binary-carry v h dc,one,zero)
 """)
 
 # Low byte travels through the binary adder. High byte bypasses the
