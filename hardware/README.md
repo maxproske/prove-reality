@@ -290,7 +290,20 @@ RAM and beam phase are arbitrary.
   clear before 77 + 6m, a clear there for a positive wait and no new
   strobe through acceptance. For zero waits it supplies an initially
   clear latch. These conditions give the RDY levels at each read.
-  The horizontal clear timing and hence m still need to be derived.
+
+  For a held read, `scanned-wait` constructs `WaitInputs` from a
+  horizontal scan and CPU phase p in 2 through 75. It gives m = 76 − p.
+  `Tia.scan-quiet` follows the 57 groups of four colour clocks. After
+  the initial pulse, clear stays low from half-clock 8 through 455.
+  On the next low sample, 456, the terminal latch and the colour clock
+  together clear WSYNC. Node 406 alone can rise a half-clock earlier.
+
+  This route replaces the two clear timing premises with the counter
+  seed and circuit laws in `Tia.Scan`, alignment of the store window
+  with that scan and five gate equations. It still needs the board,
+  latch and strobe conditions above. The two cold windows start at
+  phases 34 and 8. Deriving their origins across reset and RSYNC is
+  open. A scan spanning an RSYNC pulse would violate its premises.
 
   On each blocked read, the CPU keeps reading, inhibits opcode
   loading and holds all 13 address bits. Under `RetryPc`, the
@@ -360,7 +373,7 @@ RAM and beam phase are arbitrary.
   window advances by eleven CPU cycles plus that iteration's waits.
   `ClearInputs` requires the read, register, timing, bus and switch
   laws for those windows. In particular it supplies the horizontal
-  clear conditions for a proposed wait count at each iteration.
+  clear conditions for each wait, directly or via `scanned-wait`.
   The cold trace gives 42 and 68 waits at $02 and $42 respectively
   and zero elsewhere. Deriving those counts and the circuit inputs
   from reset remains open. The theorem does not establish the state

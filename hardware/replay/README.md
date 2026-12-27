@@ -51,7 +51,9 @@ including the low phase where RDY has risen but the CPU still holds
 the previous stop decision. Of the 76 initial CPU phases, only phase
 zero predicts both waits in this trace. Ignoring RSYNC predicts 56
 cycles for the second wait. Ignoring chip select introduces two
-spurious waits at $82 and $C2.
+spurious waits at $82 and $C2. For both waits the replay also searches
+backwards from the write for the horizontal counter seed, checks all
+57 advances and predicts the accepted read from that seed.
 It checks the stack transfer (TXS), increment and flags (INX), and
 whether the read at $F00C is discarded or starts an instruction (BNE).
 

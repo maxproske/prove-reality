@@ -15,7 +15,7 @@ from Rattle.dragster.crate.proofs.StartupLock use anchor as epoch, origin as res
 from Rattle.dragster.crate.proofs.Horizontal use Decode, pulses
 from Rattle.dragster.crate.proofs.BoardSync use line, middle
 from Rattle.dragster.crate.proofs.WsEdge use asserted as ws-asserted
-from Rattle.dragster.crate.proofs.Tia use Captured, capture as tia-capture, Four as TiaFour, CpuFour, HoldB, Stable, last-sync, pad-high, Trace, CpuTrace, At, zero-six, advance, ready as pad-ready, high
+from Rattle.dragster.crate.proofs.Tia use Scan as HorizontalScan, scan-quiet, next-line, clear as tia-clear, Captured, capture as tia-capture, Four as TiaFour, CpuFour, HoldB, Stable, last-sync, pad-high, Trace, CpuTrace, At, zero-six, advance, ready as pad-ready, high
 from Rattle.dragster.crate.proofs.FieldWrite use stores
 from Rattle.dragster.crate.proofs.PfStore use Stores, retained
 from Rattle.dragster.crate.proofs.Playfield use Retained as Saved, Digits, Dot, Columns, Strip as Background
@@ -684,6 +684,50 @@ WaitInputs event beam cpu m =
   (m ≡ 0 → beam 76 1482 ≡ false) ×
   (0 < m → (beam (77 + 6 * m) 2337 && beam (77 + 6 * m) 232) ≡ true) ×
   ((k : ℕ) → 6 * m ≤ k → k ≤ 6 * m + 4 → beam (77 + k) 332 ≡ false)
+
+-- Reduce the two physical clear inputs to the terminal latch and
+-- colour clock. The terminal alone goes high one half-clock too soon.
+abbrev pub ClearGates : Wire → Type 0
+ClearGates v =
+  (v 1942 ≡ high v 1942) × (v 1132 ≡ high v 1132) × (v 2337 ≡ high v 2337) ×
+  (v 1267 ≡ high v 1267) × (v 232 ≡ high v 232)
+
+clear-gates : (v : Wire) → ClearGates v → (v 2337 && v 232) ≡ tia-clear v
+clear-gates v h =
+  let a : v 1942 ≡ not (v 2461) = h.0 in
+  let b : v 1132 ≡ not (v 1942) = h.1 in
+  let c : v 2337 ≡ not (v 1132) = h.2 in
+  let d : v 1267 ≡ not (v 406) = h.3 in
+  let e : v 232 ≡ not (v 1267 || (v 2057 && false)) = h.4 in
+  grind_qf only (a,b,c,d,e)
+
+-- The scan starts at the previous line boundary. At the first
+-- WSYNC sample it has already run for six half-clocks per CPU phase.
+-- Only the interval through clear must agree with this store window.
+pub scanned-wait : (event : Type 0) (beam cpu row : ℕ → Wire) (phase : ℕ) →
+  2 ≤ phase → phase < 76 → HorizontalScan row →
+  let m = 76 - phase in
+  ((k : ℕ) → k ≤ 6 * m → beam (77 + k) ≡ row (6 * phase + k)) →
+  ((k : ℕ) → k ≤ 6 * m → ClearGates (beam (77 + k))) →
+  ((k : ℕ) → k ≤ 6 * m + 4 →
+    let t = 77 + k in let v = beam t in
+    LatchStep (beam (76 + k)) v × (cpu t 89 ≡ v 769)) →
+  event →
+  ((k : ℕ) → 6 * m ≤ k → k ≤ 6 * m + 4 → beam (77 + k) 332 ≡ false) →
+  WaitInputs event beam cpu m
+scanned-wait event beam cpu row phase lo hi scan same gates link write quiet =
+  let m = 76 - phase in
+  let end = next-line row scan in
+  let low : row 456 2461 ≡ false = (scan.1 56 omega).3.8.1 in
+  let hit : tia-clear (row 456) ≡ true = grind_qf only (end.2,low) in
+  let stop : beam (77 + 6 * m) ≡ row 456 = same (6 * m) omega ∙ ap row (omega only hi) in
+  (link,(λ _. write),
+   (λ k lt. clear-gates (beam (77 + k)) (gates k (omega only lt)) ∙
+      ap tia-clear (same k (omega only lt)) ∙
+      scan-quiet row scan (6 * phase + k) (omega only lo) (omega only (hi,lt))),
+   (λ zero. grind only (zero,hi)),
+   (λ _. clear-gates (beam (77 + 6 * m)) (gates (6 * m) omega) ∙ ap tia-clear stop ∙ hit),
+   quiet)
 
 abbrev pub WaitWindow : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
 WaitWindow beam cpu m = WaitInputs (beam 77 332 ≡ true) beam cpu m

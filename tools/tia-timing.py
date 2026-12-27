@@ -1268,6 +1268,25 @@ next-line w tr =
   let loop : orbit 57 ≡ orbit 0 = wrap 0 56 hit0 in
   (done.0, done.1 ∙ ap masked loop, done.2 ∙ ap terminal loop)
 
+-- On odd samples the clock blocks clear, even if 406 rose one
+-- half-clock early. On even samples the four low phases share 406.
+pub scan-quiet : (w : ℕ → Wire) → Scan w → (t : ℕ) → 8 ≤ t → t < 456 →
+  clear (w t) ≡ false
+scan-quiet w tr t lo hi =
+  let i = t / 8 in
+  let ok : i < 57 = omega only hi in
+  let a = walk w tr i (omega only ok) in
+  let r : Hits (orbit i) i = subst (λ j. Hits (orbit j) j) (omega) (lookup 0 56 i hit0 ok) in
+  let ne : eqb i 0 ≡ false = grind only lo in
+  let f = tr.1 i ok in
+  let b : w (8 * i) 406 ≡ false = a.2 ∙ r.0 ∙ ne in
+  let c = f.9.6 ∙ b in
+  let d = f.10.6 ∙ c in
+  let e = f.11.6 ∙ d in
+  let lower : 8 * i ≤ t = omega in
+  let upper : t < 8 * i + 8 = omega in
+  grind only (lower,upper,b,c,d,e,f.0.2,f.1.2,f.2.2,f.3.2)
+
 pub decode : (w : ℕ → Wire) → Scan w → (i : ℕ) → i < 57 →
   let v = w (8 * i + 4) in Select v →
   (v 232 ≡ eqb i 0) × (v 1274 ≡ eqb i 16) × (v 755 ≡ eqb i 18)

@@ -584,6 +584,35 @@ def predict_waits(phase, *, rsync=True, mirrors=True, select=True):
     return waits
 
 
+# Locate the seed from samples preceding the write, independently of
+# the observed release. Follow the 57 horizontal counter advances.
+def check_wait_line(write_time, accepted):
+    nodes = [2408, 1011, 1103, 1275, 226, 2339]
+    start = write_time + 2
+    for phase in range(2, 76):
+        origin = start - 6*phase
+        v = row(origin)[7]
+        if v[406] and not (v[56] or v[398] or byte(v, nodes)):
+            break
+    else:
+        raise AssertionError("no horizontal seed")
+    for k in range(457):
+        v = row(origin+k)[7]
+        assert v[2461] == k % 2 and not v[826]
+        assert v[2337] != v[2461] and v[232] == v[406]
+        assert (v[2337] and v[232]) == (k in (0, 2, 4, 6, 456))
+        if k % 8 == 0 and k < 456:
+            assert not v[56] and not v[398]
+            x = byte(v, nodes)
+            feedback = 1 ^ (x >> 5) ^ ((x >> 4) & 1)
+            nxt = row(origin+k+8)[7]
+            assert nxt[406] == (x in (10, 63))
+            assert byte(nxt, nodes) == (0 if nxt[406] else 2*x % 64 + feedback)
+    # Node 406 alone would identify the preceding high sample.
+    assert row(origin+455)[7][406]
+    assert accepted == start + 6*(76-phase) + 4
+
+
 # One continuous cold trace. Follow every PHI2 through both WSYNC holds.
 def check_clear_loop():
     s_nodes = unchanged[24:32]
@@ -679,6 +708,7 @@ def check_clear_loop():
             assert not write[1237] and not write[1493]
             assert byte(write, addr) % 64 == 2
             assert not row(write_time+2)[7][406]
+            check_wait_line(write_time, i)
         for k in range(write_time+2, i+1):
             old = row(k-1)[7]
             c, t = row(k)[6:]
