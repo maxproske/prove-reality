@@ -1,13 +1,23 @@
 -- Schedule validity comes from the instruction monitor. It selects the
 -- permitted TIA ports independently of the switches and sampled pads.
 from RattleGenerated.Prelude use
-  None, Some, [], true, refl, ℕ, ◌∷◌, ◌≡◌, ◌+◌, ◌*◌, ◌<◌
-from std.Path use ap, ◌∙◌
-from Rattle.dragster.crate.proofs.StartupBus use Store, Transfer, sample, route
+  List, None, Some, [], true, false, refl, ℕ, ◌∷◌, ◌≡◌, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌%◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.crate.proofs.StartupBus use Store, Transfer, sample, route, Output
 from Rattle.dragster.crate.proofs.ClockRun use Cable
 from Rattle.dragster.crate.proofs.FreeClock use Clock
-from Rattle.dragster.specs.Ntsc use tia
-from Rattle.dragster.crate.proofs.Observe use History, schedule, allowed
+from Rattle.dragster.specs.Ntsc use tia, stall
+from Rattle.dragster.specs.Scope use RasterSafe
+from Rattle.dragster.specs.Position use Initialized
+from Rattle.dragster.specs.Bound use Bound, vector, Wired
+from Rattle.dragster.crate.proofs.Observe use History, schedule, allowed, Observed, tap, empty
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring
+from Rattle.dragster.crate.proofs.WriteStream use Tracks, interval
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Console use console-bound
 from Rattle.dragster.crate.proofs.Tia use Wire
 from Rattle.dragster.crate.proofs.Ready use Timing
 from Rattle.dragster.crate.proofs.BoardSync use line, middle
@@ -85,3 +95,68 @@ connect beam cpu o (Some (a, value) ∷ xs) clk cable pins ok h =
   (connect beam cpu o xs clk cable pins prev h.0,
    route beam cpu (o + tick xs + 1) a value clk cable pins selected h.1,
    λ j lo hi. read-slot beam cpu (o + j + 1) clk cable pins (h.2 j lo hi))
+
+-- Only direction at ordinary reads and stalled read slots remains
+-- local to a strip. Its write addresses, values and times are derived.
+abbrev pub Reads : (ℕ → Wire) → ℕ → History → Type 0
+Reads cpu o [] = true ≡ true
+Reads cpu o (None ∷ xs) = Reads cpu o xs × Reading cpu (time o (tick xs))
+Reads cpu o (Some (a, value) ∷ xs) =
+  Reads cpu o xs × ((j : ℕ) → tick xs < j → j < tick (Some (a, value) ∷ xs) → Reading cpu (time o j))
+
+abbrev pub Writes : (ℕ → Wire) → ℕ → History → Type 0
+Writes cpu o [] = true ≡ true
+Writes cpu o (None ∷ xs) = Writes cpu o xs
+Writes cpu o (Some (a, value) ∷ xs) =
+  Writes cpu o xs × Store (cpu (time o (tick xs) + 3)) a value
+
+pub combine : (cpu : ℕ → Wire) (o : ℕ) (xs : History) → Reads cpu o xs → Writes cpu o xs → Outputs cpu o xs
+combine cpu o [] rd wr = refl
+combine cpu o (None ∷ xs) rd wr = (combine cpu o xs rd.0 wr, rd.1)
+combine cpu o (Some (a, v) ∷ xs) rd wr = (combine cpu o xs rd.0 wr.0, wr.1, rd.1)
+
+-- Carry the release time and phase through the very same history used
+-- by the receiver. A write to WSYNC includes its following idle time.
+abbrev Timed : (ℕ → Wire) → ℕ → Observed Machine → Type 0
+Timed cpu o p =
+  let z = p.console.beam in let h = p.history in let s = schedule o h in
+  s.ok ≡ true →
+  (release z ≡ o + tick h) × ((z.phase + stall z) % 76 ≡ tick h % 76) ×
+  (s.sync ≡ false → z.hold ≡ false) × Writes cpu o h
+
+track : (rom : List ℕ) (keys : Inputs) (cpu : ℕ → Wire) (o : ℕ) →
+  Tracks (tap Machine (bus rom keys)) cpu (Timed cpu o)
+track rom keys cpu o =
+  (λ p a prev ok.
+    let h = prev ok in
+    (omega only h.0, omega only h.1, λ free. refl, h.3),
+   λ p a v prev pads ok.
+    let h = prev (grind_qf only ok) in
+    let free = h.2 (grind_qf only ok) in
+    let port : allowed a ≡ true = grind_qf only ok in
+    let selected : tia (a % 8192) ≡ true = grind_qf only port in
+    let start : p.console.beam.now ≡ o + tick p.history = grind only (free, h.0) in
+    let phase : p.console.beam.phase % 76 ≡ tick p.history % 76 = grind only (h.1, free) in
+    let driven : Store (cpu (time o (tick p.history) + 3)) a v =
+      subst (λ addr. Store (cpu (time o (tick p.history) + 3)) addr v) (grind_qf only port)
+        (subst (λ k. Store (cpu k) (a % 8192) v) (omega only start) (pads selected)) in
+    (grind only (start, phase, port, free), grind only (phase, port, free), λ off. grind only (off, port, free), (h.3, driven)))
+
+pub writes : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (cpu : ℕ → Wire) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom → Output rom keys c d cpu →
+  (j i n : ℕ) → 273 ≤ j + i →
+  let b = bus rom keys in let s = run Machine b j c d in let entry = run Machine b i s.0 s.1 in
+  let o = release entry.1.beam in let h = (run (Observed Machine) (tap Machine b) n entry.0 (empty entry.1)).1.history in
+  entry.1.beam.hold ≡ true → (schedule o h).ok ≡ true → Writes cpu o h
+writes rom keys c d cpu bound reset wired init graph output j i n late held ok =
+  let b = bus rom keys in let s = run Machine b j c d in let entry = run Machine b i s.0 s.1 in
+  let o = release entry.1.beam in let P = Timed cpu o in
+  let fine = (console-bound Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) bound d c reset wired j).0 in
+  let same = join Machine b j i (j + i) c d refl fine in
+  let seed : P (empty entry.1) = λ valid. (omega, grind only held, λ off. absurd (grind only off), refl) in
+  let proved = interval rom keys c d cpu bound reset wired init graph output (j + i) late P (track rom keys cpu o)
+    (subst (λ z. P (empty z)) (sym same.1) seed) n in
+  let final : P (run (Observed Machine) (tap Machine b) n entry.0 (empty entry.1)).1 =
+    subst (λ (r : Cpu × Machine). P (run (Observed Machine) (tap Machine b) n r.0 (empty r.1)).1)
+      (λ t. (same.0 t, same.1 t)) proved in
+  (final ok).3

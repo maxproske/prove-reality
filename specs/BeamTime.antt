@@ -122,6 +122,46 @@ checked_op op v s = elim (decode op) [
 abbrev pub quiet_at : List ℕ → State → Bool
 quiet_at rom s = checked_op (get_or rom (s.pc % 2048) 0 % 256) (get_or rom (s.pc % 2048 + 1) 0 % 256) s
 
+-- For the full run, require bit 7 high at every RMW and both
+-- stack writes. Neither access can select the TIA on a 13-bit bus.
+abbrev pub private_page : Mode → ℕ → Option ℕ → Bool
+private_page Zp v x = leb 128 (v % 256)
+private_page ZpX v None = false
+private_page ZpX v (Some x) = leb 128 ((v + x) % 256)
+private_page ZpY v x = false
+private_page Abs v x = false
+private_page AbsX v x = false
+private_page AbsY v x = false
+private_page IndX v x = false
+private_page IndY v x = false
+
+abbrev pub final_only : Instr → ℕ → State → Bool
+final_only (ModifyMem op m) v s = private_page m v s.x
+final_only Jsr v s = elim s.s [ None ↦ false | Some sp ↦ leb 129 (sp % 256) ]
+final_only (ReadImm op) v s = true
+final_only (ReadMem op m) v s = true
+final_only (Store reg m) v s = true
+final_only (ModifyA op) v s = true
+final_only (OneByte op) v s = true
+final_only (Branch test) v s = true
+final_only Pha v s = true
+final_only Php v s = true
+final_only Pla v s = true
+final_only Plp v s = true
+final_only Jmp v s = true
+final_only JmpInd v s = true
+final_only Rts v s = true
+final_only Rti v s = true
+final_only Brk v s = false
+
+abbrev pub final_at : List ℕ → State → Bool
+final_at rom s =
+  let k = s.pc % 2048 in
+  elim (decode (get_or rom k 0 % 256)) [
+    None ↦ false
+  | Some i ↦ final_only i (get_or rom (k + 1) 0 % 256) s
+  ]
+
 abbrev pub Label : List ℕ → List State → List ℕ → ℕ → State → Type 0
 Label rom seen ds i s =
   let d = get_or ds i 0 in

@@ -9,21 +9,24 @@ from Rattle.cpu.specs.Step use Bus, pins13, step, run
 from Rattle.dragster.types use lift-State as State, Kept, Lost
 from Rattle.dragster.specs.Atari use Atari
 from Rattle.dragster.specs.Abstract use Agrees, Holds, Closed
-from Rattle.dragster.specs.Scope use resumed, RasterSafe, Safe
+from Rattle.dragster.specs.Scope use resumed, RasterSafe, Safe, Monitored
 from Rattle.dragster.crate.proofs.Bound use Fine, join
 from Rattle.dragster.crate.proofs.Console use Wiring, replay
 from Rattle.dragster.crate.proofs.Walk use under-meets, walk-in
 
-pub always : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) →
+abbrev pub Checked : List ℕ → Cpu → Type 0
+Checked rom c = (s : State) × Holds s c × Monitored rom s
+
+pub checked : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) →
   Wiring D rom dev ram → RasterSafe rom → (c : Cpu) (d : D) → Holds resumed c → (n : ℕ) →
-  let r = run D (pins13 D dev) n c d in Safe rom r.0 × Fine r.2
-always D rom dev ram wire graph c d start n =
+  let r = run D (pins13 D dev) n c d in Checked rom r.0 × Fine r.2
+checked D rom dev ram wire graph c d start n =
   let seen = graph.0 in
   let first = graph.1 in
   let never = λ (s : State). ⊥ in
   let closed : Closed rom seen 0 0 never = λ k s member.
     let edges = graph.2 k s member in
-    (λ at. omega only (at, (graph.3 k s member).0), edges.1, edges.2) in
+    (λ at. omega only (at, (graph.3 k s member).0.0), edges.1, edges.2) in
   let b : Atari = record { ram = ram d; heard = 0 } in
   let met = under-meets b.ram resumed first.0 c b first.2
     (start, (length-replicate 128 Kept, λ j lt. subst (λ cell. Agrees cell (b.ram j) (b.ram j))
@@ -31,24 +34,39 @@ always D rom dev ram wire graph c d start n =
   let eq = replay D rom dev ram wire n c d in
   let initial = graph.3 0 first.0 first.1 in
   elim (walk-in rom eq.0 b.ram seen 0 0 never closed n c b
-    (0, first.0, first.1, inr (λ at. absurd (omega only (at, initial.0))), met)) [
+    (0, first.0, first.1, inr (λ at. absurd (omega only (at, initial.0.0))), met)) [
     inl inside ↦
-      (subst (Safe rom) eq.1.0 (inside.1, inside.5.0, graph.3 inside.0 inside.1 inside.2),
+      (subst (Checked rom) eq.1.0 (inside.1, inside.5.0, graph.3 inside.0 inside.1 inside.2),
        subst Fine eq.1.2 inside.6)
   | inr out ↦ absurd out.2.1
   ]
 
+pub always : (D : Type 0) (rom : List ℕ) (dev : Bus D) (ram : D → ℕ → ℕ) →
+  Wiring D rom dev ram → RasterSafe rom → (c : Cpu) (d : D) → Holds resumed c → (n : ℕ) →
+  let r = run D (pins13 D dev) n c d in Safe rom r.0 × Fine r.2
+always D rom dev ram wire graph c d start n =
+  let ok = checked D rom dev ram wire graph c d start n in
+  ((ok.0.0, ok.0.1, ok.0.2.0), ok.1)
+
 -- A monitor can reason about all accesses inside a single instruction,
 -- then lift that fact to a run of any length, including stalled runs.
+pub induction : (D : Type 0) (b : Bus D) (P : D → Type 0) (c : Cpu) (d : D) → P d →
+  ((n : ℕ) → let r = run D b n c d in Fine r.2 × (P r.1 → P (step D b r.0 r.1).1)) →
+  (n : ℕ) → P (run D b n c d).1
+induction D b P c d seed advance zero = seed
+induction D b P c d seed advance (suc n) =
+  let r = run D b n c d in
+  let before = induction D b P c d seed advance n in
+  let after = (advance n).1 before in
+  let one : (run D b 1 r.0 r.1).1 ≡ (step D b r.0 r.1).1 = grind only in
+  subst P (sym (join D b n 1 (suc n) c d omega (advance n).0).1) (subst P (sym one) after)
+
 pub preserve : (D : Type 0) (rom : List ℕ) (bus : Bus D) (P : D → Type 0) →
   ((c : Cpu) (d : D) → Safe rom c → P d → P (step D bus c d).1) →
   (c : Cpu) (d : D) → P d →
   ((n : ℕ) → let r = run D bus n c d in Safe rom r.0 × Fine r.2) →
   (n : ℕ) → P (run D bus n c d).1
-preserve D rom bus P next c d seed valid zero = seed
-preserve D rom bus P next c d seed valid (suc n) =
-  let r = run D bus n c d in
-  let before = preserve D rom bus P next c d seed valid n in
-  let after = next r.0 r.1 (valid n).0 before in
-  let one : (run D bus 1 r.0 r.1).1 ≡ (step D bus r.0 r.1).1 = grind only in
-  subst P (sym (join D bus n 1 (suc n) c d omega (valid n).1).1) (subst P (sym one) after)
+preserve D rom bus P next c d seed valid =
+  induction D bus P c d seed (λ n.
+    let r = run D bus n c d in
+    ((valid n).1, next r.0 r.1 (valid n).0))

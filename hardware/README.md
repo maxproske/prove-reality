@@ -516,11 +516,16 @@ RAM and beam phase are arbitrary.
   covers all the bus accesses of a step, including stack and dummy writes.
   `television` therefore needs no separate CPU pad correspondence for later
   RSYNC writes. Normal physical scanning is still a premise.
-* [StripSelect.connect](StripSelect.antt) uses the checked schedule to
-  establish TIA selection on every score write. It derives the strip's
-  TIA samples using the same transfer equations as startup. The CPU
-  still has to drive each write and indicate a read on ordinary read
-  cycles and every extra cycle inserted by WSYNC.
+* [FinalWrite](../proofs/FinalWrite.antt) uses the same graph to check
+  both writes of modifying instructions and both JSR pushes. After
+  instruction 272 all intermediate writes have A7 high. Every TIA write
+  is the final bus cycle of its instruction. [WriteStream](WriteStream.antt)
+  proves this for an arbitrary interval with its own log and the same
+  continuous device clock. [StripSelect](StripSelect.antt) recovers the
+  score write pads and times from `CpuOutput` and the checked schedule.
+  `Screen` returns these before asking for read direction on ordinary
+  cycles and every extra cycle inserted by WSYNC. The shared transfer
+  equations then give the TIA samples.
 * [IoSelect](IoSelect.antt) decodes 13 address pads and supplies
   the cartridge interface. Its `read` and `write` lemmas check against
   the behavioral RAM and timer. Other peripheral responses remain

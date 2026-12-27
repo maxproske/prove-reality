@@ -106,6 +106,7 @@ fn link(seen: &[State], ds: &[u16], t: &State, j: usize, limit: u32) -> bool
 }
 
 ghost { from Rattle.dragster.specs.BeamTime use away, offset_ok, store_ok, push_ok, quiet, checked_op, quiet_at };
+ghost { from Rattle.dragster.specs.BeamTime use private_page, final_only, final_at };
 
 #[total]
 fn away(a: u16) -> bool
@@ -191,6 +192,40 @@ pub fn quiet_at(rom: &[u8], s: &State) -> bool
 {
     let k = (s.pc % 2048) as usize;
     checked_op(read(rom, k), read(rom, k + 1), s)
+}
+
+#[total]
+fn private_page(m: Mode, v: u8, x: Option<u8>) -> bool
+    ensures { result ≡ private_page m v x }
+{
+    match m {
+        Mode::Zp => v >= 128,
+        Mode::ZpX => match x { Some(k) => v.wrapping_add(k) >= 128, None => false },
+        _ => false,
+    }
+}
+
+#[total]
+fn final_only(i: Instr, v: u8, s: &State) -> bool
+    ensures { result ≡ final_only i v s.now }
+{
+    match i {
+        Instr::ModifyMem(_, m) => private_page(m, v, s.x),
+        Instr::Jsr => match s.s { Some(sp) => sp >= 129, None => false },
+        Instr::Brk => false,
+        _ => true,
+    }
+}
+
+#[total]
+pub fn final_at(rom: &[u8], s: &State) -> bool
+    ensures { result ≡ final_at rom.now s.now }
+{
+    let k = (s.pc % 2048) as usize;
+    match decode(read(rom, k)) {
+        None => false,
+        Some(i) => final_only(i, read(rom, k + 1), s),
+    }
 }
 
 #[total]

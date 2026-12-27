@@ -1,0 +1,109 @@
+-- From final instruction pads to every selected write in any interval
+-- after the startup resets. The bus has two independent logs. One
+-- includes the interval so far. The other is fresh for each instruction
+-- and records the actual low thirteen bits, as in Contact.events.
+from RattleGenerated.Prelude use List, [], ◌∷◌, None, Some, true, refl, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌%◌, ◌≤◌, ◌≡◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use Bus, pins13, step, run
+from Rattle.dragster.specs.Ntsc use tia
+from Rattle.dragster.specs.Bound use Bound, vector, Wired
+from Rattle.dragster.specs.Position use Initialized
+from Rattle.dragster.specs.Scope use RasterSafe
+from Rattle.dragster.crate.proofs.Observe use History, Observed, tap, empty, unchanged
+from Rattle.dragster.crate.proofs.Tape use step-same
+from Rattle.dragster.crate.proofs.Bound use Fine, join
+from Rattle.dragster.crate.proofs.Console use console-bound
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring
+from Rattle.dragster.crate.proofs.Position use after-reset
+from Rattle.dragster.crate.proofs.Quiet use Checked, checked, induction
+from Rattle.dragster.crate.proofs.FinalWrite use Laws, monitor
+from Rattle.dragster.crate.proofs.StartupBus use Output, Store
+from Rattle.dragster.crate.proofs.Contact use events
+from Rattle.dragster.crate.proofs.Tia use Wire
+
+abbrev Watch : Type 0
+Watch = Observed Machine
+
+abbrev Both : Type 0
+Both = Watch × History
+
+abbrev recording : Bus Watch → Bus Both
+recording b = record {
+  value = λ p a. b.value p.0 a;
+  after_read = λ p a. (b.after_read p.0 a, None ∷ p.1);
+  after_write = λ p a v. (b.after_write p.0 a v, Some (a % 8192, v) ∷ p.1);
+}
+
+abbrev local : Both → Watch
+local p = record { console = p.0.console; history = p.1 }
+
+abbrev Last : (ℕ → Wire) → Both → Type 0
+Last cpu p = (a v : ℕ) (xs : History) → p.1 ≡ Some (a, v) ∷ xs → tia a ≡ true →
+  Store (cpu (6 * p.0.console.beam.now + 3)) a v
+
+abbrev pub Tracks : Bus Watch → (ℕ → Wire) → (Watch → Type 0) → Type 0
+Tracks b cpu P =
+  ((p : Watch) (a : ℕ) → P p → P (b.after_read p a)) ×
+  ((p : Watch) (a v : ℕ) → P p →
+    (tia (a % 8192) ≡ true → Store (cpu (6 * (b.after_write p a v).console.beam.now + 3)) (a % 8192) v) →
+    P (b.after_write p a v))
+
+abbrev Drives : List ℕ → Inputs → (ℕ → Wire) → Cpu → Machine → Type 0
+Drives rom keys cpu c d = (a v : ℕ) (xs : History) →
+  events rom keys c d ≡ Some (a, v) ∷ xs → tia a ≡ true →
+  Store (cpu (6 * (step Machine (bus rom keys) c d).1.beam.now + 3)) a v
+
+one : (rom : List ℕ) (keys : Inputs) (cpu : ℕ → Wire) (P : Watch → Type 0) →
+  let b = tap Machine (bus rom keys) in
+  Tracks b cpu P → (c : Cpu) (p : Watch) → Checked rom c → Drives rom keys cpu c p.console →
+  P p → P (step Watch b c p).1
+one rom keys cpu P tracks c p h drives old =
+  let b = tap Machine (bus rom keys) in
+  let m = recording b in
+  let Q = λ (p : Both). P p.0 in
+  let laws : Laws m Q (Last cpu) =
+    (λ z a prev. tracks.0 z.0 a prev,
+     λ z a v prev ram. tracks.1 z.0 a v prev (λ sel. absurd (grind only (sel, ram))),
+     λ z a v prev end. tracks.1 z.0 a v prev (end (a % 8192) v z.1 refl)) in
+  let start : Both = (p, []) in
+  let obs = step-same Both Watch m b (λ z. z.0)
+    (λ z a. refl, λ z a. refl, λ z a v. refl) c start in
+  let now = step-same Both Machine m (bus rom keys) (λ z. z.0.console)
+    (λ z a. refl, λ z a. refl, λ z a v. refl) c start in
+  let log = step-same Both Watch m (pins13 Watch (tap Machine (device rom keys))) local
+    (λ z a. refl, λ z a. refl, λ z a v. refl) c start in
+  let end : Last cpu (step Both m c start).1 = λ a v xs hit sel.
+    subst (λ d. Store (cpu (6 * d.beam.now + 3)) a v) now.1
+      (drives a v xs (ap (λ z. z.history) log.1 ∙ hit) sel) in
+  let addr = h.2.0 in
+  subst P (sym obs.1)
+    (monitor m Q (Last cpu) laws rom c start h.0 h.1
+      (grind_qf only (h.1.0, addr.0, addr.1)) (grind_qf only (h.1.0, addr.0, addr.1)) h.2.1 old end)
+
+-- The interval need not start at a row or end at a frame. It can
+-- contain any number of instructions, including calls and RMWs.
+pub interval : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (cpu : ℕ → Wire) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom → Output rom keys c d cpu →
+  (k : ℕ) → 273 ≤ k → (P : Watch → Type 0) →
+  let b = bus rom keys in let m = tap Machine b in let r = run Machine b k c d in
+  Tracks m cpu P → P (empty r.1) → (n : ℕ) → P (run Watch m n r.0 (empty r.1)).1
+interval rom keys c d cpu bound reset wired init graph output k late P tracks seed =
+  let b = bus rom keys in let dev = device rom keys in let ram = λ (d : Machine). d.ram in
+  let t = run Machine b 273 c d in let r = run Machine b k c d in
+  let fine = λ (i : ℕ). (console-bound Machine rom dev ram (wiring rom keys) bound d c reset wired i).0 in
+  let start = after-reset Machine rom dev ram (wiring rom keys) init bound d c reset wired in
+  let valid = checked Machine rom dev ram (wiring rom keys) graph t.0 t.1 start in
+  induction Watch (tap Machine b) P r.0 (empty r.1) seed (λ i.
+    let at = k + i in
+    let full = run Machine b at c d in
+    let first = join Machine b 273 (at - 273) at c d (omega only late) (fine 273) in
+    let ok = subst (Checked rom) (sym first.0) (valid (at - 273)).0 in
+    let suffix = join Machine b k i at c d refl (fine k) in
+    let eq = unchanged Machine b i r.0 r.1 in
+    let q = run Watch (tap Machine b) i r.0 (empty r.1) in
+    let same = suffix.0 ∙ eq.0 in
+    let pads = subst (λ cpu-state. Drives rom keys cpu cpu-state q.1.console) same
+      (subst (Drives rom keys cpu full.0) (suffix.1 ∙ eq.1) (output at)) in
+    (subst Fine eq.2 (suffix.3 (fine at)),
+     one rom keys cpu P tracks q.0 q.1 (subst (Checked rom) same ok) pads))

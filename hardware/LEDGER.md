@@ -21,7 +21,7 @@ still required of the chip histories.
 | Horizontal timing | [RasterLock](RasterLock.antt) originally took CPU address and direction on any RSYNC access after instruction 272, including intermediate writes. `Local` gives the second reset's divider and counter conditions. [Trace and CpuTrace](../tools/tia-timing.py) require perpetual counter and clock evolution including no disruptive resets. Proving absence on the **modeled bus** alone cannot exclude an extra physical write. |
 | Device state | [Continuous](Continuous.antt) fixes ROM, RAM, timer, WSYNC and open peripheral responses. Arbitrary replies overapproximate controllers. A physical execution must still refine one such history. Matching the initial divider phase, WSYNC latch, RAM and timer is required for a joint witness. |
 | Frame and lane | A TOP and a later draw endpoint select the latest TOP and first subsequent endpoint. Each lane uses that TOP's RAM. `clean` and `over` are the qualification tests. A visible score alone cannot establish those tests. Need to relate any qualifying observation to its actual frame and lane. |
-| Strip bus | [StripOutputs](StripSelect.antt) requires direction for reads and WSYNC slots, plus pads on every write of the monitored 151 instructions. The instruction-final premise alone says nothing about ordinary reads. |
+| Strip bus | [StripSelect](StripSelect.antt) originally required direction for reads and WSYNC slots, plus pads on every write of the monitored 151 instructions. Only read direction remains a separate premise. |
 | Player positions | [Storage](Readout.antt), [CircuitRow](Positioning.antt), both selector circuits at four locations and their shared latches require storage, motion, counter and pixel equations. The model supplies register writes and times, not their complete transistor history. |
 | Video | `Paint`, palette `Active`, missile `Retained`, field `Stores`, `Columns`, `Digits`, [Output](Ports.antt) and [Timing](Composite.antt) constrain latches, blanking, competitors, priority, switches and synchronisation. `Values` and the palette equivalence are conclusions. Attract mode matters. The optional decimal point also needs `Carry`, `Pixel`, `Dot`, `Between`, `Raster`, `Channels`, `Store` and `Decoder`. |
 | Reception | [Bounds](Filter.antt) restricts gain and noise. [Anchor](ReceiverLock.antt) locates one sample inside the first strip line. [Visible](Composite.antt) tests the decoded scalar signal. Horizontal acquisition within that line is proved. Frame acquisition and physical NTSC response remain open. |
@@ -95,3 +95,44 @@ still required of the chip histories.
   the unproved candidate and 1.411 ± 0.096 s with the optimized checked
   executable (5 batches each). These are query times. Neither measurement
   includes verification of the Rattle contracts.
+
+### All modeled TIA writes
+
+* Add the A7 check to the same closure. [FinalWrite](../proofs/FinalWrite.antt)
+  proves a property of an arbitrary bus monitor. It covers all opcodes,
+  both writes in read-modify-write instructions and both stack writes in
+  JSR. [WriteStream](WriteStream.antt) applies it to an arbitrary interval
+  after instruction 272. A fresh interval log and the whole execution
+  agree on the bus clock. A separate argument proves that each qualifying
+  strip lies in this part of the execution.
+* `Screen` supplies `StripWrites` from `CpuOutput` before accepting
+  `StripReads`. There is no further demand for the value, address or
+  time of a score write. Physical bus completeness and read direction
+  during the normal and stalled cycles remain open.
+* Seven negative controls failed in the expected declarations. They move
+  the RAM or stack boundary by one, change the mask, change X after reset,
+  select the wrong register, shift a pad sample, or alter write data.
+  A fresh native check took 17.7 s, then both kernels checked 20,050 items
+  in 2.7 s. The stock trial took 67.3 s. The stock build checked all
+  targets in 412.8 s with 181 matching source inputs.
+* For each of $0F8, $20E, $29B and $4AD change the zero-page operand to
+  2, 3, 27 or 28. The RSYNC checker refused four of the 16 variants.
+  The stronger checker refused all 16. Both accepted the original before
+  and after the mutations. The stock executable also accepted the full
+  `screen` check in 750.9 s while another build was running.
+
+## Hourly review
+
+**06:03 UTC**. The long feedback loop is the stock build plus running
+the cartridge search under emulation. A native edit can be checked in
+under a second with a warm cache. Check changes there first, then check
+the whole graph and its executable separately. The closed graph removed
+one family of obligations and proved the write monitor. Keep that
+approach for program facts. The control table based only on opcode and
+cycle still has counterexamples. The next major target is the *inverse*
+bus relation. Every physical TIA write needs a matching modeled event.
+It would let the RSYNC proof justify continuous scanning, exclude stray
+writes between score stores and support the receiver's vertical sync
+argument. Continue testing the actual switch equations through the two
+startup resets. An exact timestamp on a logged instruction cannot by
+itself rule out an extra write on a stall.
