@@ -15,7 +15,7 @@ from Rattle.dragster.crate.proofs.StartupLock use at-reset, anchor as epoch, ori
 from Rattle.dragster.crate.proofs.Horizontal use Decode, pulses
 from Rattle.dragster.crate.proofs.BoardSync use line, middle
 from Rattle.dragster.crate.proofs.WsEdge use asserted as ws-asserted
-from Rattle.dragster.crate.proofs.Tia use Scan as HorizontalScan, scan-quiet, next-line, clear as tia-clear, Captured, capture as tia-capture, Four as TiaFour, CpuFour, HoldB, Stable, last-sync, pad-high, Trace, CpuTrace, At, zero-six, advance, ready as pad-ready, high
+from Rattle.dragster.crate.proofs.Tia use four as tia-four, shift as tia-shift, count as tia-count, Scan as HorizontalScan, scan-quiet, next-line, clear as tia-clear, Captured, capture as tia-capture, Four as TiaFour, CpuFour, HoldB, Stable, last-sync, pad-high, Trace, CpuTrace, At, zero-six, advance, ready as pad-ready, high
 from Rattle.dragster.crate.proofs.FieldWrite use stores
 from Rattle.dragster.crate.proofs.PfStore use Stores, retained
 from Rattle.dragster.crate.proofs.Playfield use Retained as Saved, Digits, Dot, Columns, Strip as Background
@@ -2199,6 +2199,39 @@ first-pulse b before h =
   let hit = found b before in
   (omega only hit.0, reference (s 3) (s 4) (s 5) (s 6) (s 7) (s 8) (s 9) (s 10) (s 11)
     h.0 h.1 hit.1)
+
+-- The first reference pulse seeds the horizontal counter eleven
+-- samples after the origin selected by FreeClock.found.
+abbrev pub initial-line : (ℕ → Wire) → ℕ → ℕ → Wire
+initial-line s n t = s (11 + 456 * n + t)
+
+initial-scans : (s : ℕ → Wire) → At (s 11) zero-six true →
+  (n : ℕ) → ((j : ℕ) → j < n → Groups (initial-line s j)) →
+  At (initial-line s n 0) zero-six true
+initial-scans s seed zero groups = seed
+initial-scans s seed (suc n) groups =
+  let prev = initial-scans s seed n (λ j le. groups j (omega only le)) in
+  let done = next-line (initial-line s n) (prev,groups n omega) in
+  subst (λ j. At (s j) zero-six true) omega done
+
+-- From the running CPU origin to the $02 store there are two
+-- unstalled loop iterations and the write strobe at offset 77.
+pub first-alignment : (tia : ℕ → Wire) (extra : ℕ) →
+  let s = window tia tia in
+  let beam = later (skip s (suc (suc extra))) in
+  let b = skip beam 22 in
+  let n = (extra + 46) / 76 in let phase = (extra + 46) % 76 in
+  Before tia → SyncStart s →
+  ((j : ℕ) → j < n → Groups (initial-line s j)) →
+  At (initial-line s n 0) zero-six true ×
+  ((k : ℕ) → b (77 + k) ≡ initial-line s n (6 * phase + k))
+first-alignment tia extra before start groups =
+  let s = window tia tia in
+  let hit = (found tia before).1 in
+  let step = tia-four (s 3) (s 4) (s 5) (s 6) (s 7) (s 8) (s 9) (s 10) (s 11) start.0 hit.0 in
+  let cleared : tia-shift (tia-count (s 3)) ≡ zero-six = grind_qf only hit.1 in
+  let seed : At (s 11) zero-six true = (step.0,step.1 ∙ cleared,step.2 ∙ hit.1) in
+  (initial-scans s seed ((extra + 46) / 76) groups,λ k. ap s omega)
 
 -- Both lanes share a reset, beam, CPU, controller inputs and receiver.
 -- The timer, phase and RAM at CPU entry are arbitrary. Only the tick

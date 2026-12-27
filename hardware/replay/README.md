@@ -60,6 +60,19 @@ without another reset before the independently located line start.
 It checks the stack transfer (TXS), increment and flags (INX), and
 whether the read at $F00C is discarded or starts an instruction (BNE).
 
+To vary the reset release by 0 through 75 CPU cycles, run this in
+the output directory with the same cartridge and compiled solver.
+
+    seq 0 75 | xargs -P 4 -n 1 sh -c './link /rom --reset-delay "$1" <keys' sh
+
+Each run starts from the same switch initialization and stops at
+the $43 store. It checks all 68 store addresses, values, cycle counts
+and accumulated waits without writing capture files. At $02 the wait
+is zero for phase 0 and 76 minus the phase otherwise. At $42 it is
+always 68 in these runs. The probe also checks nodes 406 and 332
+at the $02 write, including the late strobe at phase 1. This samples
+one initial chip state.
+
 [opcodes.py](opcodes.py) checks the two saved windows separately.
 It compares accepted fetches with the cartridge and the instruction
 register, checks the branch decision against the flags and reconstructs

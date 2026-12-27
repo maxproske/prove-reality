@@ -26,6 +26,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 static void *s;
 #define rd(n) isNodeHigh(s, PAD_##n)
 #define set(n, b) setNode(s, PAD_##n, (b))
@@ -114,11 +115,22 @@ void *poweron(void) {
   return state;
 }
 int main(int argc, char **argv) {
-  assert(argc == 2 || argc == 3);
+  int probe = argc == 4 && !strcmp(argv[2], "--reset-delay");
+  assert(argc == 2 || argc == 3 || probe);
+  int delay = 0, stores = 0;
+  if (probe) {
+    char *end;
+    long n = strtol(argv[3], &end, 10);
+    if (end == argv[3] || *end || n < 0 || n >= 76)
+      return 2;
+    delay = (int)n;
+  }
+  const int boot_end = 108 + delay;
+  const int phase = (34 + delay) % 76;
   FILE *rom = fopen(argv[1], "rb"),
        *gold = argc == 3 ? fopen(argv[2], "rb") : NULL,
-       *output = fopen("dual.bin", "wb");
-  assert(rom && (argc == 2 || gold) && output &&
+       *output = probe ? NULL : fopen("dual.bin", "wb");
+  assert(rom && (argc != 3 || gold) && (probe || output) &&
          fread(cart, 1, 2048, rom) == 2048 && fgetc(rom) == EOF);
   for (int i = 0; i < 508; i++)
     assert(scanf("%hhu", &keys[i]) == 1);
@@ -126,8 +138,8 @@ int main(int argc, char **argv) {
   init();
   fprintf(stderr, "TIA initialized\n");
   void *cpu = poweron();
-  FILE *boot = fopen("boot.bin", "wb");
-  assert(boot);
+  FILE *boot = probe ? NULL : fopen("boot.bin", "wb");
+  assert(probe || boot);
   int last = rd(PH0), nc = 0, addr = 0, w = 0, d = 0, sync = 0, stall = 0,
       limit = 10290865, fires = 0;
   for (int i = 0;; i++) {
@@ -138,7 +150,7 @@ int main(int argc, char **argv) {
     if (isNodeHigh(cpu, rdy) != isNodeHigh(s, 769))
       setNode(cpu, rdy, isNodeHigh(s, 769));
     int ph = rd(PH0);
-    if (nc <= 108 && ph != last) {
+    if (nc <= boot_end && ph != last) {
       step(cpu);
       if (!ph) {
         addr = readAddressBus(cpu);
@@ -149,17 +161,17 @@ int main(int argc, char **argv) {
         memory[addr] = readByte(addr & 8191);
       }
     }
-    if (nc <= 108 && ph && !last && w) {
+    if (nc <= boot_end && ph && !last && w) {
       assert((addr & 8191) == 0);
       writeNodes(s, 8, db, readDataBus(cpu));
     }
-    if (nc == 100 && i == 603) {
+    if (nc == 100 + delay && i == 603 + 6 * delay) {
       setNode(cpu, res, 1);
       recalcNodeList(cpu);
     }
     if (!ph && last) {
       nc++;
-      if (nc > 109) {
+      if (nc > boot_end + 1) {
         step(cpu);
         if (stall) {
           waits++;
@@ -196,7 +208,7 @@ int main(int argc, char **argv) {
         if (ticks == limit)
           break;
       }
-      if (nc > 108) {
+      if (nc > boot_end) {
         addr = readAddressBus(cpu);
         w = !readRW(cpu);
         sync = isNodeHigh(cpu, 539);
@@ -205,7 +217,7 @@ int main(int argc, char **argv) {
           memory[addr] = readByte(addr & 8191);
       }
     }
-    if (nc > 108 && ph && last && rd(CLK2) && !w &&
+    if (nc > boot_end && ph && last && rd(CLK2) && !w &&
         ((addr & 8191) == 12 || (addr & 8191) == 13)) {
       int hi = rd(DB7_drvHi), lo = rd(DB7_drvLo);
       if (hi == lo) {
@@ -218,7 +230,7 @@ int main(int argc, char **argv) {
       if (rd(CLK0))
         fires++;
     }
-    if (ph && !last && nc > 108) {
+    if (ph && !last && nc > boot_end) {
       // The TIA drives the CPU hold and the high trigger bit.
       stall = !w && !isNodeHigh(cpu, rdy);
       step(cpu);
@@ -227,6 +239,17 @@ int main(int argc, char **argv) {
       if (w) {
         assert(!stall);
         int a = addr & 8191;
+        if (probe) {
+          assert(a == stores && !d);
+          int first = (76 - phase) % 76;
+          int expected = (a > 2 ? first : 0) + (a > 66 ? 68 : 0);
+          assert(waits == expected && ticks == 12 + 11 * a + expected);
+          if (a == 67) {
+            printf("phase %d waits %d %d\n", phase, first, waits - first);
+            return 0;
+          }
+          stores++;
+        }
         if ((a & 640) == 128) {
           int k = a & 127;
           if ((k == 13 && ram[k] == 1 && !d) || (k == 64 && !ram[k] && d) ||
@@ -267,7 +290,17 @@ int main(int argc, char **argv) {
       }
     }
     assert(isNodeHigh(cpu, 1171) == ph && isNodeHigh(cpu, 421) == ph);
-    if (ticks >= 10249500 || ticks <= 5000) {
+    if (probe) {
+      // At phase one horizontal clear masks the first WSYNC sample.
+      int k = i - (857 + 6 * delay);
+      if (k == 0) {
+        assert(isNodeHigh(s, 406) == (phase < 2));
+        assert(isNodeHigh(s, 332) == (phase >= 2));
+      }
+      if (k == 1 && phase < 2)
+        assert(isNodeHigh(s, 332) == (phase == 1));
+    }
+    if (!probe && (ticks >= 10249500 || ticks <= 5000)) {
       static FILE *nodes;
       if (!nodes)
         nodes = fopen("nodes.bin", "wb");
@@ -279,16 +312,18 @@ int main(int argc, char **argv) {
       for (int n = 0; n < 2660; n++)
         fputc(isNodeHigh(s, n), sink);
     }
-    if (nc > 109)
+    if (nc > boot_end + 1)
       assert(isNodeHigh(cpu, rdy) == isNodeHigh(s, 769));
-    if (i == 652)
+    if (i == 652 + 6 * delay)
       assert(addr == 0xf000);
+    if (probe && i >= 7000)
+      return 5;
     if (i == 31000) {
       assert(fclose(boot) == 0);
       fprintf(stderr, "reset capture complete\n");
     }
     last = ph;
-    if (nc > 108 && rd(CLK0) && nc - 108 >= 3550000) {
+    if (nc > boot_end && rd(CLK0) && nc - boot_end >= 3550000) {
       int color = rd(COLCNT_T0) + 2 * rd(COLCNT_T1) + 4 * rd(COLCNT_T2) +
                   8 * rd(COLCNT_T3);
       fputc((rd(BL_lowCtrl) << 7) | (color << 3) | lum(), output);

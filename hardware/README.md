@@ -301,8 +301,21 @@ RAM and beam phase are arbitrary.
   This route replaces the two clear timing premises with the counter
   seed and circuit laws in `Tia.Scan`, alignment of the store window
   with that scan and five gate equations. It still needs the board,
-  latch and strobe conditions above. The first cold window starts at
-  phase 34 in replay. Deriving that phase from power-on remains open.
+  latch and strobe conditions above.
+
+  `first-alignment` starts at the terminal word found by
+  `FreeClock.found`. The first reference group seeds the counter at
+  offset 11. Given the intervening divider steps, the $02 strobe
+  slot after two unstalled iterations has phase (extra + 46) mod 76.
+  Here `extra` counts reset cycles beyond the first two. The replay
+  has extra = 64, hence phase 34. The lemma locates the slot and
+  derives its line seed. It does not require the counter to keep
+  scanning past a later RSYNC or establish that the CPU writes there.
+
+  Two cases still need separate proofs. In the reset-delay sweep,
+  phase 0 has no wait. At phase 1 the strobe rises one half-clock
+  later than `WaitPort` allows. The existing positive-wait premise
+  excludes that history even though the switch model holds 75 reads.
 
   For the second window, `second-wait` takes two CPU writes ($03 and
   $42) 693 CPU cycles apart on the same wires. It derives RSYNC from
