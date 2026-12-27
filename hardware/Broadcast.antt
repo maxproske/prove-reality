@@ -1037,6 +1037,29 @@ zero-wait b p r seed f left right same gates link =
      (λ bad. grind only bad),quiet) in
   (build (WaitPort b p),(wait-pins b p 0 (build (Started b))).1)
 
+-- The same first-group mask applies at the end of a positive wait.
+-- Only the next eight half-clocks are needed after the scan.
+abbrev pub at-clear : (ℕ → Wire) → ℕ → ℕ → Wire
+at-clear b m i = b (77 + (6 * m + i))
+
+abbrev pub ReleaseGroup : (ℕ → Wire) → ℕ → Type 0
+ReleaseGroup b m =
+  let r = at-clear b m in
+  FirstGroup r × (r 1 406 ≡ sense (r 1) 406) × (r 3 406 ≡ sense (r 3) 406) ×
+  ((k : ℕ) → 6 * m ≤ k → k ≤ 6 * m + 4 → ClearGates (b (77 + k)))
+
+pub release-mask : (b p row : ℕ → Wire) (m : ℕ) → HorizontalScan row →
+  b (77 + 6 * m) ≡ row 456 → ReleaseGroup b m →
+  ((k : ℕ) → k ≤ 6 * m + 4 → LatchStep (b (76 + k)) (b (77 + k)) × (p (77 + k) 89 ≡ b (77 + k) 769)) →
+  (k : ℕ) → 6 * m ≤ k → k ≤ 6 * m + 4 → b (77 + k) 332 ≡ false
+release-mask b p row m scan same group link k lo hi =
+  let r = at-clear b m in
+  let start : r 0 ≡ row 456 = ap b omega ∙ same in
+  let seed = subst (λ v. At v zero-six true) (sym start) (next-line row scan) in
+  let mask = initial-mask r seed group.0 group.1 group.2 (k - 6 * m) (omega only hi) in
+  let on : b (77 + k) 406 ≡ true = ap (λ j. b j 406) (omega only lo) ∙ mask in
+  masked-strobe (b (76 + k)) (b (77 + k)) (link k hi).0.0 (group.3 k lo hi) on
+
 -- From the $03 store to the $42 store there are 63 iterations of
 -- eleven CPU cycles each. RSYNC asserts at 77 and seeds the divider
 -- at 83. Nine whole lines later the WSYNC strobe is at phase eight.
@@ -1048,11 +1071,11 @@ pub second-wait : (beam cpu : ℕ → Wire) →
   pads (p 75) ≡ 66 → p 75 1156 ≡ false →
   ((k : ℕ) → k ≤ 408 → ClearGates (b (77 + k))) →
   ((k : ℕ) → k ≤ 412 → LatchStep (b (76 + k)) (b (77 + k)) × (p (77 + k) 89 ≡ b (77 + k) 769)) →
-  ((k : ℕ) → 408 ≤ k → k ≤ 412 → b (77 + k) 332 ≡ false) →
+  ReleaseGroup b 68 →
   (beam 77 826 ≡ true) × At (beam 83) zero-six true ×
   WaitInputs (WaitPort b p) b p 68 ×
   ((i : ℕ) → i < 68 → high-read p i 89 ≡ false) × (high-read p 68 89 ≡ true)
-second-wait beam cpu clk cable board addr wr local groups mirror store gates link quiet =
+second-wait beam cpu clk cable board addr wr local groups mirror store gates link released =
   let first-byte = pad-byte (cpu 75) in
   let out = route beam cpu 12 3 first-byte clk cable board refl (addr,refl,wr) in
   let sent = capture beam cpu 72 3 first-byte cable (levels beam 12 clk) refl out in
@@ -1070,6 +1093,7 @@ second-wait beam cpu clk cable board addr wr local groups mirror store gates lin
   let pins : Cable b p = λ i.
     let j = 6 * (63 * 11) + i in
     ((cable j).0,(cable j).1,ap (λ t. beam t 124) omega ∙ (cable j).2) in
+  let quiet = release-mask b p row 68 scan (same 408 omega) released link in
   let ready = positive-wait b p row 8 clock pins bus (ap tia mirror) (ap (λ n. n % 64) mirror)
     store omega omega scan same (λ bad. grind only bad) gates link quiet in
   (pulse,seed,ready.0,ready.1,ready.2)
@@ -2373,7 +2397,7 @@ WaitCircuit b p row (suc n) =
   Groups row × (suc n ≡ 1 → LastHalf b row) ×
   ((k : ℕ) → k ≤ 6 * m → ClearGates (b (77 + k))) ×
   ((k : ℕ) → k ≤ 6 * m + 4 → LatchStep (b (76 + k)) (b (77 + k)) × (p (77 + k) 89 ≡ b (77 + k) 769)) ×
-  ((k : ℕ) → 6 * m ≤ k → k ≤ 6 * m + 4 → b (77 + k) 332 ≡ false)
+  ReleaseGroup b m
 
 abbrev pub Attempts : (ℕ → Wire) → ℕ → Type 0
 Attempts p m = ((i : ℕ) → i < m → high-read p i 89 ≡ false) × (high-read p m 89 ≡ true)
@@ -2393,8 +2417,11 @@ aligned-wait b p row zero clk pins bus addr store hi seed same h =
   let result = zero-wait b p row seed h.0 h.1 h.2 (λ k _. same k ∙ ap row omega) h.3 h.4 in
   (result.0,((λ i bad. grind only bad),result.1))
 aligned-wait b p row (suc n) clk pins bus addr store hi seed same h =
+  let m = 76 - suc n in
+  let stop : b (77 + 6 * m) ≡ row 456 = same (6 * m) ∙ ap row (omega only hi) in
+  let quiet = release-mask b p row m (seed,h.0) stop h.4 h.3 in
   let result = positive-wait b p row (suc n) clk pins bus (ap tia addr) (ap (λ x. x % 64) addr)
-    store omega hi (seed,h.0) (λ k _. same k) h.1 h.2 h.3 h.4 in
+    store omega hi (seed,h.0) (λ k _. same k) h.1 h.2 h.3 quiet in
   (result.0,(result.1,result.2))
 
 -- Same cold wires and arbitrary reset length as television. No

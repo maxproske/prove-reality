@@ -327,9 +327,14 @@ RAM and beam phase are arbitrary.
   the held attempts and high on the next. `unique-wait` rules out
   two distinct such counts on one CPU trace. The proof still takes
   the $02 write at the expected slot, the clock and transfer laws,
-  divider steps and `WaitCircuit`. For positive waits these include
-  the absence of another strobe during release. The startup loop
-  still takes a schedule separately.
+  divider steps and `WaitCircuit`. The startup loop still takes a
+  schedule separately.
+
+  For both positive waits, `release-mask` takes the seed proved
+  at the end of the scan and reuses the phase-zero argument. The
+  first group of the next line and the clear and write gates force
+  node 332 low from release through the accepted read. This removes
+  the separate no-strobe premise from `first-wait` and `second-wait`.
 
   For the second window, `second-wait` takes two CPU writes ($03 and
   $42) 693 CPU cycles apart on the same wires. It derives RSYNC from
@@ -338,8 +343,8 @@ RAM and beam phase are arbitrary.
   to the WSYNC pulse. The remaining 48 give phase 8, so RDY is low
   for 68 read attempts and high on the next. The proof needs the
   board and clock laws, local reset circuitry, ten lines of counter
-  steps, clear gates, latch and RDY links and no new strobe during
-  release. It takes no independent seed for any of those lines.
+  steps, the first group of the following line, clear gates, latch
+  and RDY links. It takes no independent seed for any of those lines.
 
   On each blocked read, the CPU keeps reading, inhibits opcode
   loading and holds all 13 address bits. Under `RetryPc`, the
