@@ -1,7 +1,7 @@
 -- Index CPU samples from the high phase preceding the two vector reads.
 -- A reset-vector pair consumes two CPU cycles. The entry PC sample is
 -- at 14, corresponding to +5 on the running beam.
-from Rattle.dragster.crate.proofs.ResetStart use branch-address, InxDecode, inx-decode, entry-data, TxsTiming, txs-timing, StackHold, stack-hold, txs, TxsPath, XIdle, x-idle, keep-a, keep-x, entry-address, StorePath, store-pins, Networks, Asserted, Inhibit, force-reset, force-read, read1, read2, read3, read4, read5, read6, read7, read8, read9, read10, read11, Start, Rest, First, Following, NextPath, Resume, AccumulatorPath, accumulator, ImmediatePath, AdvancePath, ReturnPath, Reentry, NzPath, HoldPath, CidvPath, DecimalCounter, DecimalBytes, DecimalStatus, DecimalPath, StatusPath, BytePath, Cells, PcPath, FlagPath, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
+from Rattle.dragster.crate.proofs.ResetStart use ReadDecode, loop-read, branch-address, InxDecode, inx-decode, entry-data, TxsTiming, txs-timing, StackHold, stack-hold, txs, TxsPath, XIdle, x-idle, keep-a, keep-x, entry-address, StorePath, store-pins, Networks, Asserted, Inhibit, force-reset, force-read, read1, read2, read3, read4, read5, read6, read7, read8, read9, read10, read11, Start, Rest, First, Following, NextPath, Resume, AccumulatorPath, accumulator, ImmediatePath, AdvancePath, ReturnPath, Reentry, NzPath, HoldPath, CidvPath, DecimalCounter, DecimalBytes, DecimalStatus, DecimalPath, StatusPath, BytePath, Cells, PcPath, FlagPath, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
 from Prim.Native.Nat use suc, zero
 from Rattle.dragster.crate.proofs.ClockPad use Phi2Pad, phi2
 from std.Path use ap, subst, sym, fun_ext, ◌∙◌
@@ -571,21 +571,21 @@ IndexedPath rom cpu =
   let u = cpu 63 in let q = cpu 65 in let r = cpu 69 in let p = cpu 71 in
   Counter w x y × Enable w x y ×
   (w 832 ≡ false) × (w 248 ≡ false) × (w 1019 ≡ false) ×
-  (y 639 ≡ true) × (y 821 ≡ true) × (y 1131 ≡ true) × Dummy rom x y u ×
+  (y 639 ≡ true) × (y 821 ≡ true) × ReadDecode w x y × Dummy rom x y u ×
   Cells w x y × Cells y u q × Cells q r p ×
   (y 534 ≡ false) × (q 534 ≡ false) × (p 534 ≡ false) ×
   StorePath y u q r p (cpu 75)
 
 -- The address latches first take the operand with the high byte
 -- grounded, then change only the low byte to the binary sum.
-abbrev pub ZeroSelect : Wire → Wire → Wire → Wire → Wire → Type 0
-ZeroSelect u q r p v =
+abbrev pub ZeroSelect : Wire → Wire → Wire → Wire → Wire → Wire → Type 0
+ZeroSelect y u q r p v =
   ZeroPath u q r p v × Data u q × Latch u q r × Buffers r ×
   Latch r p v × Buffers v × Sum r ×
   (q 1263 ≡ true) × (q 549 ≡ true) × (q 437 ≡ true) × (q 1564 ≡ true) ×
   (q 229 ≡ true) × (q 203 ≡ true) × (q 639 ≡ true) × (q 821 ≡ true) ×
   (r 921 ≡ true) × (p 1015 ≡ true) × (p 639 ≡ true) × (p 821 ≡ false) ×
-  (r 1165 ≡ true) × (r 1372 ≡ false) × Direction q r × Driver r × (q 1131 ≡ true)
+  (r 1165 ≡ true) × (r 1372 ≡ false) × Direction q r × Driver r × ReadDecode y u q
 
 -- A low phase, the following high phase, then the next low phase.
 abbrev PcPhases : Wire → Wire → Wire → Type 0
@@ -1341,13 +1341,16 @@ loop-hold beam cpu clk cable h =
    a 13 omega omega ∙ a 12 omega omega ∙ a 11 omega omega,
    x 20 omega omega ∙ x 19 omega omega ∙ x 18 omega omega ∙ x 17 omega omega)
 
-abbrev pub NextStore : List ℕ → Cpu → (ℕ → Wire) → Type 0
-NextStore rom c cpu =
+abbrev pub NextGates : List ℕ → Cpu → (ℕ → Wire) → Type 0
+NextGates rom c cpu =
   let u = cpu 129 in let q = cpu 131 in let r = cpu 135 in let p = cpu 137 in let v = cpu 141 in
   LoopHold cpu × (4096 ≤ ahead c.pc 1 % 8192) ×
   (u 1237 ≡ true → DataPins u (get_or rom (offset u) 0)) ×
   (get_or rom (ahead c.pc 1 % 2048) 0 % 256 ≡ 0) ×
-  ZeroSelect u q r p v × StorePath (cpu 125) u q r p v × (r 89 ≡ true)
+  ZeroSelect (cpu 125) u q r p v × StorePath (cpu 125) u q r p v
+
+abbrev pub NextStore : List ℕ → Cpu → (ℕ → Wire) → Type 0
+NextStore rom c cpu = NextGates rom c cpu × (cpu 135 89 ≡ true)
 
 abbrev pub NextWrite : Cpu → (ℕ → Wire) → (ℕ → Wire) → Type 0
 NextWrite c beam cpu =
@@ -1359,7 +1362,8 @@ NextWrite c beam cpu =
 next-write : (rom : List ℕ) (c : Cpu) (beam cpu : ℕ → Wire) → Clock beam → Cable beam cpu →
   (LoopHold cpu → (registers (cpu 71)).a ≡ c.a) → (registers (cpu 107)).x ≡ (c.x + 1) % 256 →
   Returned c cpu → NextStore rom c cpu → NextWrite c beam cpu
-next-write rom c beam cpu clk cable acc next result h =
+next-write rom c beam cpu clk cable acc next result input =
+  let h = input.0 in
   let u = cpu 129 in let q = cpu 131 in let r = cpu 135 in let p = cpu 137 in let v = cpu 141 in
   let kept = loop-hold beam cpu clk cable h.0 in
   let xval = kept.1 ∙ next in let aval = kept.0 ∙ acc h.0 in
@@ -1369,7 +1373,7 @@ next-write rom c beam cpu clk cable acc next result h =
   let cr = cable 135 in let cp = cable 137 in let cv = cable 141 in
   let b = wave beam 22 clk in let e = wave beam 23 clk in
   let store = store-pins (cpu 125) u q r p v h.5 (cr.0.0,cr.0.1,cr.1 ∙ b.0)
-    (cp.0.0,cp.0.1,cp.1 ∙ b.2) (cv.0.0,cv.0.1,cv.1 ∙ e.0) h.6 result.2 in
+    (cp.0.0,cp.0.1,cp.1 ∙ b.2) (cv.0.0,cv.0.1,cv.1 ∙ e.0) input.1 result.2 in
   let bits = store.3 in
   let driven : pad-byte v ≡ (registers p).a =
     grind_qf only (bits.0,bits.1,bits.2,bits.3,bits.4,bits.5,bits.6,bits.7) in
@@ -1402,7 +1406,7 @@ following-stack rom c beam cpu clk cable result h write =
   let link : Cable (later beam) (later cpu) = λ i.
     ((cable (66 + i)).0,(cable (66 + i)).1,ap (λ j. beam j 124) omega ∙ (cable (66 + i)).2) in
   resume-stack rom (next-index c) (later beam) (later cpu) (run-clock beam clk) link
-    (h.0 21 omega omega).0 result.3 write.0 write.1 write.3 write.4
+    (h.0.0 21 omega omega).0 result.3 write.0 write.1 write.3 write.4
 
 abbrev pub Sequential : List ℕ → Cpu → (ℕ → Wire) → (ℕ → Wire) → Type 0
 Sequential rom c beam cpu =
@@ -1584,7 +1588,7 @@ StoreCycle rom keys c d beam cpu =
   (IndexHold cpu → ((registers (cpu 65)).x ≡ c.x) ×
    (StackPath rom c cpu → StackResult rom c beam cpu) ×
    ((m : ℕ) → DelayedStack rom c beam cpu m → ResumedStack c cpu m) ×
-   (ZeroSelect u (cpu 65) r (cpu 71) v →
+   (ZeroSelect (cpu 59) u (cpu 65) r (cpu 71) v →
     Indexed rom keys c d x u r v ×
     (Six beam raw 66 → (v 89 ≡ true) × (beam 75 1482 ≡ false)) ×
     (let dest = (pad-byte u + c.x) % 256 in
@@ -1614,7 +1618,10 @@ store-cycle rom keys c d beam cpu clk cable clear low pc acc decode index pins h
     ap (λ stop. (pc-storage w + cond stop 0 1) % 8192) advance ∙ omega only pc in
   let address = entry-address x y u count.2 h.8.0 h.8.1 h.1.2 hi off h.5 h.6 ∙ start in
   let gate : y 402 ≡ not (y 710 && ((y 1131 || y 248) || y 926)) = h.8.2.0 h.1.2 in
-  let read : u 402 ≡ false = h.8.2.1 ∙ grind_qf only (gate,h.1.2,h.7) in
+  let phase = pc-phases beam cpu 8 clk cable in
+  let cx = (cable 57).0 in let level = clocks x cx.0 cx.1 in
+  let select = loop-read w x y h.7 phase.0 phase.1 (level.0 ∙ ap not (sym level.1 ∙ phase.1)) phase.3 in
+  let read : u 402 ≡ false = h.8.2.1 ∙ grind_qf only (gate,h.1.2,select) in
   let rd = read-pin u h.8.3 read in
   let two = six beam raw 11 10 omega clk span second one.0 read in
   let store = store-pins y u q r p v h.15 (cr.0.0,cr.0.1,cr.1 ∙ b.0)
@@ -1658,7 +1665,8 @@ store-cycle rom keys c d beam cpu clk cable clear low pc acc decode index pins h
        let actual : pads v ≡ dest = addr.3 ∙ sum ∙
          (λ i. ((addr.1 ∙ xval) i + addr.2 i) % 256) ∙ omega in
        let gate : q 402 ≡ not (q 710 && ((q 1131 || q 248) || q 926)) = z.21.0 phi in
-       let dir : r 402 ≡ false = z.21.1 ∙ grind_qf only (gate,phi,z.23) in
+       let select = loop-read y u q z.23 h.1.2 hi off (pc-phases beam cpu 9 clk cable).3 in
+       let dir : r 402 ≡ false = z.21.1 ∙ grind_qf only (gate,phi,select) in
        (indexed rom keys c d x u r v op pins address (omega only (address,high)) rd h.8.4
           addr.0 (read-pin r z.22 dir) actual value store.2,
         (λ third.
@@ -1699,7 +1707,7 @@ LoopPaths rom c beam cpu waits =
   let v = skip p m in
   (WaitInputs (WaitPort b p) b p m → DelayedStack rom x b p m) × RetryPc p m × IncrementInputs rom x v (DummyPc v) ×
   BranchRead rom x v × BranchCycles v ×
-  (i < 255 → (v 107 1544 ≡ false → Backward rom x v) × ReturnBus rom x v × NextStore rom x v)
+  (i < 255 → (v 107 1544 ≡ false → Backward rom x v) × ReturnBus rom x v × NextGates rom x v)
 
 abbrev pub ClearState : Cpu → (ℕ → Wire) → (ℕ → Wire) → (ℕ → ℕ) → ℕ → Type 0
 ClearState c beam cpu waits i =
@@ -1829,6 +1837,10 @@ cycle-limit : (i : ℕ) → begin-cycle i ≤ 12
 cycle-limit zero = omega
 cycle-limit (suc i) = omega
 
+cycle-first : (i : ℕ) → 2 ≤ begin-cycle i
+cycle-first zero = omega
+cycle-first (suc i) = omega
+
 abbrev pub Prior : (ℕ → Wire) → ℕ → Type 0
 Prior b i = b (6 * begin-cycle i + 3) 1482 ≡ false
 
@@ -1837,7 +1849,8 @@ GapReads b p i =
   let raw = λ (t : ℕ). p (3 + t) in
   ((n : ℕ) → begin-cycle i ≤ n → n < 12 →
     let low = p (6 * (n - 1) + 5) in
-    Six b raw (6 * n) × Direction low (raw (6 * n)) × (low 1131 ≡ true)) ×
+    Six b raw (6 * n) × Direction low (raw (6 * n)) ×
+    ReadDecode (p (6 * (n - 2) + 5)) (p (6 * (n - 1) + 3)) low) ×
   Edge (b 75) (b 76) (p 75)
 
 read-step : (b p : ℕ → Wire) (i : ℕ) → Clock b → Cable b p → GapReads b p i →
@@ -1848,9 +1861,19 @@ read-step b p i clk cable h n lo hi old =
   let raw = λ (t : ℕ). p (3 + t) in
   let low = p (6 * (n - 1) + 5) in
   let laws = h.0 n lo hi in
+  let prev = p (6 * (n - 2) + 5) in
+  let high = p (6 * (n - 1) + 3) in
+  let prior = pc-phases b p (n - 2) clk cable in
+  let adjacent : n - 1 ≡ n - 2 + 1 = omega only (lo,cycle-first i) in
+  let up : high 943 ≡ true = ap (λ j. p (6 * j + 3) 943) adjacent ∙ prior.1 in
+  let down : low 943 ≡ false = ap (λ j. p (6 * j + 5) 943) adjacent ∙ prior.3 in
+  let link = (cable (6 * (n - 1) + 3)).0 in
+  let levels = clocks high link.0 link.1 in
+  let off : high 710 ≡ false = levels.0 ∙ ap not (sym levels.1 ∙ up) in
+  let select = loop-read prev high low laws.2 prior.0 up off down in
   let phi = (pc-phases b p (n - 1) clk cable).0 in
   let gate : low 402 ≡ not (low 710 && ((low 1131 || low 248) || low 926)) = laws.1.0 phi in
-  let read : raw (6 * n) 402 ≡ false = laws.1.1 ∙ grind_qf only (gate,phi,laws.2) in
+  let read : raw (6 * n) 402 ≡ false = laws.1.1 ∙ grind_qf only (gate,phi,select) in
   let span : Span b raw 12 = λ j _. (cable (3 + j)).1 in
   six b raw 12 n hi clk span laws.0 old read
 
@@ -1891,15 +1914,24 @@ remember : (p : ℕ → ℕ → Wire) (i : ℕ) → StorePins (p i) i →
 remember p i here old le =
   grind only (here,old,le)
 
+-- The next dummy read is at 135 in the shifted previous frame,
+-- or 69 in the new frame. Its RDY is needed before store-pins.
+abbrev DummyReady : (ℕ → Wire) → (ℕ → Wire) → (ℕ → ℕ) → Type 0
+DummyReady beam cpu waits =
+  (i : ℕ) → suc i < 256 →
+  let b = clear-frame beam waits (suc i) in let p = clear-frame cpu waits (suc i) in
+  Clock b → Cable b p → Prior b (suc i) → p 69 89 ≡ true
+
 timed-walk : (rom : List ℕ) (c : Cpu) (beam cpu : ℕ → Wire) (waits : ℕ → ℕ) →
   LoopPaths rom c beam cpu waits → StoreTiming beam cpu waits →
+  DummyReady beam cpu waits →
   ClearState c beam cpu waits 0 → Prior beam 0 → (i : ℕ) → i < 256 →
   ClearState c beam cpu waits i × (3 < i → StorePins (clear-frame cpu waits 3) 3) ×
   Prior (clear-frame beam waits i) i
-timed-walk rom c beam cpu waits paths timing start initial zero lt = (start,(λ bad. grind only bad),initial)
-timed-walk rom c beam cpu waits paths timing start initial (suc i) lt =
+timed-walk rom c beam cpu waits paths timing ready start initial zero lt = (start,(λ bad. grind only bad),initial)
+timed-walk rom c beam cpu waits paths timing ready start initial (suc i) lt =
   let small : i < 256 = omega only lt in
-  let prior = timed-walk rom c beam cpu waits paths timing start initial i small in
+  let prior = timed-walk rom c beam cpu waits paths timing ready start initial i small in
   let x = clear-index c i in let m = waits i in
   let b = clear-frame beam waits i in let p = clear-frame cpu waits i in
   let seq = clear-branch rom c beam cpu waits paths i small prior.0 in
@@ -1907,19 +1939,21 @@ timed-walk rom c beam cpu waits paths timing start initial (suc i) lt =
   let taken : eqb ((x.x + 1) % 256) 0 ≡ false = ap (λ n. eqb n 0) y ∙ grind_qf in
   let path = (paths i small).5 (omega only lt) in
   let back = seq.3 path.0 taken in
-  let store = (back.2 path.1).1 path.2 in
-  let saved : 3 < suc i → StorePins (clear-frame cpu waits 3) 3 = λ le.
-    remember (clear-frame cpu waits) i (prior.0.5,prior.0.7) prior.1 (omega only le) in
-  let addr = store.0.2 ∙ y in
   let past = timing i small prior.2 (prior.0.5,prior.0.7) prior.1 in
   let reset = (released-pad (WaitPort b p) b p m past 3 omega).0 in
   let carry : b (6 * m + (66 + 15)) 1482 ≡ false = ap (λ t. b t 1482) omega ∙ reset in
-  let delay = timing (suc i) lt carry (addr,store.0.4) saved in
-  let next = store.1 (waits (suc i)) ((paths (suc i) lt).0 delay) in
   let shift = λ (j : ℕ). 6 * m + (66 + j) in
   let link : Cable (later (skip b m)) (later (skip p m)) = λ j.
     ((prior.0.1 (shift j)).0,(prior.0.1 (shift j)).1,ap (λ k. b k 124) omega ∙ (prior.0.1 (shift j)).2) in
-  ((run-clock (skip b m) (shifted b m prior.0.0),link,y,prior.0.3,prior.0.4,
+  let clk = run-clock (skip b m) (shifted b m prior.0.0) in
+  let rd = ready i lt clk link carry in
+  let store = (back.2 path.1).1 (path.2,rd) in
+  let saved : 3 < suc i → StorePins (clear-frame cpu waits 3) 3 = λ le.
+    remember (clear-frame cpu waits) i (prior.0.5,prior.0.7) prior.1 (omega only le) in
+  let addr = store.0.2 ∙ y in
+  let delay = timing (suc i) lt carry (addr,store.0.4) saved in
+  let next = store.1 (waits (suc i)) ((paths (suc i) lt).0 delay) in
+  ((clk,link,y,prior.0.3,prior.0.4,
     addr,store.0.3 ∙ prior.0.3,store.0.4,next),saved,carry)
 
 abbrev pub LoopResult : Cpu → (ℕ → Wire) → (ℕ → Wire) → (ℕ → ℕ) → ℕ → Type 0
@@ -1933,13 +1967,14 @@ timed-loop : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
   (beam cpu : ℕ → Wire) (waits : ℕ → ℕ) →
   Clock beam → Cable beam cpu → StoreCycle rom keys c d beam cpu →
   c.pc ≡ 0xF006 → c.x ≡ 0 → c.a ≡ 0 → get_or rom 7 0 % 256 ≡ 0 →
-  IndexedPath rom cpu → IndexHold cpu → ZeroSelect (cpu 63) (cpu 65) (cpu 69) (cpu 71) (cpu 75) →
+  IndexedPath rom cpu → IndexHold cpu → ZeroSelect (cpu 59) (cpu 63) (cpu 65) (cpu 69) (cpu 71) (cpu 75) →
   let raw = λ (j : ℕ). cpu (3 + j) in
   Six beam raw 54 → Six beam raw 60 → LoopPaths rom c beam cpu waits → StoreTiming beam cpu waits →
+  DummyReady beam cpu waits →
   (i : ℕ) → i < 256 → LoopResult c beam cpu waits i ×
   WaitInputs (WaitPort (clear-frame beam waits i) (clear-frame cpu waits i))
     (clear-frame beam waits i) (clear-frame cpu waits i) (waits i) × Prior (clear-frame beam waits i) i
-timed-loop rom keys c d beam cpu waits clk cable entry pc x a operand path hold z one two paths timing i lt =
+timed-loop rom keys c d beam cpu waits clk cable entry pc x a operand path hold z one two paths timing ready i lt =
   let store = entry path one two in
   let first = store.10 hold in
   let indexed = (first.3 z).0 in
@@ -1951,7 +1986,7 @@ timed-loop rom keys c d beam cpu waits clk cable entry pc x a operand path hold 
   let delay = timing 0 omega store.4 (dest,store.7) (λ bad. grind only bad) in
   let start : ClearState c beam cpu waits 0 =
     (clk,cable,x,a,refl,dest,store.8 ∙ a,store.7,first.2 (waits 0) ((paths 0 omega).0 delay)) in
-  let seen = timed-walk rom c beam cpu waits paths timing start store.4 i lt in
+  let seen = timed-walk rom c beam cpu waits paths timing ready start store.4 i lt in
   let state = seen.0 in
   let w = timing i lt seen.2 (state.5,state.7) seen.1 in
   let branch = clear-branch rom c beam cpu waits paths i lt state in
@@ -1968,7 +2003,7 @@ pub clear-loop : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
   (beam cpu : ℕ → Wire) (waits : ℕ → ℕ) →
   Clock beam → Cable beam cpu → StoreCycle rom keys c d beam cpu →
   c.pc ≡ 0xF006 → c.x ≡ 0 → c.a ≡ 0 → get_or rom 7 0 % 256 ≡ 0 →
-  IndexedPath rom cpu → IndexHold cpu → ZeroSelect (cpu 63) (cpu 65) (cpu 69) (cpu 71) (cpu 75) →
+  IndexedPath rom cpu → IndexHold cpu → ZeroSelect (cpu 59) (cpu 63) (cpu 65) (cpu 69) (cpu 71) (cpu 75) →
   let raw = λ (j : ℕ). cpu (3 + j) in
   Six beam raw 54 → Six beam raw 60 → ClearInputs rom c beam cpu waits →
   (i : ℕ) → i < 256 →
@@ -1976,9 +2011,11 @@ pub clear-loop : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
 clear-loop rom keys c d beam cpu waits clk cable entry pc x a operand path hold z one two h i lt =
   let paths : LoopPaths rom c beam cpu waits = λ j le.
     let row = h j le in
-    ((λ _. row.0),row.1,row.2,row.3,row.4,row.5) in
+    ((λ _. row.0),row.1,row.2,row.3,row.4,λ small.
+      let next = row.5 small in (next.0,next.1,next.2.0)) in
+  let ready : DummyReady beam cpu waits = λ j le _ _ _. ((h j (omega only le)).5 (omega only le)).2.1 in
   let timing : StoreTiming beam cpu waits = λ j le _ _ _. (h j le).0.0.3 in
-  (timed-loop rom keys c d beam cpu waits clk cable entry pc x a operand path hold z one two paths timing i lt).0
+  (timed-loop rom keys c d beam cpu waits clk cable entry pc x a operand path hold z one two paths timing ready i lt).0
 
 -- The first opcode after LDA uses the device left by its operand read.
 abbrev pub Fifth : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → (ℕ → Wire) → Type 0
@@ -2767,7 +2804,7 @@ pub startup-loop : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
   ReturnScan (clear-frame beam w 3) (clear-frame cpu w 3) → QuietPaths beam cpu extra →
   StoreCycle rom keys c d beam cpu →
   c.pc ≡ 0xF006 → c.x ≡ 0 → c.a ≡ 0 → get_or rom 7 0 % 256 ≡ 0 →
-  IndexedPath rom cpu → IndexHold cpu → ZeroSelect (cpu 63) (cpu 65) (cpu 69) (cpu 71) (cpu 75) →
+  IndexedPath rom cpu → IndexHold cpu → ZeroSelect (cpu 59) (cpu 63) (cpu 65) (cpu 69) (cpu 71) (cpu 75) →
   let raw = λ (j : ℕ). cpu (3 + j) in
   Six beam raw 54 → Six beam raw 60 → LoopPaths rom c beam cpu w →
   (i : ℕ) → i < 256 →
@@ -2780,7 +2817,10 @@ startup-loop rom keys c d tia chip extra before edges common warm transfer group
   let cpu = running (vector-phase (skip r (suc (suc extra)))) in
   let w = startup-waits extra in
   let h = startup-timing tia chip extra before edges common warm transfer groups circuit ret quiet in
-  let answer = timed-loop rom keys c d beam cpu w h.0.0 h.0.1 entry pc x a operand path hold z one two paths h.1 i lt in
+  let ready : DummyReady beam cpu w = λ j le clk cable old.
+    (through-store (clear-frame beam w (suc j)) (clear-frame cpu w (suc j)) (suc j)
+      clk cable (quiet (suc j) le).0 old).1 10 omega omega in
+  let answer = timed-loop rom keys c d beam cpu w h.0.0 h.0.1 entry pc x a operand path hold z one two paths h.1 ready i lt in
   let state = answer.0.0 in
   let b = clear-frame beam w i in let p = clear-frame cpu w i in
   let start : 0 < w i → Started b = λ pos.

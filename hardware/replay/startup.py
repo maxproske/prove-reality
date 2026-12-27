@@ -614,6 +614,38 @@ def check_wait_line(write_time, accepted):
     return origin
 
 
+def check_loop_decode(j, reading):
+    # The write uses the same STA instruction as the preceding reads.
+    # Check both polarities against the trace, including the T3 inputs.
+    p, v, q = (row(j+k)[6] for k in (-4, 0, 2))
+    assert p[710] and v[943] and not v[710] and not q[943]
+    assert p[1039] and p[1438] and p[56]
+    assert (v[1357] or v[1606]) and (v[1357] or v[18])
+    op = byte(v, ir) ^ 255
+    assert op in (0xA9, 0x95, 0x9A, 0xE8, 0xD0)
+    assert reading == (op != 0x95 or v[1357] or v[644])
+    assert p[1497] != p[1438] and p[720] == (not (p[248] or p[56]))
+    for n, source in ((24, 1039), (653, 1497), (1338, 720)):
+        assert v[n] == p[n] == p[source]
+    assert v[1182] == v[1300]
+    for n, inputs in (
+        (390, (653,)), (440, (24,)), (1258, (390,)),
+        (1328, (541,)), (1112, (927,)), (188, (1606, 1357)), (690, (188,)),
+        (378, (1357, 18)), (909, (378,)), (678, (1357, 644)), (1567, (678,)),
+        (352, (337, 1112, 1328, 690, 1576, 1329, 996, 1384)),
+        (932, (1112, 1328, 971, 1125, 1329, 996, 1384)),
+        (281, (26, 690, 1125)), (1385, (194, 1576, 909, 1384)),
+        (904, (1182, 26, 1567, 1576)), (219, (1112, 1182, 971, 1576)),
+        (607, (1112, 1182, 1567, 1125)), (347, (281, 1385, 904, 219, 607)),
+        (335, (347, 925)), (579, (337, 1112, 1328, 1567, 1576, 996, 1394, 1384)),
+        (487, (337, 1112, 1328, 971, 1576, 1329, 996, 1384)),
+        (824, (579, 487)), (462, (1338,)), (1352, (440, 352, 1258, 932, 335, 1642)),
+    ):
+        assert v[n] == (not any(v[m] for m in inputs))
+    assert v[1642] == (not (v[824] and v[462]))
+    assert v[1352] == v[1131] == q[1131] == reading
+
+
 # One continuous cold trace. Follow every PHI2 through both WSYNC holds.
 def check_clear_loop():
     s_nodes = unchanged[24:32]
@@ -707,8 +739,12 @@ def check_clear_loop():
         # First dummy read, then the accepted TXS of the preceding
         # iteration. Follow the latch across every intervening edge.
         gap_start = write_time - (6 if x == 0 else 60)
+        if x == 0:
+            check_loop_decode(write_time-18, True)
+        check_loop_decode(write_time-6, False)
         assert not row(gap_start)[7][1482]
         for j in range(gap_start, write_time, 6):
+            check_loop_decode(j-6, True)
             low, high = row(j-4)[6], row(j)[6]
             assert low[710] and low[1131] and low[402] == high[402] == 0
             assert row(j+1)[7][646] == high[1156] == 1

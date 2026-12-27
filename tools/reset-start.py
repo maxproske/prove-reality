@@ -4044,3 +4044,67 @@ read-{target} w27 w28 h hi lo off timing code =""")
   (e28x{write},grind_qf only (result0,result1,result2,result3,result4,result5,result6,result7),
    zero ∙ grind_qf only (g744,idb0,idb1,idb2,idb3,idb4,idb5,idb6,idb7),
    neg ∙ idb7 ∙ grind_qf)""")
+
+
+# The read preceding each access in the clear loop. PHI1 loads three
+# control latches, PHI2 gates the PLA result onto 1131, then PHI1
+# isolates that node. Use the actual incident channels for each step.
+def loop_read():
+    laws = []
+    steps = []
+
+    def law(clause):
+        laws.append(clause)
+        return f"h.{len(laws) - 1}"
+
+    def pull(w, n, extra=()):
+        clause, short = gate(w, n, extra)
+        steps.append(f"  let g{n} : {short} = {law(clause)} in")
+
+    pull("p", 1497)
+    pull("p", 720)
+    for n, source_node in [(24, 1039), (653, 1497), (1338, 720)]:
+        transfer_law = law(passgate("p", n, 710))
+        hold = law(f"v 710 ≡ false → v {n} ≡ p {n}")
+        steps.append(f"  let g{n} : v {n} ≡ p {source_node} = {hold} off ∙ {transfer_law} phi in")
+    steps.append(f"  let ir2 : v 1182 ≡ v 1300 = {law(passgate('v', 1182, 943))} hi in")
+    for n in (390, 440, 1258, 1328, 1112, 188, 690, 378, 909, 678, 1567,
+              352, 932, 281, 1385, 904, 219, 607, 347, 335, 579, 487, 824, 462):
+        pull("v", n)
+    pull("v", 1642, [1278])
+    pull("v", 1352)
+    sample = law(passgate("v", 1131, 943))
+    retain = law("q 943 ≡ false → q 1131 ≡ v 1131")
+    print("""
+abbrev pub ReadDecode : Wire → Wire → Wire → Type 0
+ReadDecode p v q =
+  (""" + ") ×\n  (".join(laws) + """) ×
+  (p 1039 ≡ true) × (p 1438 ≡ true) × (p 56 ≡ true) ×
+  ((v 1357 || v 1606) ≡ true) × ((v 1357 || v 18) ≡ true) ×
+  (((eqb (ir v) 0x95 && (v 1357 || v 644)) || eqb (ir v) 0x9A ||
+     eqb (ir v) 0xE8 || eqb (ir v) 0xD0 || eqb (ir v) 0xA9) ≡ true)
+
+pub loop-read : (p v q : Wire) → ReadDecode p v q →
+  p 710 ≡ true → v 943 ≡ true → v 710 ≡ false → q 943 ≡ false →
+  q 1131 ≡ true
+loop-read p v q h phi hi off low =""")
+    print("\n".join(steps))
+    a, b, c, t4, t5, code = (f"h.{len(laws)+i}" for i in range(6))
+    print(f"""  let top : v 541 ≡ false = grind_qf only {code} in
+  let mode : (v 1300 || (not (v 927) && (v 1357 || v 644))) ≡ true =
+    grind_qf only {code} in
+  let force : v 440 ≡ false = grind_qf only (g440,g24,{a}) in
+  let stop : v 1258 ≡ false = grind_qf only (g1258,g390,g653,g1497,{b}) in
+  let rows : v 1328 ≡ true = grind_qf only (g1328,top) in
+  let left : v 352 ≡ false = grind_qf only (g352,rows) in
+  let right : v 932 ≡ false = grind_qf only (g932,rows) in
+  let stack : v 1642 ≡ false =
+    grind_qf only (g1642,g824,g579,g487,rows,g462,g1338,g720,{c}) in
+  let inactive : v 347 ≡ true =
+    grind_qf only (g347,g281,g1385,g904,g219,g607,g690,g188,{t4},g909,g378,{t5},
+                   g1567,g678,mode,ir2,g1112) in
+  let store : v 335 ≡ false = grind_qf only (g335,inactive) in
+  {retain} low ∙ {sample} hi ∙ grind_qf only (g1352,force,left,stop,right,store,stack)""")
+
+
+loop_read()

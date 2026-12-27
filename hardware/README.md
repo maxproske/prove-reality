@@ -443,10 +443,26 @@ RAM and beam phase are arbitrary.
   starts at sample 69 from the entry proof and needs just one read.
   `startup-loop` also returns RDY high at each following cycle boundary.
 
-  This removes 254 separate initial latch assumptions. `GapReads`
-  still requires the CPU read select (node 1131), direction and
-  driver laws, TIA gate behavior and pin connections. For each
-  ordinary store, `ordinary-wait` uses the captured address and chip
+  This removes 254 separate initial latch assumptions. The same
+  read chain supplies RDY at sample 69, which is sample 135 in the
+  preceding window after its waits. `startup-loop` uses this before
+  proving the next store's pins. That removes 255 RDY premises from
+  the startup path. The separate `clear-loop` still takes them.
+
+  `ResetStart.loop-read` derives CPU node 1131 for the two entry
+  reads and the ten reads between consecutive stores. It follows
+  the three control latches, the decode rows feeding 1352 and the
+  pass transistor t1203. The opcode alone would be insufficient.
+  The same $95 must allow a read and then a write. `ReadDecode`
+  requires the instruction register to hold one of $A9, $95, $9A,
+  $E8 or $D0, with 1357 or 644 high for $95. It also assumes levels
+  on 1039, 1438 and 56, the two timing conditions inhibiting T4
+  and T5, and the switch and storage laws. Proving these inputs
+  at each sample from the preceding instruction remains open.
+
+  `GapReads` also needs direction and driver laws, TIA gate behavior
+  and pin connections. For each ordinary store, `ordinary-wait`
+  uses the captured address and chip
   select for three low samples. PHI2 inhibits the decoder for the
   next two. The other two stores use `first-wait` and `second-wait`.
 
