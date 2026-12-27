@@ -1,0 +1,213 @@
+-- The receiver uses two slots before the monitored stream and fourteen
+-- after it. Identify the instructions in both gaps, including the
+-- pending WSYNC hold. Here every write really selects a TIA register.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  List, [], ◌∷◌, Some, None, true, false, eqb, refl, ℕ, inl, inr,
+  ◌+◌, ◌%◌, ◌≤◌, ◌<◌, ◌≡◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu, OneByte, Nop, Iny, Store, RegY, Zp
+from Rattle.cpu.specs.Step use run, step, ahead, pins13
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.specs.Bound use Bound, Wired, vector
+from Rattle.dragster.specs.Video use Program
+from Rattle.dragster.specs.Ntsc use tia
+from Rattle.dragster.specs.Position use DelayCode
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.crate.proofs.Bound use Fine, join
+from Rattle.dragster.crate.proofs.Console use console-bound
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring
+from Rattle.dragster.crate.proofs.Period use fetched
+from Rattle.dragster.crate.proofs.Palette use advance
+from Rattle.dragster.crate.proofs.Monitor use sync
+from Rattle.dragster.crate.proofs.WsStore use recorded
+from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty, History
+from Rattle.dragster.crate.proofs.Contact use events
+from Rattle.dragster.crate.proofs.Readout use Lane
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.VerticalSync use stamp, Times, times, unique
+
+abbrev pub log : List ℕ → Inputs → Cpu → Machine → ℕ → History
+log rom keys c d i =
+  let r = run Machine (bus rom keys) i c d in events rom keys r.0 r.1
+
+abbrev pub Exact : List ℕ → Inputs → Cpu → Machine → ℕ → ℕ → History → Type 0
+Exact rom keys c d i n xs = (stamp rom keys c d i ≡ n) × (log rom keys c d i ≡ xs)
+
+abbrev pub Front : List ℕ → Inputs → Cpu → Machine → ℕ → ℕ → ℕ → Type 0
+Front rom keys c d k t o =
+  let r = run Machine (bus rom keys) k c d in
+  (t ≡ release r.1.beam + 3) × (t ≤ o) ×
+  Exact rom keys c d k t [ Some (2,r.0.a), None, None ] ×
+  Exact rom keys c d (k + 1) (o + 2) [ None, None ]
+
+abbrev pub Back : List ℕ → Inputs → Cpu → Machine → ℕ → ℕ → Type 0
+Back rom keys c d k o =
+  let exact = Exact rom keys c d in
+  ((run Machine (bus rom keys) k c d).1.beam.now ≡ o + 593) ×
+  exact k (o + 595) [ None, None ] ×
+  exact (k + 1) (o + 598) [ Some (27,0), None, None ] ×
+  exact (k + 2) (o + 601) [ Some (28,0), None, None ] ×
+  exact (k + 3) (o + 604) [ Some (27,0), None, None ] ×
+  exact (k + 4) (o + 607) [ Some (31,0), None, None ]
+
+abbrev At : ℕ → ℕ → Cpu → Machine → Type 0
+At p t c d = (c.pc ≡ p) × (c.y ≡ 0) × (d.beam.now ≡ t) × (d.beam.hold ≡ false)
+
+-- One STY. Capture all three events and the following machine state.
+store : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (i j p q a o t : ℕ) →
+  let b = bus rom keys in let r = run Machine b i c d in let u = run Machine b j c d in
+  Fine r.2 → j ≡ i + 1 → q ≡ ahead p 2 → a < 64 → (a ≡ 2 → ⊥) →
+  ((m : Machine) → decode (b.value m p) ≡ Some (Store RegY Zp)) →
+  ((m : Machine) → b.value m (ahead p 1) ≡ a) → At p (o + t) r.0 r.1 →
+  Exact rom keys c d i (o + (t + 3)) [ Some (a,0), None, None ] × At q (o + (t + 3)) u.0 u.1
+store rom keys c d i j p q a o t fine sum next small away op arg start =
+  let b = bus rom keys in let r = run Machine b i c d in
+  let obs = pins13 (Observed Machine) (tap Machine (device rom keys)) in
+  let code = ap decode (ap (b.value r.1) start.0) ∙ op r.1 in
+  let actual = fetched Machine b r.0 r.1 (Store RegY Zp) code in
+  let watch = fetched (Observed Machine) obs r.0 (empty r.1) (Store RegY Zp) code in
+  let v = b.value (b.after_read r.1 r.0.pc) in
+  let dest = ap (λ z. v (ahead z 1)) start.0 ∙ arg (b.after_read r.1 r.0.pc) in
+  ((ap (λ z. z.1.beam.now) actual ∙ grind only (start.2,start.3),
+    ap (λ z. z.1.history) watch ∙ grind only (dest,small,start.1)),
+   advance b c d i j sum fine p (Store RegY Zp) (At q (o + (t + 3))) op start.0
+     (grind only (start.0,next),start.1,grind only (start.2,start.3),grind only (dest,small,away)))
+
+back : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (k o : ℕ) →
+  let b = bus rom keys in let r = run Machine b k c d in
+  ((i : ℕ) → Fine (run Machine b i c d).2) → Program rom → DelayCode rom →
+  r.0.pc ≡ 0xF200 → r.0.y ≡ 255 → r.1.beam.now ≡ o + 593 → r.1.beam.hold ≡ false →
+  Back rom keys c d k o
+back rom keys c d k o fine program code pc y start free =
+  let b = bus rom keys in let r = run Machine b k c d in
+  let rd = (wiring rom keys).reads in let l = (program (λ _. 0)).1 in
+  let obs = pins13 (Observed Machine) (tap Machine (device rom keys)) in
+  let opcode = λ (m : Machine). ap decode (rd m (0xF200 % 8192) omega ∙ l.22) in
+  let inst = ap decode (ap (b.value r.1) pc) ∙ opcode r.1 in
+  let watch = fetched (Observed Machine) obs r.0 (empty r.1) (OneByte Iny) inst in
+  let actual = fetched Machine b r.0 r.1 (OneByte Iny) inst in
+  let first = advance b c d k (k + 1) refl (fine k) 0xF200 (OneByte Iny) (At 0xF201 (o + 595))
+    opcode pc (grind only pc,grind only y,grind only (start,free),refl) in
+  let a = store rom keys c d (k + 1) (k + 2) 0xF201 0xF203 27 o 595
+    (fine (k + 1)) omega refl omega (λ e. omega only e)
+    (λ m. ap decode (rd m (0xF201 % 8192) omega ∙ l.23)) (λ m. code.62) first in
+  let f = store rom keys c d (k + 2) (k + 3) 0xF203 0xF205 28 o 598
+    (fine (k + 2)) omega refl omega (λ e. omega only e)
+    (λ m. ap decode (rd m (0xF203 % 8192) omega ∙ l.24)) (λ m. code.63) a.1 in
+  let g = store rom keys c d (k + 3) (k + 4) 0xF205 0xF207 27 o 601
+    (fine (k + 3)) omega refl omega (λ e. omega only e)
+    (λ m. ap decode (rd m (0xF205 % 8192) omega ∙ l.25)) (λ m. code.64) f.1 in
+  let z = store rom keys c d (k + 4) (k + 5) 0xF207 0xF209 31 o 604
+    (fine (k + 4)) omega refl omega (λ e. omega only e)
+    (λ m. ap decode (rd m (0xF207 % 8192) omega ∙ l.26)) (λ m. code.65) g.1 in
+  (start,(ap (λ u. u.1.beam.now) actual ∙ grind only (start,free),ap (λ u. u.1.history) watch),
+   a.0,f.0,g.0,z.0)
+
+-- The entry beam may already be aligned. The WSYNC store's last tick
+-- could be o or o-1. Otherwise both of those slots are held reads.
+pub edges : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ) →
+  (lane : Lane rom keys c d j n x) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Program rom → DelayCode rom →
+  let s = run Machine (bus rom keys) j c d in let racer = car s.1.ram x in
+  (clean : racer.out ≡ 0) (over : 0x61 ≤ racer.far) →
+  let k = (lane.0.0.3 clean over).0 in let u = (lane.0.0.5 clean over).2 in
+  let e = (run Machine (bus rom keys) k s.0 s.1).1.beam in let o = release e in
+  Front rom keys c d (j + u) e.now o × Back rom keys c d (j + (k + 151)) o
+edges rom keys c d j n x lane bound reset wired program code clean over =
+  let b = bus rom keys in let s = run Machine b j c d in let dev = device rom keys in
+  let fine = λ (i : ℕ). (console-bound Machine rom dev (λ z. z.ram)
+    (wiring rom keys) bound d c reset wired i).0 in
+  let clock = times rom keys c d bound reset wired in
+  let view = lane.0.0.3 clean over in let row = lane.0.0.5 clean over in
+  let k = view.0 in let p = j + row.2 in let u = p + 1 in
+  let r = run Machine b p c d in let e = run Machine b k s.0 s.1 in let o = release e.1.beam in
+  let site = ap (λ z. z.pc) (join Machine b j row.2 p c d refl (fine j)).0 ∙ row.4 in
+  let covered = sync Machine rom dev (λ z. z.ram) (wiring rom keys) program r.0 r.1 site in
+  let paid = ap (λ z. z.1.beam.now) covered.0 in
+  let entry = join Machine b j k u c d (omega only row.3) (fine j) in
+  let one : suc p ≡ u = omega in
+  let time : stamp rom keys c d p ≡ e.1.beam.now =
+    clock.0 p ∙ ap (λ i. (run Machine b i c d).1.beam.now) one ∙
+      ap (λ z. z.beam.now) entry.1 in
+  let obs = pins13 (Observed Machine) (tap Machine dev) in
+  let fetch = fetched (Observed Machine) obs e.0 (empty e.1) (OneByte Nop)
+    (ap decode (ap (b.value e.1) view.2.0 ∙ (program (λ _. 0)).0.0)) in
+  let release-time = ap (λ z. z.now) (lane.5 clean over).0.1 in
+  let next : Exact rom keys c d u (o + 2) [ None, None ] =
+    let P = λ (a : Cpu) (m : Machine).
+      ((step Machine b a m).1.beam.now ≡ o + 2) × (events rom keys a m ≡ [ None, None ]) in
+    subst (λ m. P (run Machine b u c d).0 m) (sym entry.1)
+      (subst (λ t. P t e.1) (sym entry.0) (release-time,ap (λ z. z.1.history) fetch)) in
+  let last = join Machine b j (k + 151) (j + (k + 151)) c d refl (fine j) in
+  ((sym time ∙ paid ∙ omega,omega,(time,recorded rom keys r.0 r.1 program site),next),
+   back rom keys c d (j + (k + 151)) o fine program code
+    (ap (λ z. z.pc) last.0 ∙ view.2.1) (ap (λ z. z.y) last.0 ∙ view.2.5)
+    (ap (λ z. z.beam.now) last.1 ∙ view.2.2) (ap (λ z. z.beam.hold) last.1 ∙ view.2.6))
+
+abbrev pub Safe : History → Type 0
+Safe [] = true ≡ true
+Safe (None ∷ xs) = Safe xs
+Safe (Some (a,v) ∷ xs) = (tia a ≡ true) × (eqb (a % 64) 0 ≡ false) × Safe xs
+
+-- The first read absorbs a pending WSYNC hold. Consequently the exact
+-- slot range of one instruction is (before.now, after.now].
+abbrev pub Slot : List ℕ → Inputs → Cpu → Machine → ℕ → Type 0
+Slot rom keys c d n =
+  let now = λ (i : ℕ). (run Machine (bus rom keys) i c d).1.beam.now in
+  let at = stamp rom keys c d in
+  (i : ℕ) × (now i < n) × (n ≤ at i) × Safe (log rom keys c d i) ×
+  ((k : ℕ) → now k < n → n ≤ at k → k ≡ i)
+
+cover : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (n : ℕ) →
+  Times rom keys c d → (i t : ℕ) (xs : History) → Exact rom keys c d i t xs → Safe xs →
+  (run Machine (bus rom keys) i c d).1.beam.now < n → n ≤ t → Slot rom keys c d n
+cover rom keys c d n clock i t xs e safe lo hi =
+  let end : n ≤ stamp rom keys c d i = omega only (hi,e.0) in
+  (i,lo,end,subst Safe (sym e.1) safe,λ k. unique rom keys c d clock n i k lo end)
+
+abbrev pub Margins : List ℕ → Inputs → Cpu → Machine → ℕ → Type 0
+Margins rom keys c d o =
+  (n : ℕ) → o ≤ n + 1 → n ≤ o + 607 → (n ≤ o) ⊎ (o + 594 ≤ n) → Slot rom keys c d n
+
+fill : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (p t k o : ℕ) →
+  Times rom keys c d → Front rom keys c d p t o → Back rom keys c d k o → Margins rom keys c d o
+fill rom keys c d p t k o clock front back n lo hi side =
+  let a = λ (i : ℕ). (run Machine (bus rom keys) i c d).1.beam.now in
+  let next = λ (i j : ℕ) (sum : suc i ≡ j). clock.0 i ∙ ap a sum in
+  let put = cover rom keys c d n clock in
+  let before : (n ≤ t) ⊎ (t < n) = omega in
+  let after : (n ≤ o + 595) ⊎ ((o + 595 < n) × (n ≤ o + 598)) ⊎
+    ((o + 598 < n) × (n ≤ o + 601)) ⊎ ((o + 601 < n) × (n ≤ o + 604)) ⊎ (o + 604 < n) = omega in
+  elim side [
+    inl left ↦ elim before [
+      inl early ↦
+        put p t [ Some (2,(run Machine (bus rom keys) p c d).0.a), None, None ] front.2 (refl,refl,refl)
+          (omega only (front.0,front.1,lo)) early
+    | inr held ↦ put (p + 1) (o + 2) [ None, None ] front.3 refl
+        (omega only (held,next p (p + 1) omega,front.2.0)) (omega only left) ]
+  | inr right ↦ elim after [
+      inl first ↦ put k (o + 595) [ None, None ] back.1 refl (omega only (right,back.0)) first
+    | inr (inl u) ↦ put (k + 1) (o + 598) [ Some (27,0), None, None ] back.2 (refl,refl,refl)
+        (omega only (u.0,next k (k + 1) omega,back.1.0)) u.1
+    | inr (inr (inl v)) ↦ put (k + 2) (o + 601) [ Some (28,0), None, None ] back.3 (refl,refl,refl)
+        (omega only (v.0,next (k + 1) (k + 2) omega,back.2.0)) v.1
+    | inr (inr (inr (inl w))) ↦ put (k + 3) (o + 604) [ Some (27,0), None, None ] back.4 (refl,refl,refl)
+        (omega only (w.0,next (k + 2) (k + 3) omega,back.3.0)) w.1
+    | inr (inr (inr (inr z))) ↦ put (k + 4) (o + 607) [ Some (31,0), None, None ] back.5 (refl,refl,refl)
+        (omega only (z,next (k + 3) (k + 4) omega,back.4.0)) hi ]
+  ]
+
+pub margins : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ) →
+  (lane : Lane rom keys c d j n x) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Program rom → DelayCode rom →
+  let s = run Machine (bus rom keys) j c d in let racer = car s.1.ram x in
+  (clean : racer.out ≡ 0) (over : 0x61 ≤ racer.far) →
+  let k = (lane.0.0.3 clean over).0 in let e = (run Machine (bus rom keys) k s.0 s.1).1.beam in
+  Margins rom keys c d (release e)
+margins rom keys c d j n x lane bound reset wired program code clean over =
+  let s = run Machine (bus rom keys) j c d in
+  let k = (lane.0.0.3 clean over).0 in let p = j + (lane.0.0.5 clean over).2 in
+  let e = (run Machine (bus rom keys) k s.0 s.1).1.beam in
+  let h = edges rom keys c d j n x lane bound reset wired program code clean over in
+  fill rom keys c d p e.now (j + (k + 151)) (release e) (times rom keys c d bound reset wired) h.0 h.1

@@ -191,3 +191,30 @@ itself rule out an extra write on a stall.
   data and glyph location. The original rechecked. Stock Rattle checked
   the project in 325.5 s, with 183 matching compiler inputs. Its executable
   was byte-identical to the one that passed the cold-start `screen` test.
+
+### Shared retrace and VSYNC clearance
+
+* The cartridge graph now follows the timer poll at $F285 and retains
+  the accumulator through $F298. [VerticalFlow](VerticalFlow.antt)
+  uses the fact that both cars start at distance zero to obtain an earlier
+  drawing endpoint. The graph checks every exit from the retrace region
+  and every entry into it. The last exit before the selected TOP is the
+  zero store to VSYNC. Arbitrary responses and both lanes are covered.
+* [VerticalSync](VerticalSync.antt) excludes **all** later VSYNC accesses
+  that write through release plus 607 clocks, including buried writes,
+  aliases and instructions straddling the endpoint. The clear is at
+  least 231 clocks before release. [VerticalMargins](VerticalMargins.antt)
+  supplies the histories at the two preceding and fourteen following
+  clocks. The pin correspondence and retention of the VSYNC cell are
+  separate obligations.
+* Fresh native elaboration took 11.36 s for 9,224 declarations. Both
+  kernels checked 20,576 items in 1.58 s. Eight proof mutations failed
+  in the expected declarations. One earlier control moved the allowed
+  exit to $F299, outside the region, so the implication still passed
+  with an impossible exit. Moving the exit inside to $F296 failed.
+  The original proof rechecked.
+* Stock Rattle checked all 186 matched inputs in 227.45 s after a
+  52.02 s trial. The original 2,048-byte image passed `screen` in
+  378.08 s. Nine changes to the clear opcode, destination and ordinary
+  writes aimed at the two aliases passed the previous `raster` and
+  failed the new check. The original passed before and after.

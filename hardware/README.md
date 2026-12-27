@@ -642,11 +642,17 @@ line of length 3,648. The decoder checks the eight sync patterns, the
 separator and the four characters. No lane number or start time enters
 the decoder. The transmitter proof identifies when the receiver sees
 this particular lane. A blank readout gives `None`. The same scalar
-stream can contain another lane with a different value. The horizontal
-and vertical circuit obligations include a preceding write that cleared
-VSYNC and the CPU accesses at both margins of the strip. Deriving these
-from reset, the analog waveform and a physical television's response
-remains open.
+stream can contain another lane with a different value.
+
+[VerticalFlow](VerticalFlow.antt) follows the last retrace before a
+qualified TOP. [VerticalSync.both](VerticalSync.antt) proves that the
+cartridge wrote zero to VSYNC at least 231 CPU clocks before release.
+When both lanes qualify, their clear is the very same instruction.
+Every later instruction through release plus 607 clocks misses VSYNC
+on every access. [VerticalMargins](VerticalMargins.antt) locates each
+of the 16 clocks immediately outside the strip in an instruction and
+checks all writes in those instructions. These results use the continuous
+device model. The physical pin and latch correspondence remains open.
 
 The cartridge checker `screen` supplies `Bound`, `Lift`, `Fastest 167`,
 `Stages`, `Kernel`, `Font` and `Program` for accepted bytes. Its

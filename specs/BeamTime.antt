@@ -162,6 +162,35 @@ final_at rom s =
   | Some i ↦ final_only i (get_or rom (k + 1) 0 % 256) s
   ]
 
+-- Between the drawing endpoint and the vertical clear the CPU may
+-- assert VSYNC. Check both directions across that region's boundary
+-- on *every* successor, including both arms of a branch and RTS.
+abbrev pub retrace : ℕ → Bool
+retrace p = leb 0xF226 p && leb p 0xF298
+
+abbrev pub passage : ℕ → ℕ → Bool
+passage p q = cond (retrace p) (retrace q || eqb p 0xF298) (not (retrace q) || eqb q 0xF226)
+
+abbrev pub passages : ℕ → Next → Bool
+passages p Stuck = false
+passages p (One t) = passage p t.pc
+passages p (Two t u) = passage p t.pc && passage p u.pc
+
+-- Moving the low operand by three lets the existing effective-address
+-- check test $00/$40 instead of $03/$43. JSR and RMW are also subject
+-- to final_at, which keeps their writes entirely off the TIA.
+abbrev pub vertical_op : ℕ → ℕ → State → Bool
+vertical_op op v s =
+  cond (eqb s.pc 0xF298)
+    (eqb op 0x85 && eqb v 0 && elim s.a [ None ↦ false | Some a ↦ eqb a 0 ])
+    (retrace s.pc || checked_op op ((v + 3) % 256) s)
+
+abbrev pub vertical_at : List ℕ → State → Bool
+vertical_at rom s =
+  let k = s.pc % 2048 in
+  vertical_op (get_or rom k 0 % 256) (get_or rom (k + 1) 0 % 256) s &&
+  passages s.pc (a_step rom s)
+
 abbrev pub Label : List ℕ → List State → List ℕ → ℕ → State → Type 0
 Label rom seen ds i s =
   let d = get_or ds i 0 in

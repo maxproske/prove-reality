@@ -107,6 +107,7 @@ fn link(seen: &[State], ds: &[u16], t: &State, j: usize, limit: u32) -> bool
 
 ghost { from Rattle.dragster.specs.BeamTime use away, offset_ok, store_ok, push_ok, quiet, checked_op, quiet_at };
 ghost { from Rattle.dragster.specs.BeamTime use private_page, final_only, final_at };
+ghost { from Rattle.dragster.specs.BeamTime use retrace, passage, passages, vertical_op, vertical_at };
 
 #[total]
 fn away(a: u16) -> bool
@@ -226,6 +227,57 @@ pub fn final_at(rom: &[u8], s: &State) -> bool
         None => false,
         Some(i) => final_only(i, read(rom, k + 1), s),
     }
+}
+
+#[total]
+fn retrace(p: u16) -> bool
+    ensures { result ≡ retrace p }
+{
+    p >= 0xF226 && p <= 0xF298
+}
+
+#[total]
+fn passage(p: u16, q: u16) -> bool
+    ensures { result ≡ passage p q }
+{
+    if retrace(p) {
+        retrace(q) || p == 0xF298
+    } else {
+        !retrace(q) || q == 0xF226
+    }
+}
+
+#[total]
+fn passages(p: u16, next: Next) -> bool
+    ensures { result ≡ passages p next }
+{
+    match next {
+        Next::Stuck => false,
+        Next::One(t) => passage(p, t.pc),
+        Next::Two(t, u) => passage(p, t.pc) && passage(p, u.pc),
+    }
+}
+
+// The last instruction in the region writes zero to VSYNC. Outside
+// the region, shift the tested operand so quiet checks both VSYNC aliases.
+#[total]
+fn vertical_op(op: u8, v: u8, s: &State) -> bool
+    ensures { result ≡ vertical_op op v s.now }
+{
+    if s.pc == 0xF298 {
+        let zero = match s.a { Some(a) => a == 0, None => false };
+        op == 0x85 && v == 0 && zero
+    } else {
+        retrace(s.pc) || checked_op(op, v.wrapping_add(3), s)
+    }
+}
+
+#[total]
+pub fn vertical_at(rom: &[u8], s: &State) -> bool
+    ensures { result ≡ vertical_at rom.now s.now }
+{
+    let k = (s.pc % 2048) as usize;
+    vertical_op(read(rom, k), read(rom, k + 1), s) && passages(s.pc, a_step(rom, *s))
 }
 
 #[total]

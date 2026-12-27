@@ -1,0 +1,160 @@
+-- Separate the most recent vertical clear from all earlier activity.
+-- The region begins at DRAWN. Every path out must use the verified
+-- clear, and the only way in is through another drawing endpoint.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+  List, Option, cond, true, false, inl, inr, refl, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌
+from native.List use get_or-replicate, length-replicate
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use step, run
+from Rattle.dragster.types use lift-Next as Next, One, Two, Stuck, Kept, Lost
+from Rattle.dragster.specs.Abstract use a_step, Agrees, Holds, Keeps
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Bound use TOP, DRAWN, Bound, Lift, Draws, Wired, vector, machine, ran
+from Rattle.dragster.specs.BeamTime use retrace, passage, passages
+from Rattle.dragster.specs.Position use Initialized
+from Rattle.dragster.specs.Scope use RasterSafe
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Console use console-bound, replay-all, replay-step
+from Rattle.dragster.crate.proofs.Quiet use Checked, tracked
+from Rattle.dragster.crate.proofs.Position use after-reset
+from Rattle.dragster.crate.proofs.Provenance use last
+from Rattle.dragster.crate.proofs.Sound use Steps, step-sound
+
+-- The dummy target and unhandled opcodes cannot justify an edge.
+edge : (before : ℕ → ℕ) (p : ℕ) (next : Next) (r : Cpu × Atari × Option ℕ) →
+  Steps before next r → passages p next ≡ true → passage p r.0.pc ≡ true
+edge before p Stuck r h ok = absurd (grind_qf only ok)
+edge before p (One t) r h ok = ap (passage p) h.0.0.0 ∙ ok
+edge before p (Two t u) r h ok =
+  elim h.0 [
+    inl a ↦ ap (passage p) a.0.0 ∙ grind_qf only ok
+  | inr b ↦ ap (passage p) b.0.0 ∙ grind_qf only ok
+  ]
+
+-- Use the actual RAM at the instruction, including the return address
+-- for an RTS. The world needed by step-sound exists for this very bus.
+pass : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (before : ℕ → ℕ) →
+  (h : Checked rom c) → Keeps before h.0 d.ram →
+  passage c.pc (step Machine (bus rom keys) c d).0.pc ≡ true
+pass rom keys c d before h kept =
+  let w = replay-step Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) c d in
+  let b : Atari = record { ram = d.ram; heard = 0 } in
+  let r = step Atari (machine rom w.0) c b in
+  let valid : passages h.0.pc (a_step rom h.0) ≡ true = grind_qf only h.2.2 in
+  let moves = step-sound rom w.0 before h.0 c b h.1 kept in
+  ap (λ u. passage c.pc u.pc) (sym w.1.0) ∙ ap (λ p. passage p r.0.pc) h.1.0 ∙
+    edge before h.0.pc (a_step rom h.0) r moves valid
+
+abbrev pub Path : List ℕ → Inputs → Cpu → Machine → Type 0
+Path rom keys c d =
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  (i : ℕ) → 273 ≤ i → Checked rom (r i).0 × (passage (r i).0.pc (r (suc i)).0.pc ≡ true)
+
+pub path : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom → Path rom keys c d
+path rom keys c d bound reset wired init graph i late =
+  let b = bus rom keys in let dev = device rom keys in let ram = λ (z : Machine). z.ram in
+  let wire = wiring rom keys in let t = run Machine b 273 c d in let r = run Machine b i c d in
+  let fine = λ (k : ℕ). (console-bound Machine rom dev ram wire bound d c reset wired k).0 in
+  let start = after-reset Machine rom dev ram wire init bound d c reset wired in
+  let active = tracked Machine rom dev ram wire graph t.0 t.1 start (i - 273) in
+  let suffix = join Machine b 273 (i - 273) i c d (omega only late) (fine 273) in
+  let s = active.0.0 in
+  let here : Checked rom r.0 = (s, subst (Holds s) (sym suffix.0) active.0.1, active.0.2) in
+  let kept = subst (λ z. Keeps t.1.ram s z.ram) (sym suffix.1) active.2 in
+  let one : (run Machine b 1 r.0 r.1).0 ≡ (step Machine b r.0 r.1).0 = grind only in
+  let next = (join Machine b i 1 (suc i) c d omega (fine i)).0 ∙ one in
+  (here, ap (λ z. passage r.0.pc z.pc) next ∙ pass rom keys r.0 r.1 t.1.ram here kept)
+
+-- Both cars start at distance zero. A qualified TOP cannot be the
+-- first one. Draws then forces at least one earlier drawing endpoint.
+-- The initialized prefix places every such endpoint after the resets.
+previous : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j x : ℕ) →
+  Lift rom → Draws rom → Initialized rom → c.pc ≡ vector rom → Wired c →
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  (r j).0.pc ≡ TOP → x < 2 → 0x61 ≤ (car (r j).1.ram x).far →
+  (i : ℕ) × (1056 ≤ i) × (i < j) × ((r i).0.pc ≡ DRAWN)
+previous rom keys c d j x lift draws init reset wired top lane over =
+  let along = replay-all Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) j c d in
+  let world = along.0 in
+  let b : Atari = record { ram = d.ram; heard = 0 } in
+  let r = λ (i : ℕ). ran rom world i c b in
+  let same = along.1 j omega in
+  let at : (r j).0.pc ≡ TOP = ap (λ u. u.pc) same.0 ∙ top in
+  let far : 0x61 ≤ (car (r j).1.ram x).far =
+    subst (λ ram. 0x61 ≤ (car ram x).far) (sym same.1) over in
+  let start = init.1 world c b
+    (reset, tt, tt, tt, tt, tt, tt, tt, tt, tt, wired.0, wired.1, wired.2, wired.3)
+    (length-replicate 128 Kept, λ k small. subst (λ cell. Agrees cell (b.ram k) (b.ram k))
+      (sym (get_or-replicate Kept Lost 128 small)) refl) in
+  elim (lift.0 world d.ram c reset wired j) [
+    inl between ↦ absurd (between.2 at)
+  | inr boot ↦
+      let k = boot.0 in let s = r k in
+      let first : (car s.1.ram x).far ≡ 0 =
+        let modes : (x ≡ 0) ⊎ (x ≡ 1) = omega only lane in
+        elim modes [
+          inl left ↦ ap (λ i. (car s.1.ram i).far) left ∙ ap (λ g. g.one.far) boot.5.1
+        | inr right ↦ ap (λ i. (car s.1.ram i).far) right ∙ ap (λ g. g.two.far) boot.5.1
+        ] in
+      let diff : k < j = grind only (boot.2, first, far) in
+      let cut = join Atari (machine rom world) k (j - k) j c b (omega only diff) (boot.3,boot.4) in
+      elim (draws world s.0 s.1 boot.5.0 (j - k)) [
+        inl empty ↦ absurd (omega only (empty,diff))
+      | inr (inl other) ↦ absurd (other.2 (sym (ap (λ u. u.pc) cut.0) ∙ at))
+      | inr (inr found) ↦
+          let i = k + found.0 in
+          let sum = join Atari (machine rom world) k found.0 i c b refl (boot.3,boot.4) in
+          let hit : (r i).0.pc ≡ DRAWN = ap (λ u. u.pc) sum.0 ∙ found.5.0.0 in
+          let lt : i < j = grind only (diff, found.2, hit, at) in
+          (i, start.3 i hit, lt, sym (ap (λ u. u.pc) (along.1 i (omega only lt)).0) ∙ hit)
+      ]
+  ]
+
+-- Re-entering retrace would have to pass the first drawing endpoint.
+outside : (pc : ℕ → ℕ) (j m : ℕ) → pc j ≡ TOP →
+  ((i : ℕ) → j ≤ i → passage (pc i) (pc (suc i)) ≡ true) →
+  ((i : ℕ) → j ≤ i → pc i ≡ DRAWN → m ≤ i) →
+  (i : ℕ) → j ≤ i → i < m → retrace (pc i) ≡ false
+outside pc j m top edges first zero lo hi = grind only (top,lo)
+outside pc j m top edges first (suc i) lo hi =
+  let cases : (j ≡ suc i) ⊎ (j ≤ i) = omega only lo in
+  elim cases [
+    inl here ↦ grind only (top,here)
+  | inr later ↦
+      let off = outside pc j m top edges first i later (omega only hi) in
+      grind only (off,edges i later,first (suc i) lo,hi)
+  ]
+
+abbrev pub Epoch : (ℕ → ℕ) → ℕ → ℕ → Type 0
+Epoch pc j m =
+  (k : ℕ) × (1056 ≤ k) × (k < j) × (pc k ≡ 0xF298) ×
+  ((i : ℕ) → k < i → i < m → retrace (pc i) ≡ false)
+
+pub epoch : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j m x : ℕ) →
+  Lift rom → Draws rom → Initialized rom → c.pc ≡ vector rom → Wired c → Path rom keys c d →
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  let pc = λ (i : ℕ). (r i).0.pc in
+  pc j ≡ TOP → ((i : ℕ) → j ≤ i → pc i ≡ DRAWN → m ≤ i) →
+  x < 2 → 0x61 ≤ (car (r j).1.ram x).far → Epoch pc j m
+epoch rom keys c d j m x lift draws init reset wired valid top first lane over =
+  let pc = λ (i : ℕ). (run Machine (bus rom keys) i c d).0.pc in
+  let old = previous rom keys c d j x lift draws init reset wired top lane over in
+  let flag = λ (i : ℕ). cond (retrace (pc i)) 1 0 in
+  let hit : flag old.0 ≡ 1 = grind only old.3 in
+  let h = last flag 1 old.0 j (omega only old.2) hit in
+  let k = h.0 in
+  let late : 1056 ≤ k = omega only (old.1,h.3 old.0 (omega only old.2) hit) in
+  let lt : k < j = grind only (top,h.1,h.2) in
+  let none : (i : ℕ) → k < i → i ≤ j → retrace (pc i) ≡ false =
+    λ i lo hi. grind only (lo,h.3 i hi) in
+  let gate : pc k ≡ 0xF298 =
+    grind only (h.2,none (suc k) omega (omega only lt),(valid k (omega only late)).1) in
+  let later = outside pc j m top (λ i le. (valid i (omega only (le,lt,late))).1) first in
+  (k,late,lt,gate,λ i lo hi.
+    let cases : (i ≤ j) ⊎ (j ≤ i) = omega in
+    elim cases [ inl before ↦ none i lo before | inr after ↦ later i after hi ])
