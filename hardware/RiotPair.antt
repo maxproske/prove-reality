@@ -4,7 +4,7 @@ from RattleGenerated.Prelude use
   Bool, List, Some, eqb, leb, false, true, cond, refl, ℕ, ◌&&◌, ◌+◌, ◌%◌, ◌≤◌, ◌≡◌
 from native.List use get_or
 from std.Path use ap, sym, ◌∙◌
-from Rattle.cpu.types use Cpu, OneByte, Sei, Cli, Cld, Sed, ReadImm, Ldx, Lda
+from Rattle.cpu.types use Cpu, OneByte, Sei, Cli, Cld, Sed, ReadImm, Ldx, Lda, Store, RegA, ZpX
 from Rattle.cpu.specs.Decode use decode
 from Rattle.cpu.specs.Ops use load_a
 from Rattle.cpu.specs.Step use step, ahead, exec, jump
@@ -185,3 +185,45 @@ load-a rom keys c d v s lo hi addr rw next rd fetch operand code =
     sym (ap (λ result. result.0) transition) in
   (ap (λ r. r.a) full,both,ap (λ r. r.zero) full,ap (λ r. r.negative) full,
    ap (λ r. r.pc) full,full)
+
+-- STA zp,X first reads the unindexed byte, even when the addition
+-- wraps. Use the actual pins at all four cycles to advance the device.
+abbrev pub Indexed : List ℕ → Inputs → Cpu → Machine → Wire → Wire → Wire → Wire → Type 0
+Indexed rom keys c d x u r v =
+  let dev = device rom keys in
+  let first = dev.after_read d (pads x) in
+  let second = dev.after_read first (pads u) in
+  let third = dev.after_read second (pads r) in
+  let result = step Machine (bus rom keys) c d in
+  CartridgeRead rom keys first u ×
+  (pad-byte u ≡ (bus rom keys).value first (ahead c.pc 1)) ×
+  (pads r ≡ pad-byte u) × (r 1156 ≡ true) ×
+  (pads v ≡ (pad-byte u + c.x) % 256) × (pad-byte v ≡ c.a) × (v 1156 ≡ false) ×
+  (result ≡ (jump c (ahead c.pc 2),dev.after_write third (pads v) (pad-byte v),Some 4)) ×
+  (result.1.beam.now ≡ release d.beam + 4)
+
+pub indexed : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (x u r v : Wire) →
+  (bus rom keys).value d c.pc ≡ 0x95 →
+  pads x ≡ c.pc % 8192 → pads u ≡ ahead c.pc 1 % 8192 → 4096 ≤ pads u →
+  u 1156 ≡ true → Driven rom u → pads r ≡ pad-byte u → r 1156 ≡ true →
+  pads v ≡ (pad-byte u + c.x) % 256 → pad-byte v ≡ c.a → v 1156 ≡ false →
+  Indexed rom keys c d x u r v
+indexed rom keys c d x u r v op fetch arg high rd socket dummy read-pin dest driven wr =
+  let dev = device rom keys in let b = bus rom keys in
+  let first = dev.after_read d (pads x) in
+  let cart = cart-read rom keys first u high rd socket in
+  let operand = cart.1 ∙ ap (dev.value first) arg in
+  let base = operand ∙ ap (λ n. b.value (dev.after_read d n) (ahead c.pc 1)) fetch in
+  let small = (address r).0 in
+  let narrow : pads r % 8192 ≡ pads r = omega only small in
+  let third : pads r ≡ b.value (b.after_read d c.pc) (ahead c.pc 1) % 8192 =
+    sym narrow ∙
+    ap (λ n. n % 8192) (dummy ∙ base) in
+  let last : pads v ≡ (b.value (b.after_read d c.pc) (ahead c.pc 1) + c.x) % 256 % 8192 =
+    dest ∙ ap (λ n. (n + c.x) % 256) base ∙ omega in
+  let model = fetched Machine b c d (Store RegA ZpX) (ap decode op) in
+  let actual = model ∙ sym (λ i.
+    (jump c (ahead c.pc 2),
+     dev.after_write (dev.after_read (dev.after_read (dev.after_read d (fetch i)) (arg i))
+       (third i)) (last i) (driven i),Some 4)) in
+  (cart,operand,dummy,read-pin,dest,driven,wr,actual,ap (λ z. z.1.beam.now) actual ∙ omega)

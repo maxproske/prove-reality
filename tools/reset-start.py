@@ -1614,7 +1614,7 @@ print("  (" + ", ".join(
     f"paths.{13 * (i % 8) + (10 if i < 8 else 12)} {'pcl' if i < 8 else 'pch'}"
     for i in range(13)) + ")")
 print("""
-entry-address : (s t u : Wire) → AddressBus t → Latch s t u → Buffers u →
+pub entry-address : (s t u : Wire) → AddressBus t → Latch s t u → Buffers u →
   t 710 ≡ true → u 943 ≡ true → u 710 ≡ false →
   t 639 ≡ true → t 821 ≡ true → pads u ≡ pc-storage t
 entry-address s t u paths h drive low high off lo hi =""")
@@ -2057,6 +2057,13 @@ preserve : (p v q : Wire) → Cells p v q → v 943 ≡ true → q 943 ≡ false
 preserve p v q h hi low off534 off1186 off325 quiet idle refresh off874 =""")
     print("\n".join(lines))
     print("  (" + ",".join(f"bit{n}" for n in cells) + ")")
+    print("""
+pub keep-a : (p v q : Wire) → Cells p v q → v 943 ≡ true → q 943 ≡ false →
+  q 534 ≡ false →""")
+    print("  " + " × ".join(f"(q {n} ≡ p {n})" for n in cells[:8]))
+    print("keep-a p v q h hi low off534 =")
+    print("\n".join(lines[:32]))
+    print("  (" + ",".join(f"bit{n}" for n in cells[:8]) + ")")
     # Loading X only requires preservation of A, Y and S.
     ays = cells[:8] + cells[16:]
     print("""
@@ -3438,3 +3445,116 @@ force-read a b c h asserted low =
   let gate : b 402 ≡ not (b 710 && ((b 1131 || b 248) || b 926)) = h.5 active in
   h.6 ∙ grind_qf only (active,kept,inv,mask,gate)
 """)
+
+# STA zp,X. Samples 59, 63, 65, 69, 71, 75. The T3 PLA row and
+# the retained opcode select A on the internal bus during PHI1.
+phase_base = 24
+first_phase = True
+given, proof, facts = [[] for _ in range(29)], [], {}
+for i, clock, high in [(26,"hi",True),(27,"lo",False),(28,"out",True)]:
+    know(i, 943, high, f"(clocks w{i} {clock}.0 {clock}.1).1 ∙ {clock}.2")
+    know(i, 710, not high, f"(clocks w{i} {clock}.0 {clock}.1).0 ∙ ap not {clock}.2")
+for i in (24,25,26):
+    know(i,1011,False,declare(i,f"w{i} 1011 ≡ false"))
+    nor(i,1214,True,[1011])
+    nor(i,879,False,[1214])
+for j,(_,_,_,reg,bit) in enumerate(lanes):
+    if j == 1:
+        continue
+    know(23,reg,not (0x95 & (1 << j)),"grind_qf only code")
+    for i in (24,25,26):
+        retain(i,reg,879)
+    nor(26,bit,not facts[26,reg],[reg])
+for n,bit in [(1320,1328),(194,328),(1182,1384),(26,1112)]:
+    nor(26,n,False,[bit])
+for n in (1357,644):
+    know(26,n,False,declare(26,f"w26 {n} ≡ false"))
+nor(26,678,True,[1357,644])
+nor(26,1567,False,[678])
+nor(26,904,True,[1182,26,1567,1576])
+nor(26,347,False,[904])
+nor(26,517,True,[337,1320,1329])
+nor(26,925,False,[517])
+nor(26,335,True,[347,925])
+nor(26,1352,False,[335])
+nor(26,145,True,[337,1320,194,1329])
+nor(26,1037,False,[145,335],[1280])
+know(26,89,True,"ready")
+nor(26,958,False,[89])
+nor(26,1449,True,[958])
+nor(26,944,False,[1449])
+for n in (1131,266,197):
+    transfer(26,n,943)
+    retain(27,n,943)
+nor(27,198,True,[197])
+discharge(27,248,198)
+for n in (1036,1132):
+    know(27,n,False,declare(27,f"w27 {n} ≡ false"))
+nor(27,717,True,[1036,1132])
+nor(27,926,False,[717])
+nor(27,187,True,[1131,248,926])
+for n in (402,1579):
+    transfer(27,n,710)
+    retain(28,n,710)
+nor(28,834,False,[402])
+inv = declare(28, "w28 1696 ≡ level w28 1696")
+proof.append(f"  let inv : w28 1696 ≡ not (w28 834) = {inv} in")
+know(28,1696,True,"grind_qf only (inv,e28x834)")
+discharge(28,1156,1696)
+nor(28,221,False,[1579])
+nor(28,1035,False,[943])
+nor(28,251,True,[1035,221])
+discharge(28,353,251)
+nor(27,525,True,[943,266])
+nor(27,800,False,[525])
+discharge(27,1247,710)
+up = declare(27,f"{channel('w27',1331,657)} ≡ true → {channel('w27',1331,558)} ≡ false → w27 1331 ≡ true")
+know(27,1331,True,f"{up} e27x525 (grind_qf only (e27x1247,e27x800,e27x943))")
+nodes = {key.strip(): val for key,val in names.items()}
+store_bits = []
+for j in range(8):
+    a,idb,dor,db = (nodes[k+str(j)] for k in ("a","idb","dor","db"))
+    [out] = [m for g,m in inc(a) if g == 943]
+    [inv] = [g for g,m in inc(out) if m == 558]
+    [held] = [g for g,m in inc(dor) if m == 558]
+    [(clk,src)] = inc(held)
+    [down] = set(g for g,m in inc(db) if m == 558 and g != 558)
+    [low] = set(g for g,m in inc(down) if m == 657)
+    assert clk == 710 and (idb,558) in inc(src) and (1331,out) in inc(idb)
+    [high] = set(g for g,m in inc(db) if m == 657)
+    assert (dor,657) in inc(high) and (353,558) in inc(high)
+    for i,n in [(27,inv),(27,out),(27,src),(28,dor),(28,low)]:
+        law,simple = gate(f"w{i}",n)
+        ref = declare(i,law)
+        proof.append(f"  let g{n} : {simple} = {ref} in")
+    ac = declare(27,passgate("w27",idb,1331))
+    take = declare(27,passgate("w27",held,710))
+    keep = declare(28,f"w28 710 ≡ false → w28 {held} ≡ w27 {held}")
+    push = declare(28,f"w28 353 ≡ false → w28 {high} ≡ {channel('w28',high,657)}")
+    pull = declare(28,f"w28 353 ≡ false → w28 {down} ≡ {channel('w28',down,657)}")
+    drive = declare(28,f"w28 353 ≡ false → w28 {high} ≡ not (w28 {down}) → w28 {db} ≡ {channel('w28',db,657)}")
+    proof.append(f"  let link : w27 {idb} ≡ w27 {out} = {ac} e27x1331 in")
+    proof.append(f"  let latch : w28 {held} ≡ w27 {src} = {keep} e28x710 ∙ {take} e27x710 in")
+    proof.append(f"  let high : w28 {high} ≡ w28 {dor} = {push} e28x353 in")
+    proof.append(f"  let low : w28 {down} ≡ w28 {low} = {pull} e28x353 in")
+    proof.append(f"  let opposite : w28 {high} ≡ not (w28 {down}) = grind_qf only (high,low,g{low},e28x353) in")
+    proof.append(f"  let driven : w28 {db} ≡ {fold([f'(w28 {g})' for g,m in inc(db) if m == 657])} = {drive} e28x353 opposite in")
+    proof.append(f"  let pin : w28 {db} ≡ w28 {dor} = grind_qf only (high,driven) in")
+    proof.append(f"  let b{j} : w28 {db} ≡ w27 {a} = grind_qf only (pin,g{dor},latch,g{src},link,g{out},g{inv}) in")
+    store_bits.append(f"(w28 {db} ≡ w27 {a})")
+print("""
+abbrev pub StorePath : Wire → Wire → Wire → Wire → Wire → Wire → Type 0
+StorePath w23 w24 w25 w26 w27 w28 =""")
+for i in range(24,29):
+    print("  ((" + ") ×\n   (".join(given[i]) + "))" + (" ×" if i < 28 else ""))
+print("""
+pub store-pins : (w23 w24 w25 w26 w27 w28 : Wire) →
+  StorePath w23 w24 w25 w26 w27 w28 →
+  (Core w26 × (w26 558 ≡ false) × (w26 1171 ≡ true)) → FallingClock w27 →
+  (Core w28 × (w28 558 ≡ false) × (w28 1171 ≡ true)) →
+  w26 89 ≡ true → ir w23 ≡ 0x95 →
+  (w26 335 ≡ true) × (w27 1331 ≡ true) × (w28 1156 ≡ false) ×""")
+print("  ("+" × ".join(store_bits)+")")
+print("store-pins w23 w24 w25 w26 w27 w28 h hi lo out ready code =")
+print("\n".join(proof))
+print("  (e26x335,e27x1331,e28x1156,(b0,b1,b2,b3,b4,b5,b6,b7))")

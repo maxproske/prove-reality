@@ -42,6 +42,8 @@ reads, the first five opcode loads, the registers after SEI, CLD
 and LDX, the LDX operand and counter signals, and both RSYNC writes.
 For LDA it checks the operand, decimal adjustment controls, accumulator,
 zero and negative flags and next PC at samples 51 and 53.
+For STA zp,X it checks the operand, dummy read, indexed address,
+accumulator write and TIA input one half-clock after the CPU drives it.
 
 In this run there were 10,290,865 CPU clocks, including 2,065,298
 held clocks. The score in the switch simulation starts 83 colour

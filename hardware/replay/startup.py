@@ -523,3 +523,41 @@ if second in (0xD8, 0xF8) and (byte(decimal[4], ir) ^ 255) == 0xA2 and (byte(loa
             finally:
                 sample[node] ^= 1
     print("fifth opcode", hex(byte(loaded, ir) ^ 255))
+
+    if byte(fetch, db) == 0x95:
+        arg, dummy, active, out = (bytearray(row(base+i)[6]) for i in (63, 69, 71, 75))
+        incoming = bytearray(row(base+76)[7])
+        x_value = cart[(pc + 3) % 2048]
+        a_value = cart[(pc + 5) % 2048]
+        zp = cart[(pc + 7) % 2048]
+        target = (zp + x_value) % 256
+
+        def check_store():
+            assert byte(arg, addr) == (pc + 7) % 8192 and byte(arg, db) == zp
+            assert byte(dummy, addr) == zp
+            assert arg[89] and dummy[89] and arg[1156] and dummy[1156]
+            assert dummy[335] and active[1331] and not out[353]
+            assert byte(active, unchanged[:8]) == byte(out, db) == a_value
+            assert byte(out, addr) == target and out[421] and not out[1156]
+            assert incoming[124] and not incoming[646]
+            if target < 128:
+                assert byte(incoming, tia_addr) == target % 64
+                assert byte(incoming, tia_data) == a_value
+
+        check_store()
+        for sample, nodes in [(arg, [89, 1156, *addr, *db]),
+                              (dummy, [89, 1156, 335, *addr]),
+                              (active, [1331, *unchanged[:8]]),
+                              (out, [353, 421, 1156, *addr, *db]),
+                              (incoming, [124, 646] + (tia_addr + tia_data if target < 128 else []))]:
+            for node in nodes:
+                sample[node] ^= 1
+                try:
+                    check_store()
+                except AssertionError:
+                    pass
+                else:
+                    raise AssertionError(node)
+                finally:
+                    sample[node] ^= 1
+        print("STA zp,X", hex(target), "byte", hex(a_value))

@@ -224,9 +224,25 @@ RAM and beam phase are arbitrary.
   `Broadcast.Fifth` takes the PC and device state after LDA. With the
   return, bus and cartridge laws it gives a read with SYNC high at
   57 and the corresponding cartridge byte in the IR at 59 ($95 at
-  $1006 on the original cartridge). The remaining physical registers
-  across LDA, execution of the indexed store, physical device state
-  and general execution remain open.
+  $1006 on the original cartridge).
+* For $95 (STA zp,X), `Broadcast.StoreCycle` follows the operand
+  address at 63 from the PC counter and derives RDY at 63 and 69.
+  `ResetStart.store-pins` follows the retained instruction bits into
+  the store decoder at 69. Gate 1331 connects the accumulator to the
+  internal data bus at 71. The eight output stages drive the byte at
+  75 with R/W low. The accumulator comes from LDA through three
+  refresh cycles. For a TIA address, the board transfer laws then
+  give a write at 76–77 with that byte.
+
+  This still uses internal timing and control levels in `IndexedPath`
+  and `StorePath`. `RiotPair.indexed` relates all four accesses to
+  one CPU step given the unindexed read address and direction at 69
+  and the wrapped write address at 75. The write is timed relative
+  to the physical fetch. The model gives four ticks after release.
+  Its initial beam can still carry a pending WSYNC hold, so matching
+  those two time origins remains open. This leaves `CpuOutput` in
+  the television theorem. Physical device state, the other registers
+  across LDA and general execution remain open too.
 * [StartupBus.deliver](StartupBus.antt) combines two separate obligations.
   `Output` requires the CPU address, data and direction for instruction-final
   TIA writes. `Transfer` requires the R/W wire, capture network and
