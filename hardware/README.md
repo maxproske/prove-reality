@@ -234,10 +234,21 @@ RAM and beam phase are arbitrary.
   refresh cycles. For a TIA address, the board transfer laws then
   give a write at 76–77 with that byte.
 
-  This still uses internal timing and control levels in `IndexedPath`
-  and `StorePath`. `RiotPair.indexed` relates all four accesses to
-  one CPU step given the unindexed read address and direction at 69
-  and the wrapped write address at 75. The write is timed relative
+  `ResetStart.x-idle` derives the four disabled X writes after LDX.
+  The X storage cells carry that byte from 41 to 65. The processor
+  puts the operand on the low address bus and grounds the high bits
+  for the dummy read at 69. `ResetVector.binary` proves addition
+  modulo 256 from the sum and carry gates with carry-in and decimal
+  adjustment disabled. `ResetVector.zero-page` follows the result
+  through the low address latches while the high latches retain zero.
+  Thus even a carry out of bit seven leaves the write in page zero.
+
+  `RiotPair.indexed` now gets both addresses and the read direction
+  from those paths. One more `Six` interval yields RDY high and WSYNC
+  clear at 75. The proof still needs the switch, storage and control
+  conditions in `IndexHold`, `IndexedPath`, `StorePath` and `ZeroSelect`,
+  including the bus enables, adder mode and read control at 65.
+  The write is timed relative
   to the physical fetch. The model gives four ticks after release.
   Its initial beam can still carry a pending WSYNC hold, so matching
   those two time origins remains open. This leaves `CpuOutput` in

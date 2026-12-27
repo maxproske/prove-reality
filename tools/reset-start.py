@@ -2064,6 +2064,13 @@ pub keep-a : (p v q : Wire) → Cells p v q → v 943 ≡ true → q 943 ≡ fal
     print("keep-a p v q h hi low off534 =")
     print("\n".join(lines[:32]))
     print("  (" + ",".join(f"bit{n}" for n in cells[:8]) + ")")
+    print("""
+pub keep-x : (p v q : Wire) → Cells p v q → v 943 ≡ true → q 943 ≡ false →
+  q 1186 ≡ false →""")
+    print("  " + " × ".join(f"(q {n} ≡ p {n})" for n in cells[8:16]))
+    print("keep-x p v q h hi low off1186 =")
+    print("\n".join(lines[32:64]))
+    print("  (" + ",".join(f"bit{n}" for n in cells[8:16]) + ")")
     # Loading X only requires preservation of A, Y and S.
     ays = cells[:8] + cells[16:]
     print("""
@@ -3200,14 +3207,14 @@ print("""  (Counter w24 w25 w26 → (w26 710 ≡ true) × (w26 1131 ≡ true) ×
    (AdvancePath w25 w26 v → Counter w26 v z →
     (word z ≡ (word w24 + 2) % 65536) × (pc-storage z ≡ (pc-storage w24 + 2) % 8192) × AddressBus z ×
     (ReturnPath w25 w26 v → Reentry w23 w24 w25 w26 v z) × (v 996 ≡ true) × (v 1011 ≡ false))) ×
-  (NzPath v z → (z 627 ≡ eqb (pad-byte v) 0) × (z 69 ≡ leb 128 (pad-byte v)))
+  (NzPath v z → (z 627 ≡ eqb (pad-byte v) 0) × (z 69 ≡ leb 128 (pad-byte v))) × (w25 1536 ≡ true)
 accumulator w22 w23 w24 w25 w26 l active e23x996 e23x1011 start w27 w28 h path hi lo code =""")
 for j,(i,n) in enumerate(bus_out):
     print(f"  let {name(i,n)} = start.{j} in")
 print("\n".join(resume_proof[len(resume_seed):]))
 print("  let h = path in")
 print("\n".join(a_proof))
-emit_load("e27x1420,e28x534", "e27x1576,e27x1182,e27x1328", a_advance, proof, ")))")
+emit_load("e27x1420,e28x534", "e27x1576,e27x1182,e27x1328", a_advance, proof, ")),e25x1536)")
 
 print("""
 abbrev pub Refetch : Wire → Wire → Wire → Wire → Wire → Wire → Type 0
@@ -3558,3 +3565,65 @@ print("  ("+" × ".join(store_bits)+")")
 print("store-pins w23 w24 w25 w26 w27 w28 h hi lo out ready code =")
 print("\n".join(proof))
 print("  (e26x335,e27x1331,e28x1156,(b0,b1,b2,b3,b4,b5,b6,b7))")
+
+# X is written at CPU sample 41. Follow decoder feedback through
+# both LDA and STA up to the index sample at 65.
+phase_base = 19
+given,proof,facts = [[] for _ in range(29)],[],{}
+for i in range(20,29):
+    know(i,943,i%2 == 1,f"phases.{i-20}")
+for i in (19,23,27):
+    know(i,1011,False,f"strobes.{(i-19)//4}")
+for n in (985,337):
+    proof.append(f"  let d{n} : {gate('w19',n)[1]} = {declare(19,gate('w19',n)[0])} in")
+know(19,1675,True,"grind_qf only (ldx,d985,d337)")
+know(21,1536,True,"t0")
+for i,src in [(22,'lda'),(26,'sta')]:
+    nor(i+1,1214,True,[1011])
+    nor(i+1,879,False,[1214])
+    for n in (119,1675):
+        know(i,n,True,f"grind_qf only {src}")
+        retain(i+1,n,879)
+for i in (20,24):
+    retain(i,1011,943)
+    nor(i,1214,True,[1011])
+    nor(i,879,False,[1214])
+    for reg,bit,inv in ([(1675,337,895)] if i==20 else [(1675,337,895),(119,1626,702)]):
+        retain(i,reg,879)
+        nor(i,bit,False,[reg])
+        nor(i,inv,True,[bit])
+        eq = declare(i+1, f"{channel(f'w{i+1}',reg,inv)} ≡ true → w{i+1} {reg} ≡ w{i} {inv}")
+        know(i+1,reg,True,f"{eq} e{i+1}x943 ∙ e{i}x{inv}")
+for i in (21,23,25,27):
+    nor(i,337,False,[1675])
+    nor(i,895,True,[337])
+    if i!=21:
+        nor(i,1626,False,[119])
+        nor(i,702,True,[1626])
+    nor(i,786,False,[895])
+    nor(i,985,False,[1536 if i==21 else 702])
+    nor(i,1664,False,[895])
+    nor(i,844,True,[786,985,1664])
+    transfer(i,459,943)
+    retain(i+1,459,943)
+    nor(i+1,625,False,[459])
+    nor(i+1,662,True,[625])
+    discharge(i+1,1186,662)
+print("""
+abbrev pub XIdle : Wire → Wire → Wire → Wire → Wire → Wire → Wire → Wire → Wire → Wire → Type 0
+XIdle w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 =""")
+for i in range(19,29):
+    assert len(given[i]) > 1
+    print("  ((" + ") ×\n   (".join(given[i]) + "))" + (" ×" if i < 28 else ""))
+print("""
+pub x-idle : (w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 : Wire) →
+  XIdle w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 →
+  ((w20 943 ≡ false) × (w21 943 ≡ true) × (w22 943 ≡ false) ×
+   (w23 943 ≡ true) × (w24 943 ≡ false) × (w25 943 ≡ true) ×
+   (w26 943 ≡ false) × (w27 943 ≡ true) × (w28 943 ≡ false)) →
+  ((w19 1011 ≡ false) × (w23 1011 ≡ false) × (w27 1011 ≡ false)) →
+  w19 985 ≡ true → w21 1536 ≡ true → ir w22 ≡ 0xA9 → ir w26 ≡ 0x95 →
+  (w22 1186 ≡ false) × (w24 1186 ≡ false) × (w26 1186 ≡ false) × (w28 1186 ≡ false)
+x-idle w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 h phases strobes ldx t0 lda sta =""")
+print("\n".join(proof))
+print("  (e22x1186,e24x1186,e26x1186,e28x1186)")

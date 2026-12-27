@@ -224,6 +224,56 @@ for i, n in enumerate(sums):
     )
 print("  (" + ", ".join(f"r{i}" for i in range(8)) + ")")
 
+# The carry chain alternates polarity. Use the active-high tap at
+# each boundary to prove a local sum and carry at each weight.
+carries = [1285, 505, 1023, 78, 142, 500, 1314]
+assert all(n in cone for n in carries)
+for label, wires in [("left-byte", a), ("right-byte", b), ("sum-out", sums)]:
+    bits = [f"(not (v {n}))" if label == "sum-out" else f"(v {n})" for n in wires]
+    print(f"\nabbrev pub {label} : Wire → ℕ")
+    print(f"{label} v = " + " + ".join(f"cond {x} {1<<i} 0" for i, x in enumerate(bits)))
+
+print("""
+abbrev next-carry : Bool → Bool → Bool → Bool
+next-carry x y c = (x && y) || (c && (x || y))
+
+abbrev sum-bit : Bool → Bool → Bool → Bool
+sum-bit x y c = cond c (cond x y (not y)) (cond x (not y) y)
+
+full-add : (x y c s d : Bool) (k : ℕ) → s ≡ sum-bit x y c → d ≡ next-carry x y c →
+  cond s k 0 + cond d (2 * k) 0 ≡ cond x k 0 + cond y k 0 + cond c k 0""")
+for x in ("true", "false"):
+    for y in ("true", "false"):
+        for c in ("true", "false"):
+            print(f"full-add {x} {y} {c} s d k h p = omega only (ap {{B = ℕ}} (λ t. cond t k 0) h, ap {{B = ℕ}} (λ t. cond t (2 * k) 0) p)")
+print("""
+carry-weight : (b : Bool) → cond b 256 0 ≡ 256 * cond b 1 0
+carry-weight true = refl
+carry-weight false = refl
+
+pub binary : (v : Wire) → Sum v → v 1165 ≡ true → v 1372 ≡ false →
+  sum-out v ≡ (left-byte v + right-byte v) % 256
+binary v h cin dc =""")
+print("\n".join(facts))
+for i, (x, y, s) in enumerate(zip(a, b, sums)):
+    c = f"(v {carries[i-1]})" if i else "false"
+    src = f"(v {x}) (v {y}) {c}"
+    d = f"(v {carries[i]})" if i < 7 else f"(next-carry {src})"
+    lo = cone.index(sums[i - 2]) + 1 if i > 1 else 0
+    hi = max(cone.index(s), cone.index(carries[i])) if i < 7 else cone.index(s)
+    evidence = ", ".join(["cin", "dc"] + [f"e{n}" for n in cone[lo:hi + 1]])
+    print(f"  let bit{i} : not (v {s}) ≡ sum-bit {src} = grind_qf only ({evidence}) in")
+    carry = "refl"
+    if i < 7:
+        carry = f"cout{i}"
+        print(f"  let {carry} : {d} ≡ next-carry {src} = grind_qf only ({evidence}) in")
+    print(f"  let add{i} = full-add {src} (not (v {s})) {d} {1<<i} bit{i} {carry} in")
+print(f"""  let small : sum-out v < 256 = grind_qf in
+  let total : sum-out v + cond {d} 256 0 ≡ left-byte v + right-byte v =
+    omega only (add0,add1,add2,add3,add4,add5,add6,add7) in
+  omega only (small,total,carry-weight {d})
+""")
+
 # Low byte travels through the binary adder. High byte bypasses the
 # adder. The intervening PHI2 sample stores the low result inverted.
 result = family("alu")
@@ -683,3 +733,94 @@ storage rom cpu h =
   let small : pc-storage t < 8192 = grind_qf in
   omega only (small,boot rom cpu h,multiple (t 49) 1,multiple (t 1551) 2,multiple (t 205) 4)
 """)
+
+# Indexed zero-page addressing. u is the operand read, r the dummy
+# read, v the store. q and p are the intervening low phases.
+def indexed_path():
+    terms, lines = [], []
+
+    def law(term):
+        terms.append(term)
+        return f"h.{len(terms)-1}"
+
+    def bit(label, equality, proof):
+        lines.append(f"  let {label} : {equality} = {proof} in")
+
+    def switch(w, n, g, other, active):
+        assert follow(n, g) == other
+        return law(passgate(w, n, g)) + " " + active
+
+    for i, x in enumerate(family("x")):
+        sb = family("sb")[i]
+        out = follow(x, 943)
+        [neg] = [g for g, m in inc(out) if m == 558]
+        assert (x, 558) in inc(neg)
+        bit("xn", f"q {neg} ≡ not (q {x})", law(gate("q", neg)[0]))
+        bit("xp", f"q {out} ≡ not (q {neg})", law(gate("q", out)[0]))
+        sb_in = switch("q", sb, 1263, out, "xsb")
+        left = switch("q", a[i], 549, sb, "sba")
+        right = switch("q", b[i], 437, ad[i], "adl")
+        direct = switch("q", ad[i], 1564, links[i], "dl")
+        bit(f"base{i}", f"q {ad[i]} ≡ u {db[i]}", f"{direct} ∙ input.{i}")
+        ha = law(f"r {a[i]} ≡ q {a[i]}")
+        hb = law(f"r {b[i]} ≡ q {b[i]}")
+        bit(f"x{i}", f"r {a[i]} ≡ q {x}", f"{ha} ∙ {left} ∙ {sb_in} ∙ grind_qf only (xn,xp)")
+        bit(f"y{i}", f"r {b[i]} ≡ u {db[i]}", f"{hb} ∙ {right} ∙ base{i}")
+        choose = switch("r", mux[i], 921, sums[i], "add")
+        sample = switch("r", inv[i], 943, mux[i], "high")
+        hold = law(f"p 943 ≡ false → p {inv[i]} ≡ r {inv[i]}")
+        bit("held", f"p {inv[i]} ≡ r {sums[i]}", f"{hold} off ∙ {sample} ∙ {choose}")
+        bit("inverted", f"p {result[i]} ≡ not (p {inv[i]})", law(gate("p", result[i])[0]))
+        drive = switch("p", ad[i], 1015, result[i], "alu")
+        bit(f"sum{i}", f"p {ad[i]} ≡ not (r {sums[i]})", f"{drive} ∙ inverted ∙ ap not held")
+    for i in range(8, 13):
+        g = 229 if i == 8 else 203
+        bit(f"base{i}", f"q {ad[i]} ≡ false",
+            switch("q", ad[i], g, 558, "zero" if i == 8 else "rest"))
+
+    for phase, nxt, prefix, latch, clk, active, other, enable in [
+        ("q", "r", "base", "first", "phi", "high", "nh", "lo"),
+        ("p", "v", "sum", "last", "low", "end", "ne", "load"),
+    ]:
+        for i, n in enumerate(cell):
+            j = 6*i + max(0, i-8)
+            mid = follow(n, 639 if i < 8 else 821)
+            src = follow(mid, 710)
+            down = follow(n, 943)
+            [pos] = [g for g, m in inc(down) if m == 558]
+            val = (f"not (u {db[i]})" if prefix == "base" else f"r {sums[i]}") if i < 8 else "true"
+            if prefix == "sum" and i >= 8:
+                bit("lat", f"p {n} ≡ true", f"last.{j+6} keep off ∙ basebit{i}")
+            else:
+                bit("inv", f"{phase} {src} ≡ not ({phase} {ad[i]})", f"{latch}.{j}")
+                pin = enable if i < 8 else "upper"
+                bit("lat", f"{phase} {n} ≡ {val}",
+                    f"{latch}.{j+2} {pin} ∙ {latch}.{j+1} {clk} ∙ inv ∙ grind_qf only {prefix}{i}")
+            bit("pos", f"{phase} {pos} ≡ not ({phase} {n})", f"{latch}.{j+3}")
+            bit("neg", f"{phase} {down} ≡ not ({phase} {pos})", f"{latch}.{j+4}")
+            bit(f"{prefix}bit{i}", f"{nxt} {n} ≡ {val}",
+                f"{latch}.{j+5} {active} {other} ∙ grind_qf only (neg,pos,lat)")
+
+    group("ZeroPath", "uqrpv", terms)
+    print("abbrev pub x-byte : Wire → ℕ\nx-byte q =")
+    print("  " + " + ".join(f"cond (q {n}) {1<<i} 0" for i,n in enumerate(family("x"))))
+    print("""
+pub zero-page : (u q r p v : Wire) → ZeroPath u q r p v → Data u q →
+  Latch u q r → Buffers r → Latch r p v → Buffers v →
+  u 943 ≡ true → q 710 ≡ true → r 943 ≡ true → r 710 ≡ false →
+  p 710 ≡ true → p 943 ≡ false → v 943 ≡ true → v 710 ≡ false →
+  q 1263 ≡ true → q 549 ≡ true → q 437 ≡ true → q 1564 ≡ true →
+  q 229 ≡ true → q 203 ≡ true → q 639 ≡ true → q 821 ≡ true →
+  r 921 ≡ true → p 1015 ≡ true → p 639 ≡ true → p 821 ≡ false →
+  (pads r ≡ pad-byte u) × (left-byte r ≡ x-byte q) ×
+  (right-byte r ≡ pad-byte u) × (pads v ≡ sum-out r)
+zero-page u q r p v h d first fr last fv up phi high nh low off end ne
+    xsb sba adl dl zero rest lo upper add alu load keep =
+  let input = latched u q d up phi in""")
+    print("\n".join(lines))
+    for j,(name,source,count) in enumerate([("basebit","address r fr ∙ ",13),("x","",8),("y","",8),("sumbit","address v fv ∙ ",13)]):
+        args = ",".join(f"{name}{i}" for i in range(count))
+        print(("  (" if j == 0 else "   ") + source + f"grind_qf only ({args})" + (")" if j == 3 else ","))
+
+
+indexed_path()
