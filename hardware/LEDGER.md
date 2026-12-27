@@ -359,3 +359,27 @@ VDEL, serializer drive and local electrical laws remain conditional.
   build 240.74 s. The screen binary was unchanged. The 200-file
   input manifest SHA-256 was
   `51f5a61343be4fd68472f2578b59520570030111a940b3eea964eadf8a85b6c0`.
+
+### Palette over the entire run
+
+* Both television entries now conclude [Choice](TopPalette.antt) for
+  the same RAM pair as the finished car and the colour writes. Rebase
+  two abstract RAM cells at each instruction outside the builder and
+  use the checked successor relation for all exits. A qualifying car
+  cannot be at the initial TOP. No limit on time since the finish.
+* Trying to derive `Active` from the finish tests fails. In a timed
+  instruction-level control with fixed colour switch and idle input
+  after VSYNC 508, lane 0 kept distance $61, status $00 and BCD
+  $05/$57/$78 while the pair changed to $00/$F7 at VSYNC 29,952 and
+  $02/$F7 at 30,208. Attract mode requires different signal analysis.
+  This control supplies no premise to the proof.
+* Seven proof mutations failed. The previous `raster` accepted 36 ROM
+  changes including 16 mirrored RAM stores. The new one rejected them
+  all. Both accepted the original before and after. Hyperfine, one
+  warmup and five runs of ten checks each, measured 1.126 ± 0.011 s
+  before and 1.217 ± 0.015 s after, including container entry.
+* Fresh native AnTT checked 9,578 declarations in 12.03 s. Both
+  kernels checked 21,470 items in 1.88 s. Stock trial 28.50 s, build
+  309.98 s, 201 files, input manifest SHA-256
+  `8c629d78e16e04ec07f3d23fcef692345aa2f526d28cff5013ca1668ebae851d`.
+  The same executable proved `screen` on the original in 411.61 s.

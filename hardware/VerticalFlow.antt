@@ -54,9 +54,14 @@ Path rom keys c d =
   let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
   (i : ℕ) → 273 ≤ i → Checked rom (r i).0 × (passage (r i).0.pc (r (suc i)).0.pc ≡ true)
 
-pub path : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
-  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom → Path rom keys c d
-path rom keys c d bound reset wired init graph i late =
+-- Keep the RAM witness with the very same graph member as the CPU.
+-- Other per-instruction checks can use it with step-sound as well.
+pub member : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom →
+  (i : ℕ) → 273 ≤ i →
+  let r = λ (k : ℕ). run Machine (bus rom keys) k c d in
+  (h : Checked rom (r i).0) × Keeps (r 273).1.ram h.0 (r i).1.ram
+member rom keys c d bound reset wired init graph i late =
   let b = bus rom keys in let dev = device rom keys in let ram = λ (z : Machine). z.ram in
   let wire = wiring rom keys in let t = run Machine b 273 c d in let r = run Machine b i c d in
   let fine = λ (k : ℕ). (console-bound Machine rom dev ram wire bound d c reset wired k).0 in
@@ -66,9 +71,18 @@ path rom keys c d bound reset wired init graph i late =
   let s = active.0.0 in
   let here : Checked rom r.0 = (s, subst (Holds s) (sym suffix.0) active.0.1, active.0.2) in
   let kept = subst (λ z. Keeps t.1.ram s z.ram) (sym suffix.1) active.2 in
+  (here,kept)
+
+pub path : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom → Path rom keys c d
+path rom keys c d bound reset wired init graph i late =
+  let b = bus rom keys in let t = run Machine b 273 c d in let r = run Machine b i c d in
+  let h = member rom keys c d bound reset wired init graph i late in
+  let fine = (console-bound Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys)
+    bound d c reset wired i).0 in
   let one : (run Machine b 1 r.0 r.1).0 ≡ (step Machine b r.0 r.1).0 = grind only in
-  let next = (join Machine b i 1 (suc i) c d omega (fine i)).0 ∙ one in
-  (here, ap (λ z. passage r.0.pc z.pc) next ∙ pass rom keys r.0 r.1 t.1.ram here kept)
+  let next = (join Machine b i 1 (suc i) c d omega fine).0 ∙ one in
+  (h.0, ap (λ z. passage r.0.pc z.pc) next ∙ pass rom keys r.0 r.1 t.1.ram h.0 h.1)
 
 -- Both cars start at distance zero. A qualified TOP cannot be the
 -- first one. Draws then forces at least one earlier drawing endpoint.

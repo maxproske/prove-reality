@@ -992,10 +992,19 @@ The checker can also be run separately with the `palette` argument.
 For ink luminance 0 and background 6, bits 2 and 3 of `flip` must
 be clear, bits 2 and 3 of `mask` must be set and bit 1 cannot be set
 in both operands. This holds for $00/$FF and $00/$0F. The initial
-$00/$00 and any mask with bit 3 cleared fail the test. The receiver
-still requires this palette condition. It is separate from the
-receiver's nonblank check and the car's finish and disqualification
-tests. No proof yet establishes it for every readable finish.
+$00/$00 and any mask with bit 3 cleared fail the test.
+
+[TopPalette.choices](TopPalette.antt) classifies the actual pair at
+the TOP that supplies both strips. The distance test excludes the
+initial TOP. The last VSYNC clear starts the proof. The checker tracks
+every exit from the palette builder ($F298 through $F2BF) and checks
+every other instruction with RAM cells 4 and 5 marked relative to
+their current values. The other cells retain their meanings, including
+stack bytes read by RTS. The proof admits both normal pairs and
+arbitrary phase with mask $07 or $F7. The latter two masks occur in
+attract mode. The fixed threshold receiver still requires the normal
+contrast condition, separately from its nonblank check and the car's
+finish and disqualification tests.
 
 On both captured lanes the loads were $00, $CC and $00 in execution
 order. The switch check matched 154,188 cell transitions. Flipping

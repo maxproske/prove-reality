@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 modules=(Pla Tia Ready Fetch Timer Startup Graphics Luma Ball Divider Blank Motion Positioning Provenance Capture StripTime DotStore Glass Continuous Alignment Overlay Spacing SpacingMove Retention Contact Install Tint Back Paint Overlap Phase DotWidth Point BallCount BallClock Ctrl Sync After Ports Colour Swatch Clear Previous WsStore WsEdge ClockPad BoardSync BoardContact NextPc EntryFetch Composite ReceiverLock StripBoard StripSelect ClockRun Filter Missile Playfield PfStore FreeClock GatedClock ResetHold PhaseLock StartupBus IoSelect RiotPair ResetVector ResetStart Readout FieldWrite StartupLock RasterLock WriteStream Palette Held Horizontal StartupMatch Acquisition Broadcast Pads)
 
-modules+=(VerticalFlow VerticalSync VerticalMargins)
+modules+=(VerticalFlow VerticalSync VerticalMargins TopPalette)
 modules+=(Deflection Coupling Refine Processor Sweep Transmitter)
 modules+=(SocketBus Untimed Wsync Release Erase)
 modules+=(PlayerStrip)

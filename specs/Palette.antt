@@ -1,8 +1,9 @@
 -- The whole drawing interval after the indexed palette loop.
-from RattleGenerated.Prelude use List, Some, ℕ, ◌≡◌
-from native.List use get_elem?, get_or
-from Rattle.dragster.types use lift-State as State, Kept, Lost, Draw
-from Rattle.dragster.specs.Abstract use Under, Closed, Good, top_state
+from RattleGenerated.Prelude use
+  Bool, List, Some, None, cond, eqb, leb, not, true, false, ℕ, ◌≡◌, ◌&&◌, ◌||◌
+from native.List use get_elem?, get_or, set
+from Rattle.dragster.types use lift-State as State, lift-Next as Next, lift-Cell as Cell, One, Two, Stuck, Kept, Lost, Byte, Draw
+from Rattle.dragster.specs.Abstract use Under, Closed, Good, top_state, a_step
 from Rattle.dragster.specs.Bound use DRAWN, TOP
 
 abbrev pub PaletteKept : State → Type 0
@@ -18,3 +19,51 @@ PaletteSafe rom =
   ((s : State) × (get_elem? seen 0 ≡ Some s) × Under (top_state 0xF024 0) s) ×
   ((k : ℕ) × (t : State) × (get_elem? seen k ≡ Some t) × Under (top_state 0xF024 1) t) ×
   Closed rom seen DRAWN TOP (Good Draw) × PaletteAll seen
+
+-- The first clear can overwrite $84 and $85. The same loop on Reset
+-- starts with X=$B9 and exits at X=0. Check that every edge after the
+-- first clear stays out of the part that can reach those two stores.
+abbrev pub clearing : ℕ → ℕ → Bool
+clearing pc x = leb 0xF006 pc && leb pc 0xF00A && leb 1 x && leb x 0x85
+
+-- An unknown X cannot excuse an instruction (fallback 0), or establish
+-- that a successor in the loop is past the two stores (fallback 1).
+abbrev pub initial_clear : State → ℕ → Bool
+initial_clear s fallback = clearing s.pc (elim s.x [ None ↦ fallback | Some x ↦ x ])
+
+abbrev pub building : ℕ → Bool
+building pc = leb 0xF298 pc && leb pc 0xF2BF
+
+-- When the palette builder exits, both normal selections require
+-- zero phase. In attract mode the phase can depend on the idle byte.
+abbrev pub selected_cells : Cell → Cell → Bool
+selected_cells flip Kept = false
+selected_cells flip Lost = false
+selected_cells flip (Byte v) = eqb v 7 || eqb v 247 || ((eqb v 15 || eqb v 255) &&
+  elim flip [ Byte u ↦ eqb u 0 | Kept ↦ false | Lost ↦ false ])
+
+abbrev pub selected_pair : State → Bool
+selected_pair t = selected_cells (get_or t.ram 4 Lost) (get_or t.ram 5 Lost)
+
+-- Rebase the two Kept marks at this instruction only. The rest of
+-- RAM, including both bytes used by RTS, keeps its original meaning.
+abbrev pub mark_pair : State → State
+mark_pair s = record s { ram = set (set s.ram 4 Kept) 5 Kept }
+
+abbrev pub kept_pair : State → Bool
+kept_pair t = elim (get_or t.ram 4 Lost) [ Kept ↦ true | Byte v ↦ false | Lost ↦ false ] &&
+              elim (get_or t.ram 5 Lost) [ Kept ↦ true | Byte v ↦ false | Lost ↦ false ]
+
+abbrev pub palette_edge : Bool → State → Bool
+palette_edge inside t = not (initial_clear t 1) &&
+  cond inside (building t.pc || selected_pair t) (kept_pair t)
+
+abbrev pub palette_edges : Bool → Next → Bool
+palette_edges inside Stuck = false
+palette_edges inside (One t) = palette_edge inside t
+palette_edges inside (Two t u) = palette_edge inside t && palette_edge inside u
+
+abbrev pub palette_at : List ℕ → State → Bool
+palette_at rom s =
+  let inside = building s.pc in
+  initial_clear s 0 || palette_edges inside (a_step rom (cond inside s (mark_pair s)))

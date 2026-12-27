@@ -1,0 +1,225 @@
+-- The palette inputs at TOP, on the same history as the two lanes.
+-- Begin at the last VSYNC clear. Inside the builder the two bytes may
+-- be in flight. Every exit classifies them, every other step keeps them.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, Option, Some, None, cond, eqb, true, false, inl, inr, refl, ℕ,
+  ◌%◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌
+from native.List use get_or, set, length-set, get_or-set_same, get_or-set-ne
+from native.Bits use test_bit, test_bit_def
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use step, run
+from Rattle.dragster.types use lift-State as State, lift-Next as Next, lift-Cell as Cell, One, Two, Stuck, Kept, Lost, Byte
+from Rattle.dragster.specs.Abstract use Fits, Holds, Keeps, Agrees, a_step
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Bound use Bound, Lift, Wired, Draws, vector, TOP, machine
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.specs.Palette use
+  clearing, initial_clear, building, selected_cells, selected_pair, mark_pair, kept_pair, palette_edge, palette_edges
+from Rattle.dragster.specs.Position use Initialized
+from Rattle.dragster.specs.Scope use RasterSafe
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Console use console-bound, replay-step
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring
+from Rattle.dragster.crate.proofs.Palette use Visible, colour, mono
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.crate.proofs.Quiet use Checked
+from Rattle.dragster.crate.proofs.Sound use Meets, Steps, step-sound
+from Rattle.dragster.crate.proofs.VerticalFlow use member, path, epoch
+
+abbrev pub Choice : ℕ → ℕ → Type 0
+Choice flip mask =
+  ((flip ≡ 0) × ((mask ≡ 15) ⊎ (mask ≡ 255))) ⊎ ((mask ≡ 7) ⊎ (mask ≡ 247))
+
+abbrev Pair : (ℕ → ℕ) → Type 0
+Pair ram = Choice (ram 4 % 256) (ram 5 % 256)
+
+abbrev Live : Cpu → (ℕ → ℕ) → Type 0
+Live c ram = (clearing c.pc c.x ≡ false) × ((building c.pc ≡ true) ⊎ Pair ram)
+
+-- Set a Kept marker relative to the *current* byte. Neither the
+-- concrete RAM nor the other 127 reference bytes change.
+abbrev remember : (ℕ → ℕ) → (ℕ → ℕ) → ℕ → ℕ → ℕ
+remember before ram i j = cond (eqb j i) (ram i) (before j)
+
+mark : (before ram : ℕ → ℕ) (s : State) (i : ℕ) → i < 128 → Keeps before s ram →
+  Keeps (remember before ram i) (record s { ram = set s.ram i Kept }) ram
+mark before ram s i small h =
+  (length-set s.ram i Kept ∙ h.0, λ j lt.
+    let cases : (j ≡ i) ⊎ ((j < i) ⊎ (i < j)) = omega in
+    elim cases [
+      inl same ↦
+        let cell : get_or (set s.ram i Kept) j Lost ≡ Kept =
+          ap (λ k. get_or (set s.ram i Kept) k Lost) same ∙
+          get_or-set_same s.ram i Kept Lost (omega only (small,h.0)) in
+        subst (λ u. Agrees u (remember before ram i j) (ram j)) (sym cell) (grind only same)
+    | inr apart ↦
+        let cell = get_or-set-ne s.ram i j Kept Lost (λ e. absurd (omega only (e,apart))) in
+        let keep : remember before ram i j ≡ before j = grind only apart in
+        subst (λ u. Agrees u (remember before ram i j) (ram j)) (sym cell)
+          (subst (λ n. Agrees (get_or s.ram j Lost) n (ram j)) (sym keep) (h.1 j lt))
+    ])
+
+-- Both uses of the default X are conservative for a missing index.
+index : (p x : ℕ) (k : Option ℕ) → Fits k x →
+  let value : ℕ → ℕ = λ fallback. elim k [ None ↦ fallback | Some i ↦ i ] in
+  (clearing p x ≡ false → clearing p (value 0) ≡ false) ×
+  (clearing p (value 1) ≡ false → clearing p x ≡ false)
+index p x None h = (λ _. grind only, λ ok. grind only ok)
+index p x (Some i) h = (λ ok. grind only (h,ok), λ ok. grind only (h,ok))
+
+-- Read the two checked exits using the actual post-instruction RAM.
+cells : (u v : Cell) (a b x y : ℕ) → Agrees u a x → Agrees v b y →
+  selected_cells u v ≡ true → Choice (x % 256) (y % 256)
+cells u Kept a b x y first second ok = absurd (grind_qf only ok)
+cells u Lost a b x y first second ok = absurd (grind_qf only ok)
+cells Kept (Byte v) a b x y first second ok = inr (grind only (ok,second))
+cells Lost (Byte v) a b x y first second ok = inr (grind only (ok,second))
+cells (Byte u) (Byte v) a b x y first second ok = grind only (ok,first,second)
+
+unchanged : (u : Cell) (a x : ℕ) → Agrees u a x →
+  elim u [ Kept ↦ true | Byte v ↦ false | Lost ↦ false ] ≡ true → x ≡ a
+unchanged Kept a x h ok = h
+unchanged Lost a x h ok = absurd (grind_qf only ok)
+unchanged (Byte v) a x h ok = absurd (grind_qf only ok)
+
+preserved : (t : State) (before ram : ℕ → ℕ) → Keeps before t ram →
+  kept_pair t ≡ true → Pair before → Pair ram
+preserved t before ram h ok pair =
+  let f = unchanged (get_or t.ram 4 Lost) (before 4) (ram 4) (h.1 4 omega) (grind_qf only ok) in
+  let m = unchanged (get_or t.ram 5 Lost) (before 5) (ram 5) (h.1 5 omega) (grind_qf only ok) in
+  subst (λ v. Choice (ram 4 % 256) (v % 256)) (sym m)
+    (subst (λ u. Choice (u % 256) (before 5 % 256)) (sym f) pair)
+
+past : (t : State) (c : Cpu) → Holds t c → initial_clear t 1 ≡ false → clearing c.pc c.x ≡ false
+past t c h ok =
+  ap (λ p. clearing p c.x) h.0 ∙ (index t.pc c.x t.x h.2).1 ok
+
+edge : (inside : Bool) (before : ℕ → ℕ) (t : State) (c : Cpu) (b : Atari) →
+  Meets before t c b → palette_edge inside t ≡ true → (inside ≡ false → Pair before) → Live c b.ram
+edge true before t c b h ok old =
+  (past t c h.0 (grind_qf only ok),
+   elim (either (building t.pc)) [
+     inl still ↦ inl (ap building h.0.0 ∙ still)
+   | inr left ↦
+       let selected : selected_pair t ≡ true = grind_qf only (ok,left) in
+       inr (cells (get_or t.ram 4 Lost) (get_or t.ram 5 Lost) (before 4) (before 5)
+         (b.ram 4) (b.ram 5) (h.1.1 4 omega) (h.1.1 5 omega) selected)
+   ])
+edge false before t c b h ok old =
+  (past t c h.0 (grind_qf only ok), inr (preserved t before b.ram h.1 (grind_qf only ok) (old refl)))
+
+edges : (inside : Bool) (before : ℕ → ℕ) (next : Next) (r : Cpu × Atari × Option ℕ) →
+  Steps before next r → palette_edges inside next ≡ true →
+  (inside ≡ false → Pair before) → Live r.0 r.1.ram
+edges inside before Stuck r h ok old = absurd (grind_qf only ok)
+edges inside before (One t) r h ok old = edge inside before t r.0 r.1 h.0 ok old
+edges inside before (Two t u) r h ok old =
+  elim h.0 [
+    inl a ↦ edge inside before t r.0 r.1 a (grind_qf only ok) old
+  | inr b ↦ edge inside before u r.0 r.1 b (grind_qf only ok) old
+  ]
+
+-- In the builder, use the original graph's actual register and RAM
+-- facts. Elsewhere, both writes of an RMW and both stack pushes of a
+-- JSR are checked by a_step, with the 13-bit RAM decode for each.
+advance : (rom : List ℕ) (world before : ℕ → ℕ) (s : State) (c : Cpu) (b : Atari) →
+  Holds s c → Keeps before s b.ram → (inside : Bool) → (inside ≡ true) ⊎ Pair b.ram →
+  palette_edges inside (a_step rom (cond inside s (mark_pair s))) ≡ true →
+  let r = step Atari (machine rom world) c b in Live r.0 r.1.ram
+advance rom world before s c b h kept true old ok =
+  edges true before (a_step rom s) (step Atari (machine rom world) c b)
+    (step-sound rom world before s c b h kept) ok (λ bad. absurd (grind_qf only bad))
+advance rom world before s c b h kept false old ok =
+  let one = remember before b.ram 4 in
+  let both = remember one b.ram 5 in
+  let first = mark before b.ram s 4 omega kept in
+  let second = mark one b.ram (record s { ram = set s.ram 4 Kept }) 5 omega first in
+  let pair : Pair both = elim old [ inl bad ↦ absurd (grind_qf only bad) | inr p ↦ p ] in
+  edges false both (a_step rom (mark_pair s)) (step Atari (machine rom world) c b)
+    (step-sound rom world both (mark_pair s) c b h second) ok (λ _. pair)
+
+-- Lift the instruction proof to the bus actually used for this race.
+-- Its peripheral answers may vary with the absolute release time.
+next : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (before : ℕ → ℕ) →
+  (h : Checked rom c) → Keeps before h.0 d.ram → Live c d.ram →
+  let r = step Machine (bus rom keys) c d in Live r.0 r.1.ram
+next rom keys c d before h kept live =
+  let s = h.0 in
+  let inside = building s.pc in
+  let clear = (index s.pc c.x s.x h.1.2).0 (ap (λ p. clearing p c.x) (sym h.1.0) ∙ live.0) in
+  let ok : palette_edges inside (a_step rom (cond inside s (mark_pair s))) ≡ true =
+    grind_qf only (clear,h.2.3) in
+  let w = replay-step Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) c d in
+  let b : Atari = record { ram = d.ram; heard = 0 } in
+  let old = subst (λ p. (building p ≡ true) ⊎ Pair d.ram) h.1.0 live.1 in
+  let result = advance rom w.0 before s c b h.1 kept inside old ok in
+  subst (Live (step Machine (bus rom keys) c d).0) w.1.1
+    (subst (λ u. Live u (step Atari (machine rom w.0) c b).1.ram) w.1.0 result)
+
+-- A simple induction on absolute instruction numbers. No bound on
+-- the number of polls or frames is used.
+carry : (P : ℕ → Type 0) (k : ℕ) → P k → ((i : ℕ) → k ≤ i → P i → P (suc i)) →
+  (j : ℕ) → k ≤ j → P j
+carry P k start step zero lo = subst P (omega only lo) start
+carry P k start step (suc j) lo =
+  let cases : (k ≡ suc j) ⊎ (k ≤ j) = omega only lo in
+  elim cases [
+    inl here ↦ subst P here start
+  | inr earlier ↦ step j earlier (carry P k start step j earlier)
+  ]
+
+pub choices : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j x : ℕ) →
+  Bound rom → Lift rom → c.pc ≡ vector rom → Wired c → Draws rom → Initialized rom → RasterSafe rom →
+  let r = run Machine (bus rom keys) j c d in
+  r.0.pc ≡ TOP → x < 2 → 0x61 ≤ (car r.1.ram x).far →
+  Choice (r.1.ram 4 % 256) (r.1.ram 5 % 256)
+choices rom keys c d j x bound lift reset wired draws init graph top lane over =
+  let b = bus rom keys in
+  let r = λ (i : ℕ). run Machine b i c d in
+  let valid = path rom keys c d bound reset wired init graph in
+  let last = epoch rom keys c d j j x lift draws init reset wired valid top (λ i lo _. lo) lane over in
+  let k = last.0 in
+  let P = λ (i : ℕ). Live (r i).0 (r i).1.ram in
+  let start : P k = (grind only last.3,inl (grind only last.3)) in
+  let follow : (i : ℕ) → k ≤ i → P i → P (suc i) = λ i lo prev.
+    let here = member rom keys c d bound reset wired init graph i (omega only (lo,last.1)) in
+    let after = next rom keys (r i).0 (r i).1 (r 273).1.ram here.0 here.1 prev in
+    let fine = (console-bound Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys)
+      bound d c reset wired i).0 in
+    let split = join Machine b i 1 (suc i) c d omega fine in
+    let cpu : (r (suc i)).0 ≡ (step Machine b (r i).0 (r i).1).0 = split.0 ∙ grind only in
+    let dev : (r (suc i)).1 ≡ (step Machine b (r i).0 (r i).1).1 = split.1 ∙ grind only in
+    subst (λ z. Live (r (suc i)).0 z.ram) (sym dev)
+      (subst (λ u. Live u (step Machine b (r i).0 (r i).1).1.ram) (sym cpu) after) in
+  elim (carry P k start follow j (omega only last.2)).1 [
+    inl inside ↦ absurd (grind only (top,inside))
+  | inr pair ↦ pair
+  ]
+
+pub contrast : (flip mask : ℕ) → Choice flip mask → Visible flip mask ⊎ (test_bit mask 3 ≡ false)
+contrast flip mask h =
+  elim h [
+    inl normal ↦ inl (subst (λ u. Visible u mask) (sym normal.0)
+      (elim normal.1 [
+         inl bw ↦ subst (Visible 0) (sym bw) mono
+       | inr rgb ↦ subst (Visible 0) (sym rgb) colour
+       ]))
+  | inr dark ↦ inr (elim dark [
+      inl bw ↦ ap (λ v. test_bit v 3) bw ∙ test_bit_def 7 3
+    | inr rgb ↦ ap (λ v. test_bit v 3) rgb ∙ test_bit_def 247 3
+    ])
+  ]
+
+-- Distance alone suffices to rule out the initial TOP. This covers
+-- both lanes, even on a later picture displaying a parked car.
+pub classify : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j x : ℕ) →
+  Bound rom → Lift rom → c.pc ≡ vector rom → Wired c → Draws rom → Initialized rom → RasterSafe rom →
+  let r = run Machine (bus rom keys) j c d in
+  r.0.pc ≡ TOP → x < 2 → 0x61 ≤ (car r.1.ram x).far →
+  Visible (r.1.ram 4 % 256) (r.1.ram 5 % 256) ⊎ (test_bit (r.1.ram 5 % 256) 3 ≡ false)
+classify rom keys c d j x bound lift reset wired draws init graph top lane over =
+  let ram = (run Machine (bus rom keys) j c d).1.ram in
+  contrast (ram 4 % 256) (ram 5 % 256)
+    (choices rom keys c d j x bound lift reset wired draws init graph top lane over)
