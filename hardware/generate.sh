@@ -10,7 +10,7 @@ modules+=(SocketBus Untimed Wsync Release Erase)
 modules+=(PlayerStrip Spectrum Carrier Calibration)
 modules+=(PortHold ColourAccess FieldAccess PaintHistory PaintFlow PaintSupply)
 modules+=(PlayerGuard PlayerConfig PlayerSources PlayerSerial PlayerSpacing PlayerClear)
-modules+=(PlayerPrefix RasterCircuit RasterCommands StartupPad ReadDirection BranchPad ChipPad FetchCycle FetchWait MissileCells FieldColumns)
+modules+=(PlayerPrefix RasterCircuit RasterCommands StartupPad ReadDirection BranchPad ChipPad LoopControl FetchCycle FetchWait MissileCells FieldColumns)
 for module in "${modules[@]}"; do
     if [[ -e proofs/$module.antt ]] || grep -qx "pub mod $module" proofs/Lib.antt; then
         echo "Use a clean checkout. Found $module" >&2

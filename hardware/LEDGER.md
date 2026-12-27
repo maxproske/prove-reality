@@ -17,7 +17,7 @@ still required of the chip histories.
 | Cartridge | [screen](../src/scope.rt) checks the length, program, font, `Bound`, `Lift`, `Fastest 167`, stages, kernel and `Hardware`. Its inputs are the very same bytes in the machine bus, vector and glyphs. Identity of the dump against [the recorded digest](../PROOF.md) is external. |
 | Start of clocks | [GatedClock](GatedClock.antt) takes adjacent switch and retention laws and alternating CLK0. [Cable](ClockRun.antt) connects the chip clocks. `Warm` takes reset pin and cell laws, WSYNC and held-cycle wiring. The frame still requires inactive RSYNC over the initial reference interval and normalized RES release. |
 | Reset to vector | `ResetWires` supplies reset cycles and bus direction. [Networks and VectorLaws](../tools/reset-start.py) require the settled switch, precharge, retention and bus laws on the prefix, including cartridge responses. They give a reset PC and byte registers. The `First → ... Mask` result is a separate conditional branch. It does not imply the later CPU trace. |
-| Processor and board | [Processor](Processor.antt) derives `CpuOutput`. The general entry point takes a live fetch and device relation. On the cold route [FetchWait](FetchWait.antt) derives the wait function, `Instruction` and device relation. [FetchCycle.Core](FetchCycle.antt) still needs the held-fetch and unstalled instruction simulations, with a live relation at count 1,028. The startup inputs include `EntryGates`, `LoopWires` and the [direction circuit](BranchPad.antt). [Coupling](Coupling.antt) derives `Transfer` from circuit, pad and retention laws. |
+| Processor and board | [Processor](Processor.antt) derives `CpuOutput`. The general entry point takes a live fetch and device relation. On the cold route [FetchWait](FetchWait.antt) derives the wait function, `Instruction` and device relation. [FetchCycle.Core](FetchCycle.antt) still needs the held-fetch and unstalled instruction simulations, with a live relation at count 1,028. The startup inputs include `EntryCells`, `IndexedCells`, `ZeroCells`, `StoreContacts`, `LoopWires` and the [direction circuit](BranchPad.antt). [Coupling](Coupling.antt) derives `Transfer` from circuit, pad and retention laws. |
 | Horizontal timing | [Sweep](Sweep.antt) excludes physical RSYNC after the second pulse by covering every intervening clock. [GatedClock](GatedClock.antt) supplies local resets, finite scan groups and both timing traces. The finite startup scans still require inactive RSYNC. |
 | Device state | [Release](Release.antt) derives the cold device simulation. [SocketBus](SocketBus.antt) takes data pins for selected ROM and RAM reads with RDY high. Every other return value, including INTIM, can vary arbitrarily. [Continuous.timed](Continuous.antt) keeps the deterministic timer instance. |
 | Frame and lane | A TOP and a later draw endpoint select the latest TOP and first subsequent endpoint. Each lane uses that TOP's RAM. `clean` and `over` are the qualification tests. A visible score alone cannot establish those tests. Need to relate any qualifying observation to its actual frame and lane. |
@@ -548,3 +548,29 @@ VDEL, serializer drive and local electrical laws remain conditional.
   For video use the gap in each player's serial output to rule out
   its contribution to the other player's pixels. Keep new monitor
   checks in small native trials before the full stock acceptance.
+
+### All startup read directions from one circuit
+
+* [LoopControl](LoopControl.antt) follows the two delayed write
+  causes and the instruction latch across the indexed store, any
+  number of retries, TXS, INX and BNE. The same argument gives the
+  first six reads of both branch cases. The taken case adds the next
+  four. The live induction in [Broadcast](Broadcast.antt) supplies
+  the accepted opcodes and RDY from the earlier execution.
+* On the cold route removed the entry and following indexed-store
+  direction, driver and read-decode bundles and the per-gap
+  `QuietPaths`. The new `StoreContacts` still needs the chip edge
+  from 75 to 76 and ordinary-store TIA wiring. Startup address,
+  register, timing, held-cell and bus laws remain.
+* Independent cold checks found 11 entry reads, 256 stores, 366
+  attempts including 110 holds, 1,536 reads in the common six and
+  2,550 in the ten-slot taken gaps. The two read counts overlap.
+  Extending each gap by one failed 255 times, skipping the initial
+  retries failed twice, and assuming another indexed store failed on
+  the wrap. Ten proof mutations failed at the intended declarations.
+* Fresh native AnTT checked 10,795 declarations in 12.77 s and both
+  kernels checked 23,707 items in 1.97 s. Stock trial 57.13 s, build
+  279.42 s with the cartridge check running concurrently. Same
+  executable as the previous CPU milestone. Regenerated and checked
+  manifests agree on 228 files, SHA-256
+  `8448365c5011d9c29a5cf7d9437778d4b940d813e218efae4d0f3dd14ad8a101`.

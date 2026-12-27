@@ -1,0 +1,358 @@
+-- CPU-side sequencing after a memory store. A held fetch preserves
+-- both the opcode and the idle delayed write strobes. The next read
+-- follows directly from the current instruction and timing products.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  true, false, not, eqb, ℕ, inl, inr, ◌⊎◌, ◌||◌, ◌&&◌, ◌+◌, ◌*◌, ◌≡◌, ◌<◌, ◌≤◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Fetch use ir
+from Rattle.dragster.crate.proofs.ResetStart use ReadControls, StorePath, ReadDecode
+from Rattle.dragster.crate.proofs.ReadDirection use
+  memory, modify-class, store-class, push, call, interrupt, causes,
+  Guard, interlock, refresh, sync, Products
+from Rattle.dragster.crate.proofs.ChipPad use
+  Edge, Tracks, drive, after-store, attempt, held
+
+abbrev pub Read : Wire → Type 0
+Read v = (v 402 ≡ false) × (v 1156 ≡ true)
+
+abbrev pub Quiet : Wire → Type 0
+Quiet v = (v 24 ≡ true) × (v 653 ≡ false) × (v 1338 ≡ false)
+
+-- These are the two sources of a delayed write, independent of
+-- immediate writes. They do not depend on the current R/W pad.
+abbrev pub Plain : Wire → Type 0
+Plain v = ((memory v && modify-class v) ≡ false) ×
+  ((call v || (interrupt v && v 1575)) ≡ false)
+
+pub advance : (v q w : Wire) → Edge v q w → Plain v → v 24 ≡ true →
+  Quiet w × ReadControls q
+advance v q w h op clean =
+  let out = drive v q w h in let pipe = out.6 in let rows = out.5 in
+  let no : v 191 ≡ false = grind_qf only (rows.1,op.0) in
+  let free : v 824 ≡ true = grind_qf only (rows.2,op.1) in
+  let empty : v 440 ≡ false = grind_qf only (rows.3,clean) in
+  let old = h.1.3 in let hi = h.0.1 in let off = h.0.4 in
+  let a : q 456 ≡ false = old.5 off ∙ old.4 hi ∙ no in
+  let b : q 151 ≡ false = old.3 off ∙ old.2 hi ∙ empty in
+  let c : v 504 ≡ not (v 440 && v 1120) = old.1 in
+  let d : q 1039 ≡ not (q 456 || (q 248 && q 151)) = old.20 in
+  ((grind_qf only (pipe.2,no,empty),grind_qf only (pipe.3,empty),grind_qf only (pipe.4,free)),
+    (grind_qf only (d,a,b),old.7 off ∙ old.6 hi ∙ grind_qf only (c,empty),old.9 off ∙ old.8 hi ∙ free))
+
+-- A memory slot is local to the opcode's addressing mode. In
+-- particular an implied opcode can still activate a store product
+-- on an invalid T4, so timing is kept separate from decoding.
+abbrev pub Nonstore : Wire → Type 0
+Nonstore v =
+  ((memory v && store-class v) ≡ false) × (push v ≡ false) ×
+  (call v ≡ false) × ((interrupt v && (v 1575 || v 188)) ≡ false)
+
+pub read : (v q w : Wire) → Edge v q w → Quiet v → Nonstore v → Read w
+read v q w h idle op =
+  let none : causes v ≡ false =
+    grind_qf only (idle.0,idle.1,idle.2,op.0,op.1,op.2,op.3) in
+  let out = drive v q w h in
+  (grind_qf only (out.2,none),grind_qf only (out.3,none))
+
+abbrev pub Admissible : Wire → Type 0
+Admissible v =
+  (eqb (ir v) 0x95 || eqb (ir v) 0x9A || eqb (ir v) 0xE8 ||
+   eqb (ir v) 0xD0 || eqb (ir v) 0xA9 || eqb (ir v) 0xA2) ≡ true
+
+plain : (v : Wire) → Admissible v → Plain v
+plain v code = (grind_qf only code,grind_qf only code)
+
+abbrev Slot : Wire → Type 0
+Slot v = Admissible v × (ir v ≡ 0x95 → v 678 ≡ false) × (ir v ≡ 0x9A → v 188 ≡ false)
+
+slot : (v q w : Wire) → Edge v q w → Quiet v → Slot v → Read w × Quiet w
+slot v q w h idle tag =
+  let op : Nonstore v = (grind only (tag.0,tag.1,tag.2),grind_qf only tag.0,
+    grind_qf only tag.0,grind_qf only tag.0) in
+  (read v q w h idle op,(advance v q w h (plain v tag.0) idle.0).0)
+
+stored : (v q w : Wire) → Edge v q w → ir w ≡ ir q
+stored v q w h = (refresh v q w h.0 h.1.4).0
+
+unchanged : (v q w : Wire) → Edge v q w → v 862 ≡ false → ir w ≡ ir v
+unchanged v q w h off =
+  let bits = refresh v q w h.0 h.1.4 in
+  bits.0 ∙ bits.1 (grind_qf only ((drive v q w h).6.0,off))
+
+-- The accepted previous clock closes the branch bypass. If it
+-- launched SYNC, 109/1161 also set the first timing latch.
+accepted : (v q w : Wire) → Edge v q w → v 248 ≡ false →
+  (w 14 ≡ false) × (w 862 ≡ true → w 17 ≡ true)
+accepted v q w e go =
+  let ph = e.0 in let h = e.1.5 in
+  let saved = (drive v q w e).1 ∙ go in
+  let q1718 : q 1718 ≡ not (q 248) = h.38 in
+  let w671 : w 671 ≡ q 1718 = h.40 ph.6 ∙ h.39 ph.3 in
+  let w14 : w 14 ≡ not ((w 671 || w 67) || w 323) = h.43 in
+  let q1533 : q 1533 ≡ q 1180 = h.14 ph.3 in
+  let q1180 : q 1180 ≡ not (q 554 || q 248) = h.19 in
+  let q732 : q 732 ≡ not (q 1161 || (q 792 && q 1528)) = h.20 in
+  let q964 : q 964 ≡ not (q 554 || q 1533) = h.21 in
+  let q17 : q 17 ≡ not (q 732 || q 964) = h.22 in
+  let w17 : w 17 ≡ q 17 = h.24 ph.5 ∙ h.23 ph.5 ph.6 in
+  let w666 : w 666 ≡ q 1380 = h.56 ph.6 ∙ h.55 ph.3 in
+  let w862 : w 862 ≡ not (w 666) = h.57 in
+  let q109 : q 109 ≡ not (q 1380) = h.64 in
+  let q1161 : q 1161 ≡ q 109 = h.65 ph.3 in
+  (grind_qf only (w14,w671,q1718,saved),λ fetch.
+   grind_qf only (w17,q17,q732,q964,q1533,q1180,saved,q1161,q109,w862,w666,fetch))
+
+-- IR bit 2 or bit 3 excludes both branch rows. A busy non-branch
+-- cannot replace the next instruction without an intervening fetch.
+busy : (v q w : Wire) → Edge v q w → v 14 ≡ false → v 17 ≡ true →
+  v 248 ≡ false → (v 1384 || v 1576) ≡ true → q 899 ≡ false → w 862 ≡ false
+busy v q w e late one go bits old =
+  let g = e.1 in let k = g.5 in
+  let guard : Guard v = (λ _. late,λ _ _. one) in
+  let timing = interlock v q w e.0 g.1 g.2 g.3 g.4 k guard in
+  let br : v 1239 ≡ not ((((v 26 || v 971) || v 1576) || v 996) || v 1384) = k.25 in
+  let a : v 636 ≡ not (v 1239) = k.46 in
+  let b : v 967 ≡ not (v 636) = k.47 in
+  let no : (v 967 && v 1544) ≡ false = grind_qf only (b,a,br,bits) in
+  let by : q 850 ≡ not (q 899) = k.34 in
+  let check = timing.6 late (k.35 (grind_qf only (by,old))) no in
+  grind only (go,one,check)
+
+-- All three delayed stages needed by the indexed and implied
+-- opcodes are empty after a terminal store and on a held retry.
+abbrev Empty : Wire → Type 0
+Empty v = (v 1575 ≡ false) × (v 678 ≡ false) × (v 188 ≡ false)
+
+empty-next : (v q w : Wire) → Edge v q w → Products w →
+  Empty v → (v 248 ≡ false → v 862 ≡ false) → Empty w
+empty-next v q w h rows old off =
+  let out = drive v q w h in
+  let a : w 678 ≡ not (w 1357 || w 644) = rows.47 in
+  let b : w 188 ≡ not (w 1606 || w 1357) = rows.48 in
+  (grind only (out.6.1,old.0,off),
+    grind_qf only (a,out.7.0,old.0,old.1),grind_qf only (b,out.7.1,old.1,old.2))
+
+-- At entry the operand RDY comes from the preceding read. On a
+-- return, branch and PC logic already establish the previous phases.
+abbrev pub Operand : (ℕ → Wire) → Type 0
+Operand p = (p 63 89 ≡ true) ⊎ ((p 51 539 ≡ false) × (p 51 248 ≡ false) × (p 59 248 ≡ false))
+
+abbrev pub Launch : (ℕ → Wire) → Type 0
+Launch p =
+  (ir (p 59) ≡ 0x95) × StorePath (p 59) (p 63) (p 65) (p 69) (p 71) (p 75) ×
+  Operand p × (p 69 89 ≡ true) ×
+  (p 69 646 ≡ false) × (p 71 899 ≡ false) × (p 71 926 ≡ false)
+
+abbrev pub Retry : Wire → Type 0
+Retry v = Read v × Quiet v × Empty v × (ir v ≡ 0x95) × (v 248 ≡ not (v 89))
+
+-- The indexed store has two accepted address slots. Nothing about
+-- the data pads or about RDY on the write is required.
+pub initial : (p : ℕ → Wire) → Tracks p → Launch p → (p 75 1156 ≡ false) × Retry (p 81)
+initial p net h =
+  let s = p 63 in let v = p 69 in let w = p 75 in let x = p 81 in
+  let a = net 9 in let b = net 10 in let e = net 11 in let f = net 12 in
+  let sta = stored (p 57) (p 59) s a ∙ h.0 in
+  let operand = unchanged s (p 65) v b (sym (b.1.3.14 b.0.1) ∙ h.1.0.0) ∙ sta in
+  let store = unchanged v (p 71) w e (sym (e.1.3.14 e.0.1) ∙ h.1.2.0) ∙ operand in
+  let incoming = drive (p 57) (p 59) s a in
+  let u = drive s (p 65) v b in
+  let go : s 248 ≡ false = elim h.2 [
+      inl ready ↦ grind_qf only (incoming.4,ready)
+    | inr branch ↦
+        let off = sym (sync (p 51) (net 8).1.7) ∙ branch.0 in
+        let low : p 57 1575 ≡ false =
+          grind_qf only ((drive (p 51) (p 53) (p 57) (net 8)).6.1,off,branch.1) in
+        let term : s 678 ≡ not (s 1357 || s 644) = b.1.2.47 in
+        let early : s 678 ≡ false = grind_qf only (incoming.1,branch.2,incoming.7.0,term,low) in
+        grind_qf only (u.7.0,early,h.1.2.22) ] in
+  let quiet : v 24 ≡ true =
+    let other : modify-class s ≡ false = grind_qf only sta in
+    grind_qf only (u.6.2,u.5.1,other,go) in
+  let accept : v 248 ≡ false = grind_qf only (u.4,h.3) in
+  let stage : v 678 ≡ not (v 1357 || v 644) = e.1.2.47 in
+  let mem : memory v ≡ true = grind_qf only (stage,h.1.2.21,h.1.2.22,operand) in
+  let out = after-store v (p 71) w (p 77) x e f quiet accept mem (grind_qf only operand) h.6 in
+  let bit : v 1384 ≡ not (v 1300) = e.1.2.2 in
+  let line : v 646 ≡ not (v 17) = e.1.5.45 in
+  let low = busy v (p 71) w e (accepted s (p 65) v b go).0
+    (grind_qf only (line,h.4)) accept (grind_qf only (bit,operand)) h.5 in
+  let cold = (drive w (p 77) x f).5.7 out.2.0 in
+  let delay = empty-next w (p 77) x f (net 13).1.2 (cold.0,cold.1,cold.2) (λ _. low) in
+  let idle : Quiet w = (out.2.1,out.2.2,out.2.3) in
+  let clear = slot w (p 77) x f idle (grind_qf only store,λ _. cold.1,λ _. cold.2) in
+  (out.0,(clear.0,clear.1,delay,unchanged w (p 77) x f low ∙ store,out.4))
+
+retry-step : (v q w : Wire) → Edge v q w → Products w → Retry v → v 89 ≡ false → Retry w
+retry-step v q w h rows r stop =
+  let block = r.4 ∙ ap not stop in
+  let same = held v q w h block in
+  let delay = empty-next v q w h rows r.2 (λ on. grind only (on,block)) in
+  let clear = slot v q w h r.1 (grind_qf only r.3,λ _. r.2.1,λ _. r.2.2) in
+  (clear.0,clear.1,delay,same.1 ∙ r.3,same.3)
+
+pub retries : (p : ℕ → Wire) → Tracks p → Launch p → (i : ℕ) →
+  ((j : ℕ) → j < i → attempt p j 89 ≡ false) → Retry (attempt p i)
+retries p net launch zero stops = (initial p net launch).1
+retries p net launch (suc i) stops =
+  let old = retries p net launch i (λ j lt. stops j (omega only lt)) in
+  let k = 13 + i in let v = attempt p i in let q = p (6 * k + 5) in
+  let w = p (6 * (k + 1) + 3) in
+  subst Retry (ap p omega) (retry-step v q w (net k) (net (k + 1)).1.2 old (stops i omega))
+
+pub marks : (v q w : Wire) → Edge v q w → Retry v → (v 1384 ≡ true) × (v 1125 ≡ true)
+marks v q w e r =
+  let a : v 1384 ≡ not (v 1300) = e.1.2.2 in
+  let b : v 1125 ≡ v 1620 = e.1.2.11 e.0.1 in
+  (grind_qf only (a,r.3),grind_qf only (b,r.3))
+-- The release clock and the next five reads. This part also applies
+-- to the last iteration, which falls through instead of branching.
+abbrev pub Tail : (ℕ → Wire) → Type 0
+Tail p = Retry (p 81) × (ir (p 83) ≡ 0x9A) × (p 87 539 ≡ false) ×
+  (ir (p 95) ≡ 0xE8) × (p 99 1011 ≡ false)
+
+abbrev pub FirstSix : (ℕ → Wire) → Type 0
+FirstSix p =
+  Read (p 81) × Read (p 87) × Read (p 93) × Read (p 99) ×
+  Read (p 105) × Read (p 111) × Quiet (p 111) × (ir (p 105) ≡ 0xE8)
+
+normal : (v : Wire) → (eqb (ir v) 0xE8 || eqb (ir v) 0xD0) ≡ true → Slot v
+normal v code = (grind_qf only code,λ bad. grind only (code,bad),λ bad. grind only (code,bad))
+
+txs : (v : Wire) → ir v ≡ 0x9A → v 188 ≡ false → Slot v
+txs v code off = (grind_qf only code,λ bad. grind only (code,bad),λ _. off)
+
+pub first : (p : ℕ → Wire) → Tracks p → Tail p → FirstSix p
+first p net h =
+  let v = p 81 in let x = p 87 in let y = p 93 in let u = p 99 in let w = p 105 in
+  let a = net 13 in let b = net 14 in let c = net 15 in let d = net 16 in let e = net 17 in
+  let r = h.0 in
+  let t : ir x ≡ 0x9A = stored v (p 83) x a ∙ h.1 in
+  let t2 = unchanged x (p 89) y b (sym (sync x b.1.7) ∙ h.2) ∙ t in
+  let inc = stored y (p 95) u c ∙ h.3 in
+  let inc2 = unchanged u (p 101) w d (sym (d.1.3.14 d.0.1) ∙ h.4) ∙ inc in
+  let old = (drive v (p 83) x a).7 in
+  let x678 : x 678 ≡ not (x 1357 || x 644) = b.1.2.47 in
+  let x188 : x 188 ≡ not (x 1606 || x 1357) = b.1.2.48 in
+  let y188 : y 188 ≡ not (y 1606 || y 1357) = c.1.2.48 in
+  let zero : x 678 ≡ false = grind_qf only (x678,old.0,r.2.0,r.2.1) in
+  let one : x 188 ≡ false = grind_qf only (x188,old.1,r.2.1,r.2.2) in
+  let two : y 188 ≡ false = grind_qf only (y188,(drive x (p 89) y b).7.1,zero,one) in
+  let sx = slot v (p 83) x a r.1 (grind_qf only r.3,λ _. r.2.1,λ _. r.2.2) in
+  let sy = slot x (p 89) y b sx.1 (txs x t one) in
+  let su = slot y (p 95) u c sy.1 (txs y t2 two) in
+  let sw = slot u (p 101) w d su.1 (normal u (grind_qf only inc)) in
+  let sf = slot w (p 107) (p 111) e sw.1 (normal w (grind_qf only inc2)) in
+  (r.0,sx.0,sy.0,su.0,sw.0,sf.0,sf.1,inc2)
+
+-- The remaining four clocks belong to the taken branch and the
+-- following indexed store. The old low-phase 248 samples are already
+-- required for the PC increment and for accepting the target fetch.
+abbrev pub Taken : (ℕ → Wire) → Type 0
+Taken p =
+  Tail p × (p 101 248 ≡ false) × (p 107 879 ≡ true) × (ir (p 107) ≡ 0xD0) ×
+  (p 107 899 ≡ false) × (p 117 539 ≡ false) × (p 117 248 ≡ false) ×
+  (p 125 248 ≡ false) × (ir (p 125) ≡ 0x95)
+
+abbrev pub LastFour : (ℕ → Wire) → Type 0
+LastFour p = Read (p 117) × Read (p 123) × Read (p 129) × Read (p 135)
+
+pub last : (p : ℕ → Wire) → Tracks p → Taken p → FirstSix p → LastFour p
+last p net h six =
+  let u = p 99 in let v = p 105 in let x = p 111 in let w = p 117 in let y = p 123 in let z = p 129 in
+  let a = net 16 in let b = net 17 in let c = net 18 in let d = net 19 in let e = net 20 in let f = net 21 in
+  let prior = accepted u (p 101) v a (sym (drive u (p 101) v a).1 ∙ h.1) in
+  let grab = (drive v (p 107) x b).6.0 in
+  let t : v 1576 ≡ not (v 1620) = b.1.2.3 in
+  let idle = busy v (p 107) x b prior.0 (prior.1 (grind_qf only (grab,h.2)))
+    (grind_qf only (grab,h.2)) (grind_qf only (t,six.7)) h.4 in
+  let br = stored v (p 107) x b ∙ h.3 in
+  let br2 = unchanged x (p 113) w c idle ∙ br in
+  let low = sym (sync w d.1.7) ∙ h.5 in
+  let br3 = unchanged w (p 119) y d low ∙ br2 in
+  let sta = stored y (p 125) z e ∙ h.8 in
+  let reset : y 1575 ≡ false = grind_qf only ((drive w (p 119) y d).6.1,low,h.6) in
+  let index = drive y (p 125) z e in
+  let term : z 678 ≡ not (z 1357 || z 644) = f.1.2.47 in
+  let early : z 678 ≡ false = grind_qf only (index.1,h.7,index.7.0,term,reset) in
+  let sw = slot x (p 113) w c six.6 (normal x (grind_qf only br)) in
+  let sy = slot w (p 119) y d sw.1 (normal w (grind_qf only br2)) in
+  let sz = slot y (p 125) z e sy.1 (normal y (grind_qf only br3)) in
+  let out = slot z (p 131) (p 135) f sz.1
+    (grind_qf only sta,λ _. early,λ bad. grind only (sta,bad)) in
+  (sw.0,sy.0,sz.0,out.0)
+
+pub gap : (p : ℕ → Wire) → Tracks p → Taken p →
+  (n : ℕ) → 2 ≤ n → n < 12 → Read (p (66 + (6 * n + 3)))
+gap p net h n lo hi =
+  let a = first p net h.0 in let b = last p net h a in
+  grind only (lo,hi,a.0,a.1,a.2,a.3,a.4,a.5,b.0,b.1,b.2,b.3)
+
+pub tail : (p : ℕ → Wire) → Tracks p → Tail p →
+  (n : ℕ) → 12 < n → n ≤ 18 → Read (p (6 * n + 3))
+tail p net h n lo hi =
+  let a = first p net h in
+  grind only (lo,hi,a.0,a.1,a.2,a.3,a.4,a.5)
+-- Only the accepted LDX and LDA fetches and their implied no-fetch
+-- operand strobes precede the entry to the indexed loop.
+abbrev pub Entry : (ℕ → Wire) → Type 0
+Entry p = (ir (p 35) ≡ 0xA2) × (p 39 539 ≡ false) ×
+  (p 47 879 ≡ true) × (ir (p 47) ≡ 0xA9) × (p 51 539 ≡ false) ×
+  (p 59 879 ≡ true) × (ir (p 59) ≡ 0x95)
+
+pub entry : (p : ℕ → Wire) → Tracks p → Entry p →
+  ReadControls (p 53) × ReadControls (p 59)
+entry p net h =
+  let u = p 39 in let x = p 45 in let y = p 51 in let v = p 57 in
+  let a = net 6 in let b = net 7 in let c = net 8 in let d = net 9 in
+  let old = stored (p 33) (p 35) u (net 5) ∙ h.0 in
+  let ldx = unchanged u (p 41) x a (sym (sync u a.1.7) ∙ h.1) ∙ old in
+  let lda = stored x (p 47) y b ∙ h.3 in
+  let same = unchanged y (p 53) v c (sym (sync y c.1.7) ∙ h.4) ∙ lda in
+  let out = drive x (p 47) y b in
+  let go : x 248 ≡ false = grind_qf only (out.6.0,h.2) in
+  let clean : y 24 ≡ true = grind_qf only (out.6.2,out.5.1,ldx,go) in
+  let on = advance y (p 53) v c (plain y (grind_qf only lda)) clean in
+  (on.1,(advance v (p 59) (p 63) d (plain v (grind_qf only same)) on.0.0).1)
+-- The first indexed store still calls the generated loop-read proof.
+-- Reconstruct its old input cones, including all three timing and
+-- instruction constraints, from the same shift and decoder circuit.
+decode-lines : (u p v q w : Wire) → Edge u p v → Edge v q w →
+  v 188 ≡ false → v 378 ≡ false → v 678 ≡ false →
+  (eqb (ir v) 0xA9 || eqb (ir v) 0x95) ≡ true → ReadDecode p v q
+decode-lines u p v q w prev h short shorter early code =
+  let f = prev.1.3 in let d = h.1.2 in let r = h.1.1 in
+  let t3 : v 678 ≡ not (v 1357 || v 644) = d.47 in
+  let t4 : v 188 ≡ not (v 1606 || v 1357) = d.48 in
+  let t5 : v 378 ≡ not (v 1357 || v 18) = d.49 in
+  (f.16,f.17,f.22,f.23,f.24,f.25,f.26,f.27,d.10,d.41,d.42,d.43,d.7,d.4,d.48,d.20,d.49,d.21,
+    d.47,d.19,d.35,d.36,d.22,d.23,d.24,d.25,d.26,d.27,d.30,d.37,d.38,d.39,d.40,d.44,r.0,r.1,r.2,
+    grind_qf only (t4,short),grind_qf only (t5,shorter),grind_qf only (t3,early,code))
+
+pub decoders : (p : ℕ → Wire) → Tracks p → Entry p →
+  p 59 879 ≡ true → ir (p 59) ≡ 0x95 →
+  ReadDecode (p 53) (p 57) (p 59) × ReadDecode (p 59) (p 63) (p 65)
+decoders p net h fetch code =
+  let x = p 45 in let y = p 51 in let v = p 57 in let u = p 63 in
+  let a = net 7 in let b = net 8 in let c = net 9 in let d = net 10 in
+  let lda = stored x (p 47) y a ∙ h.3 in
+  let same = unchanged y (p 53) v b (sym (sync y b.1.7) ∙ h.4) ∙ lda in
+  let sta = stored v (p 59) u c ∙ code in
+  let go : x 248 ≡ false = grind_qf only ((drive x (p 47) y a).6.0,h.2) in
+  let prior = (accepted x (p 47) y a go).0 in
+  let inactive : Guard y = (λ _. prior,λ bad _. grind only (lda,bad)) in
+  let g = b.1 in
+  let seq = interlock y (p 53) v b.0 g.1 g.2 g.3 g.4 g.5 inactive in
+  let middle = drive v (p 59) u c in
+  let end = seq.10 g.6 prior (grind_qf only (middle.6.0,fetch)) in
+  let old = middle.5.7 end in
+  let l = middle.7 in
+  let t3 : u 678 ≡ not (u 1357 || u 644) = d.1.2.47 in
+  let t4 : u 188 ≡ not (u 1606 || u 1357) = d.1.2.48 in
+  let t5 : u 378 ≡ not (u 1357 || u 18) = d.1.2.49 in
+  (decode-lines y (p 53) v (p 59) u b c old.2 old.3 old.1 (grind_qf only same),
+   decode-lines v (p 59) u (p 65) (p 69) c d
+     (grind_qf only (t4,l.1,old.1,old.2)) (grind_qf only (t5,l.2,old.2,old.3))
+     (grind_qf only (t3,l.0,old.0,old.1)) (grind_qf only sta))

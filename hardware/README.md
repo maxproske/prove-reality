@@ -71,16 +71,19 @@ and the absence of any physical RSYNC after the second one. They use
 [Processor.System](Processor.antt). The general entry point takes a
 live fetch and device relation. The cold entry point constructs the
 device relation and the instruction simulation with retries. It still
-requires the startup gate, timing and data laws in `EntryGates`,
-`LoopWires` and the other arguments to `from-cold`.
+requires the startup gate, timing and data laws in `EntryCells`,
+`IndexedCells`, `ZeroCells`, `LoopWires`, `StoreContacts` and the other
+arguments to `from-cold`.
 The cartridge check includes all twelve startup bytes. [StartupPad](StartupPad.antt)
 uses the read driver and WSYNC feedback for the two pre-loop steps.
 [ReadDirection](ReadDirection.antt) and [ChipPad](ChipPad.antt)
 use the direction request, phase transfers and instruction decoder.
 They supply the read direction, held control and two opcode lines in
-the stack path. [BranchPad](BranchPad.antt) uses these same circuits
-and the last two loop iterations to derive `FinalBranch` through the
-untaken BNE.
+the stack path. [LoopControl](LoopControl.antt) uses the same continuous
+circuit to derive the entry reads and all the read slots between
+stores. The proof follows the held fetches, TXS, INX and the branch
+through both the taken and final untaken cases. Its input timing and
+opcode constraints are proved as part of the startup walk.
 
 The order of the proofs matters.
 
