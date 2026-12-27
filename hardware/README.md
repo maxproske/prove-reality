@@ -128,9 +128,20 @@ RAM and beam phase are arbitrary.
   17, the abstract device state after reads at the pin addresses from
   samples 9 and 15, and a count of two CPU cycles.
   This result is a conditional conclusion of `television`. The screen
-  proof still takes CPU outputs as premises. The next opcode fetch
-  and agreement of the physical RIOT and TIA with the abstract device
-  after both reads remain open.
+  proof still takes CPU outputs as premises. Agreement of the physical
+  RIOT and TIA with the abstract device after both reads remains open.
+* `Broadcast.NextFetch` follows the same clock cable into the next
+  instruction. `released` supplies the inactive WSYNC latch at beam
+  sample 9 as a conclusion of `television`. Two more `Six` intervals
+  and the direction and driver equations give RDY at samples 15 and
+  21 and show that the latch stays clear through sample 21.
+  `NextPath` takes the switch and retention equations and inactive
+  RES, IRQ and NMI pin samples. It derives SYNC at 21 and the load
+  strobe at 23. With the address, data and cartridge pin laws, the
+  instruction register at 23 equals the model's bus value at the PC
+  returned by `Step`. On the original cartridge both reads at samples
+  15 and 21 see $D8 at $1001. Only the latter loads the next opcode.
+  Execution of that opcode (CLD) is still open.
 * [StartupBus.deliver](StartupBus.antt) combines two separate obligations.
   `Output` requires the CPU address, data and direction for instruction-final
   TIA writes. `Transfer` requires the R/W wire, capture network and

@@ -1,4 +1,5 @@
 """Check the physical clock boundary in run.sh's cold experiment."""
+from functools import lru_cache
 from pathlib import Path
 import mmap
 import struct
@@ -16,6 +17,7 @@ assert len(data) % record.size == 0
 count = len(data) // record.size
 
 
+@lru_cache(maxsize=3)
 def row(i):
     fields = record.unpack_from(data, i * record.size)
     assert fields[0] == i
@@ -167,7 +169,7 @@ print("warm reset cycles", extra+2, "from TIA sample", origin)
 
 # Check Broadcast.ResetWires independently, including the half-clock
 # between the CPU direction driver and the TIA R/W input.
-def reset_wires(samples):
+def reset_wires(samples, changed=None):
     c, t = zip(*samples)
     assert not t[0][1482] and t[0][1813] and not c[3][402]
     # CPU sample zero follows three TIA samples. The first low phase
@@ -185,7 +187,11 @@ def reset_wires(samples):
             p = raw[60]
             assert p[943] and v[1131] == p[1131] == p[1352]
             assert p[1352] == (not any(p[n] for n in (440, 352, 1258, 932, 335, 1642)))
-    for i in range(3, 75):
+    # The full trace passes once before mutation. In these two loops
+    # the checks at i read only samples i-1, i and i+1. A single flip
+    # cannot affect a check outside this neighborhood.
+    lo, hi = (0, len(samples)) if changed is None else (changed-1, changed+2)
+    for i in range(max(3, lo), min(hi, len(samples) - 1)):
         v = c[i]
         assert t[i+1][124] == v[421] == v[1171] == t[i][1123]
         assert t[i+1][2648] != t[i+1][124]
@@ -198,7 +204,7 @@ def reset_wires(samples):
                 assert v[402] == c[i-1][402]
         assert v[834] != v[402] and v[1696] != v[834] and v[1156] != v[1696]
         assert t[i+1][646] == v[1156]
-    for i in range(1, 76):
+    for i in range(max(1, lo), min(hi, len(samples))):
         v, p = t[i], t[i-1]
         if i <= 3:
             assert v[646]
@@ -221,21 +227,21 @@ def check_reset(samples):
     # Flip one wire at a time, keeping its drivers and loads unchanged.
     rejected = 0
     for chip, nodes, start, end in (
-        (0, (402, 834, 1696, 1156), 3, 75),
-        (1, (1813, 1563, 947, 332, 646, 769, 1482), 1, 76),
-        (0, (89,), 3, 76),
+        (0, (402, 834, 1696, 1156), 3, len(samples) - 1),
+        (1, (1813, 1563, 947, 332, 646, 769, 1482), 1, len(samples)),
+        (0, (89,), 3, len(samples)),
         (0, (1036,), 3, 4),
         (0, (1036,), 6, 7),
         (0, (1131, 1352), 63, 64),
         (0, (1131,), 65, 66),
-        (0, (421, 1171), 3, 75),
-        (1, (124, 2648, 1817), 4, 76),
+        (0, (421, 1171), 3, len(samples) - 1),
+        (1, (124, 2648, 1817), 4, len(samples)),
     ):
         for node in nodes:
             for i in range(start, end):
                 samples[i][chip][node] ^= 1
                 try:
-                    reset_wires(samples)
+                    reset_wires(samples, changed=i)
                 except AssertionError:
                     rejected += 1
                 else:
@@ -245,13 +251,13 @@ def check_reset(samples):
     print("reset wire mutations rejected", rejected)
 
 
-check_reset([(bytearray(row(i)[6]), bytearray(row(i)[7])) for i in range(582, 658)])
+check_reset([(bytearray(row(i)[6]), bytearray(row(i)[7])) for i in range(582, base + 22)])
 
 # The final reset window starts at 582. The CPU starts three half-clocks
-# later. Check the pre-roll through the first IR load, including RES.
+# later. Check the pre-roll through the second IR load, including RES.
 start = 585
 assert row(start + 67)[7][1849]
-for i in range(start, 660):
+for i in range(start, base + 24):
     c, t = row(i)[6:]
     assert c[1171] == t[1123] == ((i - start) % 6 in (0, 4, 5)), i
     assert c[159] == (i >= 603), i
@@ -261,8 +267,8 @@ v = row(659)[6]
 opcode = byte(v, ir) ^ 255
 assert v[879] and opcode == cart[pc % 2048]
 for shift in (-1, 1):
-    assert any(row(i)[6][1171] != row(i + shift)[7][1123] for i in range(start, 660))
-print("reset link samples", 660 - start, "first opcode", hex(opcode))
+    assert any(row(i)[6][1171] != row(i + shift)[7][1123] for i in range(start, base + 24))
+print("reset link samples", base + 24 - start, "first opcode", hex(opcode))
 
 
 # SEI and CLI share the timing path. Check the switch equations even
@@ -318,3 +324,45 @@ def check_mask(op, t, u, q, s, p):
 
 
 check_mask(cart[pc % 2048], *(row(base+i)[6] for i in (5, 9, 11, 15, 17)))
+
+
+# The two $1001 reads have the same data. Check SYNC and the IR load
+# separately so the dummy cycle cannot stand in for the next fetch.
+def check_following(samples):
+    t, q, s, p, x, y = samples
+    counter = [1139, 1022, 655, 1359, 900, 622, 377, 1611,
+               1670, 292, 502, 584, 948, 49, 1551, 205]
+    preserved = [
+        737, 1234, 978, 162, 727, 858, 1136, 1653,
+        1216, 98, 1, 1648, 85, 589, 448, 777,
+        64, 1148, 573, 305, 989, 615, 115, 843,
+        1403, 183, 81, 1532, 1702, 1098, 1212, 1435,
+        32, 627, 348, 1625, 69,
+    ]
+    assert byte(t, counter) == pc
+    assert byte(q, counter) == byte(p, counter) == pc + 1
+    assert all(t[n] == p[n] for n in preserved)
+    assert p[1553] == bool(opcode & 32)
+    expected = cart[(pc + 1) % 2048]
+    for v in (s, x):
+        assert v[89] and v[1156] and v[943]
+        assert byte(v, addr) == (pc + 1) % 8192
+        assert byte(v, db) == expected
+    assert not s[539] and not p[879] and byte(p, ir) == (opcode ^ 255)
+    assert x[539] and y[879] and byte(y, ir) == (expected ^ 255)
+
+
+samples = [bytearray(row(base+i)[6]) for i in (5, 11, 15, 17, 21, 23)]
+check_following(samples)
+for index, nodes in [(2, [539]), (3, [879]), (4, [539, 89, 1156, *addr, *db]), (5, [879, *ir])]:
+    for node in nodes:
+        samples[index][node] ^= 1
+        try:
+            check_following(samples)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError((index, node))
+        finally:
+            samples[index][node] ^= 1
+print("second opcode", hex(byte(samples[-1], ir) ^ 255))

@@ -1418,8 +1418,8 @@ retain(22, 1011, 943)
 nor(22, 1214, False, [1011])
 nor(22, 879, True, [1214, 248])
 pc_seed = [(i,n) for i,ns in [
-    (18,[710,1380]), (19,[710,943,971,236,646,1708,1357,690,1567,440,824,310,1620,541,1300]),
-    (20,[943,717,1350]), (21,[971,67,862,17]), (22,[248,1350,926])
+    (18,[710,1380]), (19,[710,943,971,236,646,1708,1357,690,1567,440,824,310,1620,541,264,1300]),
+    (20,[943,717,1350]), (21,[971,67,862,17]), (22,[248,1350,926,717])
 ] for n in ns]
 for i, n in pc_seed:
     use(i, n)
@@ -2188,6 +2188,186 @@ StatusPath w18 w19 w20 w21 w22 w23 w24 =""")
 for i in range(18,25):
     print("  ((" + ") ×\n   (".join(given[i]) + "))" + (" ×" if i < 24 else ""))
 status_proof = proof
+# Keep the next bus cycle separate. Export just the control levels
+# established above that its decoder uses.
+before_next = facts.copy()
+phase_base = 19
+proof = []
+given = [[] for _ in range(27)]
+for i, high, arg in [(25, True, "hi"), (26, False, "lo")]:
+    know(i, 943, high, f"(clocks w{i} {arg}.0 {arg}.1).1 ∙ {arg}.2")
+    know(i, 710, not high, f"(clocks w{i} {arg}.0 {arg}.1).0 ∙ ap not {arg}.2")
+
+for j in (23, 25):
+    know(j, 89, True, f"ready{j}")
+    nor(j, 958, False, [89])
+    nor(j, 1449, True, [958])
+    nor(j, 944, False, [1449])
+    transfer(j, 197, 943)
+    retain(j+1, 197, 943)
+    for i in (j, j+1):
+        nor(i, 198, True, [197])
+        discharge(i, 248, 198)
+
+# Complete T2 and return to opcode fetch. The second read of the
+# incremented address, unlike the dummy cycle, asserts SYNC.
+nor(23, 17, False, [732])
+nor(23, 646, True, [17])
+nor(23, 372, True, [248])
+path = declare(23, f"{channel('w23',1085,1172)} ≡ true → {channel('w23',1172,558)} ≡ true → w23 1085 ≡ false")
+know(23, 1085, False, f"{path} e23x372 e23x646")
+transfer(23, 596, 943)
+retain(24, 596, 943)
+for i in (22, 24):
+    released(i)
+    j = i+1
+    retain(j, 1395, 710)
+    nor(j, 67, False, [1395])
+    transfer(j, 1036, 943)
+    retain(j+1, 1036, 943)
+    nor(i, 1087, False, [717])
+    transfer(i, 1132, 710)
+    retain(j, 1132, 710)
+    nor(j, 717, True, [1036,1132])
+    hold = declare(j+1, f"w{j+1} 1036 ≡ false → w{j} 717 ≡ true → w{j+1} 717 ≡ w{j} 717")
+    know(j+1, 717, True, f"{hold} e{j+1}x1036 e{j}x717 ∙ e{j}x717")
+nor(26, 926, False, [717])
+transfer(23, 449, 943)
+retain(24, 449, 943)
+nor(24, 819, True, [449,596])
+nor(24, 1380, False, [819])
+transfer(24, 666, 710)
+retain(25, 666, 710)
+nor(25, 862, True, [666])
+nor(25, 445, False, [862])
+sync = declare(25, f"w25 539 ≡ not ({channel('w25',539,558)})")
+proof.append(f"  let sync : w25 539 ≡ not ((((w25 445 || w25 445) || w25 445) || w25 445) || w25 445) = {sync} in")
+know(25, 539, True, "grind_qf only (sync,e25x445)")
+transfer(25, 1011, 943)
+retain(26, 1011, 943)
+nor(26, 1214, False, [1011])
+nor(26, 879, True, [1214,248])
+
+# Read and address controls from the still-latched SEI or CLI.
+transfer(21, 706, 943)
+retain(22, 706, 943)
+nor(22, 472, True, [248,706], [395,1366])
+transfer(22, 1606, 710)
+retain(23, 1606, 710)
+nor(23, 188, False, [1606])
+nor(23, 690, True, [188])
+nor(23, 354, False, [690])
+nor(23, 1168, False, [1576])
+nor(23, 595, True, [354,1168])
+nor(23, 992, False, [595])
+nor(23, 813, True, [440,1258])
+nor(23, 46, True, [248,992])
+nor(23, 1101, False, [813,46], [1508])
+nor(23, 660, False, [1576])
+nor(23, 1708, True, [660])
+nor(23, 236, False, [1708])
+nor(23, 79, True, [236])
+nor(23, 272, False, [273])
+nor(23, 952, True, [272])
+nor(23, 152, False, [952])
+nor(23, 1343, True, [152,248])
+nor(23, 696, False, [79,1343], [911])
+address_enable(23)
+transfer(21, 56, 943)
+retain(22, 56, 943)
+nor(22, 720, False, [56])
+transfer(22, 1338, 710)
+retain(23, 1338, 710)
+nor(23, 462, True, [1338])
+for n, m in [(579,1112), (487,1112), (281,690), (1385,1576), (904,1576),
+             (219,1112), (607,1112), (352,1112), (932,1112)]:
+    nor(23, n, False, [m])
+nor(23, 824, True, [579,487])
+nor(23, 1642, False, [824,462], [1278])
+nor(23, 347, True, [281,1385,904,219,607])
+nor(23, 335, False, [347])
+nor(23, 1352, True, [440,352,1258,932,335,1642])
+transfer(23, 1131, 943)
+retain(24, 1131, 943)
+
+# Inactive interrupt pins. Track both feedback latches across the
+# intervening low phases, rather than assuming the BRK mask is clear.
+transfer(19, 1693, 943)
+for j in (19,21,23):
+    i = j+1
+    know(j, 1297, True, declare(j, f"w{j} 1297 ≡ true"))
+    nor(j, 1392, False, [1297])
+    nor(j, 284, True, [1392])
+    nor(j, 1032, False, [284,943], [891])
+    nor(j, 297, True, [1392,1032], [346])
+    keep = declare(i, f"w{i} 943 ≡ false → w{j} 297 ≡ true → w{i} 297 ≡ w{j} 297")
+    know(i, 297, True, f"{keep} e{i}x943 e{j}x297 ∙ e{j}x297")
+    nor(i, 1032, False, [297], [891])
+    nor(i, 645, True, [1032])
+    nor(i, 1368, False, [645])
+    transfer(i, 1149, 710)
+    retain(i, 1693, 943)
+    nor(i, 1312, False, [1693])
+    nor(i, 264, True, [1149,1312])
+    link = declare(i+1, f"{channel(f'w{i+1}',1693,264)} ≡ true → w{i+1} 1693 ≡ w{i} 264")
+    know(i+1, 1693, True, f"{link} e{i+1}x943 ∙ e{i}x264")
+    if j == 19:
+        continue
+    k = i+1
+    retain(k, 1149, 710)
+    nor(k, 1312, False, [1693])
+    nor(k, 264, True, [1149,1312])
+    know(j, 103, True, declare(j, f"w{j} 103 ≡ true"))
+    nor(j, 1599, False, [103])
+    nor(j, 538, True, [1599])
+    nor(j, 330, False, [538,943], [881])
+    nor(j, 807, True, [330,1599], [431])
+    keep = declare(i, f"w{i} 943 ≡ false → w{j} 807 ≡ true → w{i} 807 ≡ w{j} 807")
+    know(i, 807, True, f"{keep} e{i}x943 e{j}x807 ∙ e{j}x807")
+    nor(i, 330, False, [807], [881])
+    transfer(i, 675, 710)
+    retain(k, 675, 710)
+    nor(k, 888, True, [675])
+    nor(k, 480, False, [264,888], [1092])
+    transfer(i, 50, 710)
+    retain(k, 50, 710)
+    nor(k, 629, True, [480,50], [202])
+    transfer(k, 760, 943)
+    retain(k+1, 760, 943)
+    nor(k+1, 1350, False, [760])
+
+print("""
+abbrev pub NextPath : Wire → Wire → Wire → Wire → Wire → Wire → Wire → Wire → Type 0
+NextPath w19 w20 w21 w22 w23 w24 w25 w26 =""")
+for i in range(19,27):
+    assert len(given[i]) > 1
+    print("  ((" + ") ×\n   (".join(given[i]) + "))" + (" ×" if i < 26 else ""))
+next_proof = proof
+next_seed = [(i,n) for i,ns in [
+    (19,[264,943]), (20,[710,943]), (21,[678,824,943]),
+    (22,[248,710,717,943,1350]), (23,[273,440,710,732,943,1112,1258,1576]),
+    (24,[710,943])
+] for n in ns]
+print("""
+abbrev pub Following : Wire → Wire → Wire → Wire → Wire → Wire → Type 0
+Following b t u q s p =
+  (x y : Wire) → NextPath b t u q s p x y →
+  (Core x × (x 558 ≡ false) × (x 1171 ≡ true)) → FallingClock y →
+  s 89 ≡ true → x 89 ≡ true → Latch s p x → Buffers x → Load x y →
+  (pads x ≡ pc-storage p) × (p 710 ≡ true) × (p 1131 ≡ true) ×
+  (x 539 ≡ true) × (y 879 ≡ true) × (ir y ≡ pad-byte x)
+
+following : (w19 w20 w21 w22 w23 w24 : Wire) → AddressBus w24 →""")
+print("  (" + " × ".join(f"(w{i} {n} ≡ {literal(before_next[i,n])})" for i,n in next_seed) + ") →")
+print("""  Following w19 w20 w21 w22 w23 w24
+following w19 w20 w21 w22 w23 w24 bus seed w25 w26 h hi lo ready23 ready25 latch drive load =""")
+for j,(i,n) in enumerate(next_seed):
+    print(f"  let {name(i,n)} = seed.{j} in")
+print("\n".join(next_proof))
+print("""  (entry-address w23 w24 w25 bus latch drive e24x710 e25x943 e25x710 e24x639 e24x821,
+   e24x710,e24x1131,e25x539,e26x879,
+   entry-data w25 w26 load e25x943 e26x710 e26x1350 e26x926 e26x879)
+""")
 
 proof = flag_proof
 
@@ -2204,7 +2384,7 @@ Flag a b t u q s p =
    (q 710 ≡ true) × (q 1131 ≡ true) × (Latch u q s → Buffers s → pads s ≡ pc-storage q) ×
    (BytePath b t u q s p → Cells t u q → Cells q s p → SameBytes t p ×
     (StatusPath a b t u q s p → (p 32 ≡ t 32) × (p 627 ≡ t 627) × (p 348 ≡ t 348) ×
-     (p 1625 ≡ t 1625) × (p 69 ≡ t 69))))
+     (p 1625 ≡ t 1625) × (p 69 ≡ t 69))) × Following b t u q s p)
 
 abbrev Seed : Wire → Wire → Wire → Wire → Wire → Type 0
 Seed w18 w19 w20 w21 w22 =""")
@@ -2231,14 +2411,15 @@ print(f"""  let write : w24 1553 ≡ w24 845 = {write} e24x710 in
     let stop = ap {{B = ℕ}} (λ x. cond x 0 1) a.0 in
     (omega only (a.2,plus),omega only (b.2,stop),omega only (a.1,plus),omega only (b.1,stop),a.3,b.3,
      e22x710,e22x1131,(λ latch drive. entry-address w21 w22 w23 a.3 latch drive e22x710 e23x943 e23x710 e22x639 e22x821),
-     λ h left right.
+     (λ h left right.
 {chr(10).join('    '+line for line in byte_proof)}
       let fst = preserve w20 w21 w22 left e21x943 e22x943 e22x534 e22x1186 e22x325 e21x654 e21x874 e22x654 e22x874 in
       let snd = preserve w22 w23 w24 right e23x943 e24x943 e24x534 e24x1186 e24x325 e23x654 e23x874 e24x654 e24x874 in
       (({','.join(f'snd.{j} ∙ fst.{j}' for j in range(len(cells)))}),
        λ h.
 {chr(10).join('      '+line for line in status_proof)}
-        ({','.join(f'f24x{n} ∙ f22x{n}' for n in status)}))))
+        ({','.join(f'f24x{n} ∙ f22x{n}' for n in status)}))),
+     following w19 w20 w21 w22 w23 w24 b.3 ({','.join(name(i,n) for i,n in next_seed)})))
 """)
 print("""
 abbrev pub First : List ℕ → (ℕ → Wire) → Type 0
