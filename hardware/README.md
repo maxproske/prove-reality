@@ -9,6 +9,13 @@ checkout on this branch, with both paths absolute, run
     bash hardware/generate.sh /path/to/visual6502 /path/to/Sim2600
     bazel build //...
 
+For repeated edits in that generated checkout, use
+`bazel run //:dragster.dev`. Edit the copies under `proofs/` there
+or copy each changed hardware module into that directory before
+running the trial. Rattle reuses previously checked work. A trial
+doesn't link proofs or issue a verdict. Put the changes back in
+`hardware/` and regenerate in a clean checkout for the full build.
+
 Generation adds the modules to the proof target. No cartridge is needed.
 The build checks the generated networks. The extraction, netlist identity,
 interpretation of the wires and correspondence to the chips remain trusted.
@@ -327,8 +334,7 @@ RAM and beam phase are arbitrary.
   the held attempts and high on the next. `unique-wait` rules out
   two distinct such counts on one CPU trace. The proof still takes
   the $02 write at the expected slot, the clock and transfer laws,
-  divider steps and `WaitCircuit`. The startup loop still takes a
-  schedule separately.
+  divider steps and `WaitCircuit`.
 
   For both positive waits, `release-mask` takes the seed proved
   at the end of the scan and reuses the phase-zero argument. The
@@ -419,10 +425,29 @@ RAM and beam phase are arbitrary.
   and zero elsewhere. `ordinary-store` excludes any other delay
   under the loop's port conditions, including at $82 and $C2.
   `middle-gap` converts this restriction into the 693-cycle offset
-  from $03 to $42. The loop still takes scheduled read conditions.
-  Deriving those inputs from reset without assuming the waits in
-  advance remains open. The theorem does not establish the state
-  of every device after those writes or discharge `CpuOutput`.
+  from $03 to $42.
+
+  `startup-loop` derives the timing for all 256 iterations. It
+  takes the reset duration and circuit conditions on the two
+  continuous chip histories. It returns the same write and branch
+  results as `clear-loop`, plus RDY at every held and accepted
+  read. The caller supplies neither a wait function nor the later
+  write addresses. At each step `timed-walk` proves the store pins
+  before it uses the timing proof. It saves the $03 pins for the
+  $42 case.
+
+  For the 254 ordinary stores, `ordinary-wait` uses the captured
+  address and chip select for three low samples. PHI2 inhibits the
+  decoder for the next two. `QuietPaths` still needs the inactive
+  latch just before each of these windows, its physical gate and
+  retention laws and the pin connections. The other two stores
+  use `first-wait` and `second-wait`.
+
+  `LoopPaths` specifies CPU paths at offsets computed from reset
+  duration, including TXS after the derived wait. Deriving those
+  paths and the first store's prerequisites from chip operation
+  remains open. This does not discharge `CpuOutput` or establish
+  every device's state after the writes.
 
 * `ResetStart.read-a`, `read-x` and `read-y` cover the final read
   of all twelve LDA, LDX and LDY forms in the cartridge. The opcode
