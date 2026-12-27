@@ -149,8 +149,17 @@ RAM and beam phase are arbitrary.
   With the additional `Resume` and `DecimalPath` switch laws, the
   same load leads to SYNC low and decoder 1419 high at 27. At 29,
   select 1492 is high and decimal latch 348 agrees with the second
-  `Step`. CLD ($D8) clears it and SED ($F8) sets it. The remaining
-  registers, PC and device effects of this second step are open.
+  `Step`. CLD ($D8) clears it and SED ($F8) sets it.
+  `DecimalCounter` and two more `Counter` instances give the PC at
+  29, including the carry from $F001 to $F002. With the latch,
+  buffer, direction and cartridge laws, the dummy read at 27 sees
+  $1002 on the original cartridge. `RiotPair.read-pair` gives the
+  two pin reads at 21 and 27 and their device effects starting from
+  the first step's result. Two more `Six` intervals give RDY high
+  and WSYNC clear at 27 and 33. The other registers at 29 and the
+  next opcode load remain open. The switch laws and agreement of
+  physical device storage with the device model remain premises
+  or separate obligations.
 * [StartupBus.deliver](StartupBus.antt) combines two separate obligations.
   `Output` requires the CPU address, data and direction for instruction-final
   TIA writes. `Transfer` requires the R/W wire, capture network and

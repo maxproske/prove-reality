@@ -1,7 +1,7 @@
 -- Index CPU samples from the high phase preceding the two vector reads.
 -- A reset-vector pair consumes two CPU cycles. The entry PC sample is
 -- at 14, corresponding to +5 on the running beam.
-from Rattle.dragster.crate.proofs.ResetStart use Networks, Asserted, Inhibit, force-reset, force-read, read1, read2, read3, read4, read5, read6, read7, read8, read9, read10, read11, Start, Rest, First, Following, NextPath, Resume, DecimalPath, StatusPath, BytePath, Cells, PcPath, FlagPath, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
+from Rattle.dragster.crate.proofs.ResetStart use Networks, Asserted, Inhibit, force-reset, force-read, read1, read2, read3, read4, read5, read6, read7, read8, read9, read10, read11, Start, Rest, First, Following, NextPath, Resume, DecimalCounter, DecimalPath, StatusPath, BytePath, Cells, PcPath, FlagPath, FallingClock, fetch, Switches, Phases, Released, VectorLaws, vector-cycles, pins as release-reset
 from Prim.Native.Nat use suc, zero
 from Rattle.dragster.crate.proofs.ClockPad use Phi2Pad, phi2
 from std.Path use ap, subst, sym, fun_ext, ◌∙◌
@@ -18,9 +18,7 @@ from Rattle.dragster.crate.proofs.PfStore use Stores, retained
 from Rattle.dragster.crate.proofs.Playfield use Retained as Saved, Digits, Dot, Columns, Strip as Background
 from RattleGenerated.Prelude use
   List, Bool, Some, refl, cond, ltb, true, false, not, eqb, inl, inr, ℕ, ◌||◌, ◌&&◌, ◌≡◌, ◌≤◌, ◌<◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
-from Rattle.cpu.types use Cpu, OneByte, Cld, Sed
-from Rattle.cpu.specs.Decode use decode
-from Rattle.dragster.crate.proofs.Period use fetched
+from Rattle.cpu.types use Cpu
 from Rattle.dragster.specs.Atari use in_rom
 from Rattle.cpu.specs.Step use run, step, ahead
 from Rattle.dragster.specs.Bound use Recorded, time, Bound, Lift, TOP, vector, Wired
@@ -38,7 +36,7 @@ from Rattle.dragster.crate.proofs.NextPc use Counter, AddressBus
 from Rattle.dragster.crate.proofs.ResetVector use storage as pc-low, Reset, boot, word, Sequence, Strobes, Precharge, Latch, Data, Sum, Paths, Control
 from Rattle.dragster.crate.proofs.Missile use Retained, Four, Point
 from Rattle.dragster.crate.proofs.Ready use level as cpu-level, pc-storage, pad-byte, Load, Cycle, Buffers, Select, pads
-from Rattle.dragster.crate.proofs.RiotPair use PairResult, mask-step, mask-pair
+from Rattle.dragster.crate.proofs.RiotPair use PairResult, mask-step, mask-pair, Reads, read-pair, decimal-step
 from Rattle.dragster.crate.proofs.IoSelect use DataPins, offset, cartridge
 from native.List use get_or
 from Rattle.dragster.crate.proofs.Readout use Lane, finish, Storage, Source, Plain, origin, distance, filtered-evidence
@@ -519,16 +517,6 @@ Dummy rom u q s =
   Latch u q s × Buffers s × Direction q s × Driver s ×
   (s 1237 ≡ true → DataPins s (get_or rom (offset s) 0))
 
--- Bit five distinguishes SED from CLD. Compare the result at the
--- second instruction boundary with the CPU reached by two steps.
-decimal-step : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (set : Bool) →
-  (bus rom keys).value d c.pc ≡ cond set 0xF8 0xD8 →
-  (step Machine (bus rom keys) c d).0.decimal ≡ set
-decimal-step rom keys c d true op =
-  ap (λ z. z.0.decimal) (fetched Machine (bus rom keys) c d (OneByte Sed) (ap decode op))
-decimal-step rom keys c d false op =
-  ap (λ z. z.0.decimal) (fetched Machine (bus rom keys) c d (OneByte Cld) (ap decode op))
-
 -- The dummy and opcode reads use the same ROM address. The TIA
 -- WSYNC latch and CPU SYNC and IR controls distinguish the cycles.
 abbrev pub NextFetch : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → (ℕ → Wire) → Type 0
@@ -549,16 +537,25 @@ NextFetch rom keys c d beam cpu =
    (set : Bool) → get_or rom (next.0.pc % 2048) 0 % 256 ≡ cond set 0xF8 0xD8 →
    (cpu 27 539 ≡ false) × (cpu 27 1419 ≡ true) × (cpu 29 1492 ≡ true) ×
    (cpu 29 348 ≡ set) ×
-   ((registers (cpu 29)).decimal ≡ (step Machine (bus rom keys) next.0 next.1).0.decimal))
+   ((registers (cpu 29)).decimal ≡ (step Machine (bus rom keys) next.0 next.1).0.decimal) ×
+   (DecimalCounter s p x y (cpu 27) (cpu 29) → Counter p x y → Counter y (cpu 27) (cpu 29) →
+    ((registers (cpu 29)).pc ≡ (step Machine (bus rom keys) next.0 next.1).0.pc) ×
+    (Dummy rom x y (cpu 27) →
+     (pads (cpu 27) ≡ (next.0.pc + 1) % 8192) × (cpu 27 1156 ≡ true) ×
+     Reads rom keys next.0 next.1 x (cpu 27) (record next.0 { pc = ahead next.0.pc 1; decimal = set }) ×
+     (Six beam r 18 → Six beam r 24 →
+      (cpu 27 89 ≡ true) × (beam 27 1482 ≡ false) ×
+      (cpu 33 89 ≡ true) × (beam 33 1482 ≡ false)))))
 
 again : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (beam cpu : ℕ → Wire) →
   Clock beam → Cable beam cpu → cpu 9 1156 ≡ true →
   cpu 11 710 ≡ true → cpu 11 1131 ≡ true →
   Following (cpu 3) (cpu 5) (cpu 9) (cpu 11) (cpu 15) (cpu 17) →
   let next = step Machine (bus rom keys) c d in
-  pc-storage (cpu 17) ≡ next.0.pc % 8192 → 4096 ≤ next.0.pc % 8192 →
+  word (cpu 17) ≡ next.0.pc → pc-storage (cpu 17) ≡ next.0.pc % 8192 → 4096 ≤ next.0.pc % 8192 →
+  0xF000 ≤ next.0.pc → next.0.pc ≤ 0xF7FE →
   NextFetch rom keys c d beam cpu
-again rom keys c d beam cpu clk cable read phi rd path addr selected idle first second dir
+again rom keys c d beam cpu clk cable read phi rd path full addr selected lower upper idle first second dir
     laws latch buffers direction driver load socket =
   let r = λ (i : ℕ). cpu (3 + i) in
   let wire : Span beam r 3 = λ i _. (cable (3 + i)).1 in
@@ -595,8 +592,26 @@ again rom keys c d beam cpu clk cable read phi rd path addr selected idle first 
      let result = f.6 (cpu 27) (cpu 29) resume decode-path
        (next-high.0.0,next-high.0.1,next-high.1 ∙ period.0)
        (next-fall.0.0,next-fall.0.1,next-fall.1 ∙ period.2) set (loaded ∙ op) in
-     (result.0,result.1,result.2,result.3,
-      result.3 ∙ sym (decimal-step rom keys next.0 next.1 set op)))
+     let model = decimal-step rom keys next.0 next.1 set op in
+     (result.0,result.1,result.2,result.3,result.3 ∙ sym (ap (λ z. z.0.decimal) model),
+      λ controls left right.
+        let count = result.4 controls left right in
+        (count.0 ∙ ap (λ pc. ahead pc 1) full ∙ sym (ap (λ z. z.0.pc) model),
+         λ dummy.
+           let sample = cpu 27 in
+           let index : pads sample ≡ (next.0.pc + 1) % 8192 =
+             count.5 dummy.0 dummy.1 ∙ omega only addr in
+           let strobe : y 402 ≡ not (y 710 && ((y 1131 || y 248) || y 926)) = dummy.2.0 count.3 in
+           let low : sample 402 ≡ false = dummy.2.1 ∙ grind_qf only (strobe,count.3,count.4) in
+           let rw = read-pin sample dummy.3 low in
+           (index,rw,read-pair rom keys next.0 next.1 x sample
+             (record next.0 { pc = ahead next.0.pc 1; decimal = set })
+             lower upper pins (read-pin x driver enabled) index rw socket dummy.4 model,
+            λ third fourth.
+              let span : Span beam r 5 = λ i _. (cable (3 + i)).1 in
+              let a = six beam r 5 3 omega clk span third v.0 enabled in
+              let b = six beam r 5 4 omega clk span fourth a.0 low in
+              (a.2,a.0,b.2,b.0)))))
 
 abbrev pub Mask : List ℕ → Inputs → Cpu → Machine → Wire → (ℕ → Wire) → (ℕ → Wire) → Type 0
 Mask rom keys c d prior cpu beam =
@@ -708,7 +723,10 @@ first-read rom keys d raw beam clk cable bound h r fall rdy f =
                  addr1 dummy ∙ omega only hi in
                transition ∙ sym (λ i. (eq i, dev.after_read (dev.after_read d (addr0 i)) (second i), Some 2))))),
         again rom keys c d beam (running cpu) clk cable a.1 body.6 body.7 body.10
+          (pc ∙ sym (ap (λ z. z.pc) model))
           (omega only (storage,reset,body.2,body.3,pc,hi,lo,ap (λ z. z.pc) model))
+          (omega only (hi,lo,ap (λ z. z.pc) model))
+          (omega only (hi,lo,ap (λ z. z.pc) model))
           (omega only (hi,lo,ap (λ z. z.pc) model)))))
 
 -- The origin is computed from the TIA divider and counter, not

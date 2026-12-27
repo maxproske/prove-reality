@@ -251,13 +251,13 @@ def check_reset(samples):
     print("reset wire mutations rejected", rejected)
 
 
-check_reset([(bytearray(row(i)[6]), bytearray(row(i)[7])) for i in range(582, base + 22)])
+check_reset([(bytearray(row(i)[6]), bytearray(row(i)[7])) for i in range(582, base + 34)])
 
 # The final reset window starts at 582. The CPU starts three half-clocks
-# later. Check the pre-roll through the second IR load, including RES.
+# later. Check the pre-roll through sample 33, including RES.
 start = 585
 assert row(start + 67)[7][1849]
-for i in range(start, base + 24):
+for i in range(start, base + 34):
     c, t = row(i)[6:]
     assert c[1171] == t[1123] == ((i - start) % 6 in (0, 4, 5)), i
     assert c[159] == (i >= 603), i
@@ -267,8 +267,8 @@ v = row(659)[6]
 opcode = byte(v, ir) ^ 255
 assert v[879] and opcode == cart[pc % 2048]
 for shift in (-1, 1):
-    assert any(row(i)[6][1171] != row(i + shift)[7][1123] for i in range(start, base + 24))
-print("reset link samples", base + 24 - start, "first opcode", hex(opcode))
+    assert any(row(i)[6][1171] != row(i + shift)[7][1123] for i in range(start, base + 34))
+print("reset link samples", base + 34 - start, "first opcode", hex(opcode))
 
 
 # SEI and CLI share the timing path. Check the switch equations even
@@ -328,10 +328,12 @@ check_mask(cart[pc % 2048], *(row(base+i)[6] for i in (5, 9, 11, 15, 17)))
 
 # The two $1001 reads have the same data. Check SYNC and the IR load
 # separately so the dummy cycle cannot stand in for the next fetch.
+counter = [1139, 1022, 655, 1359, 900, 622, 377, 1611,
+           1670, 292, 502, 584, 948, 49, 1551, 205]
+
+
 def check_following(samples):
     t, q, s, p, x, y = samples
-    counter = [1139, 1022, 655, 1359, 900, 622, 377, 1611,
-               1670, 292, 502, 584, 948, 49, 1551, 205]
     preserved = [
         737, 1234, 978, 162, 727, 858, 1136, 1653,
         1216, 98, 1, 1648, 85, 589, 448, 777,
@@ -368,16 +370,21 @@ for index, nodes in [(2, [539]), (3, [879]), (4, [539, 89, 1156, *addr, *db]), (
 print("second opcode", hex(byte(samples[-1], ir) ^ 255))
 
 
-def check_decimal(op, decode, write):
+def check_decimal(op, loaded, decode, write):
+    assert byte(loaded, counter) == byte(write, counter) == (pc + 2) % 65536
+    assert byte(decode, addr) == (pc + 2) % 8192
+    assert decode[1156] and byte(decode, db) == cart[(pc + 2) % 2048]
     assert not decode[539] and decode[1419]
     assert write[1492] and write[348] == bool(op & 32)
 
 
 second = byte(samples[-1], ir) ^ 255
 if second in (0xD8, 0xF8):
-    decimal = [bytearray(row(base+i)[6]) for i in (27, 29)]
+    decimal = [bytearray(row(base+i)[6]) for i in (23, 27, 29)]
     check_decimal(second, *decimal)
-    for index, node in [(0, 539), (0, 1419), (1, 1492), (1, 348)]:
+    flips = [(i, n) for i in (0, 2) for n in counter]
+    flips.extend((1, n) for n in [539, 1419, 1156, *addr, *db])
+    for index, node in flips + [(2, 1492), (2, 348)]:
         decimal[index][node] ^= 1
         try:
             check_decimal(second, *decimal)
@@ -387,4 +394,4 @@ if second in (0xD8, 0xF8):
             raise AssertionError((index, node))
         finally:
             decimal[index][node] ^= 1
-    print("decimal latch", decimal[1][348])
+    print("decimal latch", decimal[2][348])

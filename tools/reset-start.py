@@ -1821,18 +1821,22 @@ for i,n in pc_seed:
         know(i,n,post[i,n],f"seed.{seed.index((i,n))}")
 
 # BRK is over, so the final vector cycle permits an increment.
-nor(19, 1239, False, [971])
-nor(19, 636, True, [1239])
-nor(19, 967, False, [636])
-nor(19, 1427, True, [236,967])
-nor(19, 1448, False, [1427])
-nor(19, 182, False, [646], [1151])
-nor(19, 1619, True, [1448,182])
-discharge(19, 586, 1619)
-nor(19, 19, False, [1708])
-for n in (832,899):
-    transfer(19,n,943)
-    retain(20,n,943)
+def end_branch(i, inhibit):
+    nor(i, 1239, False, [inhibit])
+    nor(i, 636, True, [1239])
+    nor(i, 967, False, [636])
+    nor(i, 1427, True, [236,967])
+    nor(i, 1448, False, [1427])
+    nor(i, 182, False, [646], [1151])
+    nor(i, 1619, True, [1448,182])
+    discharge(i, 586, 1619)
+    nor(i, 19, False, [1708])
+    for n in (832,899):
+        transfer(i,n,943)
+        retain(i+1,n,943)
+
+
+end_branch(19, 971)
 transfer(18,666,710)
 retain(19,666,710)
 nor(19,862,False,[666])
@@ -1871,96 +1875,114 @@ for i in (19,21):
     if i == 19:
         nor(21,188,False,[1357])
         nor(21,690,True,[188])
-nor(21,510,False,[347])
-for n,m in [(309,971),(1589,690),(446,909),(932,971),(1430,1567),(528,909)]:
-    nor(21,n,False,[m])
-nor(21,368,True,[309,1589,446,932,1430,528])
-nor(21,218,False,[368])
-nor(21,1716,True,[1258,510,660,218])
-nor(21,180,False,[1716])
-nor(21,819,False,[596])
-nor(21,501,True,[819,67,180])
-transfer(21,1713,943)
-retain(22,1713,943)
-nor(22,238,False,[1713])
-nor(21,447,False,[1567])
-nor(21,461,False,[690])
-nor(21,261,True,[447,461])
-transfer(21,729,943)
-retain(22,729,943)
-nor(22,1185,False,[729])
-nor(19,370,False,[909])
-nor(19,689,True,[370])
-nor(19,1465,False,[689])
-transfer(19,1126,943)
-retain(20,1126,943)
-nor(20,1290,True,[1126,248],[912])
-transfer(20,698,710)
-retain(21,698,710)
-nor(21,1481,False,[698])
-transfer(21,1452,943)
-retain(22,1452,943)
-nor(22,861,True,[1452])
-nor(22,1382,False,[861])
-nor(22,1215,True,[1382,1185,238])
-transfer(22,223,710)
-retain(23,223,710)
-nor(23,1357,False,[223])
-transfer(21,537,943)
-retain(22,537,943)
-nor(22,16,True,[248])
-nor(22,1091,False,[16,537],[12,363])
-transfer(22,1360,710)
-retain(23,1360,710)
-nor(23,1575,True,[1357,1360])
-nor(23,971,False,[1575])
-nor(23,791,False,[1112])
-nor(23,273,True,[791,971,1125])
+
+def dummy_timing(i):
+    nor(i,510,False,[347])
+    for n,m in [(309,971),(1589,690),(446,909),(932,971),(1430,1567),(528,909)]:
+        nor(i,n,False,[m])
+    nor(i,368,True,[309,1589,446,932,1430,528])
+    nor(i,218,False,[368])
+    nor(i,1716,True,[1258,510,660,218])
+    nor(i,180,False,[1716])
+    nor(i,819,False,[596])
+    nor(i,501,True,[819,67,180])
+    transfer(i,1713,943)
+    retain(i+1,1713,943)
+    nor(i+1,238,False,[1713])
+    nor(i,447,False,[1567])
+    nor(i,461,False,[690])
+    nor(i,261,True,[447,461])
+    transfer(i,729,943)
+    retain(i+1,729,943)
+    nor(i+1,1185,False,[729])
+
+
+def dummy_stack(i, inhibit):
+    nor(i,370,False,[inhibit])
+    nor(i,689,True,[370])
+    nor(i,1465,False,[689])
+    transfer(i,1126,943)
+    retain(i+1,1126,943)
+    nor(i+1,1290,True,[1126,248],[912])
+    transfer(i+1,698,710)
+    retain(i+2,698,710)
+    nor(i+2,1481,False,[698])
+    transfer(i+2,1452,943)
+    retain(i+3,1452,943)
+    nor(i+3,861,True,[1452])
+    nor(i+3,1382,False,[861])
+    nor(i+3,1215,True,[1382,1185,238])
+    transfer(i+3,223,710)
+    retain(i+4,223,710)
+    nor(i+4,1357,False,[223])
+    transfer(i+2,537,943)
+    retain(i+3,537,943)
+    nor(i+3,16,True,[248])
+    nor(i+3,1091,False,[16,537],[12,363])
+    transfer(i+3,1360,710)
+    retain(i+4,1360,710)
+    nor(i+4,1575,True,[1357,1360])
+    nor(i+4,971,False,[1575])
+    nor(i+4,791,False,[1112])
+    nor(i+4,273,True,[791,971,1125])
+
+
+dummy_timing(21)
+dummy_stack(19, 909)
 nor(21,470,True,[646])
 nor(21,467,False,[470])
 up = declare(21,f"w21 1536 ≡ {channel('w21',1536,657)}")
 know(21,1536,True,f"{up} ∙ {use(21,17)}")
 nor(21,1721,False,[1536])
-for n in (1052,1557,259):
-    nor(23,n,False,[1112])
-nor(23,134,True,[1052,1557,259])
-nor(23,467,False,[134])
-nor(23,1721,False,[1576])
+
+def dummy_decode(i):
+    for n in (1052,1557,259):
+        nor(i,n,False,[1112])
+    nor(i,134,True,[1052,1557,259])
+    nor(i,467,False,[134])
+    nor(i,1721,False,[1576])
+
+
+dummy_decode(23)
 for i,n in [(21,862),(23,273)]:
     nor(i,1211,False,[n])
     nor(i,10,True,[467,1721,1211])
 
 # Drive the dummy read from the incremented counter.
-nor(21, 354, False, [690])
-nor(21, 1168, False, [909])
-nor(21, 595, True, [354, 1168])
-nor(21, 992, False, [595])
-nor(21, 813, True, [440, 1258])
-nor(21, 46, True, [248, 992])
-nor(21, 1101, False, [813, 46], [1508])
-nor(21, 236, False, [1708])
-nor(21, 79, True, [236])
-nor(21, 272, False, [862])
-nor(21, 952, True, [272])
-nor(21, 152, False, [952])
-nor(21, 1343, True, [152, 248])
-nor(21, 696, False, [79, 1343], [911])
-address_enable(21)
-transfer(19, 56, 943)
-retain(20, 56, 943)
-nor(20, 720, False, [56])
-transfer(20, 1338, 710)
-retain(21, 1338, 710)
-nor(21, 462, True, [1338])
-nor(21, 579, False, [1567])
-nor(21, 487, False, [971])
-nor(21, 824, True, [579, 487])
-nor(21, 1642, False, [824, 462], [1278])
-nor(21, 335, False, [347])
-nor(21, 352, False, [690])
-nor(21, 1352, True, [440, 352, 1258, 932, 335, 1642])
-transfer(21, 1131, 943)
-retain(22, 1131, 943)
+def dummy_bus(i):
+    nor(i, 354, False, [690])
+    nor(i, 1168, False, [909])
+    nor(i, 595, True, [354, 1168])
+    nor(i, 992, False, [595])
+    nor(i, 813, True, [440, 1258])
+    nor(i, 46, True, [248, 992])
+    nor(i, 1101, False, [813, 46], [1508])
+    nor(i, 236, False, [1708])
+    nor(i, 79, True, [236])
+    nor(i, 272, False, [862])
+    nor(i, 952, True, [272])
+    nor(i, 152, False, [952])
+    nor(i, 1343, True, [152, 248])
+    nor(i, 696, False, [79, 1343], [911])
+    address_enable(i)
+    transfer(i-2, 56, 943)
+    retain(i-1, 56, 943)
+    nor(i-1, 720, False, [56])
+    transfer(i-1, 1338, 710)
+    retain(i, 1338, 710)
+    nor(i, 462, True, [1338])
+    nor(i, 579, False, [1567])
+    nor(i, 487, False, [971])
+    nor(i, 824, True, [579, 487])
+    nor(i, 1642, False, [824, 462], [1278])
+    nor(i, 335, False, [347])
+    nor(i, 352, False, [690])
+    nor(i, 1352, True, [440, 352, 1258, 932, 335, 1642])
+    transfer(i, 1131, 943)
+    retain(i+1, 1131, 943)
+
+
+dummy_bus(21)
 
 print("""
 abbrev pub PcPath : Wire → Wire → Wire → Wire → Wire → Wire → Wire → Type 0
@@ -2363,14 +2385,14 @@ next_proof = proof
 next_seed = [(i,n) for i,ns in [
     (19,[264,943]), (20,[710,943]), (21,[678,824,943]),
     (22,[248,710,717,943,1350]), (23,[273,440,710,732,943,1112,1258,1576]),
-    (24,[710,943])
+    (24,[710,943,879])
 ] for n in ns]
 # At the first instruction's dummy read the old T0 and its delayed
 # copy rearm the two-cycle decoder. Derive the same inputs as at reset
 # without assuming a new reset or fetching from a second history.
 resume_seed = [(i,n) for i,ns in [
-    (23,[943,449,596,17]), (24,[710,943,248,1380]),
-    (25,[943,710,248]), (26,[710,943])
+    (23,[943,449,596,17,646,1576,236,1708,440,347,824]), (24,[710,943,248,1380,717,1350,879]),
+    (25,[943,710,248,67,862]), (26,[710,943,248,926,1350])
 ] for n in ns]
 fetch_facts = facts
 facts = {k: fetch_facts[k] for k in resume_seed}
@@ -2421,38 +2443,128 @@ for i,n in seed[:10]:
 decimal_write = flag_decode(True)
 decimal_proof = proof
 decimal_facts = facts
+decimal_given = given
+counter_seed = [(i,n) for i,ns in [
+    (21,[1567,660,596,1708]),(22,[899,1019]),(23,[943,710,1112,1576,1125]),(24,[710,943])
+] for n in ns]
+phase_base = 23
+proof, facts = [], resume_facts.copy()
+given = [[] for _ in range(29)]
+for j,(i,n) in enumerate(counter_seed):
+    know(i+4,n,decimal_facts[i,n],f"d.4.{j}")
+# The delayed branch term now comes from the preceding implied opcode.
+end_branch(23, 1576)
+nor(24,926,False,[717])
+nor(24,1077,True,[879],[380])
+nor(24,1587,False,[1077])
+nor(24,1083,True,[1587])
+nor(24,1019,False,[1083])
+nor(23,504,True,[440],[137])
+transfer(23,1438,943)
+retain(24,1438,943)
+nor(24,1497,False,[1438])
+transfer(24,653,710)
+retain(25,653,710)
+nor(25,390,True,[653])
+nor(25,1258,False,[390])
+nor(25,188,False,[1357])
+nor(25,690,True,[188])
+nor(25,378,False,[1357])
+nor(25,909,True,[378])
+for n,m in [(281,690),(1385,909),(904,1567),(219,971),(607,1567)]:
+    nor(25,n,False,[m])
+nor(25,347,True,[281,1385,904,219,607])
+dummy_timing(25)
+dummy_stack(23, 1576)
+nor(25,470,True,[646])
+nor(25,467,False,[470])
+up = declare(25,f"w25 1536 ≡ {channel('w25',1536,657)}")
+know(25,1536,True,f"{up} ∙ {use(25,17)}")
+nor(25,1721,False,[1536])
+dummy_decode(27)
+for i,n in [(25,862),(27,273)]:
+    nor(i,1211,False,[n])
+    nor(i,10,True,[467,1721,1211])
+nor(23,191,False,[347])
+transfer(23,456,943)
+retain(24,456,943)
+nor(24,1039,True,[456,248],[2])
+transfer(24,24,710)
+retain(25,24,710)
+nor(25,440,False,[24])
+dummy_bus(25)
+counter_proof = proof
+print("""
+abbrev pub DecimalCounter : Wire → Wire → Wire → Wire → Wire → Wire → Type 0
+DecimalCounter w23 w24 w25 w26 w27 w28 =""")
+for i in range(23,28):
+    assert len(given[i]) > 1
+    print("  ((" + ") ×\n   (".join(given[i]) + "))" + (" ×" if i < 27 else ""))
+given = decimal_given
 print("""
 abbrev pub DecimalPath : Wire → Wire → Wire → Wire → Wire → Type 0
 DecimalPath w20 w21 w22 w23 w24 =""")
 for i in range(20,25):
     print("  ((" + ") ×\n   (".join(given[i]) + "))" + (" ×" if i < 24 else ""))
 print("""
+-- A two-cycle implied instruction advances once, then inhibits the
+-- increment on its dummy read. The same rule covers odd entry PCs.
+two-cycles : (t u q s p : Wire) → Counter t u q → Counter q s p →
+  Enable t u q → Enable q s p → t 832 ≡ false → t 248 ≡ false →
+  t 1019 ≡ false → q 1019 ≡ true →
+  (word q ≡ (word t + 1) % 65536) × (word p ≡ word q) ×
+  (pc-storage q ≡ (pc-storage t + 1) % 8192) × (pc-storage p ≡ pc-storage q) ×
+  AddressBus q × AddressBus p
+two-cycles t u q s p first second high low branch ready pre hold =
+  let a = count-pc-general t u q first high in
+  let b = count-pc-general q s p second low in
+  let inc : (t 832 || t 248 || t 1019) ≡ false = grind_qf only (branch,ready,pre) in
+  let off : (q 832 || q 248 || q 1019) ≡ true = grind_qf only hold in
+  let one = ap {B = ℕ} (λ x. cond x 0 1) inc in
+  let zero = ap {B = ℕ} (λ x. cond x 0 1) off in
+  (omega only (a.1,one),omega only (a.1,b.1,zero),
+   omega only (a.0,one),omega only (a.0,b.0,zero),a.2,b.2)
+
 abbrev pub Decimal : Wire → Wire → Wire → Wire → Type 0
 Decimal s p x y =
   (v z : Wire) → Resume s p x → DecimalPath p x y v z →
   (Core v × (v 558 ≡ false) × (v 1171 ≡ true)) → FallingClock z →
   (set : Bool) → ir y ≡ cond set 0xF8 0xD8 →
-  (v 539 ≡ false) × (v 1419 ≡ true) × (z 1492 ≡ true) × (z 348 ≡ set)
+  (v 539 ≡ false) × (v 1419 ≡ true) × (z 1492 ≡ true) × (z 348 ≡ set) ×
+  (DecimalCounter s p x y v z → Counter p x y → Counter y v z →
+   (word z ≡ (word p + 1) % 65536) × AddressBus y × AddressBus z ×
+   (y 710 ≡ true) × (y 1131 ≡ true) ×
+   (Latch x y v → Buffers v → pads v ≡ (pc-storage p + 1) % 8192))
 
 decimal-write : (w20 w21 w22 w23 w24 : Wire) → Load w21 w22 → w22 879 ≡ true →""")
 print("  (" + " × ".join(f"(w{i} {n} ≡ {literal(post[i,n])})" for i,n in seed[:10]) + ") →")
 print("""  DecimalPath w20 w21 w22 w23 w24 →
   (Core w23 × (w23 558 ≡ false) × (w23 1171 ≡ true)) → FallingClock w24 →
   (set : Bool) → ir w22 ≡ cond set 0xF8 0xD8 →
-  (w23 539 ≡ false) × (w23 1419 ≡ true) × (w24 1492 ≡ true) × (w24 348 ≡ set)
-decimal-write w20 w21 w22 w23 w24 l fetch seed h hi lo set code =""")
+  (w23 539 ≡ false) × (w23 1419 ≡ true) × (w24 1492 ≡ true) × (w24 348 ≡ set) ×""")
+print("  (" + " × ".join(f"(w{i} {n} ≡ {literal(decimal_facts[i,n])})" for i,n in counter_seed) + ")")
+print("""decimal-write w20 w21 w22 w23 w24 l fetch seed h hi lo set code =""")
 print("\n".join(decimal_proof))
 print(f"""  let write : w24 348 ≡ w24 1495 = {decimal_write} e24x710 in
   let bit : w22 1609 ≡ not set = grind_qf only code in
   (e23x539,e23x1419,e24x1492,
-   grind_qf only (write,bit,saved,g1329,g1394,g503,g270,g1495,e24x1492,e24x1457,e24x781))
+   grind_qf only (write,bit,saved,g1329,g1394,g503,g270,g1495,e24x1492,e24x1457,e24x781),
+   ({','.join(name(i,n) for i,n in counter_seed)}))
 
 decimal : (w23 w24 w25 w26 : Wire) → Load w25 w26 → w26 879 ≡ true →""")
 print("  (" + " × ".join(f"(w{i} {n} ≡ {literal(fetch_facts[i,n])})" for i,n in resume_seed) + ") →")
 print("""  Decimal w23 w24 w25 w26
-decimal w23 w24 w25 w26 load active start v z h =""")
+decimal w23 w24 w25 w26 load active start w27 w28 h path hi lo set code =""")
 print("\n".join(resume_proof))
-print("  decimal-write w24 w25 w26 v z load active (" + ",".join(name(i+4,n) for i,n in seed[:10]) + ")")
+print("  let d = decimal-write w24 w25 w26 w27 w28 load active (" + ",".join(name(i+4,n) for i,n in seed[:10]) + ") path hi lo set code in")
+print("""  (d.0,d.1,d.2,d.3,λ h first second.""")
+print("\n".join("  "+line for line in counter_proof))
+print("""    let pair = two-cycles w24 w25 w26 w27 w28 first second
+      (e24x710,e25x943,e26x710,e26x943,e24x899,e24x1350,e24x926,grind_qf only e25x862,e25x10)
+      (e26x710,e27x943,e28x710,e28x943,e26x899,e26x1350,e26x926,grind_qf only e27x273,e27x10)
+      e24x832 e24x248 e24x1019 e26x1019 in
+    (pair.1 ∙ pair.0,pair.4,pair.5,e26x710,e26x1131,
+     λ latch drive. entry-address w25 w26 w27 pair.4 latch drive e26x710 e27x943 e27x710 e26x639 e26x821 ∙ pair.2))""")
 facts = fetch_facts
 print("""
 abbrev pub Following : Wire → Wire → Wire → Wire → Wire → Wire → Type 0
@@ -2479,24 +2591,6 @@ print("""  (entry-address w23 w24 w25 bus latch drive e24x710 e25x943 e25x710 e2
 proof = flag_proof
 
 print("""
--- A two-cycle implied instruction advances once, then inhibits the
--- increment on its dummy read. The same rule covers odd entry PCs.
-two-cycles : (t u q s p : Wire) → Counter t u q → Counter q s p →
-  Enable t u q → Enable q s p → t 832 ≡ false → t 248 ≡ false →
-  t 1019 ≡ false → q 1019 ≡ true →
-  (word q ≡ (word t + 1) % 65536) × (word p ≡ word q) ×
-  (pc-storage q ≡ (pc-storage t + 1) % 8192) × (pc-storage p ≡ pc-storage q) ×
-  AddressBus q × AddressBus p
-two-cycles t u q s p first second high low branch ready pre hold =
-  let a = count-pc-general t u q first high in
-  let b = count-pc-general q s p second low in
-  let inc : (t 832 || t 248 || t 1019) ≡ false = grind_qf only (branch,ready,pre) in
-  let off : (q 832 || q 248 || q 1019) ≡ true = grind_qf only hold in
-  let one = ap {B = ℕ} (λ x. cond x 0 1) inc in
-  let zero = ap {B = ℕ} (λ x. cond x 0 1) off in
-  (omega only (a.1,one),omega only (a.1,b.1,zero),
-   omega only (a.0,one),omega only (a.0,b.0,zero),a.2,b.2)
-
 abbrev pub Flag : Wire → Wire → Wire → Wire → Wire → Wire → Wire → Type 0
 Flag a b t u q s p =
   FlagPath t u q s p → (Core s × (s 558 ≡ false) × (s 1171 ≡ true)) → FallingClock p →
