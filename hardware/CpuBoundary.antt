@@ -1,0 +1,128 @@
+-- The old fetch and decode circuits supply the instruction and timing
+-- inputs for the first indexed store. Each sampled phase comes from
+-- the same clock and pad cable as the per-sample switch law.
+from RattleGenerated.Prelude use
+  ℕ, [], true, false, not, refl, ◌∷◌, ◌+◌, ◌*◌, ◌≡◌, ◌||◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.FreeClock use Clock, wave
+from Rattle.dragster.crate.proofs.Ready use clocks, pad-byte
+from Rattle.dragster.crate.proofs.Fetch use ir
+from Rattle.dragster.crate.proofs.ResetStart use StorePath
+from Rattle.dragster.crate.proofs.ChipPad use Tracks, Edge, drive
+from Rattle.dragster.crate.proofs.ReadDirection use Guard, interlock, sync, refresh
+from Rattle.dragster.crate.proofs.LoopControl use Entry, entry, accepted
+from Rattle.dragster.crate.proofs.CpuConduction use Chip, high, low, shut
+from Rattle.dragster.crate.proofs.CpuSilicon use Circuit, switches
+from Rattle.dragster.crate.proofs.CpuStages use Initial, Timing
+
+timing : (b p : ℕ → Wire) → Clock b → Cable b p → Timing p
+timing b p clk link i =
+  let k = 6 * i in let a = wave b i clk in
+  let c = λ (t : ℕ). clocks (p t) (link t).0.0 (link t).0.1 in
+  let hi = λ (t : ℕ). (c t).1 ∙ (link t).1 in
+  let lo = λ (t : ℕ). (c t).0 ∙ ap not (link t).1 in
+  (hi (k + 3) ∙ a.0,lo (k + 3) ∙ ap not a.0,
+   hi (k + 4) ∙ a.1,lo (k + 4) ∙ ap not a.1,
+   hi (k + 5) ∙ a.2,lo (k + 5) ∙ ap not a.2,
+   hi (k + 6) ∙ a.3,lo (k + 6) ∙ ap not a.3,
+   hi (k + 7) ∙ a.4,lo (k + 7) ∙ ap not a.4,
+   hi (k + 8) ∙ a.5,lo (k + 8) ∙ ap not a.5)
+
+-- In the first clock latch, the same two grounds feed 17 and 1536.
+-- Node 17 must be high for the supply transistor of 1536 to conduct.
+first-line : (v w : Wire) → Chip switches v w → w 17 ≡ true → w 1536 ≡ true
+first-line v w h one =
+  let down : (w 732 || w 964) ≡ true → w 17 ≡ false =
+    λ x. low switches v w 17 [ 558 ] h refl (x,refl) in
+  let a : w 732 ≡ false = grind_qf only (one,down) in
+  let d : w 964 ≡ false = grind_qf only (one,down) in
+  high switches v w 1536 657 [ 657 ] [ 1536, 657 ] h refl refl (one,refl)
+    refl refl (shut (shut refl (shut a (shut d refl))) (shut refl refl))
+
+operand-line : (v w : Wire) → Chip switches v w → w 985 ≡ true → w 646 ≡ true
+operand-line v w h code =
+  let down : (w 337 || w 702 || w 1320 || w 1394 || w 1536) ≡ true → w 985 ≡ false =
+    λ x. low switches v w 985 [ 558 ] h refl (x,refl) in
+  let off : w 17 ≡ false = grind_qf only (code,down,first-line v w h) in
+  high switches v w 646 646 [] [ 646 ] h refl refl refl refl refl
+    (shut (shut off refl) refl)
+
+-- The two immediate instructions expose the read data, ready inputs
+-- and write enables before the first use of IndexHold.
+abbrev pub Earlier : (ℕ → Wire) → Type 0
+Earlier p =
+  (p 39 89 ≡ true) × (p 39 985 ≡ true) × (p 41 1186 ≡ true) ×
+  (p 45 89 ≡ true) × (p 51 89 ≡ true) × (p 51 1420 ≡ true) ×
+  (p 53 534 ≡ true) × (p 57 89 ≡ true) × (pad-byte (p 39) ≡ 0)
+
+retained : (v q w : Wire) → Edge v q w → v 862 ≡ false → ir w ≡ ir v
+retained v q w e off =
+  let saved = refresh v q w e.0 e.1.4 in
+  saved.0 ∙ saved.1 (grind_qf only ((drive v q w e).6.0,off))
+
+-- The accepted operand clock shifts T2 to T3. There is no new
+-- instruction during that shift, so the branch bypass remains shut.
+abbrev Late : (ℕ → Wire) → Type 0
+Late p =
+  (p 63 1536 ≡ true) × (p 63 971 ≡ false) ×
+  (p 69 1567 ≡ false) × (p 69 971 ≡ true) ×
+  (p 69 862 ≡ false) × (p 69 646 ≡ false) ×
+  (ir (p 63) ≡ 0x95) × (ir (p 69) ≡ 0x95)
+
+delayed : (p : ℕ → Wire) → Circuit p → Tracks p → Entry p →
+  StorePath (p 59) (p 63) (p 65) (p 69) (p 71) (p 75) → ir (p 57) ≡ 0xA9 → p 63 89 ≡ true → Late p
+delayed p chip net code h lda ready =
+  let a = net 9 in let b = net 10 in let d = net 11 in
+  let v = p 57 in let u = p 63 in let q = p 65 in let r = p 69 in
+  let line = h.2 in
+  let sta = (refresh v (p 59) u a.0 a.1.4).0 ∙ code.6 in
+  let old = sym (b.1.3.14 b.0.1) ∙ h.0.0 in
+  let arg = retained u q r b old ∙ sta in
+  let go : u 248 ≡ false = grind_qf only ((drive v (p 59) u a).4,ready) in
+  let out = drive u q r b in
+  let t2 : u 1575 ≡ true = grind_qf only (out.7.0,line.22,go) in
+  let t3 : r 1575 ≡ false = grind_qf only (out.6.1,old,go) in
+  let before : Guard v = (λ bad. grind only (lda,bad),λ bad _. grind only (lda,bad)) in
+  let g = a.1 in
+  let prior = (interlock v (p 59) u a.0 g.1 g.2 g.3 g.4 g.5 before).0 in
+  let one : u 17 ≡ true = prior.1 (grind_qf only sta) t2 in
+  let k = b.1 in
+  let timing = interlock u q r b.0 k.1 k.2 k.3 k.4 k.5 prior in
+  let inactive = timing.9 (grind_qf only (out.6.0,old)) in
+  let active : r 1357 ≡ not (r 223) = b.1.3.30 in
+  let two : r 17 ≡ true = grind_qf only (timing.8 (λ bad. absurd (grind_qf only (go,bad))),
+    line.21,active,inactive) in
+  let low : r 646 ≡ not (r 17) = d.1.5.45 in
+  let s : u 971 ≡ not (u 1575) = b.1.2.18 in
+  let t : r 971 ≡ not (r 1575) = d.1.2.18 in
+  let z : r 678 ≡ not (r 1357 || r 644) = line.23 in
+  let e : r 1567 ≡ not (r 678) = line.24 in
+  (first-line (p 62) u (chip 62 refl) one,s ∙ ap not t2,
+   grind_qf only (e,z,line.21,line.22),t ∙ ap not t3,
+   sym (d.1.3.14 d.0.1) ∙ line.0,low ∙ ap not two,sta,arg)
+
+-- RDY and the byte on the data bus come from the operand socket
+-- before the store proof asks for the X hold or zero-page decoder.
+pub initial : (beam p : ℕ → Wire) → Clock beam → Cable beam p → Circuit p →
+  Tracks p → Entry p → Earlier p →
+  StorePath (p 59) (p 63) (p 65) (p 69) (p 71) (p 75) →
+  p 63 89 ≡ true → p 69 89 ≡ true → pad-byte (p 63) ≡ 0 → Initial p
+initial beam p clk link chip net bits early path ready again value =
+  let a = net 5 in let b = net 6 in let f = net 7 in let g = net 8 in
+  let x = p 39 in let y = p 45 in let z = p 51 in
+  let ldx = (refresh (p 33) (p 35) x a.0 a.1.4).0 ∙ bits.0 in
+  let read = sym (sync x b.1.7) ∙ bits.1 in
+  let ldx2 = retained x (p 41) y b read ∙ ldx in
+  let lda = (refresh y (p 47) z f.0 f.1.4).0 ∙ bits.3 in
+  let lda2 = retained z (p 53) (p 57) g (sym (sync z g.1.7) ∙ bits.4) ∙ lda in
+  let previous = drive (p 33) (p 35) x a in
+  let run : x 248 ≡ false = grind_qf only (previous.4,early.0) in
+  let fetch : y 862 ≡ true = grind_qf only ((drive y (p 47) z f).6.0,bits.2) in
+  let on = first-line (p 44) y (chip 44 refl) ((accepted x (p 41) y b run).1 fetch) in
+  let late = delayed p chip net bits path lda2 ready in
+  (timing beam p clk link,early.0,early.1,operand-line (p 38) x (chip 38 refl) early.1,
+   b.1.3.14 b.0.1 ∙ read,early.2,early.3,on,early.4,early.5,early.6,early.7,
+   (entry p net bits).1.1,ready,late.0,path.0.0,late.1,path.1.0,again,
+   late.2,late.3,late.4,late.5,ldx,ldx2,lda,lda2,late.6,late.7,early.8,value)

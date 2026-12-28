@@ -17,6 +17,7 @@ modules+=(BallWrites BallStorage BallPath BallHistory BallEnable RegisterNet Pad
 modules+=(BallLaunch BallLaunchCycle BallBefore BallPass Ball387 BallPassHit BallSeedTiming)
 modules+=(BallCarry BallCompare BallHmbl BallLows BallWave BallBus BallAny BallEarly)
 modules+=(BallRaster BallLoad BallScans BallPrior BallWarm BallSeed)
+modules+=(CpuConduction CpuSilicon CpuStages CpuBoundary CpuIndex CpuZero)
 for module in "${modules[@]}"; do
     if [[ -e proofs/$module.antt ]] || grep -qx "pub mod $module" proofs/Lib.antt; then
         echo "Use a clean checkout. Found $module" >&2
@@ -31,6 +32,7 @@ uv run --no-project python tools/reset-start.py "$1" >"$temp/ResetStart.antt"
 uv run --no-project python tools/clock-pad.py "$1" >"$temp/ClockPad.antt"
 uv run --no-project python tools/next-pc.py "$1" >"$temp/NextPc.antt"
 uv run --no-project python tools/cpu-ready.py "$1" >"$temp/Ready.antt"
+uv run --no-project python tools/cpu-cells.py "$1" --output "$temp"
 uv run --no-project python tools/tia-timing.py "$2" >"$temp/Tia.antt"
 uv run --no-project python tools/graphics.py "$2" >"$temp/Graphics.antt"
 uv run --no-project python tools/registers.py "$2" >"$temp/RegisterNet.antt"

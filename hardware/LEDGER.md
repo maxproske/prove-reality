@@ -1,24 +1,24 @@
 # Dragster proof ledger
 
-## Premises left after deriving colour and decimal-point circuitry
+## Premises left after deriving the index and zero-page circuits
 
-**22 open hardware and reception families** in [cold-television](Broadcast.antt)
+**21 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
-and both decoders. The 28 outer proof arguments break down as follows.
+and both decoders. The 27 outer proof arguments break down as follows.
 
 | Outer arguments | Count | Names in declaration order |
 | --- | ---: | --- |
 | Checked on the original cartridge | 7 | `Bound`, `Lift`, `Fastest 167`, `Stages × Kernel`, `Font`, `Program`, `Hardware` |
 | Clock and reset | 6 | `ColdStart`, `Laws`, `Cable`, `ResetTrace`, `Networks`, `VectorLaws` |
-| Startup through the clearing loop | 6 | `First`, `EntryCells`, `IndexedCells`, `IndexHold`, `ZeroCells`, `LoopWires` |
+| Startup through the clearing loop | 5 | `First`, `EntryCells`, `IndexedCells`, `CpuCircuit`, `LoopWires` |
 | Running bus and CPU | 6 | `ReadCircuit`, `Responses`, `HeldCircuit`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
 | Beam and receiver | 3 | `PadSwitches`, `Harness`, `Bounds` |
 
-The remaining **21 outer** inputs need justification. The choice of
+The remaining **20 outer** inputs need justification. The choice of
 `R` is data. Its three proof obligations count separately. The **one nested** family in `Screen`
 is `RegisterSwitches`, with colour and decimal-point probes selected
 only for the corresponding branches. The net reduction from 19c28ce
-is 19 of 41 (46.3%).
+is 20 of 41 (48.8%).
 `ResetTrace` weakens the old `Warm` and `ResetWires` requirements.
 `Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
 `StoreContacts` is now derived. One rule on the register switches
@@ -29,7 +29,9 @@ ball launch now supply `BallSeed`. The register rule also derives
 internal WSYNC feedback. The physical RDY contact remains in `Harness`.
 The entry bus cycles and previous read pins give the initial quiet
 interval and both waits, including the boundary where a strobe is
-masked at the first low sample.
+masked at the first low sample. One bounded CPU switch law now supplies
+`IndexHold` and `ZeroCells`. The operand still needs `IndexedCells` for
+its address and store path.
 
 The conditions `k ≤ n`, `pc k ≡ TOP`, `pc n ≡ 0xF226` select a frame.
 `clean` and `over` qualify the lane. An arbitrary legitimate observed
@@ -40,7 +42,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 04:46 UTC
+### Order of attack, 2026-12-28 05:14 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -48,7 +50,8 @@ switch law. A replay or a change of grouping earns zero.
 
 | Work | Potential net reduction | Estimate per hour |
 | --- | ---: | ---: |
-| Derive independent startup and index records from one chip law | 2 or more | 0.5–1 |
+| Derive the remaining indexed address, register and store paths | 1 | 1–2 |
+| Derive the first fetch and remaining startup cells | 1–2 | 0.4–0.8 |
 | Derive reset and bus records from the same law | 1 or more | 0.2–0.5 |
 | Close the running CPU relation and its startup seed | 3 | below 0.2 |
 | Derive remaining TIA and pad laws from the full netlist | 1 or more | below 0.2 |
@@ -997,3 +1000,31 @@ VDEL, serializer drive and local electrical laws remain conditional.
 * Stock Rattle passed in 288 s. The original cartridge returned
   `screen: proved` in 584 s. The 271 regenerated inputs matched SHA-256
   `0337bd3d69edb0db61def3646ef12df25c7118ee91d7aeb0a21a40152bb62415`.
+
+### Index retention and zero-page addressing
+
+* [CpuConduction](CpuConduction.antt) uses every incident channel at
+  each node. A path to ground wins. With no path to ground, a path to a
+  pull or supply gives a high. Otherwise a floating component retains
+  a unanimous previous charge only when all its members store charge.
+  Separate conditional retention rules cover selected latches. The
+  [generator](../tools/cpu-cells.py) normalizes 3,510 devices to 3,220
+  channels. This instance has 61 storage nodes and 366 retention rules.
+* `CpuCircuit` covers the 37 consecutive pairs from running sample 38
+  through sample 75, relative to each cold start. [CpuBoundary](CpuBoundary.antt)
+  gets the enables from the earlier accepted fetches and projected
+  clock. The operand comes from the read at offset 7. Its address
+  and the store path still use `IndexedCells`. The checker derives
+  720 requested values and their dependencies in 2,672 terms.
+* A separate channel census and trace comparison checked all terms.
+  On one boot and race, 61,745,841 pairs passed, with 602,088 distinct
+  pairs and two unused retention rules. The arbitrary-stall and other
+  test programs covered 247,986 adjacent pairs including 307 touching
+  the simulator iteration cap. Settled-window checks found no failure.
+  Some unresolved oscillations violate the candidate continuation of
+  this law beyond the required window. They remain open. No controller,
+  initial charge or stall was excluded from the theorem on this basis.
+* All 15 negative checks failed and the restored proof passed.
+  Stock Rattle passed in 287 s. The original cartridge returned
+  `screen: proved` in 559 s. All 277 regenerated inputs matched SHA-256
+  `af3aa0286283cfb1acd48aa7c754199daac8d100912a42659f4c78c517214c60`.

@@ -45,6 +45,10 @@ from Rattle.dragster.crate.proofs.LoopControl use
 from Rattle.dragster.crate.proofs.ChipPad use
   Tracks as PinTracks, window as pin-tracks, attempt as pin-attempt
 from Rattle.dragster.crate.proofs.StartupPad use ReadStep, step as read-clock
+from Rattle.dragster.crate.proofs.CpuSilicon use Circuit as CpuCircuit
+from Rattle.dragster.crate.proofs.CpuBoundary use Earlier, initial as cpu-inputs
+from Rattle.dragster.crate.proofs.CpuIndex use first as index-switches
+from Rattle.dragster.crate.proofs.CpuZero use first as zero-switches
 from Rattle.dragster.crate.proofs.PlayerGuard use Prefix as PlayerPrefix
 from Rattle.dragster.crate.proofs.VerticalSync use stamp as player-stamp
 from Rattle.dragster.crate.proofs.StartupMatch use index as player-index
@@ -4149,14 +4153,15 @@ dummy-cells : (rom : List ℕ) (u q v : Wire) → DummyCells rom u q v →
 dummy-cells rom u q v h bits = (h.0,h.1,bits.0,bits.1,h.2)
 
 indexed-cells : (rom : List ℕ) (p : ℕ → Wire) → PinTracks p → PinEntry p →
-  IndexedCells rom p → ZeroCells (p 63) (p 65) (p 69) (p 71) (p 75) →
-  IndexedGates rom p × ZeroSelect (p 59) (p 63) (p 65) (p 69) (p 71) (p 75)
-indexed-cells rom p net code h sel =
+  IndexedCells rom p → IndexedGates rom p ×
+  (ZeroCells (p 63) (p 65) (p 69) (p 71) (p 75) →
+   ZeroSelect (p 59) (p 63) (p 65) (p 69) (p 71) (p 75))
+indexed-cells rom p net code h =
   let decode = indexed-decode p net code code.5 code.6 in
   let dummy = dummy-cells rom (p 57) (p 59) (p 63) h.7 (pin-stage p net 9) in
   let out = pin-stage p net 10 in
   ((h.0,h.1,h.2,h.3,h.4,h.5,h.6,decode.0,dummy,h.8,h.9,h.10,h.11,h.12,h.13,h.14),
-   (sel,out.0,out.1,decode.1))
+   λ sel. (sel,out.0,out.1,decode.1))
 
 pub bridge : (rom : List ℕ) (keys : Inputs) (start : Cpu) (initial : Machine)
   (tia chip : ℕ → Wire) (extra : ℕ) →
@@ -4200,8 +4205,8 @@ bridge rom keys start initial tia chip extra bytes pc origin before edges common
   let operand = pc-byte 1 ∙ again.2.3 in
   let board = startup-timing tia chip extra before edges common warm transfer groups circuit ret quiet in
   let net = pin-tracks beam cpu cpu 0 board.0.0 board.0.1 silicon (λ j. ap cpu omega) in
-  let cells = indexed-cells rom cpu net (entry sta).1 storage zeros in
-  let path = cells.0 in let z = cells.1 in
+  let cells = indexed-cells rom cpu net (entry sta).1 storage in
+  let path = cells.0 in let z = cells.1 zeros in
   let loop = startup-loop rom keys first.0 first.1 tia chip extra before edges common warm
     transfer groups circuit ret quiet (entry sta).0 (entry sta).1 ready.0 ready.1 ready.2 operand path hold z silicon clock paths in
   let state = (loop 0 omega).0.0 in
@@ -4284,7 +4289,7 @@ pub bridge-entry : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
   HeldReturn (cpu 51) (cpu 53) ×
   ((cpu 21 1156 ≡ true) × (cpu 33 1156 ≡ true) × (cpu 39 1156 ≡ true) ×
    (cpu 45 1156 ≡ true) × (cpu 51 1156 ≡ true) × (cpu 57 1156 ≡ true) ×
-   (cpu 15 402 ≡ false) × (cpu 27 402 ≡ false))
+   (cpu 15 402 ≡ false) × (cpu 27 402 ≡ false)) × Earlier cpu
 bridge-entry rom keys c d old beam cpu code pc first clear h net clock sta =
   let op = nested rom keys c d code pc sta in
   let flag = h.0 in let fetch2 = h.1 in let dec = h.2 in let fetch3 = h.3 in
@@ -4298,18 +4303,25 @@ bridge-entry rom keys c d old beam cpu code pc first clear h net clock sta =
   let ldx = next (pins 3).0 (clock 3) (clock 4) fetch3.0 fetch3.1 fetch3.2
     (pins 4).0 (pins 4).1 fetch3.3 fetch3.4 in
   let g = dummy-cells rom (cpu 33) (cpu 35) (cpu 39) index.3 (pins 5) in
-  let copy = (ldx.9 op.2 index.0 index.1).4 index.2 g in
-  let fourth = (copy.4 (clock 5) (clock 6)).4 index.4 index.5 index.6 in
+  let loaded = ldx.9 op.2 index.0 index.1 in
+  let copy = loaded.4 index.2 g in
+  let first-pair = copy.4 (clock 5) (clock 6) in
+  let fourth = first-pair.4 index.4 index.5 index.6 in
   let lda = fourth fetch4.0 fetch4.1 fetch4.2 (pins 6).0 (pins 6).1 fetch4.3 fetch4.4 in
   let k = dummy-cells rom (cpu 45) (cpu 47) (cpu 51) acc.3 (pins 7) in
-  let store = (lda.8 op.3 acc.0 acc.1).4 acc.2 k in
-  let fifth = ((store.3.2 acc.4 acc.5).4 (clock 7) (clock 8)).4 acc.6 in
+  let saved = lda.8 op.3 acc.0 acc.1 in
+  let store = saved.4 acc.2 k in
+  let second-pair = (store.3.2 acc.4 acc.5).4 (clock 7) (clock 8) in
+  let fifth = second-pair.4 acc.6 in
   let step5 = fifth fetch5.0 fetch5.1 fetch5.2 (pins 8).0 (pins 8).1 fetch5.3 fetch5.4 in
   let signals : PinEntry cpu =
-    (ldx.6 ∙ op.2,(ldx.9 op.2 index.0 index.1).0,lda.3,lda.6 ∙ op.3,(lda.8 op.3 acc.0 acc.1).0,
+    (ldx.6 ∙ op.2,loaded.0,lda.3,lda.6 ∙ op.3,saved.0,
      step5.3,step5.6 ∙ op.4) in
+  let zero = copy.2.0 ∙ ap (λ state. state.x) store.2.5 ∙
+    ap (λ state. state.x) op.5 ∙ (entry-state rom keys c d code pc).1 in
   (subst (λ (t : Cpu × Machine). StoreCycle rom keys t.0 t.1 beam cpu) (λ k. (op.5 k,op.6 k)) (step5.8 op.4),
-   signals,step5.9,(cld.4,ldx.1,copy.1,lda.1,store.1,step5.1,ldx.7,ldx.8))
+   signals,step5.9,(cld.4,ldx.1,copy.1,lda.1,store.1,step5.1,ldx.7,ldx.8),
+   (first-pair.0,loaded.1,loaded.2,first-pair.2,second-pair.0,saved.1,saved.2,second-pair.2,zero))
 
 -- The first low sample lies at CPU phase (extra + 12) % 76 on the
 -- line seeded by FreeClock, under the very same groups as first-alignment.
@@ -4639,13 +4651,14 @@ pub early-pins : (rom : List ℕ) (initial : Machine) (tia chip : ℕ → Wire) 
   Cold tia → Laws tia → Cable tia chip → Warm s (window tia chip) extra →
   ResetWires source raw → Networks (prior raw) (prefix raw) → VectorLaws rom (startup vector-cpu) →
   First rom (startup vector-cpu) → EntryCells rom (startup vector-cpu 3) cpu →
-  IndexedCells rom cpu → IndexHold cpu → ZeroCells (cpu 63) (cpu 65) (cpu 69) (cpu 71) (cpu 75) →
+  IndexedCells rom cpu → CpuCircuit cpu →
   LoopWires rom (run Machine (bus rom keys) 4 c d).0 beam cpu w →
   ReadCircuit cpu → ((i : ℕ) → ReadyCable beam cpu i) →
   Gates beam → Wires beam cpu →
-  InitialStore cpu × EarlyPins cpu
+  InitialStore cpu × EarlyPins cpu × IndexHold cpu ×
+  ZeroCells (cpu 63) (cpu 65) (cpu 69) (cpu 71) (cpu 75)
 early-pins rom initial tia chip extra bound vector-value bytes before edges common warm
-    reset networks laws first h storage hold zeros devices silicon ready gates wires =
+    reset networks laws first h storage network devices silicon ready gates wires =
   let s = window tia tia in let r = cpu-window tia chip in
   let source = skip s (suc (suc extra)) in let raw = skip r (suc (suc extra)) in
   let beam = later source in let v = vector-phase raw in let cpu = running v in
@@ -4678,18 +4691,21 @@ early-pins rom initial tia chip extra bound vector-value bytes before edges comm
   let operand = sym (ap (λ a. byte (ahead a 1)) ready0.0) ∙ again0.2.3 in
   let er = bridge-entry rom keys c d (startup v 3) beam cpu bytes pc0 fr.5 release.2 h net clock sta in
   let low2 = er.3.6 in let low4 = er.3.7 in
-  let cells = indexed-cells rom cpu net er.1 storage zeros in
-  let z = cells.1 in
+  let cells = indexed-cells rom cpu net er.1 storage in
   let at = entry-pins cpu net er.1 in
   let indexed : IndexedPath rom cpu = (cells.0,at.0,at.1) in
   let store = er.0 indexed (clock 9) (clock 10) in
-  let head = store.10 hold in
-  let target = (head.3 z).0 in
-  let slot = (head.3 z).3 in
   let addr : pads (cpu 63) ≡ 0x1007 = store.0 ∙ ap (λ n. ahead n 1 % 8192) ready0.0 in
   let page : pads (cpu 63) % 2048 ≡ 7 = ap (λ n. n % 2048) addr in
   let arg = cartridge rom (cpu 63) indexed.0.8.4 (omega only addr) ∙
     ap (λ n. get_or rom n 0 % 256) page ∙ operand in
+  let inputs = cpu-inputs beam cpu tick cable network net er.1 er.4 storage.14 store.2 store.3 arg in
+  let hold : IndexHold cpu = index-switches cpu network inputs net in
+  let zeros : ZeroCells (cpu 63) (cpu 65) (cpu 69) (cpu 71) (cpu 75) = zero-switches cpu network inputs in
+  let z = cells.1 zeros in
+  let head = store.10 hold in
+  let target = (head.3 z).0 in
+  let slot = (head.3 z).3 in
   let dest : pads (cpu 75) ≡ 0 = target.4 ∙ omega only (arg,ready0.1) in
   let launch : Launch cpu = (store.11,indexed.0.15,inl store.2,store.3) in
   let K = Intervals beam cpu w in
@@ -4782,7 +4798,7 @@ early-pins rom initial tia chip extra bound vector-value bytes before edges comm
               let same : pin cpu n ≡ clear-frame cpu w 2 75 =
                 (let at : 6 * n + 3 ≡ 6 * elapsed w 2 + 75 = omega only (a,e2) in ap cpu at) ∙ sym (frame-sample cpu w 2 75) in
               let pins : pads (pin cpu n) ≡ 2 = ap pads same ∙ two.0.5 in
-              grind only pins ] ] ] ] ])
+              grind only pins ] ] ] ] ],hold,zeros)
 
 -- In the first line, a prior failed attempt provides the CPU pins
 -- for the next read. This extends the RSYNC-free prefix far enough to
@@ -5017,7 +5033,7 @@ pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 16
   ColdStart tia → Laws tia → Cable tia chip → ResetTrace s (window tia chip) extra →
   Networks (prior raw) (prefix raw) → VectorLaws rom (startup vector-cpu) →
   First rom (startup vector-cpu) → EntryCells rom (startup vector-cpu 3) cpu →
-  IndexedCells rom cpu → IndexHold cpu → ZeroCells (cpu 63) (cpu 65) (cpu 69) (cpu 71) (cpu 75) →
+  IndexedCells rom cpu → CpuCircuit cpu →
   LoopWires rom (run Machine (bus rom keys) 4 c d).0 beam cpu w →
   let b = bus rom keys in let after = run Machine b 1028 c d in
   ReadCircuit cpu → Responses rom cpu d.ram →
@@ -5028,7 +5044,7 @@ pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 16
   k ≤ n → pc k ≡ TOP → pc n ≡ 0xF226 →
   Frame rom keys c d vector-cpu beam gain noise n
 cold-television rom bound lift fastest checks font program hw initial chip tia extra gain noise
-    cold edges common power networks laws first h path hold z devices
+    cold edges common power networks laws first h path circuit devices
     silicon sock cell R save execute seed io tracks limits k n le top end =
   let before : Cold tia = λ i lo hi. cold i lo (omega only hi) in
   let gap = cold (start-index tia + 12) omega omega in
@@ -5043,7 +5059,7 @@ cold-television rom bound lift fastest checks font program hw initial chip tia e
   let startup = read-reset tia chip extra before edges common power in
   let warm = startup.0 in let reset = startup.1 in
   let early = early-pins rom initial tia chip extra bound hw.1.5.0 hw.1.5.1 before edges common warm
-    reset networks laws first h path hold z devices silicon ready gates wires in
+    reset networks laws first h path circuit devices silicon ready gates wires in
   let groups = initial-quiet rom tia chip extra before edges common warm reset networks laws
     gates wires gap early.1 in
   transmit rom bound lift fastest checks font program hw keys d chip tia extra gain noise
@@ -5068,7 +5084,7 @@ cold-television rom bound lift fastest checks font program hw initial chip tia e
       let clock = read-clock beam cpu board.0 board.1 gates wires ready in
       let paths = loop-wires rom (run Machine b 4 c d).0 beam cpu w board silicon devices in
       let prefix = from-cold rom keys initial tia chip extra bound hw.1.5.0 hw.1.5.1 before edges common warm
-        reset networks laws first h board.2 groups stop ret quiet path hold z silicon clock paths in
+        reset networks laws first h board.2 groups stop ret quiet path early.2 early.3 silicon clock paths in
       let ok = total rom keys c d bound pc valid in
       let q = epoch rom keys c d in
       let start = pc ∙ hw.1.5.0 in
