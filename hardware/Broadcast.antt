@@ -31,6 +31,8 @@ from Rattle.dragster.crate.proofs.ReceiverLock use Stream
 from Rattle.dragster.crate.proofs.Filter use Bounds
 from Rattle.dragster.crate.proofs.TiaNetwork use Chip as TiaChip
 from Rattle.driver.specs use Certified
+from Rattle.dragster.crate.proofs.BoardOutput use video
+from Rattle.dragster.crate.proofs.BoardSocket use die as socket, mounted
 
 -- Keep the earlier interface available for proofs at ordinary release.
 pub from Rattle.dragster.crate.proofs.ColdRun use
@@ -70,7 +72,7 @@ pub from Rattle.dragster.crate.proofs.ResetFrame use
 -- Allow either initial oscillator level and input changes during
 -- the closing phase of a peripheral read. Keep every cartridge and
 -- RAM bit. Both screen proofs also use the original CPU contacts.
-pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
+pub contact-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
   (initial : Machine) (die tv : Pads) (delay : ℕ) (gain noise : Stream) →
   let r = threshold tv + delay in let q = sampled die r in
@@ -88,7 +90,7 @@ pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 16
    (t ≡ start b p delay) × (c ≡ registers (raw 5)) ×
    ScreenFor true rom keys c d j span 0 lanes.1 beam raw gain noise ×
    ScreenFor true rom keys c d j span 1 lanes.2 beam raw gain noise)
-cold-television rom bound lift fastest checks font program hw initial die tv delay gain noise
+contact-television rom bound lift fastest checks font program hw initial die tv delay gain noise
     tick tracks line silicon socket checked io limits i n le top end =
   let r = threshold tv + delay in let q = sampled die r in
   let same = preserve die r in
@@ -109,7 +111,7 @@ cold-television rom bound lift fastest checks font program hw initial die tv del
     restore true rom keys c d j span 1 lanes.2 beam b p a slot gain noise common lanes.4))
 
 -- No auxiliary CPU history occurs in the observer's statement.
-pub cold-readings : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
+pub contact-readings : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
   (initial : Machine) (die tv : Pads) (delay : ℕ) (signal : Stream) →
   let k = phase tv in let b = cut tv k in let p = cut die k in
@@ -117,7 +119,7 @@ pub cold-readings : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 
   Alternates tv → Wiring tv die → Pulse die r → CpuChip die r →
   MemoryPins rom die (effective die r + 42) → Certified → TiaChip tv →
   Result b p t (Readings initial b signal)
-cold-readings rom bound lift fastest checks font program hw initial die tv delay signal
+contact-readings rom bound lift fastest checks font program hw initial die tv delay signal
     tick tracks line silicon socket checked io =
   let r = threshold tv + delay in let q = sampled die r in
   let same = preserve die r in
@@ -126,3 +128,47 @@ cold-readings rom bound lift fastest checks font program hw initial die tv delay
   restore-at initial tv die q (phase tv) delay signal same
     (readings rom bound lift fastest checks font program hw initial q tv delay signal
       tick (wiring tv die q same tracks) (pulse die q r same line) (power die r silicon) card checked io)
+
+-- The two independent node assignments provide every free signal,
+-- including floating and unobserved pads. The board computes the
+-- voltages at the connected pads. Both chip laws apply to those
+-- actual voltages. BoardSocket.all-histories proves exact coverage.
+pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
+  Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
+  (initial : Machine) (cpu-pins tia-pins : Pads) (delay : ℕ) (gain noise : Stream) →
+  let tv = video tia-pins cpu-pins in let die = socket rom tia-pins cpu-pins delay in
+  let r = threshold tv + delay in let q = sampled die r in
+  let k = phase tv in let b = cut tv k in let p = cut die k in let a = cut q k in
+  let t = start b a delay in let slot = index b t in
+  let v = vector-at b a slot in let beam = screen-at b slot in
+  let cpu = running v in let keys = samples cpu in let raw = running (vector-at b p slot) in
+  let d = cold-state initial (waits b t) beam in let c = registers (cpu 5) in
+  CpuChip die r → Certified → TiaChip tv → Bounds gain noise →
+  (i n : ℕ) → let pc = λ (j : ℕ). (run Machine (bus rom keys) j c d).0.pc in
+  i ≤ n → pc i ≡ TOP → pc n ≡ 0xF226 →
+  (frame : FrameFor true rom keys c d v beam gain noise n) ×
+  (let j = frame.4 in let span = frame.5 - j in let lanes = frame.12 in
+   (t ≡ start b p delay) × (c ≡ registers (raw 5)) ×
+   ScreenFor true rom keys c d j span 0 lanes.1 beam raw gain noise ×
+   ScreenFor true rom keys c d j span 1 lanes.2 beam raw gain noise)
+cold-television rom bound lift fastest checks font program hw initial cpu-pins tia-pins delay gain noise
+    silicon checked io limits =
+  let tv = video tia-pins cpu-pins in let die = socket rom tia-pins cpu-pins delay in
+  let h = mounted rom tia-pins cpu-pins delay in
+  contact-television rom bound lift fastest checks font program hw initial die tv delay gain noise
+    h.0 h.1 h.2 silicon h.3 checked io limits
+
+pub cold-readings : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
+  Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
+  (initial : Machine) (cpu-pins tia-pins : Pads) (delay : ℕ) (signal : Stream) →
+  let tv = video tia-pins cpu-pins in let die = socket rom tia-pins cpu-pins delay in
+  let k = phase tv in let b = cut tv k in let p = cut die k in
+  let r = threshold tv + delay in let t = start b p delay in
+  CpuChip die r → Certified → TiaChip tv →
+  Result b p t (Readings initial b signal)
+cold-readings rom bound lift fastest checks font program hw initial cpu-pins tia-pins delay signal
+    silicon checked io =
+  let tv = video tia-pins cpu-pins in let die = socket rom tia-pins cpu-pins delay in
+  let h = mounted rom tia-pins cpu-pins delay in
+  contact-readings rom bound lift fastest checks font program hw initial die tv delay signal
+    h.0 h.1 h.2 silicon h.3 checked io

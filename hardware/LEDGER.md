@@ -1,46 +1,44 @@
 # Dragster proof ledger
 
-## 7 open families in [cold-television](Broadcast.antt)
-
-Count each physical input once across both lanes and both decoders.
-The net reduction from `19c28ce` is **34 of 41 (82.9%)**. The seven
-remaining families have different costs. This fraction measures the
-number removed, with no estimate of time to completion.
+## 3 open hardware arguments in [cold-television](Broadcast.antt)
 
 | # | Open argument | What is still assumed |
 | ---: | --- | --- |
-| 1 | [Alternates](OscillatorPhase.antt) | CLK0 alternates from sample 1. Both first levels and either value of sample zero are allowed. |
-| 2 | [Wiring](BoardNet.antt) | Board leads, strobed bus transfers, clock, RDY and strap timing. SO stays at either fixed level once awake. |
-| 3 | [Pulse](ColdRun.antt) | From sample 1, RES is low until the phase-adjusted threshold plus an arbitrary delay, then high. |
-| 4 | [CpuChip](InputPower.antt) | CPU settling, stored charge, keeper and bus priority rules, including release timing and separate input captures. |
-| 5 | [MemoryPins](MemoryBoard.antt) | Accepted cartridge read bits from effective release plus 42. After all 128 RAM rows have been written, each accepted read returns the last strobed write to its row. |
-| 6 | [TiaChip](../tools/terminals.py) | The TIA obeys the generated switch, storage and tie rules on each raw sample. |
-| 7 | [Bounds](Filter.antt) | The indexed frame theorem uses FIR gain 125 through 127 and noise at most 6. The arbitrary ADC theorem needs local calibration to identify a reading. |
+| 1 | [CpuChip](InputPower.antt) | CPU settling, stored charge, keeper and bus priority rules, including release timing and separate input captures. |
+| 2 | [TiaChip](../tools/terminals.py) | The TIA obeys the generated switch, storage and tie rules on each raw sample. |
+| 3 | [Bounds](Filter.antt) | The indexed frame theorem uses FIR gain 125 through 127 and noise at most 6. The arbitrary ADC theorem needs local calibration to identify a reading. |
 
-### Order of attack, 2026-12-28 11:05 UTC
+The constructed board leaves **3 of 41** explicit families. That removes
+38 of 41 (92.7%) compared with the signature at `19c28ce`. This counts arguments,
+not hours, physical validation or progress towards a specific finish date.
+**Seven physical questions remain**. In addition to the three above,
+the clock, wiring, reset and memory constructions must apply to an
+actual board. Their former premises are now proved for the constructed
+terminal histories. The correspondence to the physical board is open.
 
-Rank by expected net removals per hour, with the previous hour's
-measured rate at zero. A strictly wider input domain alone earns no
-reduction.
+### Order of attack, 2026-12-28 11:32 UTC
+
+Rank by expected net removals per hour. There were four formal
+removals in the last hour. A wider input domain by itself counts zero.
 
 | Rank | Test | Families at stake | Current obstacle |
 | ---: | --- | ---: | --- |
-| 1 | Construct the board connections and byte stores and prove exact coverage | 4 | All raw histories must survive, even through arbitrary stalls, startup and unobserved contacts. Verify the timing of the construction. |
-| 2 | Derive the decoder margins from the actual mixer and taps | 1 | A synchronized but uncalibrated signal can show 5.51. |
-| 3 | Justify the switch rules at both dies | 2 | Settling after arbitrary input transitions and internal precharge timing have no measured bounds. |
+| 1 | Derive receiver margins from the mixer and taps | 1 | A synchronized but uncalibrated signal can show 5.51. Retain all previously admitted waveforms and match the same lane. |
+| 2 | Derive the TIA rules from the channel graph | 1 | The biased nodes, feedback loops and drivers need a complete discharge and timing argument. |
+| 3 | Derive CPU retention and settling from contacts | 1 | The order of internal precharge and pass-gate closure matters even with fixed external timing. |
 
-Check joint consistency alongside those tests. A concrete history
-can disprove an overstrong rule or show simultaneous satisfiability.
-It cannot discharge a universal hardware premise.
+Check joint consistency in parallel. A concrete history can disprove
+an overstrong rule or show simultaneous satisfiability. It cannot
+discharge a universal hardware premise.
 
 ### Where the other arguments went
 
 The seven checked cartridge arguments are `Bound`, `Lift`, `Fastest 167`,
 `Stages × Kernel`, `Font`, `Program` and `Hardware`. The separate
 [total CPU checker](../driver/src/lib.rt) supplies the eighth checked
-argument [Certified](../driver/specs/Lib.antt). There are 15 outer
+argument [Certified](../driver/specs/Lib.antt). There are 11 outer
 proof inputs in all, with no extra nested hardware family. The two
-binaries must both accept. The three conditions on `k`, `n` and their
+binaries must both accept. The three conditions on `i`, `n` and their
 program counters select a frame in the indexed theorem.
 
 The CPU certificate checks the packing against the same switch
@@ -63,6 +61,41 @@ is open. A successful checker cannot justify a false switching rule.
 The identity of the dump, netlist extraction, physical interpretation
 of pins and samples, receiver model, checker toolchain, executable
 input and verdict reporting remain trusted.
+
+### Board construction and its inverse
+
+[BoardSocket](BoardSocket.antt) proves `mounted` for every pair of raw
+node sources and every delay, with no chip premise. It supplies
+`Alternates`, `Wiring`, `Pulse` and `MemoryPins`. Its inverse
+`all-histories` returns equality of **both complete node streams** on
+any old board history. This includes sample zero, unobserved nodes,
+all read stalls, writes, and the time before the vector. The chip laws
+apply to the connected terminals. The previous interface remains
+available as `contact-television` and `contact-readings`.
+
+* [BoardOutput](BoardOutput.antt) and [BoardInput](BoardInput.antt)
+  construct the clock, strobes, straps, data and feedback. The six
+  controller inputs are identical to their source at every sample by
+  [BoardPorts](BoardPorts.antt). There is no controller schedule.
+* [BoardTiming](BoardTiming.antt) determines the release threshold
+  by sample 26 at the latest and at least 16 samples before release.
+  [BoardCausal](BoardCausal.antt) proves the output at a sample only
+  uses the sources through that sample and the following PHI2 level
+  at CPU node 421, needed to recognize a closing edge.
+* [SocketCells](SocketCells.antt) selects A0 through A10 on accepted
+  cartridge reads from effective release plus 42. Eight cells per RAM
+  row retain individual write bits. Read pads remain free until all
+  128 rows have a write. [SocketExamples](SocketExamples.antt) checks
+  overwrite, omission and writing with RDY low. The earlier interface
+  makes no claim about analog retention or unstrobbed pad values.
+
+All 77 negative controls were rejected. The clean native run admitted
+153,551 declarations in 633 modules. Stock Rattle built both targets
+in 670.693 seconds on 2026-12-28. The original cartridge returned
+`screen: proved` in 521 seconds. A clean export of the index
+reproduced all 659 inputs with manifest SHA-256
+`61a5f39500c12c85ae58724065036c00cb3b98d84d7e493d74e824e80e691329`.
+The complete CPU input and executable matched the accepted pair.
 
 ### Reset, memory and receiver at the public theorem
 

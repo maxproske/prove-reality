@@ -1,0 +1,149 @@
+-- The CPU takes PH0 directly from the divider. RDY matters even at
+-- stalled reads. Interrupt ties and SO first matter on a released
+-- sample when the phase-2 latch is shut or RES was already high.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, cond, not, eqb, leb, refl, inl, inr,
+  ◌≡◌, ◌⊎◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌, ◌&&◌, ◌||◌
+from std.Path use ap, sym, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.BoardNet use Wiring, awake, Fall
+from Rattle.dragster.crate.proofs.ColdRun use Pulse
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+from Rattle.dragster.crate.proofs.BoardEdge use
+  put, idempotent, choice, strobe, driven, falling
+
+abbrev reset : Pads → ℕ → ℕ → Bool
+reset p r i = cond (eqb i 0) (p i 159) (leb r i)
+
+line : (p : Pads) (r i : ℕ) → 0 < i → reset p r i ≡ leb r i
+line p r i pos = skipped (eqb i 0) (p i 159) (leb r i) (grind_qf only pos)
+
+abbrev active : Pads → ℕ → ℕ → Bool
+active p r i = not (eqb i 0) && reset p r i && (reset p r (i - 1) || not (p i 943))
+
+-- Store one bit at the first unmasked high. Leave it free until then.
+abbrev first : Pads → ℕ → ℕ
+first p r = cond (active p r r) r (r + 1)
+
+abbrev contact : Pads → ℕ → ℕ → Bool
+contact p r i = cond (active p r i) (p (first p r) 1672) (p i 1672)
+
+abbrev interrupt : Pads → Pads → ℕ → ℕ → ℕ → Bool
+interrupt b p r i n = cond (active p r i) (b i 1756) (p i n)
+
+abbrev ready : Pads → Pads → ℕ → Bool
+ready b p i = cond (strobe p i) (b i 769) (p i 89)
+
+abbrev pub cpu : Pads → Pads → ℕ → Pads
+cpu b p r i =
+  let a = put (p i) 159 (reset p r i) in
+  let g = put a 558 (b i 2229) in
+  let c = put g 1171 (b i 1123) in
+  let t = put c 89 (ready b p i) in
+  let u = put t 103 (interrupt b p r i 103) in
+  let v = put u 1297 (interrupt b p r i 1297) in
+  put v 1672 (contact p r i)
+
+pub pulse : (b p : Pads) (r : ℕ) → Pulse (cpu b p r) r
+pulse b p r = line p r
+
+pub stall : (b p : Pads) (r i : ℕ) → Fall p i → cpu b p r i 89 ≡ b i 769
+stall b p r i edge = taken (strobe p i) (b i 769) (p i 89) (driven p i edge)
+
+enabled : (b p : Pads) (r i : ℕ) → 0 < i → awake (cpu b p r) i ≡ true →
+  cpu b p r i 159 ≡ true → active p r i ≡ true
+enabled b p r i lo prior on = grind_qf only (lo,prior,on)
+
+pub pulled : (b p : Pads) (r i n : ℕ) → 0 < i → awake (cpu b p r) i ≡ true →
+  cpu b p r i 159 ≡ true → interrupt b p r i n ≡ b i 1756
+pulled b p r i n lo prior on = taken (active p r i) (b i 1756) (p i n) (enabled b p r i lo prior on)
+
+later : (p : Pads) (r i : ℕ) → 0 < r → r < i → active p r i ≡ true
+later p r i start lt =
+  let a = line p r i (omega only lt) in
+  let b = line p r (i - 1) (omega only (start,lt)) in
+  grind only (start,lt,a,b)
+
+high : (p : Pads) (r i : ℕ) → active p r i ≡ true → r ≤ i
+high p r i on =
+  let lo : 0 < i = grind_qf only on in
+  let eq = line p r i lo in
+  grind_qf only (on,eq)
+
+pub stable : (b p : Pads) (r : ℕ) → 0 < r → (i k : ℕ) → 0 < i →
+  awake (cpu b p r) i ≡ true → cpu b p r i 159 ≡ true →
+  cpu b p r (i + k) 159 ≡ true → cpu b p r (i + k) 1672 ≡ cpu b p r i 1672
+stable b p r start i k pos prior on again =
+  let now = enabled b p r i pos prior on in
+  let le = high p r i now in
+  let views : (i + k ≡ i) ⊎ (r < i + k) = omega only le in
+  let after : active p r (i + k) ≡ true = elim views [
+    inl eq ↦ ap (active p r) eq ∙ now
+  | inr lt ↦ later p r (i + k) start lt ] in
+  taken (active p r (i + k)) (p (first p r) 1672) (p (i + k) 1672) after ∙
+  sym (taken (active p r i) (p (first p r) 1672) (p i 1672) now)
+
+same-reset : (p : Pads) (r : ℕ) → Pulse p r → (i : ℕ) → reset p r i ≡ p i 159
+same-reset p r h i =
+  elim (either (eqb i 0)) [
+    inl z ↦ taken (eqb i 0) (p i 159) (leb r i) z
+  | inr nz ↦
+      let positive : 0 < i = grind_qf only nz in
+      line p r i positive ∙ sym (h i positive) ]
+
+observed : (p : Pads) (r : ℕ) → Pulse p r → (i : ℕ) → active p r i ≡ true →
+  (0 < i) × (awake p i ≡ true) × (p i 159 ≡ true)
+observed p r h i on =
+  (grind_qf only on,grind_qf only (on,same-reset p r h (i - 1)),
+   grind_qf only (on,same-reset p r h i))
+
+first-high : (p : Pads) (r : ℕ) → 0 < r → (i : ℕ) → active p r i ≡ true →
+  (first p r ≤ i) × (active p r (first p r) ≡ true)
+first-high p r pos i now =
+  let lower = high p r i now in
+  elim (either (active p r r)) [
+    inl on ↦
+      let eq : first p r ≡ r = taken (active p r r) r (r + 1) on in
+      (omega only (lower,eq),ap (active p r) eq ∙ on)
+  | inr off ↦
+      let eq : first p r ≡ r + 1 = skipped (active p r r) r (r + 1) off in
+      let diff : r ≡ i → ⊥ = λ e.
+        let a = ap (active p r) e in absurd (grind_qf only (a,now,off)) in
+      (omega only (lower,eq,diff),ap (active p r) eq ∙ later p r (r + 1) pos omega) ]
+
+same-so : (b p : Pads) (r : ℕ) → 0 < r → Wiring b p → Pulse p r → (i : ℕ) →
+  contact p r i ≡ p i 1672
+same-so b p r start h line-ok i =
+  choice (active p r i) (p (first p r) 1672) (p i 1672) (λ on.
+    let j = first p r in
+    let start-at = first-high p r start i on in
+    let a = observed p r line-ok j start-at.1 in
+    let z = observed p r line-ok i on in
+    let eq : i ≡ j + (i - j) = omega only start-at.0 in
+    ap (λ k. p k 1672) eq ∙ h j 25 (i - j) a.0 a.1 a.2 (sym (ap (λ k. p k 159) eq) ∙ z.2))
+
+same-irq : (b p : Pads) (r : ℕ) → Pulse p r → (i n : ℕ) →
+  (0 < i → awake p i ≡ true → p i 159 ≡ true → p i n ≡ b i 1756) →
+  interrupt b p r i n ≡ p i n
+same-irq b p r line-ok i n wire =
+  choice (active p r i) (b i 1756) (p i n) (λ on.
+    let s = observed p r line-ok i on in wire s.0 s.1 s.2)
+
+pub literal : (b p : Pads) (r : ℕ) → 0 < r → Wiring b p → Pulse p r → cpu b p r ≡ p
+literal b p r start h l = fun_ext (λ i.
+  let keep = λ (w : Wire) (n : ℕ) (bit : Bool). idempotent w (p i) n bit in
+  let a = put (p i) 159 (reset p r i) in
+  let aa = keep (p i) 159 (reset p r i) refl (same-reset p r l i) in
+  let g = put a 558 (b i 2229) in
+  let gg = keep a 558 (b i 2229) aa (sym (h i 0)) in
+  let c = put g 1171 (b i 1123) in
+  let cc = keep g 1171 (b i 1123) gg (sym (h i 3)) in
+  let t = put c 89 (ready b p i) in
+  let rd = choice (strobe p i) (b i 769) (p i 89) (λ on. h i 4 (falling p i on)) in
+  let tt = keep c 89 (ready b p i) cc rd in
+  let u = put t 103 (interrupt b p r i 103) in
+  let uu = keep t 103 (interrupt b p r i 103) tt (same-irq b p r l i 103 (h i 1)) in
+  let v = put u 1297 (interrupt b p r i 1297) in
+  let vv = keep u 1297 (interrupt b p r i 1297) uu (same-irq b p r l i 1297 (h i 2)) in
+  keep v 1672 (contact p r i) vv (same-so b p r start h l i))

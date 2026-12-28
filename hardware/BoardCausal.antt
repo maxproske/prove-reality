@@ -1,0 +1,261 @@
+-- Closing a PHI2 interval requires its final low level, not a
+-- future transfer. Compare two arbitrary source histories through
+-- the sampled high. The one extra bit is solely the closing clock.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, List, Bool, true, cond, eqb, leb, not, refl, inl, inr,
+  ◌≡◌, ◌⊎◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌, ◌&&◌, ◌||◌
+from std.Path use ap, sym, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.BoardEdge use put, crystal, strobe, falling, driven
+from Rattle.dragster.crate.proofs.BoardOutput use
+  clk, lead, rw, cs, strap, controls, write, output, video
+from Rattle.dragster.crate.proofs.BoardInput use cpu
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.BoardTiming use bounds, observed, known
+from Rattle.dragster.crate.proofs.ReleaseClock use effective
+from Rattle.dragster.crate.proofs.SocketCells use attach, causal, early
+from Rattle.dragster.crate.proofs.BoardSocket use die
+
+abbrev pub Through : Pads → Pads → ℕ → Type 0
+Through p q i = (k : ℕ) → k ≤ i → p k ≡ q k
+
+oscillator : (b c : Pads) (i : ℕ) → Through b c i → crystal b i ≡ crystal c i
+oscillator b c zero h = ap (λ w. w 2461) (h zero omega)
+oscillator b c (suc i) h =
+  ap (λ w. crystal (λ _. w) (suc i)) (h 1 omega)
+
+transfer : (p q : Pads) (i : ℕ) → Through p q i →
+  p (i + 1) 421 ≡ q (i + 1) 421 → strobe p i ≡ true → strobe q i ≡ true
+transfer p q i prev end on =
+  let h = falling p i on in
+  let off = h.0 in
+  let l = ap (λ w. w 421) (prev off.0 off.2) in
+  let v = ap (λ w. w 421) (prev i omega) in
+  driven q i ((off.0,off.1,off.2,sym l ∙ off.3),sym v ∙ h.1,sym end ∙ h.2)
+
+close : (p q : Pads) (i : ℕ) → Through p q i →
+  p (i + 1) 421 ≡ q (i + 1) 421 → strobe p i ≡ strobe q i
+close p q i h end =
+  let fw = transfer p q i h end in
+  let bw = transfer q p i (λ k le. sym (h k le)) (sym end) in
+  grind only (fw,bw)
+
+before : (p q : Pads) (i : ℕ) → Through p q i →
+  strobe p (i - 1) ≡ strobe q (i - 1)
+before p q zero h = refl
+before p q (suc i) h =
+  close p q (suc i - 1) (λ k le. h k (omega only le))
+    (ap (λ w. w 421) (h (suc i - 1 + 1) omega))
+
+-- The apparent look-ahead in the pair of TIA clock levels is
+-- eliminated by the one-sample CPU-to-TIA delay.
+signals : (b c p q : Pads) (i : ℕ) → Through b c i → Through p q i →
+  controls b p i ≡ controls c q i
+signals b c p q i source pads =
+  let now = source i omega in
+  let old = pads (i - 1) omega in
+  let osc = oscillator b c i source in
+  let tick : clk b p i ≡ clk c q i = λ t. cond (not (eqb i 0)) (old t 421) (now t 124) in
+  let next = lead b p i ∙ ap (λ w. w 421) (pads i omega) ∙ sym (lead c q i) in
+  let edge = before p q i pads in
+  let dir : rw b p i ≡ rw c q i = λ t. cond (edge t) (old t 1156) (now t 646) in
+  let select : (d s : ℕ) → cs b p i d s ≡ cs c q i d s = λ d s t.
+    cond (edge t && not (old t 1156)) (old t s) (now t d) in
+  let tie : (d s : ℕ) → strap b p i d s ≡ strap c q i d s = λ d s t.
+    cond (tick t && not (next t) && not (dir t)) (now t s) (now t d) in
+  λ t.
+    let a = put (now t) 2461 (osc t) in
+    let x = put a 124 (tick t) in
+    let r = put x 646 (dir t) in
+    let u = put r 1174 (select 1174 1493 t) in
+    let v = put u 1093 (select 1093 1237 t) in
+    let h = put v 955 (tie 955 1756 t) in
+    put h 21 (tie 21 2229 t)
+
+pub receiver : (b c p q : Pads) (i : ℕ) → Through b c i → Through p q i →
+  video b p i ≡ video c q i
+receiver b c p q i source pads =
+  let now = source i omega in
+  let old = pads (i - 1) omega in
+  let edge = before p q i pads in
+  let ctl = signals b c p q i source pads in
+  let send : (d s : ℕ) → output b p i d s ≡ output c q i d s = λ d s t.
+    cond (edge t && write (ctl t)) (old t s) (now t d) in
+  λ t.
+    let level = λ (d s : ℕ). send d s t in
+    let u = ctl t in
+    let v0 = put u 1824 (level 1824 268) in
+    let v1 = put v0 1088 (level 1088 451) in
+    let v2 = put v1 52 (level 52 1340) in
+    let v3 = put v2 1144 (level 1144 211) in
+    let v4 = put v3 2259 (level 2259 435) in
+    let v5 = put v4 1156 (level 1156 736) in
+    let v6 = put v5 1160 (level 1160 1005) in
+    let v7 = put v6 1577 (level 1577 82) in
+    let v8 = put v7 1841 (level 1841 945) in
+    let v9 = put v8 64 (level 64 650) in
+    let v10 = put v9 2079 (level 2079 1393) in
+    let v11 = put v10 1647 (level 1647 175) in
+    let v12 = put v11 2571 (level 2571 1591) in
+    let v13 = put v12 1427 (level 1427 1349) in
+    v13
+
+-- The release times need only coincide when at least one of them
+-- has already arrived. Until then both RES pulses are still low.
+abbrev Releases : ℕ → ℕ → ℕ → Type 0
+Releases r s i = (r ≡ s) ⊎ ((i < r) × (i < s))
+
+starts : (b c : Pads) (delay i : ℕ) → Through b c i →
+  Releases (threshold b + delay) (threshold c + delay) i
+starts b c delay i h =
+  let cases : (observed b ≤ i) ⊎ (i < observed b) = omega in
+  elim cases [
+    inl le ↦
+      let seen = known b c (λ k lo hi n. ap (λ w. w n) (h k (omega only (le,hi)))) in
+      inl (ap (λ r. r + delay) seen.0)
+  | inr lt ↦ inr (omega only (lt,(bounds b).3),omega only (lt,(bounds b).2,(bounds c).0,(bounds c).3)) ]
+
+shorter : (r s i j : ℕ) → Releases r s i → j ≤ i → Releases r s j
+shorter r s i j span le =
+  elim span [ inl eq ↦ inl eq | inr lt ↦ inr (omega only (lt.0,le),omega only (lt.1,le)) ]
+
+abbrev level : Pads → ℕ → ℕ → Bool
+level p r i = cond (eqb i 0) (p i 159) (leb r i)
+
+abbrev awake : Pads → ℕ → ℕ → Bool
+awake p r i = not (eqb i 0) && level p r i && (level p r (i - 1) || not (p i 943))
+
+abbrev sample : Pads → ℕ → ℕ
+sample p r = cond (awake p r r) r (r + 1)
+
+abbrev so : Pads → ℕ → ℕ → Bool
+so p r i = cond (awake p r i) (p (sample p r) 1672) (p i 1672)
+
+reset : (p q : Pads) (r s i : ℕ) → p i ≡ q i → Releases r s i →
+  level p r i ≡ level q s i
+reset p q r s i now span =
+  let eq : leb r i ≡ leb s i =
+    elim span [ inl same ↦ ap (λ k. leb k i) same | inr lt ↦ grind_qf only (lt.0,lt.1) ] in
+  λ t. cond (eqb i 0) (now t 159) (eq t)
+
+gate : (p q : Pads) (r s i : ℕ) → Through p q i → Releases r s i →
+  awake p r i ≡ awake q s i
+gate p q r s i h span =
+  let now = h i omega in
+  let cur = reset p q r s i now span in
+  let prev = reset p q r s (i - 1) (h (i - 1) omega) (shorter r s i (i - 1) span omega) in
+  λ t. not (eqb i 0) && cur t && (prev t || not (now t 943))
+
+-- SO can be chosen at r+1 only if release was masked at r, so
+-- this conditional selection cannot consume a future bit.
+visible : (p : Pads) (r i : ℕ) → awake p r i ≡ true → (r ≤ i) × (sample p r ≤ i)
+visible p r i on =
+  let le : r ≤ i = grind only on in
+  let cases : (r ≡ i) ⊎ (r < i) = omega only le in
+  (le,elim cases [
+    inl eq ↦
+      let valid = ap (awake p r) eq ∙ on in
+      let same = taken (awake p r r) r (r + 1) valid in
+      omega only (same,le)
+  | inr lt ↦
+      elim (either (awake p r r)) [
+        inl hi ↦ omega only (lt,taken (awake p r r) r (r + 1) hi)
+      | inr lo ↦ omega only (lt,skipped (awake p r r) r (r + 1) lo) ] ])
+
+stable : (p q : Pads) (r s i : ℕ) → Through p q i → Releases r s i →
+  so p r i ≡ so q s i
+stable p q r s i h span =
+  let eq = gate p q r s i h span in
+  elim (either (awake p r i)) [
+    inr off ↦
+      skipped (awake p r i) (p (sample p r) 1672) (p i 1672) off ∙
+      ap (λ w. w 1672) (h i omega) ∙
+      sym (skipped (awake q s i) (q (sample q s) 1672) (q i 1672) (sym eq ∙ off))
+  | inl on ↦
+      let seen = visible p r i on in
+      let same : r ≡ s =
+        elim span [ inl x ↦ x | inr late ↦ absurd (omega only (seen.0,late.0)) ] in
+      let g = gate p q r r r (λ j le. h j (omega only (seen.0,le))) (inl refl) in
+      let when = ap (λ b. cond b r (r + 1)) g ∙ ap (sample q) same in
+      taken (awake p r i) (p (sample p r) 1672) (p i 1672) on ∙
+      ap (λ w. w 1672) (h (sample p r) seen.1) ∙ ap (λ j. q j 1672) when ∙
+      sym (taken (awake q s i) (q (sample q s) 1672) (q i 1672) (sym eq ∙ on)) ]
+
+input : (b c p q : Pads) (r s i : ℕ) → b i ≡ c i → Through p q i → Releases r s i →
+  p (i + 1) 421 ≡ q (i + 1) 421 → cpu b p r i ≡ cpu c q s i
+input b c p q r s i src h span end =
+  let now = h i omega in
+  let res = reset p q r s i now span in
+  let enable = gate p q r s i h span in
+  let pin = stable p q r s i h span in
+  let fire = close p q i h end in
+  λ t.
+    let a = put (now t) 159 (res t) in
+    let g = put a 558 (src t 2229) in
+    let c = put g 1171 (src t 1123) in
+    let u = put c 89 (cond (fire t) (src t 769) (now t 89)) in
+    let v = put u 103 (cond (enable t) (src t 1756) (now t 103)) in
+    let w = put v 1297 (cond (enable t) (src t 1756) (now t 1297)) in
+    put w 1672 (pin t)
+
+-- The RAM recognizer inspects r-1 and r. No memory strobe
+-- matters until at least 41 samples after the RES release.
+recognized-after : (p : Pads) (r : ℕ) → r + 41 ≤ effective p r + 42
+recognized-after p r =
+  let bit = p (r - 1) 943 && not (p (r - 1) 710) && not (p r 943) && p r 854 in
+  elim (either bit) [
+    inl on ↦ omega only (taken bit (r - 1) r on)
+  | inr off ↦ omega only (skipped bit (r - 1) r off) ]
+
+recognition : (p q : Pads) (r i : ℕ) → Through p q i → r ≤ i →
+  effective p r ≡ effective q r
+recognition p q r i h le =
+  let now = h r le in
+  let prev = h (r - 1) (omega only le) in
+  λ t. cond (prev t 943 && not (prev t 710) && not (now t 943) && now t 854) (r - 1) r
+
+memory : (rom : List ℕ) (p q : Pads) (r s i : ℕ) → Through p q i → Releases r s i →
+  p (i + 1) 421 ≡ q (i + 1) 421 →
+  attach rom p (effective p r + 42) i ≡ attach rom q (effective q s + 42) i
+memory rom p q r s i h span end =
+  let cases : (r ≤ i) ⊎ (i < r) = omega in
+  elim cases [
+    inl le ↦
+      let same : r ≡ s = elim span [
+        inl eq ↦ eq | inr late ↦ absurd (omega only (le,late.0)) ] in
+      let eq = recognition p q r i h le ∙ ap (effective q) same in
+      fun_ext (causal rom p q (effective p r + 42) i (λ k hi n. ap (λ w. w n) (h k hi)) end) ∙
+      ap (λ t. attach rom q (t + 42) i) eq
+  | inr lt ↦
+      let before : i < s = elim span [
+        inl eq ↦ omega only (lt,eq) | inr late ↦ late.1 ] in
+      fun_ext (λ n. early rom p (effective p r + 42) i n
+        (omega only (lt,recognized-after p r))) ∙ h i omega ∙
+      sym (fun_ext (λ n. early rom q (effective q s + 42) i n
+        (omega only (before,recognized-after q s)))) ]
+
+closing : (p q : Pads) (i : ℕ) → Through p q i → p (i + 1) 421 ≡ q (i + 1) 421 →
+  (j : ℕ) → j ≤ i → p (j + 1) 421 ≡ q (j + 1) 421
+closing p q i h end j le =
+  let cases : (j + 1 ≤ i) ⊎ (j ≡ i) = omega only le in
+  elim cases [
+    inl hi ↦ ap (λ w. w 421) (h (j + 1) hi)
+  | inr eq ↦ ap (λ k. p (k + 1) 421) eq ∙ end ∙ sym (ap (λ k. q (k + 1) 421) eq) ]
+
+-- Both devices can be driven from source samples up to and
+-- including i, together with the closing level of PHI2 alone.
+pub source : (rom : List ℕ) (b c p q : Pads) (delay i : ℕ) →
+  Through b c i → Through p q i → p (i + 1) 421 ≡ q (i + 1) 421 →
+  (video b p i ≡ video c q i) × (die rom b p delay i ≡ die rom c q delay i)
+source rom b c p q delay i beam pads end =
+  let u = video b p in let v = video c q in
+  let r = threshold b + delay in let s = threshold c + delay in
+  let span = starts b c delay i beam in
+  let seen : Through u v i = λ j le.
+    receiver b c p q j (λ k hi. beam k (omega only (le,hi))) (λ k hi. pads k (omega only (le,hi))) in
+  let h : Through (cpu u p r) (cpu v q s) i = λ j le.
+    input u v p q r s j (seen j le) (λ k hi. pads k (omega only (le,hi)))
+      (shorter r s i j span le) (closing p q i pads end j le) in
+  (seen i omega,memory rom (cpu u p r) (cpu v q s) r s i h span end)

@@ -1,0 +1,209 @@
+-- A CPU output travels to the following TIA sample. Inputs that
+-- the receiving device need not observe retain their own raw level.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, cond, not, eqb, refl,
+  ◌≡◌, ◌+◌, ◌-◌, ◌&&◌, ◌||◌
+from std.Path use ap, sym, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.BoardNet use Wiring, Fall
+from Rattle.dragster.crate.proofs.OscillatorPhase use Alternates
+from Rattle.dragster.crate.proofs.Pick use taken
+from Rattle.dragster.crate.proofs.BoardEdge use
+  put, idempotent, choice, crystal, ticks, actual, strobe, driven, falling
+
+abbrev pub clk : Pads → Pads → ℕ → Bool
+clk b p i = cond (not (eqb i 0)) (p (i - 1) 421) (b i 124)
+
+pub lead : (b p : Pads) (i : ℕ) → clk b p (i + 1) ≡ p i 421
+lead b p i =
+  taken (not (eqb (i + 1) 0)) (p (i + 1 - 1) 421) (b (i + 1) 124) (grind_qf) ∙
+  ap (λ j. p j 421) omega
+
+abbrev edge : Pads → ℕ → Bool
+edge p i = strobe p (i - 1)
+
+next : (p : Pads) (i : ℕ) → Fall p i → edge p (i + 1) ≡ true
+next p i fall =
+  let k : i + 1 - 1 ≡ i = omega in
+  ap (strobe p) k ∙ driven p i fall
+
+-- The prior low is strictly before the sampled high. In particular
+-- the saturated predecessor at zero cannot create a write.
+offset : (p : Pads) (i : ℕ) → edge p i ≡ true → i ≡ i - 1 + 1
+offset p i on =
+  let earlier = (falling p (i - 1) on).0 in
+  omega only (earlier.1,earlier.2)
+
+abbrev store : Pads → ℕ → Bool
+store p i = edge p i && not (p (i - 1) 1156)
+
+abbrev pub link : Pads → Pads → Bool → ℕ → ℕ → ℕ → Bool
+link b p test i d s = cond test (p (i - 1) s) (b i d)
+
+pub sample : (b p : Pads) (test : Bool) (i d s : ℕ) → test ≡ true →
+  link b p test (i + 1) d s ≡ p i s
+sample b p test i d s on =
+  taken test (p (i + 1 - 1) s) (b (i + 1) d) on ∙ ap (λ j. p j s) omega
+
+abbrev pub rw : Pads → Pads → ℕ → Bool
+rw b p i = link b p (edge p i) i 646 1156
+
+pub direction : (b p : Pads) (i : ℕ) → Fall p i → rw b p (i + 1) ≡ p i 1156
+direction b p i fall = sample b p (edge p (i + 1)) i 646 1156 (next p i fall)
+
+abbrev pub cs : Pads → Pads → ℕ → ℕ → ℕ → Bool
+cs b p i d s = link b p (store p i) i d s
+
+pub selected : (b p : Pads) (i d s : ℕ) → Fall p i → p i 1156 ≡ false →
+  cs b p (i + 1) d s ≡ p i s
+selected b p i d s fall off =
+  let h = next p i fall in
+  let low : p (i + 1 - 1) 1156 ≡ false = ap (λ j. p j 1156) (let k : i + 1 - 1 ≡ i = omega in k) ∙ off in
+  sample b p (store p (i + 1)) i d s (grind_qf only (h,low))
+
+abbrev pair : Pads → Pads → ℕ → Bool
+pair b p i = clk b p i && not (clk b p (i + 1)) && not (rw b p i)
+
+abbrev pub strap : Pads → Pads → ℕ → ℕ → ℕ → Bool
+strap b p i d s = cond (pair b p i) (b i s) (b i d)
+
+pub tied : (b p : Pads) (i d s : ℕ) → clk b p i ≡ true → clk b p (i + 1) ≡ false →
+  rw b p i ≡ false → strap b p i d s ≡ b i s
+tied b p i d s hi lo wr = taken (pair b p i) (b i s) (b i d) (grind_qf only (hi,lo,wr))
+
+abbrev pub controls : Pads → Pads → Pads
+controls b p i =
+  let a = put (b i) 2461 (crystal b i) in
+  let c = put a 124 (clk b p i) in
+  let r = put c 646 (rw b p i) in
+  let x = put r 1174 (cs b p i 1174 1493) in
+  let y = put x 1093 (cs b p i 1093 1237) in
+  let h = put y 955 (strap b p i 955 1756) in
+  put h 21 (strap b p i 21 2229)
+
+abbrev pub write : Wire → Bool
+write v = not (v 646 || v 1174 || v 1093) && v 955 && not (v 21)
+
+abbrev active : Pads → Pads → ℕ → Bool
+active b p i = edge p i && write (controls b p i)
+
+abbrev pub output : Pads → Pads → ℕ → ℕ → ℕ → Bool
+output b p i d s = link b p (active b p i) i d s
+
+pub driven-out : (b p : Pads) (i d s : ℕ) → Fall p i → write (controls b p (i + 1)) ≡ true →
+  output b p (i + 1) d s ≡ p i s
+driven-out b p i d s fall wr = sample b p (active b p (i + 1)) i d s (grind_qf only (next p i fall,wr))
+
+-- The copy to each used input is the identity on every history
+-- satisfying the contact law. This includes sample zero.
+same-clock : (b p : Pads) → Wiring b p → (i : ℕ) → clk b p i ≡ b i 124
+same-clock b p h i = choice (not (eqb i 0)) (p (i - 1) 421) (b i 124) (λ on.
+  ap (λ j. b j 124) (let k : i ≡ i - 1 + 1 = grind only on in k) ∙ h (i - 1) 5)
+
+same-rw : (b p : Pads) → Wiring b p → (i : ℕ) → rw b p i ≡ b i 646
+same-rw b p h i = choice (edge p i) (p (i - 1) 1156) (b i 646) (λ on.
+  ap (λ j. b j 646) (offset p i on) ∙ h (i - 1) 16 (falling p (i - 1) on))
+
+same-select : (b p : Pads) (i d s : ℕ) →
+  (Fall p (i - 1) → p (i - 1) 1156 ≡ false → b (i - 1 + 1) d ≡ p (i - 1) s) →
+  cs b p i d s ≡ b i d
+same-select b p i d s h = choice (store p i) (p (i - 1) s) (b i d) (λ on.
+  ap (λ j. b j d) (offset p i (grind_qf only on)) ∙
+  h (falling p (i - 1) (grind_qf only on)) (grind_qf only on))
+
+same-strap : (b p : Pads) → Wiring b p → (i d s : ℕ) →
+  (b i 124 ≡ true → b (i + 1) 124 ≡ false → b i 646 ≡ false → b i d ≡ b i s) →
+  strap b p i d s ≡ b i d
+same-strap b p h i d s tie = choice (pair b p i) (b i s) (b i d) (λ on.
+  tie (sym (same-clock b p h i) ∙ (grind_qf only on))
+      (sym (same-clock b p h (i + 1)) ∙ (grind_qf only on))
+      (sym (same-rw b p h i) ∙ (grind_qf only on)))
+
+same-controls : (b p : Pads) → Alternates b → Wiring b p → (i : ℕ) → controls b p i ≡ b i
+same-controls b p osc h i =
+  let put-bit = λ (w : Wire) (n : ℕ) (bit : Bool). idempotent w (b i) n bit in
+  let v = b i in
+  let a = put v 2461 (crystal b i) in
+  let aa = put-bit v 2461 (crystal b i) refl (actual b osc i) in
+  let c = put a 124 (clk b p i) in
+  let cc = put-bit a 124 (clk b p i) aa (same-clock b p h i) in
+  let r = put c 646 (rw b p i) in
+  let rr = put-bit c 646 (rw b p i) cc (same-rw b p h i) in
+  let x = put r 1174 (cs b p i 1174 1493) in
+  let xx = put-bit r 1174 (cs b p i 1174 1493) rr (same-select b p i 1174 1493 (h (i - 1) 14)) in
+  let y = put x 1093 (cs b p i 1093 1237) in
+  let yy = put-bit x 1093 (cs b p i 1093 1237) xx (same-select b p i 1093 1237 (h (i - 1) 15)) in
+  let u = put y 955 (strap b p i 955 1756) in
+  let uu = put-bit y 955 (strap b p i 955 1756) yy (same-strap b p h i 955 1756 (h i 6)) in
+  put-bit u 21 (strap b p i 21 2229) uu (same-strap b p h i 21 2229 (h i 7))
+
+same-data : (b p : Pads) (i d s : ℕ) → controls b p i ≡ b i →
+  (Fall p (i - 1) → write (b (i - 1 + 1)) ≡ true → b (i - 1 + 1) d ≡ p (i - 1) s) →
+  output b p i d s ≡ b i d
+same-data b p i d s eq h =
+  choice (active b p i) (p (i - 1) s) (b i d) (λ on.
+    let index = offset p i (grind_qf only on) in
+    let wr : write (controls b p i) ≡ true = grind_qf only on in
+    ap (λ j. b j d) index ∙
+    h (falling p (i - 1) (grind_qf only on)) (sym (ap write (eq ∙ ap b index)) ∙ wr))
+
+-- Six address leads and all eight data leads carry the value of
+-- the same CPU strobe.
+abbrev pub video : Pads → Pads → Pads
+video b p i =
+  let level = output b p i in
+  let u = controls b p i in
+  let v0 = put u 1824 (level 1824 268) in
+  let v1 = put v0 1088 (level 1088 451) in
+  let v2 = put v1 52 (level 52 1340) in
+  let v3 = put v2 1144 (level 1144 211) in
+  let v4 = put v3 2259 (level 2259 435) in
+  let v5 = put v4 1156 (level 1156 736) in
+  let v6 = put v5 1160 (level 1160 1005) in
+  let v7 = put v6 1577 (level 1577 82) in
+  let v8 = put v7 1841 (level 1841 945) in
+  let v9 = put v8 64 (level 64 650) in
+  let v10 = put v9 2079 (level 2079 1393) in
+  let v11 = put v10 1647 (level 1647 175) in
+  let v12 = put v11 2571 (level 2571 1591) in
+  let v13 = put v12 1427 (level 1427 1349) in
+  v13
+
+pub clocked : (b p : Pads) → Alternates (video b p)
+clocked b p = ticks b
+
+pub literal : (b p : Pads) → Alternates b → Wiring b p → video b p ≡ b
+literal b p osc h = fun_ext (λ i.
+  let level = output b p i in
+  let u = controls b p i in
+  let base = same-controls b p osc h i in
+  let keep = λ (w : Wire) (d s : ℕ). idempotent w (b i) d (level d s) in
+  let same = λ (d s : ℕ). same-data b p i d s base in
+  let v0 = put u 1824 (level 1824 268) in
+  let a0 = keep u 1824 268 base (same 1824 268 (h (i - 1) 8)) in
+  let v1 = put v0 1088 (level 1088 451) in
+  let a1 = keep v0 1088 451 a0 (same 1088 451 (h (i - 1) 9)) in
+  let v2 = put v1 52 (level 52 1340) in
+  let a2 = keep v1 52 1340 a1 (same 52 1340 (h (i - 1) 10)) in
+  let v3 = put v2 1144 (level 1144 211) in
+  let a3 = keep v2 1144 211 a2 (same 1144 211 (h (i - 1) 11)) in
+  let v4 = put v3 2259 (level 2259 435) in
+  let a4 = keep v3 2259 435 a3 (same 2259 435 (h (i - 1) 12)) in
+  let v5 = put v4 1156 (level 1156 736) in
+  let a5 = keep v4 1156 736 a4 (same 1156 736 (h (i - 1) 13)) in
+  let v6 = put v5 1160 (level 1160 1005) in
+  let a6 = keep v5 1160 1005 a5 (same 1160 1005 (h (i - 1) 17)) in
+  let v7 = put v6 1577 (level 1577 82) in
+  let a7 = keep v6 1577 82 a6 (same 1577 82 (h (i - 1) 18)) in
+  let v8 = put v7 1841 (level 1841 945) in
+  let a8 = keep v7 1841 945 a7 (same 1841 945 (h (i - 1) 19)) in
+  let v9 = put v8 64 (level 64 650) in
+  let a9 = keep v8 64 650 a8 (same 64 650 (h (i - 1) 20)) in
+  let v10 = put v9 2079 (level 2079 1393) in
+  let a10 = keep v9 2079 1393 a9 (same 2079 1393 (h (i - 1) 21)) in
+  let v11 = put v10 1647 (level 1647 175) in
+  let a11 = keep v10 1647 175 a10 (same 1647 175 (h (i - 1) 22)) in
+  let v12 = put v11 2571 (level 2571 1591) in
+  let a12 = keep v11 2571 1591 a11 (same 2571 1591 (h (i - 1) 23)) in
+  keep v12 1427 1349 a12 (same 1427 1349 (h (i - 1) 24)))
