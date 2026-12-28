@@ -183,6 +183,14 @@ def enabled(n):
         [drive] = list(inputs(clock))
         if 2286 not in inputs(drive):
             continue
+        # The serial counter masters have a second, inverted
+        # inhibit input on both arms. A transition between the
+        # two clock sources can briefly open the clock despite
+        # two high endpoint samples. A stable inhibit still holds.
+        other = clocks - {clock}
+        if len(other) == 1 and inverter(next(iter(other))):
+            [inhibit] = other
+            return f"(shielded {clock} {inhibit})"
         for right, left in [(m, n), (n, m)]:
             for terminal in drivers(right):
                 if clock not in inputs(terminal):
@@ -197,6 +205,7 @@ def enabled(n):
 
 
 assert all(enabled(n) == enabled(m) for n, m in backs.items())
+assert sum(enabled(n).startswith("(shielded ") for n in backs) == 12
 
 
 def paths(xs):
@@ -264,6 +273,10 @@ closed g u v = not (v g)
 
 abbrev always : Wire → Wire → Bool
 always u v = true
+
+abbrev shielded : ℕ → ℕ → Wire → Wire → Bool
+shielded clock inhibit u v =
+  not (u clock && v clock) || (u inhibit && v inhibit)
 
 abbrev unblanked : Wire → Wire → Bool
 unblanked u v = u 2379 && v 2379 && not (u 2431) && not (v 2431)

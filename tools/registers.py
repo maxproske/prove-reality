@@ -73,7 +73,7 @@ from Rattle.dragster.crate.proofs.BallHmbl use Sel1537
 from Rattle.dragster.crate.proofs.Coupling use Circuit as PadsOK, Gates as PadGates
 from Rattle.dragster.crate.proofs.Graphics use Bank, cell0, cell1, bank0, bank1, reduceControls, Equations
 from Rattle.dragster.crate.proofs.PlayerStrip use Storage as Stores, Feedback as Shift
-from Rattle.dragster.crate.proofs.PlayerSerial use Network0, Network1
+from Rattle.dragster.crate.proofs.PlayerSerial use Network0, Network1, shielded
 from Rattle.dragster.crate.proofs.PlayerConfig use Storage as Config
 from Rattle.dragster.crate.proofs.PlayerSpacing use Switches as Spacing
 from Rattle.dragster.crate.proofs.PlayerClear use Electrical
@@ -402,6 +402,18 @@ def feedback(a, z):
 for group in serial_feedback:
     for a, z in group:
         feedback(a, z)
+
+# Both arms of each counter master are gated by the player clock
+# and a common inhibit. The clock can have a low pulse between
+# two high samples during a handoff.
+masters = {}
+for network, pairs, clock in zip(serial, serial_feedback, (90, 1219), strict=True):
+    for (a, z), inhibit in zip(pairs[3:6], network[0][1:6:2], strict=True):
+        [x] = cone_gates(a) - {z}
+        [y] = cone_gates(z) - {a}
+        assert cone_gates(x) & cone_gates(y) == {clock, inhibit}
+        masters[z] = clock, inhibit
+        cross[z] = a, f"shielded {clock} {inhibit}"
 
 # The polynomial counter and the two spacing dividers.
 dividers = [
@@ -827,6 +839,11 @@ def equation(n):
 
 def held_pair(pair):
     a, z = pair
+    if z in masters:
+        clock, inhibit = masters[z]
+        return (f"λ stable clear. grind_qf only (h {a} (t + 1) omega,h {z} (t + 1) omega,"
+                f"ap (λ v. v {z}) prev,ap (λ v. v {clock}) prev,ap (λ v. v {inhibit}) prev,"
+                f"stable,clear)")
     return (f"λ clear. grind_qf only (h {a} (t + 1) omega,h {z} (t + 1) omega,"
             f"ap (λ v. v {z}) prev,clear)")
 

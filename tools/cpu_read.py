@@ -135,6 +135,7 @@ from Rattle.dragster.crate.proofs.Ready use clocks, Load
 from Rattle.dragster.crate.proofs.HeldInstruction use Contacts, Decoder, Vector
 from Rattle.dragster.crate.proofs.HeldFetch use Circuit
 from Rattle.dragster.crate.proofs.FreeClock use Clock, levels, wave
+from Rattle.dragster.crate.proofs.ClockPad use Phi2Pad
 from Rattle.dragster.crate.proofs.ClockRun use Cable
 
 invert : (x : Bool) {y : Bool} → (x ≡ true → y ≡ false) →
@@ -234,6 +235,68 @@ def make(adj, pull, store, ks, series, product, both, bitstr, write):
     complementary(248, 198, 424, gate(424))
     for n in [187, 944, 732, 964, 17]:
         gate(n)
+
+    # Direct push-pull drivers. Their two gates and the preceding
+    # inverters establish that exactly one rail is selected.
+    outputs = {
+        1105: (1399, 1715, [1399]),
+        710: (1105, 1399, [1105]),
+        1467: (1129, 358, [358, 1715, 1399, 1105, 710, 1129]),
+        943: (1467, 1129, [1467]),
+        102: (400, 834, [400]),
+        1696: (834, 400, [400]),
+        1156: (1696, 102, [102, 1696, 400]),
+        135: (127, 519, [358, 1715, 1399, 1105, 710, 519, 127]),
+        421: (135, 127, [135]),
+    }
+
+    def phase_gate(n):
+        if n in outputs:
+            return f"push{n}"
+        return "stage248" if n == 248 else gate(n)
+
+    for n, (g, power, deps) in outputs.items():
+        assert not pull[n] and sorted(adj[n]) == sorted([(g, G), (power, V)])
+        turn = powered(n, power, {g: "b"}, "(drive ∙ ap not b)")
+        reasons = ", ".join(f"{phase_gate(k)} v w h" for k in deps)
+        code[f"push{n}"] = f"""push{n} : (v w : Wire) → Chip switches v w → w {n} ≡ not (w {g})
+push{n} v w h =
+  let drive : w {power} ≡ not (w {g}) = grind_qf only ({reasons}) in
+  invert (w {g}) (λ b. low switches v w {n} [ 558 ] h refl (b,refl))
+    (λ b. {turn})
+"""
+
+    def gates_at(nodes):
+        return ",\n   ".join(f"grind_qf only ({phase_gate(n)} v w h,ground)" for n in nodes)
+
+    core = [
+        358,
+        1715,
+        1399,
+        1105,
+        710,
+        1129,
+        1467,
+        943,
+        958,
+        1449,
+        944,
+        198,
+        424,
+        248,
+        187,
+        834,
+        400,
+        102,
+        1696,
+        1156,
+        879,
+    ]
+    code["phi2"] = f"""pub phi2-pad : (v w : Wire) → Chip switches v w → w 558 ≡ false → Phi2Pad w
+phi2-pad v w h ground =
+  (({gates_at(core)}),ground,
+   {gates_at([519, 127, 135, 421])})
+"""
 
     def keep(n, index, h):
         return f"({h}.1 {n})" + ".1" * index + ".0"

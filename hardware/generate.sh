@@ -19,7 +19,7 @@ modules+=(BallCarry BallCompare BallHmbl BallLows BallWave BallBus BallAny BallE
 modules+=(BallRaster BallLoad BallScans BallPrior BallWarm BallSeed)
 modules+=(CpuConduction CpuSilicon CpuStages CpuBoundary CpuIndex CpuZero CpuStoreClock CpuStore CpuCursor CpuFirstClock CpuFirst CpuEntry CpuVectorClock CpuVectorHead CpuVector CpuReset CpuHold ResetBoard CpuRead)
 modules+=(FrameCuts FrameSteps FramePins TimerWrites ReceiverEvent FrameRam StripRank StripPins StripLive)
-modules+=(TiaNetwork)
+modules+=(TiaNetwork TiaClock)
 for module in "${modules[@]}"; do
     if [[ -e proofs/$module.antt ]] || grep -qx "pub mod $module" proofs/Lib.antt; then
         echo "Use a clean checkout. Found $module" >&2

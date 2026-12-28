@@ -1,6 +1,6 @@
 # Dragster proof ledger
 
-## Premises left after deriving both TIA contact networks
+## Premises left after deriving both internal clocks
 
 **15 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
@@ -9,8 +9,8 @@ and both decoders. The 22 outer proof arguments break down as follows.
 | Outer arguments | Count | Names in declaration order |
 | --- | ---: | --- |
 | Checked on the original cartridge | 7 | `Bound`, `Lift`, `Fastest 167`, `Stages × Kernel`, `Font`, `Program`, `Hardware` |
-| Clock and reset | 5 | `ColdStart`, `Laws`, `Cable`, `Asserted`, `Release` |
-| CPU switches and clearing loop | 2 | `Conduction`, `LoopWires` |
+| Clock and reset | 5 | `ColdStart`, `Oscillator`, `ClockLeads`, `Asserted`, `Release` |
+| CPU switches and clearing loop | 2 | `Powered`, `LoopWires` |
 | Running bus and CPU | 5 | `Responses`, `Enabled`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
 | Beam and receiver | 3 | `TiaChip`, `Harness`, `Bounds` |
 
@@ -36,19 +36,21 @@ fetch and the first four instructions through the start of the clearing
 loop. The socket now starts two CPU clocks earlier and covers those two
 reads at the same addresses that the CPU drives. The reset network
 now follows from the switch law and 15 high samples at the external
-reset pin. Those samples still count as a family. `Conduction` applies to consecutive
-samples from clock acquisition onward. It gives the former `Power`
+reset pin. Those samples still count as a family. `Powered` applies to consecutive
+samples from the initial snapshot. It gives the former `Power`
 premise and the running read circuit. Only `Asserted` remains of `ResetTrace`.
-It fixes the low level of the external reset pin. The pad and harness
-laws now start at the first complete CPU clock after acquisition.
+It fixes the low level of the external reset pin. Both chip laws
+now start at raw sample zero. The harness starts at the first
+complete CPU clock after acquisition.
 The read proof uses a guarded keeper
 on node 1373 only when advancing or fetching. The same switch network
 supplies the instruction decoder, interrupt and reset circuitry and
 the eight data lanes. `Enabled` counts the three external inputs at
 the high sample of each running CPU clock. A single TIA network
-on the trace from the first complete clock now proves both
+from the initial snapshot proves the gated clock and both
 `PadSwitches` and `RegisterSwitches`, including the shift to the
-beam epoch after any number of reset clocks.
+beam epoch after any number of reset clocks. The external oscillator,
+the two clock connections and CPU ground still need justification.
 
 The conditions `k ≤ n`, `pc k ≡ TOP`, `pc n ≡ 0xF226` select a frame.
 The stronger `cold-receiver` result needs no PC or instruction index.
@@ -70,7 +72,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 07:19 UTC
+### Order of attack, 2026-12-28 07:27 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -82,7 +84,7 @@ switch law. A replay or a change of grouping earns zero.
 | Prove the reset bus cannot strobe RSYNC before acquisition | 1 | 0.2–0.5 |
 | Derive the clearing loop including stalled stores | 1 | 0.2–0.3 |
 | Close the running CPU relation and its startup seed | 3 | below 0.2 |
-| Derive both internal clocks at raw samples from the two switch laws | 0 | 0 |
+| Match both switch models to physical settling over full histories | 2 | unknown |
 
 In parallel, falsify the switch law on boot, race and arbitrary stalls
 and check for a joint history. Neither is a substitute for a proof.
@@ -1329,3 +1331,33 @@ VDEL, serializer drive and local electrical laws remain conditional.
   Stock Rattle passed in 431 s and the original cartridge returned
   `screen: proved` in 482 s. All 302 regenerated inputs matched SHA-256
   `2f0af9f03c154625f91ddc01347afd661c37dc6690ca99ac08dd192dc7d6412d`.
+
+### Clock acquisition from the raw samples
+
+* [TiaClock](TiaClock.antt) derives the gated CPU and horizontal
+  divider laws, including both intervening half-periods and RSYNC,
+  from the TIA switches. The oscillator alternates low then high at
+  raw samples 1 and 2 and every pair thereafter. No CLK0 level is
+  required at sample zero. [CpuRead](../tools/cpu_read.py) derives
+  the 21 phase equations and four output equations directly from
+  paths to the rails. Ground, PH0 and CLK2 remain external.
+* Both chips use their current snapshot as the predecessor only at
+  zero. This applies the static restrictions at startup without
+  prescribing a charge on a floating node. Thereafter both use
+  consecutive samples. This extends the span of the laws and
+  trades two internal circuit families for two pin families. The
+  net count is unchanged.
+* Twelve endpoints of six player serial pairs use their clock and
+  inhibit levels at both ends. The rule allows a handoff while the
+  clock is high at both samples unless the inhibit stays asserted.
+  This narrow change to the feedback rule resolves the four observed
+  sample-8 failures. It is still a physical assumption. The corrected
+  proof includes the very first row and all reset transitions.
+* The simulated oscillator and both clock wires matched across
+  61,745,841 transitions and the full TIA audit passed. Three
+  single-bit oscillator mutations and 42 formal mutations failed
+  and all restorations passed. This test does not certify switching
+  during an oscillation or imply the early RSYNC condition.
+  Stock Rattle passed in 407 s and the original cartridge returned
+  `screen: proved` in 481 s. All 303 regenerated inputs matched SHA-256
+  `7bf2de51d49a1442aa3cd56aab368b099ef6c9ec8c10772b572cd1c2d9dc9361`.
