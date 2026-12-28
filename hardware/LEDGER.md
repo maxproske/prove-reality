@@ -1,8 +1,8 @@
 # Dragster proof ledger
 
-## Premises left after deriving the ball state
+## Premises left after deriving colour and decimal-point circuitry
 
-**24 open hardware and reception families** in [cold-television](Broadcast.antt)
+**22 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
 and both decoders. The 28 outer proof arguments break down as follows.
 
@@ -15,17 +15,17 @@ and both decoders. The 28 outer proof arguments break down as follows.
 | Beam and receiver | 3 | `PadSwitches`, `Harness`, `Bounds` |
 
 The remaining **21 outer** inputs need justification. The choice of
-`R` is data. Its three proof obligations count separately. The additional
-**3 nested** families in `Screen` are
-`RegisterSwitches`, `ColourCircuit` and `BallCell`. The last two apply to
-calibration and the decimal point respectively. The net reduction from
-19c28ce is 17 of 41 (41.5%).
+`R` is data. Its three proof obligations count separately. The **one nested** family in `Screen`
+is `RegisterSwitches`, with colour and decimal-point probes selected
+only for the corresponding branches. The net reduction from 19c28ce
+is 19 of 41 (46.3%).
 `ResetTrace` weakens the old `Warm` and `ResetWires` requirements.
 `Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
 `StoreContacts` is now derived. One rule on the register switches
 replaces `ColourCells`, `MissileBanks`, `FieldCells`, `FieldCircuit`, `Mixer`,
 `BallWires`, `Players` and `PositionCircuit`. The clearing loop and last
-ball launch now supply `BallSeed`. The pad switch rule derives `Gates`, `Video` and the
+ball launch now supply `BallSeed`. The register rule also derives
+`ColourCircuit` and `BallCell`. The pad switch rule derives `Gates`, `Video` and the
 internal WSYNC feedback. The physical RDY contact remains in `Harness`.
 The entry bus cycles and previous read pins give the initial quiet
 interval and both waits, including the boundary where a strobe is
@@ -40,7 +40,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 04:40 UTC
+### Order of attack, 2026-12-28 04:46 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -48,10 +48,10 @@ switch law. A replay or a change of grouping earns zero.
 
 | Work | Potential net reduction | Estimate per hour |
 | --- | ---: | ---: |
-| Derive both decoder circuits from their actual switch paths | 2 | 2–4 |
-| Derive independent CPU records from one chip law | 2 or more | 0.5–1 |
+| Derive independent startup and index records from one chip law | 2 or more | 0.5–1 |
 | Derive reset and bus records from the same law | 1 or more | 0.2–0.5 |
 | Close the running CPU relation and its startup seed | 3 | below 0.2 |
+| Derive remaining TIA and pad laws from the full netlist | 1 or more | below 0.2 |
 
 In parallel, falsify the switch law on boot, race and arbitrary stalls
 and check for a joint history. Neither is a substitute for a proof.
@@ -79,8 +79,8 @@ still required of the chip histories.
 | Frame and lane | A TOP and a later draw endpoint select the latest TOP and first subsequent endpoint. Each lane uses that TOP's RAM. `clean` and `over` are the qualification tests. A visible score alone cannot establish those tests. Need to relate any qualifying observation to its actual frame and lane. |
 | Strip bus | [StripSelect](StripSelect.antt) derives both write pads and read directions including the WSYNC slots for the 151 instructions. It uses the same processor and board relations. |
 | Player positions | [RasterCommands](RasterCommands.antt) supplies the position writes. [RasterEntry](RasterEntry.antt) recovers both comparator latches from the preceding HMOVE, so nodes 1774 and 66 are no longer inputs. `RasterEntry.Switches` still assumes switch, feedback and retention laws. [PlayerClear](PlayerClear.antt) builds both serializers' windows from configuration cells, storage and divider circuits. The four sampled histories follow. |
-| Video | [PaintSupply](PaintSupply.antt), [MissileCells](MissileCells.antt) and [FieldColumns](FieldColumns.antt) derive `Paint`, field stores, missile retention and columns. [DigitCircuit](DigitCircuit.antt) and [BallCircuit](BallCircuit.antt) derive the digit gaps, output drivers, decoder and ball counter from switch paths. [BallSeed](BallSeed.antt) proves the nine initial levels of the ball from the same run. [BallEnable](BallEnable.antt) derives the ENABL cells and their history for the decimal point from the local law `BallCell`. |
-| Reception | [Bounds](Filter.antt) restricts gain and noise. [Transmitter](Transmitter.antt) supplies both sync signals to [Acquisition](Acquisition.antt) using the clear, 16 boundary slots and continuous sync circuitry. [Calibration](Calibration.antt) handles all cartridge palettes using [Carrier.Circuit](Carrier.antt). Only the older receiver needs `Active`. The switch equations and physical NTSC justification remain. |
+| Video | [PaintSupply](PaintSupply.antt), [MissileCells](MissileCells.antt) and [FieldColumns](FieldColumns.antt) derive `Paint`, field stores, missile retention and columns. [DigitCircuit](DigitCircuit.antt) and [BallCircuit](BallCircuit.antt) derive the digit gaps, output drivers, decoder and ball counter from switch paths. [BallSeed](BallSeed.antt) proves the nine initial levels of the ball from the same run. [BallEnable](BallEnable.antt) derives the ENABL cells and their history for the decimal point from five additional register switch paths. |
+| Reception | [Bounds](Filter.antt) restricts gain and noise. [Transmitter](Transmitter.antt) supplies both sync signals to [Acquisition](Acquisition.antt) using the clear, 16 boundary slots and continuous sync circuitry. [Calibration](Calibration.antt) handles all cartridge palettes using [Carrier.Circuit](Carrier.antt), now obtained from the register switch rule. Only the older receiver needs `Active`. The switch equations and physical NTSC justification remain. |
 | Result | Under these premises, both lanes have separate implications yielding `Recorded`, positive stop flag, glyph correspondence, timing, and `score z ≡ time a / 100` with `557 ≤ score z`. There is no end-to-end unconditional result yet. |
 
 ## Architecture trials
@@ -977,3 +977,23 @@ VDEL, serializer drive and local electrical laws remain conditional.
 * Stock Rattle passed in 288 s. The original cartridge returned
   `screen: proved` in 508 s. The 271 regenerated inputs matched SHA-256
   `86a2e5cedd5dfa2acc26ab71cad3dbcd505759efbd47313f27ab11421aca8af9`.
+
+### Colour and decimal point
+
+* [RegisterNet generator](../tools/registers.py) derives the ENABL
+  select, inverter, write and feedback paths from the channel list and
+  applies the same switch rule to the colour network. DEL at node 37
+  uses the external board pull. Ground wins on the ratioed delay taps.
+  The board pull, sampled levels and delay rule still need physical
+  justification. The rule now covers 942 distinct outputs.
+* [Screen](Broadcast.antt) uses the extra probes for the decimal point
+  only when requested, and for calibration only on the calibrated
+  branch. A separate uncached implication check recovered the previous
+  `Screen` from the new one. Both lanes, stopped status, visible digits
+  and the bound are unchanged. All 14 mutations were rejected.
+* On one history, 58,163,966,600 register checks passed. An independent
+  ENABL test covered 9,146 writes and 2,033 inverter changes. The colour
+  audit covered 147 devices and 124 paths. These are consistency tests.
+* Stock Rattle passed in 288 s. The original cartridge returned
+  `screen: proved` in 584 s. The 271 regenerated inputs matched SHA-256
+  `0337bd3d69edb0db61def3646ef12df25c7118ee91d7aeb0a21a40152bb62415`.

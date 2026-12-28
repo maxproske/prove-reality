@@ -54,17 +54,19 @@ from RattleGenerated.Prelude use
   ℕ, Bool, Option, None, Some, ⊤, [], inl, inr, refl, ◌⊎◌, ◌∷◌, cond, eqb, leb, not, true, false,
   ◌<◌, ◌≤◌, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌&&◌, ◌||◌
 from std.Path use ap, subst, sym, ◌∙◌
-from Rattle.dragster.crate.proofs.Graphics use Wire, high, Net
+from Rattle.dragster.crate.proofs.Graphics use Wire, high, Net, Chroma
 from Rattle.dragster.crate.proofs.Processor use Pads
 from Rattle.dragster.crate.proofs.ColourAccess use Storage as Colours
 from Rattle.dragster.crate.proofs.FieldAccess use Storage as Fields
 from Rattle.dragster.crate.proofs.MissileCells use Storage as Missiles
 from Rattle.dragster.crate.proofs.FieldColumns use Circuit as Columns
 
-from Rattle.dragster.crate.proofs.Pads use Driven
+from Rattle.dragster.crate.proofs.Pads use Driven, phase207
+from Rattle.dragster.crate.proofs.Carrier use Circuit as Carrier
 from Rattle.dragster.crate.proofs.VideoMixer use Gates, Memory
 from Rattle.dragster.crate.proofs.DigitCircuit use Circuit as Display
 from Rattle.dragster.crate.proofs.BallCircuit use Circuit as Ball
+from Rattle.dragster.crate.proofs.BallStorage use Circuit as BallCell
 from Rattle.dragster.crate.proofs.BallCompare use Circuit as Compare
 from Rattle.dragster.crate.proofs.BallCarry use Holds
 from Rattle.dragster.crate.proofs.BallHmbl use Sel1537
@@ -150,7 +152,7 @@ def grounded(n, start):
     return [g for _, g, _ in rows]
 
 
-def register(q, early):
+def register(q, early, *, first_capture=2):
     # Two inverters, one bus contact and the feedback contact.
     assert len(inc(q)) == 2 and pu[q] == 1
     [(output, inv, _)] = [r for r in inc(q) if r[2] == G]
@@ -164,7 +166,7 @@ def register(q, early):
     assert grounded(inv, 1) == [c]
     # Complete two-hop cones. The data bus is the driven boundary.
     add(q, bus, absent, 1, [feedback, output, write])
-    add(c, bus, inv, 2, [feedback, output, write])
+    add(c, bus, inv, first_capture, [feedback, output, write])
     cells[q] = wr, keep, q, c, bus, inv
 
 
@@ -502,18 +504,22 @@ continuous = sorted(set(probes) - motion_nodes - nibble_nodes)
 
 
 
+def probe(n):
+    bus, lag, first, ids = probes[n]
+    channels = [ts[i] for i in ids]
+    pulled = "true" if pu[n] else "false"
+    loop = "None"
+    if n in cross:
+        other, guard = cross[n]
+        partner = [ts[i] for i in probes[other][3]]
+        loop = f"Some ({other}, {partner}, {guard})"
+    return f"({bus}, {lag}, {first}, {channels}, {pulled}, {loop})"
+
+
 def lookup(nodes, indent):
     if len(nodes) == 1:
         [n] = nodes
-        bus, lag, first, ids = probes[n]
-        channels = [ts[i] for i in ids]
-        pulled = "true" if pu[n] else "false"
-        loop = "None"
-        if n in cross:
-            other, guard = cross[n]
-            partner = [ts[i] for i in probes[other][3]]
-            loop = f"Some ({other}, {partner}, {guard})"
-        return f"cond (eqb n {n}) (Some ({bus}, {lag}, {first}, {channels}, {pulled}, {loop})) None"
+        return f"cond (eqb n {n}) (Some {probe(n)}) None"
     mid = len(nodes) // 2
     left = lookup(nodes[:mid], indent + "  ")
     right = lookup(nodes[mid:], indent + "  ")
@@ -939,12 +945,14 @@ abbrev one-source : ℕ → Wire → Wire → Bool
 one-source aux u v = not ((u 2286 || v 2286) && (u aux || v aux))
 
 pub data Window : Type 0 where
-  all-samples : Window""")
+  all-samples : Window
+  high-colour : Window""")
 for name in windows:
     print(f"  {name} : ℕ → Window" if name in shifted else f"  {name} : Window")
 print("""
 abbrev paths : Window → ℕ → Option Probe
-paths all-samples n = cone n""")
+paths all-samples n = cone n
+paths high-colour n = None""")
 for name, nodes in windows.items():
     key = f"({name} g)" if name in shifted else name
     print(f"paths {key} n =\n  " + lookup(nodes, "  "))
@@ -954,21 +962,23 @@ abbrev Range : ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
 Range e f end g t = ((g ≡ f) × (t ≤ end)) ⊎
   ((e < g) × (g % 76 ≡ e % 76) × (6 * g + t ≤ 6 * f + end))
 
-abbrev Interval : Window → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
-Interval all-samples start e f end t = start ≤ t
-Interval motion start e f end t = (6 * e + 5 ≤ t) × (t ≤ 6 * f + end)
-Interval nibbles start e f end t = (6 * e + 5 ≤ t) × (t ≤ 6 * f + 1513)
-Interval rows start e f end t = (4 ≤ t) × (t ≤ end)
-Interval (shutter g) start e f end t = (4 ≤ t) × Range e f end g t
-Interval (even-row g) start e f end t = (4 ≤ t) × Range e f end g t × (t % 2 ≡ 0)
-Interval (selection g) start e f end t = (4 ≤ t) × Range e f end g t × (t % 8 ≡ 1)
-Interval reset-left start e f end t = (175 ≤ t) × (t < end)
-Interval reset-right start e f end t = (1087 ≤ t) × (t < end)
-Interval left start e f end t = (175 < t) × (t < end)
-Interval right start e f end t = (1087 < t) × (t < end)
+abbrev Interval : Pads → Window → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+Interval b all-samples start e f end t = start ≤ t
+Interval b high-colour start e f end t = (start ≤ t) × (b t 1132 ≡ true)
+Interval b motion start e f end t = (6 * e + 5 ≤ t) × (t ≤ 6 * f + end)
+Interval b nibbles start e f end t = (6 * e + 5 ≤ t) × (t ≤ 6 * f + 1513)
+Interval b rows start e f end t = (4 ≤ t) × (t ≤ end)
+Interval b (shutter g) start e f end t = (4 ≤ t) × Range e f end g t
+Interval b (even-row g) start e f end t = (4 ≤ t) × Range e f end g t × (t % 2 ≡ 0)
+Interval b (selection g) start e f end t = (4 ≤ t) × Range e f end g t × (t % 8 ≡ 1)
+Interval b reset-left start e f end t = (175 ≤ t) × (t < end)
+Interval b reset-right start e f end t = (1087 ≤ t) × (t < end)
+Interval b left start e f end t = (175 < t) × (t < end)
+Interval b right start e f end t = (1087 < t) × (t < end)
 
 abbrev samples : Window → Pads → Pads → Pads
 samples all-samples b row = b
+samples high-colour b row = b
 samples motion b row = b
 samples nibbles b row = b
 samples (shutter g) b row = λ t. b (6 * g + t)
@@ -980,7 +990,7 @@ abbrev Observe : Pads → ℕ → ℕ → ℕ → Window → ℕ → Option Prob
 Observe b e f lines w n None = ⊤
 Observe b e f lines w n (Some p) =
   let s = origin b f lines in let d = samples w b s.beam in
-  (t : ℕ) → Interval w p.2 e f (stop s) t →
+  (t : ℕ) → Interval b w p.2 e f (stop s) t →
   Resolve (eqb p.0 1756) (d (t - 1)) (d t) n p
 
 abbrev pub Survey : Pads → ℕ → ℕ → ℕ → Type 0
@@ -1117,3 +1127,144 @@ motion-data b h =
      (grind_qf only (h 1351 (j + 1) omega,active,next,ap (λ v. v 1047) prev,ap (λ v. v 1351) prev),
       grind_qf only (h 195 (j + 1) omega,active,next,ap (λ v. v 1047) prev,ap (λ v. v 195) prev)))
 ''')
+
+# The ENABL register has the same two inverters and bus contact as
+# the other video cells. No write to the output buffer at zero is needed.
+before_point = set(probes)
+register(2078, False, first_capture=1)
+assert cells[2078] == (682, 91, 2078, 2574, 361, 1683)
+point_nodes = sorted(set(probes) - before_point)
+assert point_nodes == [91, 682, 1683, 2078, 2574]
+print("abbrev point-path : ℕ → Option Probe\npoint-path n =\n  " + lookup(point_nodes, "  "))
+
+
+# The calibrated receiver observes one extra bank only when 1132 is
+# high. Keep these contacts out of the common survey above.
+shared = set(probes)
+assert names[37] == "del" and not pu[37] and inc(37) == [(1082, G, G)]
+# The only device on DEL is permanently off (its gate is VSS).
+# Add the console board's external pull-up to a copy of the die mask.
+pu = list(pu)
+pu[37] = 1
+add(37, absent, absent, 1, [])
+
+# Each DEL-gated channel goes to VCC. Its terminal is also pulled
+# down by the previous tap. Follow all 28 of them in chain order.
+delay = {}
+for i, (g, a, b) in enumerate(ts):
+    if g != 37:
+        continue
+    assert V in (a, b)
+    n = a + b - V
+    [(drain, before, other)] = [row for row in inc(n) if row[0] != i]
+    assert not pu[n] and other == G and before not in delay
+    delay[before] = n
+    # At these ratioed stages Resolve gives ground priority when
+    # DEL and the pull-down both conduct.
+    add(n, absent, absent, 1, [i, drain])
+assert len(delay) == 28
+chain = [1381]
+assert grounded(chain[0], 1) == [207]
+while delay:
+    chain.append(delay.pop(chain[-1]))
+assert len(set(chain)) == 29
+
+# The select tree has 16 pass devices but only 15 tapped junctions.
+inverter(1016, 1)
+junctions = sorted({m for _, _, m in inc(1016)})
+assert len(inc(1016)) == 16 and len(junctions) == 15
+enables = []
+for m in junctions:
+    [enable] = [gate for _, gate, end in inc(m) if end == G]
+    enables.append(enable)
+sources = [grounded(n, 1) for n in enables]
+assert sorted(sources) == sorted([n] for n in chain[::2])
+for n in [974, 1416, 603, 2452]:
+    inverter(n, 1)
+assert probes[2452][0] == V
+
+# The static cones in the shared survey are unchanged. Here the same
+# two cones settle in feedback order while the pass gates are closed.
+held = [663, 1541, 2464, 10]
+for n in held:
+    [other] = [k for k in cone_gates(n) if k in shared and n in cone_gates(k)]
+    assert 207 in cone_gates(n) & cone_gates(other)
+    back_gate(n, other, "low 207")
+
+chroma = [37] + chain + enables + [1016, 974, 1416, 603, 2452]
+assert len(chroma) == len(set(chroma)) == 50
+assert set(probes) - shared == set(chroma)
+assert all(probes[n][2] == 1 for n in chroma + held)
+
+
+# Channel membership is independent of the values the proof seeks to
+# recover. A request for numeric reception need not observe the five
+# decimal-point probes or the colour delay chain.
+print("""-- The console pulls DEL high. Device 1082 has its gate at VSS.
+abbrev colour-path : ℕ → Option Probe
+colour-path n =
+  """ + lookup(sorted(chroma + held), "  "))
+
+print("""
+pub data ProbeSet : Type 0 where
+  common : Window → ProbeSet
+  point : ProbeSet
+  colour : ProbeSet
+
+abbrev interval : ProbeSet → Window
+interval (common w) = w
+interval point = all-samples
+interval colour = high-colour
+
+abbrev select-path : Bool → Bool → ProbeSet → ℕ → Option Probe
+select-path dot tuned (common w) n = paths w n
+select-path true tuned point n = point-path n
+select-path false tuned point n = None
+select-path dot true colour n = colour-path n
+select-path dot false colour n = None
+
+abbrev pub SurveyFor : Pads → ℕ → ℕ → ℕ → Bool → Bool → Type 0
+SurveyFor b e f lines dot tuned =
+  (a : ProbeSet) (n : ℕ) → Observe b e f lines (interval a) n (select-path dot tuned a n)
+
+pub base-survey : (b : Pads) (e f lines : ℕ) (dot tuned : Bool) →
+  SurveyFor b e f lines dot tuned → Survey b e f lines
+base-survey b e f lines dot tuned h w = h (common w)
+
+pub ball-cell : (b : Pads) (e f lines : ℕ) (dot tuned : Bool) →
+  SurveyFor b e f lines dot tuned → dot ≡ true → BallCell b
+ball-cell b e f lines false tuned h on = absurd (grind_qf only on)
+ball-cell b e f lines true tuned h on =
+  (λ t. h point 682 t omega,λ j.
+    let prev : b (j + 1 - 1) 1683 ≡ b j 1683 = ap (λ t. b t 1683) omega in
+    (h point 91 (j + 1) omega,
+     grind_qf only (h point 2574 (j + 1) omega,h point 91 (j + 1) omega,prev),
+     h point 1683 (j + 1) omega,grind_qf only (h point 2078 (j + 1) omega)))
+
+pub carrier : (b : Pads) (e f lines : ℕ) (dot tuned : Bool) →
+  SurveyFor b e f lines dot tuned → tuned ≡ true → Carrier b
+carrier b e f lines dot false h on i phase = absurd (grind_qf only on)
+carrier b e f lines dot true h on i phase =
+  let v = b (i + 1) in
+  let channels = general b e f lines (base-survey b e f lines dot true h) in
+  let g = outputs b channels (i + 1) omega in
+  let shut : v 207 ≡ false = phase207 v g.1 ∙ ap not phase in
+  let prev : b (i + 1 - 1) ≡ b i = ap b omega in
+  let colour-data : Chroma v =""")
+
+
+def hue(n):
+    query = f"h colour {n} (i + 1) (omega,phase)"
+    if n in chain[1:]:
+        return f"λ del. grind_qf only (del,{query})"
+    if n == 2452:
+        return f"({query}).0, grind_qf only ({query}).1"
+    if n in held:
+        other = cross[n][0]
+        return (f"grind_qf only (shut,{query},channels {other} (i + 1) omega,"
+                f"ap (λ u. u {n}) prev)")
+    return query
+
+
+print("    " + bundle([hue(n) for n in chroma], 5) + " in")
+print("  " + bundle(["g.1", "colour-data", "g.21", "g.23", "g.24"] + [hue(n) for n in held], 3))
