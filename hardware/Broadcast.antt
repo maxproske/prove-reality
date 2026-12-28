@@ -61,7 +61,7 @@ from Rattle.cpu.specs.Decode use decode
 from Rattle.dragster.crate.proofs.StartupLock use at-reset, anchor as epoch
 from Rattle.dragster.crate.proofs.Horizontal use Decode, pulses
 from Rattle.dragster.crate.proofs.WsEdge use asserted as ws-asserted
-from Rattle.dragster.crate.proofs.Tia use address2, writing as tia-writing, behavior as tia-behavior, Scan as HorizontalScan, scan-quiet, scan-quiet-prefix, next-line, clear as tia-clear, Captured, capture as tia-capture, Four as TiaFour, Stable, Retain, pad-high, At, zero-six, advance, ready as pad-ready, high
+from Rattle.dragster.crate.proofs.Tia use address2, writing as tia-writing, behavior as tia-behavior, Scan as HorizontalScan, scan-quiet, scan-quiet-prefix, next-line, clear as tia-clear, Captured, capture as tia-capture, Four as TiaFour, Stable, Retain, At, zero-six, advance, ready as pad-ready, high
 from Rattle.dragster.crate.proofs.FieldWrite use stores
 from Rattle.dragster.crate.proofs.PfStore use retained
 from Rattle.dragster.crate.proofs.Playfield use Retained as Saved
@@ -472,6 +472,16 @@ blocked p v h on =
 -- Only the last high PHI2 sample has to supply a read. During the
 -- next three lows the TIA holds that sample. The next two highs
 -- disable the WSYNC gate regardless of the data on the R/W wire.
+abbrev ResetSlot : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
+ResetSlot s r k =
+  Edge (s (k + 3)) (s (k + 4)) (r k) ×
+  Edge (s (k + 4)) (s (k + 5)) (r (k + 1)) ×
+  Edge (s (k + 5)) (s (k + 6)) (r (k + 2)) ×
+  Edge (s (k + 6)) (s (k + 7)) (r (k + 3)) ×
+  Edge (s (k + 7)) (s (k + 8)) (r (k + 4)) ×
+  Edge (s (k + 8)) (s (k + 9)) (r (k + 5)) ×
+  Driver (r k) × (s (k + 4) 646 ≡ r k 1156)
+
 abbrev pub Six : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
 Six s r k =
   Edge (s (k + 3)) (s (k + 4)) (r k) ×
@@ -483,10 +493,13 @@ Six s r k =
   Driver (r k) × (s (k + 4) 646 ≡ r k 1156) ×
   (r (k + 5) 89 ≡ s (k + 8) 769) × (r (k + 6) 89 ≡ s (k + 9) 769)
 
-six : (s r : ℕ → Wire) (limit n : ℕ) → n < limit → Clock s → Span s r limit →
-  let k = 6 * n in Six s r k → s (k + 3) 1482 ≡ false → r k 402 ≡ false →
-  (s (k + 9) 1482 ≡ false) × (r (k + 5) 89 ≡ true) × (r (k + 6) 89 ≡ true)
-six s r limit n lt clk wire h old low =
+slot-contacts : (s r : ℕ → Wire) (k : ℕ) → Six s r k → ResetSlot s r k
+slot-contacts s r k x = (x.0,x.1,x.2,x.3,x.4,x.5,x.6,x.7)
+
+charge-slot : (s r : ℕ → Wire) (limit n : ℕ) → n < limit → Clock s → Span s r limit →
+  let k = 6 * n in ResetSlot s r k → s (k + 3) 1482 ≡ false → r k 402 ≡ false →
+  (s (k + 9) 1482 ≡ false) × (s (k + 8) 769 ≡ true) × (s (k + 9) 769 ≡ true)
+charge-slot s r limit n lt clk wire h old low =
   let k = 6 * n in
   let a = s (k + 3) in let b = s (k + 4) in let c = s (k + 5) in
   let d = s (k + 6) in let e = s (k + 7) in let f = s (k + 8) in let g = s (k + 9) in
@@ -510,7 +523,14 @@ six s r limit n lt clk wire h old low =
   let v = clear-step d e h.3.0 u.0 z.1 in
   let j = clear-step e f h.4.0 v.0 (blocked e f h.4.0.0 t4) in
   let l = clear-step f g h.5.0 j.0 (blocked f g h.5.0.0 t5) in
-  (l.0,h.8 ∙ j.1,h.9 ∙ l.1)
+  (l.0,j.1,l.1)
+
+six : (s r : ℕ → Wire) (limit n : ℕ) → n < limit → Clock s → Span s r limit →
+  let k = 6 * n in Six s r k → s (k + 3) 1482 ≡ false → r k 402 ≡ false →
+  (s (k + 9) 1482 ≡ false) × (r (k + 5) 89 ≡ true) × (r (k + 6) 89 ≡ true)
+six s r limit n lt clk wire h old low =
+  let out = charge-slot s r limit n lt clk wire (slot-contacts s r (6 * n) h) old low in
+  (out.0,h.8 ∙ out.1,h.9 ∙ out.2)
 
 
 -- p and s now have the same time origin, including the earlier CPU
@@ -519,7 +539,7 @@ six s r limit n lt clk wire h old low =
 -- high sample keeps the write latch clear on both samples at which
 -- the RSYNC decoder is not masked by a clock.
 six-reads : (s r : ℕ → Wire) (limit n : ℕ) → n < limit → Clock s → Span s r limit →
-  let k = 6 * n in Six s r k → r k 402 ≡ false →
+  let k = 6 * n in ResetSlot s r k → r k 402 ≡ false →
   (s (k + 5) 947 ≡ true) × (s (k + 6) 947 ≡ true)
 six-reads s r limit n lt clk wire h low =
   let k = 6 * n in
@@ -565,11 +585,18 @@ power-on s p n laws link le pins =
 -- last low RES sample. Neither the duration nor the charge laws select
 -- a PH0 phase. Only subsequent complete cycles need the WSYNC wiring.
 abbrev Extra : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
-Extra s r m = (i : ℕ) → i < m → Six s r (6 * i)
+Extra s r m = (i : ℕ) → i < m → ResetSlot s r (6 * i)
+
+-- Only the clear gates and the latch output matter at power-on.
+abbrev Discharge : Wire → Type 0
+Discharge v =
+  (v 1942 ≡ high v 1942) × (v 1132 ≡ high v 1132) ×
+  (v 2337 ≡ high v 2337) × (v 1267 ≡ high v 1267) ×
+  (v 232 ≡ high v 232) × (v 1482 ≡ high v 1482)
 
 abbrev pub Warm : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
 Warm s p m =
-  Stable (s 15) × ResetPins p (32 + 6 * m) × Extra (skip s 2) (skip (reset-cpu p) 2) m
+  Discharge (s 15) × ResetPins p (32 + 6 * m) × Extra (skip s 2) (skip (reset-cpu p) 2) m
 
 abbrev Primed : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
 Primed s p m =
@@ -589,7 +616,7 @@ primed s p m gates delay group hit seed link h =
   let reset = held-reset p (32 + 6 * m) k (k + 3) (k + 6) 12 h.1
     bound.0 omega omega (omega only bound.1) omega a b c d e in
   let clear = reset-clear s gates delay group seed in
-  ((pad-high (s 15) h.0 (grind_qf only (clear.0,clear.1))).0,reset)
+  (grind_qf only (clear.0,clear.1,h.0.0,h.0.1,h.0.2,h.0.3,h.0.4,h.0.5),reset)
 
 unblocked : (s r : ℕ → Wire) (m : ℕ) → Clock s → Span s r (m + 12) → Extra s r m →
   s 3 1482 ≡ false → ((i : ℕ) → i ≤ m → r (6 * i) 402 ≡ false) →
@@ -597,7 +624,7 @@ unblocked : (s r : ℕ → Wire) (m : ℕ) → Clock s → Span s r (m + 12) →
 unblocked s r m clk wire h init reading zero le = init
 unblocked s r m clk wire h init reading (suc i) le =
   let prev = unblocked s r m clk wire h init reading i (omega only le) in
-  let next = six s r (m + 12) i (omega only le) clk wire (h i (omega only le)) prev (reading i (omega only le)) in
+  let next = charge-slot s r (m + 12) i (omega only le) clk wire (h i (omega only le)) prev (reading i (omega only le)) in
   ap (λ j. s j 1482) omega ∙ next.0
 
 abbrev pub Direction : Wire → Wire → Type 0
@@ -3102,7 +3129,7 @@ reset-idle rom b v m before laws cable h reset networks vectors i lo hi =
         | inr seq ↦
             let num = n - m in
             let lt : num < 12 = omega only (seq,hi,ok.1,pin) in
-            let sr = six-reads source raw 12 num lt setup.0 setup.1 (reset.0 num lt)
+            let sr = six-reads source raw 12 num lt setup.0 setup.1 (slot-contacts source raw (6 * num) (reset.0 num lt))
               (reset-read rom source raw setup.0 setup.1 reset setup.2 setup.3 vectors
                 (switches,phases) num lt) in
             (ap (λ t. s t 947) (omega only seq) ∙ sr.0,ap (λ t. s t 947) (omega only seq) ∙ sr.1) ] in
@@ -4865,6 +4892,107 @@ cold-start tia b row phase early lines timing i lo hi =
 -- The first unproved instruction refinement is now at the first
 -- opcode after clearing. The reset paths also cover every physical
 -- clock from the last RSYNC up to that cut.
+-- Keep a single sample axis across the end of the reset pulse.
+-- The cable already supplies PHI2 and its delay at every edge. RDY
+-- reaches the CPU proof only in the twelve release and vector cycles.
+abbrev ClockContact : Wire → Wire → Type 0
+ClockContact u v =
+  LatchStep u v × (v 2648 ≡ high v 2648) × (v 1817 ≡ high v 1817)
+
+abbrev pub ResetTrace : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
+ResetTrace s p m =
+  let b = skip s 2 in let r = skip (reset-cpu p) 2 in
+  Discharge (s 15) × ResetPins p (32 + 6 * m) ×
+  ((i : ℕ) → i < 6 * (m + 12) → ClockContact (b (i + 3)) (b (i + 4))) ×
+  ((i : ℕ) → i < m + 12 → let k = 6 * i in
+    Driver (r k) × (b (k + 4) 646 ≡ r k 1156) ×
+    (m ≤ i → (r (k + 5) 89 ≡ b (k + 8) 769) × (r (k + 6) 89 ≡ b (k + 9) 769)) ×
+    (m + 2 ≤ i → i < m + 9 → Direction (r (k + 3)) (r (k + 6))))
+
+shift-edge : (b p : ℕ → Wire) (x y i : ℕ) → i + 3 ≡ x → i + 4 ≡ y →
+  Edge (b (i + 3)) (b (i + 4)) (p i) → Edge (b x) (b y) (p i)
+shift-edge b p x y i a d h =
+  subst (λ t. Edge (b x) (b t) (p i)) d
+    (subst (λ t. Edge (b t) (b (i + 4)) (p i)) a h)
+
+reset-slots : (s p : ℕ → Wire) (m : ℕ) → Cable s p → ResetTrace s p m →
+  let b = skip s 2 in let r = skip (reset-cpu p) 2 in
+  (i : ℕ) → i < m + 12 → ResetSlot b r (6 * i)
+reset-slots s p m cable h i lt =
+  let b = skip s 2 in let r = skip (reset-cpu p) 2 in let k = 6 * i in
+  let get : (n : ℕ) → n < 6 * (m + 12) → Edge (b (n + 3)) (b (n + 4)) (r n) = λ n l.
+    let x = h.2 n l in let y = cable (3 + (6 * 2 + n)) in
+    (x.0,y.0,ap (λ j. s j 124) omega ∙ y.2,x.1,x.2) in
+  let pin = h.3 i lt in
+  (get k (omega only lt),
+   shift-edge b r (k + 4) (k + 5) (k + 1) omega omega (get (k + 1) (omega only lt)),
+   shift-edge b r (k + 5) (k + 6) (k + 2) omega omega (get (k + 2) (omega only lt)),
+   shift-edge b r (k + 6) (k + 7) (k + 3) omega omega (get (k + 3) (omega only lt)),
+   shift-edge b r (k + 7) (k + 8) (k + 4) omega omega (get (k + 4) (omega only lt)),
+   shift-edge b r (k + 8) (k + 9) (k + 5) omega omega (get (k + 5) (omega only lt)),
+   pin.0,pin.1)
+
+-- Move the boundary by the actual number of extra cycles, retaining
+-- the clocks and both adjacent RDY samples at the vector fetches.
+released-slots : (s p : ℕ → Wire) (m : ℕ) → Cable s p → ResetTrace s p m →
+  let n = suc (suc m) in let b = skip s n in let r = skip (reset-cpu p) n in
+  (i : ℕ) → i < 12 → Six b r (6 * i)
+released-slots s p m cable h i lt =
+  let b = skip s 2 in let r = skip (reset-cpu p) 2 in
+  let n = suc (suc m) in
+  let x = reset-slots s p m cable h (m + i) (omega only lt) in
+  let y = (h.3 (m + i) (omega only lt)).2 omega in
+  let old : Six b r (6 * (m + i)) = (x.0,x.1,x.2,x.3,x.4,x.5,x.6,x.7,y.0,y.1) in
+  let slide : (t : ℕ) → Six b r (6 * m + t) → Six (skip s n) (skip (reset-cpu p) n) t =
+    λ t z.
+      let bp = skip s n in let rp = skip (reset-cpu p) n in
+      let a = 6 * m + t in
+      let edge : (j : ℕ) → Edge (b (a + (j + 3))) (b (a + (j + 4))) (r (a + j)) →
+          Edge (bp (t + (j + 3))) (bp (t + (j + 4))) (rp (t + j)) = λ j e.
+        subst (λ v. Edge (bp (t + (j + 3))) (bp (t + (j + 4))) v) (ap p omega)
+          (subst (λ v. Edge (bp (t + (j + 3))) v (r (a + j))) (ap s omega)
+            (subst (λ v. Edge v (b (a + (j + 4))) (r (a + j))) (ap s omega) e)) in
+      let pin : Edge (bp (t + 3)) (bp (t + 4)) (rp t) =
+        subst (λ v. Edge (bp (t + 3)) (bp (t + 4)) v) (ap p omega)
+          (subst (λ v. Edge (bp (t + 3)) v (r a)) (ap s omega)
+            (subst (λ v. Edge v (b (a + 4)) (r a)) (ap s omega) z.0)) in
+      (pin,edge 1 z.1,edge 2 z.2,edge 3 z.3,edge 4 z.4,edge 5 z.5,
+       subst Driver (ap p omega) z.6,
+       ap (λ j. s j 646) omega ∙ z.7 ∙ ap (λ j. p j 1156) omega,
+       ap (λ j. p j 89) omega ∙ z.8 ∙ ap (λ j. s j 769) omega,
+       ap (λ j. p j 89) omega ∙ z.9 ∙ ap (λ j. s j 769) omega) in
+  slide (6 * i) (subst (Six b r) omega old)
+
+read-reset : (tia chip : ℕ → Wire) (m : ℕ) →
+  let s = window tia tia in let p = window tia chip in let n = suc (suc m) in
+  Cold tia → Laws tia → Cable tia chip → ResetTrace s p m →
+  Warm s p m × ResetWires (skip s n) (skip (cpu-window tia chip) n)
+read-reset tia chip m before edges common trace =
+  let s = window tia tia in let p = window tia chip in let n = suc (suc m) in
+  let r = skip (cpu-window tia chip) n in let raw = skip (reset-cpu p) 2 in
+  let cable = (common-clock tia chip m common).0 in
+  let warm : Warm s p m =
+    (trace.0,trace.1,λ i lt. reset-slots s p m cable trace i (omega only lt)) in
+  let start = acquire-clock tia before edges in
+  let low = (primed s p m (window-gates tia edges) (delayed s p cable) start.1
+    (found tia start.0).1 (first-pulse tia before edges).2 cable warm).1 in
+  let held : (k : ℕ) → k ≤ 9 → Direction (r k) (r (k + 3)) =
+    λ k le.
+      let t = 3 + (6 * n + k) in let u = 3 + (6 * n + (k + 3)) in
+      let cell = (trace.1 t omega (omega only le)).1 in
+      (cell.drive,(low u omega (omega only le)).0 ∙ sym (low t omega (omega only le)).0) in
+  let drive : (i k : ℕ) → 2 ≤ i → i < 9 → k ≡ 6 * i + 3 →
+      Direction (r k) (r (k + 3)) =
+    λ i k lo hi eq.
+      let d = (trace.3 (m + i) (omega only hi)).3 (omega only lo) (omega only hi) in
+      subst (Direction (r k)) (ap p (omega only eq))
+        (subst (λ v. Direction v (raw (6 * (m + i) + 6))) (ap p (omega only eq)) d) in
+  (warm,(released-slots s p m cable trace,held 3 omega,held 9 omega,
+    drive 2 15 omega omega omega,drive 3 21 omega omega omega,drive 4 27 omega omega omega,
+    drive 5 33 omega omega omega,drive 6 39 omega omega omega,drive 7 45 omega omega omega,
+    drive 8 51 omega omega omega))
+
+
 pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
   (initial : Machine) (chip tia : ℕ → Wire) (extra : ℕ) (gain noise : Stream) →
@@ -4874,8 +5002,8 @@ pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 16
   let cpu = running vector-cpu in let w = startup-waits extra in let keys = samples cpu in
   let d = cold-state initial extra beam in let c = registers (cpu 5) in
   let row = (extra + 46) / 76 in let phase = (extra + 46) % 76 in
-  ColdStart tia → Laws tia → Cable tia chip → Warm s (window tia chip) extra →
-  ResetWires source raw → Networks (prior raw) (prefix raw) → VectorLaws rom (startup vector-cpu) →
+  ColdStart tia → Laws tia → Cable tia chip → ResetTrace s (window tia chip) extra →
+  Networks (prior raw) (prefix raw) → VectorLaws rom (startup vector-cpu) →
   First rom (startup vector-cpu) → EntryCells rom (startup vector-cpu 3) cpu →
   IndexedCells rom cpu → IndexHold cpu → ZeroCells (cpu 63) (cpu 65) (cpu 69) (cpu 71) (cpu 75) →
   LoopWires rom (run Machine (bus rom keys) 4 c d).0 beam cpu w →
@@ -4888,7 +5016,7 @@ pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 16
   k ≤ n → pc k ≡ TOP → pc n ≡ 0xF226 →
   Frame rom keys c d vector-cpu beam gain noise n
 cold-television rom bound lift fastest checks font program hw initial chip tia extra gain noise
-    cold edges common warm reset networks laws first h path hold z devices
+    cold edges common power networks laws first h path hold z devices
     silicon sock cell R save execute seed io tracks limits k n le top end =
   let before : Cold tia = λ i lo hi. cold i lo (omega only hi) in
   let gap = cold (start-index tia + 12) omega omega in
@@ -4900,6 +5028,8 @@ cold-television rom bound lift fastest checks font program hw initial chip tia e
   let w = startup-waits extra in
   let ready = board-ready beam cpu io tracks in let wires = board-wires beam cpu tracks in
   let gates = input-ports beam io in let video = sync-driver beam io in
+  let startup = read-reset tia chip extra before edges common power in
+  let warm = startup.0 in let reset = startup.1 in
   let early = early-pins rom initial tia chip extra bound hw.1.5.0 hw.1.5.1 before edges common warm
     reset networks laws first h path hold z devices silicon ready gates wires in
   let groups = initial-quiet rom tia chip extra before edges common warm reset networks laws

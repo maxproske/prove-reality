@@ -1,24 +1,25 @@
 # Dragster proof ledger
 
-## Premises left after deriving ready feedback
+## Premises left after deriving the reset contacts
 
-**28 open hardware and reception families** in [cold-television](Broadcast.antt)
+**27 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
-and both decoders. The 29 outer proof arguments break down as follows.
+and both decoders. The 28 outer proof arguments break down as follows.
 
 | Outer arguments | Count | Names in declaration order |
 | --- | ---: | --- |
 | Checked on the original cartridge | 7 | `Bound`, `Lift`, `Fastest 167`, `Stages × Kernel`, `Font`, `Program`, `Hardware` |
-| Clock and reset | 7 | `ColdStart`, `Laws`, `Cable`, `Warm`, `ResetWires`, `Networks`, `VectorLaws` |
+| Clock and reset | 6 | `ColdStart`, `Laws`, `Cable`, `ResetTrace`, `Networks`, `VectorLaws` |
 | Startup through the clearing loop | 6 | `First`, `EntryCells`, `IndexedCells`, `IndexHold`, `ZeroCells`, `LoopWires` |
 | Running bus and CPU | 6 | `ReadCircuit`, `Responses`, `HeldCircuit`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
 | Beam and receiver | 3 | `PadSwitches`, `Harness`, `Bounds` |
 
-The remaining **22 outer** inputs need justification. The choice of
+The remaining **21 outer** inputs need justification. The choice of
 `R` is data. Its three proof obligations count separately. The additional
 **6 nested** families in `Screen` are `Players`, `PositionCircuit`,
 `RegisterSwitches`, `BallSeed`, `ColourCircuit` and `BallCell`. The last is used
-only for the decimal point. The net reduction from 19c28ce is thirteen.
+only for the decimal point. The net reduction from 19c28ce is fourteen.
+`ResetTrace` weakens the old `Warm` and `ResetWires` requirements.
 `Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
 `StoreContacts` is now derived. One rule on the register switches
 replaces `ColourCells`, `MissileBanks`, `FieldCells`, `FieldCircuit`, `Mixer`
@@ -37,7 +38,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 02:55 UTC
+### Order of attack, 2026-12-28 03:00 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -45,8 +46,8 @@ switch law. A replay or a change of grouping earns zero.
 
 | Work | Potential net reduction | Estimate per hour |
 | --- | ---: | ---: |
-| Derive the reset and release contacts on one time axis | 1 | 2–3 |
-| Derive independent circuit records from one chip law | 2 or more | 0.5–1 |
+| Derive player and position records from switch paths | 2 | 0.5–1.5 |
+| Derive independent CPU records from one chip law | 2 or more | 0.5–1 |
 | Recover the ball state from launch | 1 | 0.2–0.5 |
 | Close the running CPU relation and its startup seed | 3 | below 0.2 |
 
@@ -903,3 +904,18 @@ VDEL, serializer drive and local electrical laws remain conditional.
   Stock Rattle passed in 363 s. The original cartridge returned
   `screen: proved` in 470 s. The 250 regenerated inputs matched SHA-256
   `5632db9f803e9d88898838a36498adabf4b211382b7c395cf23c88922f8bba73`.
+
+### Reset contacts
+
+* One timeline now spans reset and release for every extra hold
+  length, including zero. Only six of the sixty stable clauses at
+  sample 15 are needed. The cable supplies both clocks throughout.
+  The proof discards two RDY contacts per extra hold cycle and
+  derives the first two direction transitions from reset and inhibition.
+  Seven direction transitions are still sampled.
+* A separate uncached implication check recovered the new input
+  from the previous assumptions, for arbitrary extra hold length.
+  All 15 proof mutations failed. Stock Rattle passed in 336 s.
+  The original cartridge returned `screen: proved` in 473 s.
+  The 250 regenerated inputs matched SHA-256
+  `437853e43041737e4b909bfe3f3f609014cf7f1bb52756d899ba9bb3a4c51caa`.
