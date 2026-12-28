@@ -17,6 +17,7 @@ import cpu_store
 import cpu_cursor
 import cpu_first
 import cpu_entry
+import cpu_loop
 import cpu_vector
 import cpu_reset
 import cpu_vectors
@@ -523,6 +524,7 @@ assert adj[1036] == [(943, 67)] and not pull[1036]
 assert adj[67] == [(943, 449), (943, 1036), (1395, G)] and pull[67]
 store.add(1036)
 read_sites = cpu_read.setup(adj, pull, store, keeper)
+cpu_loop.setup(adj, pull, store, ks, keeper, S, side, gate)
 if options.audit is not None:
     audit(options.audit)
 silicon()
@@ -616,13 +618,13 @@ Timing c = (i : ℕ) →
     write("CpuStages", text + "\n")
 
 
-def signal_terms(inputs, entries, values, requests, boundary, circuit="Circuit"):
+def signal_terms(inputs, entries, values, requests, boundary, circuit="Circuit", *, continuous=False):
     for (t, n), why in entries.items():
         label = symbol(t, n)
         public = "pub " if (t, n) in requests else ""
         ty = f"{public}{label} : (c : ℕ → Wire) → {circuit} c → {boundary} c → c {t} {n} ≡ {bitstr(values[t][n])}"
         net = f"switches (c {t-1}) (c {t}) {n}"
-        rule = f"(h {t-1} refl)"
+        rule = f"(h {t-1})" if continuous else f"(h {t-1} refl)"
         if why[0] == "seed":
             if n in (943, 710) and (t, n) not in inputs:
                 i, q = divmod(t - 3, 6)
@@ -1066,7 +1068,12 @@ write("CpuStore", cpu_store.render(controls, adj, registers, A, DB, logic, isola
 write("CpuCursor", cpu_cursor.render(cursor, IR, DB, fields, mentioned, buffers, adj, bitstr, ref, prove, signal_terms))
 
 write("CpuFirst", cpu_first.render(first, buffers, adj, ref, prove, signal_terms))
-write("CpuEntry", cpu_entry.render(prologue, fields, mentioned, IR, pads, A, X, ref, prove, signal_terms))
+boundary, loop_start = cpu_loop.generate(
+    options.output, (adj, pull, store, ks), registers, side, gate, A, X, Y, S, DB, pads,
+    prologue[2], solve, closure, signal_terms, ref, write)
+prologue = cpu_entry.prepare(Path(__file__).resolve().parents[1], fields, mentioned, IR, DB,
+                             pads, A, X, solve, closure, boundary)
+write("CpuEntry", cpu_entry.render(prologue, fields, mentioned, IR, pads, A, X, ref, prove, signal_terms) + loop_start)
 write("CpuVectorHead", cpu_vector.readout(pre, ref, signal_terms))
 write("CpuVector", cpu_vector.render(loading, buffers, adj, ref, prove, signal_terms))
 write("CpuReset", cpu_reset.render(reset, ref, prove, signal_terms))

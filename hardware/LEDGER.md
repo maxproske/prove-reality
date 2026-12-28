@@ -1,24 +1,24 @@
 # Dragster proof ledger
 
-## Premises left after recovering from opening reset writes
+## Premises left after deriving all 256 clearing iterations
 
-**11 open hardware and reception families** in [cold-television](Broadcast.antt)
+**10 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
-and both decoders. The 18 outer proof arguments break down as follows.
+and both decoders. The 17 outer proof arguments break down as follows.
 
 | Outer arguments | Count | Names in declaration order |
 | --- | ---: | --- |
 | Checked on the original cartridge | 7 | `Bound`, `Lift`, `Fastest 167`, `Stages × Kernel`, `Font`, `Program`, `Hardware` |
 | Clock and reset | 3 | `Oscillator`, `Wiring`, `Pulse` |
-| CPU switches and clearing loop | 2 | `Powered`, `LoopWires` |
+| CPU switches | 1 | `Powered` |
 | Running bus and CPU | 4 | `Responses`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
 | Beam and receiver | 2 | `TiaChip`, `Bounds` |
 
-The remaining **11 outer** inputs need justification. The choice of
+The remaining **10 outer** inputs need justification. The choice of
 `R` is data. Its three proof obligations count separately. There are
 **no additional nested hardware families** for the two screens. `FrameFor true` supplies the register
 probes for every combination of colour and decimal-point selection.
-The net reduction from 19c28ce is 30 of 41 (73.2%).
+The net reduction from 19c28ce is 31 of 41 (75.6%).
 The board laws now derive the reset contacts of the old `ResetTrace`.
 `Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
 `StoreContacts` is now derived. One rule on the register switches
@@ -32,8 +32,10 @@ interval and both waits, including the boundary where a strobe is
 masked at the first low sample. One continuous CPU switch law now supplies
 `IndexHold`, `ZeroCells` and `IndexedCells`, including the address and
 the first store path. The same law supplies both reset-vector reads, the initial
-fetch and the first four instructions through the start of the clearing
-loop. The socket now starts two CPU clocks earlier and covers those two
+fetch and the first four instructions. It also proves the clearing
+loop through the last untaken branch, including waits at both
+WSYNC stores. This uses 178 storage sites and 854 guarded keeper
+clauses. The switch rule remains a physical assumption. The socket now starts two CPU clocks earlier and covers those two
 reads at the same addresses that the CPU drives. The reset network
 now follows from the switch law and 15 high samples at the external
 reset pin. The board and reset waveform supply those samples. `Powered` applies to consecutive
@@ -75,7 +77,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 07:46 UTC
+### Order of attack, 2026-12-28 07:55 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -83,9 +85,9 @@ switch law. A replay or a change of grouping earns zero.
 
 | Work | Potential net reduction | Estimate per hour |
 | --- | ---: | ---: |
-| Derive the clearing loop including stalled stores | 1 | 2–4 |
-| Derive the CPU startup seed at the last branch | 1 | 0.1–0.4 |
-| Prove the running CPU relation for every instruction and stall | 2 | below 0.2 |
+| Prove the running CPU relation for every instruction and stall | 2 | 0.1–0.4 |
+| Carry a physical CPU boundary through instruction 1,028 | 1 | 0.1–0.3 |
+| Derive the socket response from ROM and RAM contacts | 0–1 | below 0.1 |
 | Match both switch models to physical settling over full histories | 2 | unknown |
 
 In parallel, falsify the switch law on boot, race and arbitrary stalls
@@ -1415,3 +1417,38 @@ VDEL, serializer drive and local electrical laws remain conditional.
   Stock Rattle passed in 487 s and the original cartridge returned
   `screen: proved` in 482 s. All 307 regenerated inputs matched SHA-256
   `df26f6771aec2f178451b7f865b6cd435bc112714a8c9f0d1162b9bb28fc7230`.
+
+
+### All 256 iterations of the clearing loop
+
+* [CpuLoopWalk](CpuLoopWalk.antt) and the [generated switch proofs](../tools/cpu_loop.py)
+  cover the indexed store, stack update, increment and conditional
+  branch. A stalled read first enters the retry state, can retry any
+  number of times and then advances on the accepting sample. The
+  generated cases include the final carry and untaken branch.
+* The first frame comes from the entry proof. [Broadcast](Broadcast.antt)
+  derives the first wait using the earlier writes and reaches the
+  mirrored wait at iteration 66 before using its timing to derive the
+  whole loop. This avoids assuming the loop to establish its own RDY.
+  `LoopWires` remains an internal conclusion.
+* The CPU switch premise expands from 156 to 178 stored nodes and
+  from 710 to 854 keeper clauses. The 144 extra clauses constrain
+  single-channel plates gated by 943, with guards on prior RDY or
+  node 539. These are local electrical obligations over the whole
+  trace. Counting one fewer family measures the removal of a separate
+  instruction-specific premise. Physical validity remains open.
+* An independent parse checked all 1,725 rows and 3,220 distinct
+  channels. All 76 startup captures (2,724,772 pairs) passed, including
+  detection of five negative controls. All 61,745,841 race transitions
+  passed, with 28 keeper clauses unexercised. The alternate RSYNC
+  opening passed again. Sixteen formal mutations failed, including a
+  wrong retry index, wrong branch byte, short induction and wrong
+  seed. The restored build passed.
+* The keeper audit, including arbitrary stalls in m0, found zero
+  violations on settled windows. Counting oscillating windows produced
+  three failures on m0 and four on the base data. The diagnostic
+  also checked the added single-gate sites under their isolation guard.
+  None of these finite tests proves the switch model.
+  Stock Rattle passed in 512 s and the original cartridge returned
+  `screen: proved` in 481 s. All 321 regenerated inputs matched SHA-256
+  `b460e313a48d2637dba6bacc6e16419cd51fffffaad5821f91a194709df98d02`.

@@ -33,7 +33,7 @@ def early_counter(fields, mentioned):
             ]
 
 
-def prepare(root, fields, mentioned, ir, db, pads, a, x, solve, closure):
+def prepare(root, fields, mentioned, ir, db, pads, a, x, solve, closure, boundary=()):
     # The model fixes only these seven offsets here. The independent
     # predicate on the cartridge supplies the values to the proof.
     code = (root / 'specs/Position.antt').read_text().split('Prologue rom =')[1]
@@ -62,6 +62,7 @@ def prepare(root, fields, mentioned, ir, db, pads, a, x, solve, closure):
         59: [879, *ir],
     }
     goals = {(t + 9, n) for t, ns in extra.items() for n in ns}
+    goals.update((68 + delta, n) for delta, n in boundary)
     for _, _, rows in early_counter(fields, mentioned):
         goals.update(*rows)
     gates = closure(cpu_first.routes, why)
@@ -109,6 +110,7 @@ from Rattle.dragster.crate.proofs.CpuBoundary use Earlier
 from Rattle.dragster.crate.proofs.CpuConduction use high, low, shut, isolated
 from Rattle.dragster.crate.proofs.CpuSilicon use switches, VectorCircuit
 from Rattle.dragster.crate.proofs.CpuFirstClock use Start
+from Rattle.dragster.crate.proofs.CpuLoopState use Frame
 
 abbrev pub Given : (ℕ → Wire) → Type 0
 Given c =

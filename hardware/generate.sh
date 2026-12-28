@@ -18,6 +18,8 @@ modules+=(BallLaunch BallLaunchCycle BallBefore BallPass Ball387 BallPassHit Bal
 modules+=(BallCarry BallCompare BallHmbl BallLows BallWave BallBus BallAny BallEarly)
 modules+=(BallRaster BallLoad BallScans BallPrior BallWarm BallSeed)
 modules+=(CpuConduction CpuSilicon CpuStages CpuBoundary CpuIndex CpuZero CpuStoreClock CpuStore CpuCursor CpuFirstClock CpuFirst CpuEntry CpuVectorClock CpuVectorHead CpuVector CpuReset CpuHold ResetBoard CpuRead)
+modules+=(CpuLoopCells CpuLoopAlu CpuLoopFlag CpuLoopLatch CpuLoopState CpuLoopIssue CpuLoopHalt CpuLoopStay)
+modules+=(CpuLoopFetch CpuLoopWake CpuLoopStep CpuLoopTake CpuLoopExit CpuLoopWalk)
 modules+=(FrameCuts FrameSteps FramePins TimerWrites ReceiverEvent FrameRam StripRank StripPins StripLive)
 modules+=(TiaNetwork TiaClock BoardNet ColdPins ColdEdges ColdOrigin)
 for module in "${modules[@]}"; do

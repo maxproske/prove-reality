@@ -1,0 +1,142 @@
+-- The write is followed by one or more attempts at the same read.
+-- A failed attempt holds the address and recirculates its own input.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+  Bool, List, ℕ, true, false, refl, ◌≡◌, ◌+◌, ◌*◌,
+  ◌&&◌, ◌||◌, ◌<◌, ◌≤◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.FreeClock use Clock, skip, shifted
+from Rattle.dragster.crate.proofs.IoSelect use DataPins, offset
+from native.List use get_or
+from Rattle.dragster.crate.proofs.NextPc use Counter
+from Rattle.dragster.crate.proofs.Ready use Load, Buffers, Freeze
+from Rattle.dragster.crate.proofs.ResetStart use Cells
+from Rattle.dragster.crate.proofs.ResetVector use Latch, LowHold
+from Rattle.dragster.crate.proofs.StartupPad use ReadStep
+from Rattle.dragster.specs.Position use LoopBytes
+from Rattle.dragster.crate.proofs.CpuBoundary use timing
+from Rattle.dragster.crate.proofs.CpuLoopState use
+  Drive, Contacts, Reply, Context, Launch, Retry, Accepted, after
+from Rattle.dragster.crate.proofs.CpuLoopHalt use establish as halt
+from Rattle.dragster.crate.proofs.CpuLoopStay use establish as stay
+from Rattle.dragster.crate.proofs.CpuLoopFetch use establish as fetch
+from Rattle.dragster.crate.proofs.CpuLoopWake use establish as wake
+
+abbrev pub Core : List ℕ → (ℕ → Wire) → (ℕ → Wire) → Type 0
+Core rom b c = Clock b × Cable b c × Drive c × Contacts c × LoopBytes rom ×
+  Reply rom c × ((i : ℕ) → ReadStep b c i)
+
+abbrev pub context : (rom : List ℕ) (b c : ℕ → Wire) → Core rom b c → Context c
+context rom b c h = (timing b c h.0 h.1,h.3,(rom,h.4,h.5),(b,h.6))
+
+pub local : (rom : List ℕ) (b c : ℕ → Wire) (n : ℕ) →
+  Core rom b c → Core rom (skip b n) (skip c n)
+local rom b c n h =
+  let cable : Cable (skip b n) (skip c n) = λ i.
+    ((h.1 (6 * n + i)).0,(h.1 (6 * n + i)).1,ap (λ t. b t 124) omega ∙ (h.1 (6 * n + i)).2) in
+  let pins : Contacts (skip c n) = λ i.
+    let set = λ (v : Wire). (v 159 ≡ true) × (v 103 ≡ true) × (v 1297 ≡ true) in
+    subst set (ap c omega) (h.3 (n + i)) in
+  let reply : Reply rom (skip c n) = λ i.
+    let read = λ (v : Wire). v 1156 ≡ true → v 89 ≡ true →
+      v 1237 ≡ true → DataPins v (get_or rom (offset v) 0) in
+    subst read (ap c omega) (h.5 (n + i)) in
+  let step : (i : ℕ) → ReadStep (skip b n) (skip c n) i = λ i old low.
+    let next = h.6 (n + i) (ap (λ t. b t 1482) omega ∙ old) (ap (λ t. c t 402) omega ∙ low) in
+    (ap (λ t. b t 1482) omega ∙ next.0,ap (λ t. c t 89) omega ∙ next.1) in
+  (shifted b n h.0,cable,after c (6 * n) h.2,pins,h.4,reply,step)
+
+abbrev First : Wire → Wire → Wire → Wire → Type 0
+First u p v q =
+  (Counter p v q × (p 899 ≡ false) × (p 1350 ≡ false) × (p 926 ≡ false) ×
+   ((((v 862 || v 273) || (v 1286 && v 646)) || v 967) ≡ true) × (v 10 ≡ true) ×
+   ((p 832 || p 248 || p 1019) ≡ false)) ×
+  (Latch u p v × Buffers v × (p 639 ≡ true) × (p 821 ≡ true))
+
+abbrev Continued : Wire → Wire → Wire → Wire → Type 0
+Continued u p v q =
+  (Counter p v q × (p 899 ≡ false) × (p 1350 ≡ false) ×
+   (p 926 ≡ false) × (v 862 ≡ true) × (v 10 ≡ true)) × Latch u p v
+
+abbrev pub Slot : Wire → Wire → Wire → Type 0
+Slot p v q = Buffers v × Cells p v q × (q 534 ≡ false) × (q 1186 ≡ false)
+
+abbrev Event : Wire → Wire → Wire → Wire → ℕ → Type 0
+Event u p v q i =
+  (i ≡ 0 → First u p v q) × (0 < i → Continued u p v q) × Slot p v q ×
+  (v 89 ≡ false → Freeze v q × LowHold v q × Retry v q) ×
+  (v 89 ≡ true → Load v q × Accepted v q) × (v 402 ≡ false) × (v 1156 ≡ true)
+
+abbrev Before : Wire → Wire → ℕ → Type 0
+Before u p i = (i ≡ 0 → Launch u p) × (0 < i → Retry u p)
+
+split-bit : (x : Bool) (P : Type 0) → (x ≡ true → P) → (x ≡ false → P) → P
+split-bit true P on off = on refl
+split-bit false P on off = off refl
+
+trial : (rom : List ℕ) (b c : ℕ → Wire) (i : ℕ) →
+  Core rom b c → Before (c 75) (c 77) i → Event (c 75) (c 77) (c 81) (c 83) i
+trial rom b c zero h before =
+  let go = λ (ok : c 81 89 ≡ true). fetch c h.2 (context rom b c h,before.0 refl,ok) in
+  let stop = λ (off : c 81 89 ≡ false). halt c h.2 (context rom b c h,before.0 refl,off) in
+  split-bit (c 81 89) (Event (c 75) (c 77) (c 81) (c 83) 0)
+    (λ ok. let x = (go ok).0 in
+      ((λ _. (x.0,x.1)),(λ bad. absurd (omega only bad)),x.2,
+       (λ off. absurd (grind_qf only (off,ok))),(λ _. (x.3,(go ok).1)),x.4.0,x.4.1))
+    (λ off. let x = (stop off).0 in
+      ((λ _. (x.0,x.1)),(λ bad. absurd (omega only bad)),x.2,
+       (λ _. (x.3.0,x.3.1,(stop off).1)),(λ ok. absurd (grind_qf only (off,ok))),x.4.0,x.4.1))
+trial rom b c (suc i) h before =
+  let go = λ (ok : c 81 89 ≡ true). wake c h.2 (context rom b c h,before.1 omega,ok) in
+  let stop = λ (off : c 81 89 ≡ false). stay c h.2 (context rom b c h,before.1 omega,off) in
+  split-bit (c 81 89) (Event (c 75) (c 77) (c 81) (c 83) (suc i))
+    (λ ok. let x = (go ok).0 in
+      ((λ bad. absurd (omega only bad)),(λ _. (x.0,x.1)),x.2,
+       (λ off. absurd (grind_qf only (off,ok))),(λ _. (x.3,(go ok).1)),x.4.0,x.4.1))
+    (λ off. let x = (stop off).0 in
+      ((λ bad. absurd (omega only bad)),(λ _. (x.0,x.1)),x.2,
+       (λ _. (x.3.0,x.3.1,(stop off).1)),(λ ok. absurd (grind_qf only (off,ok))),x.4.0,x.4.1))
+
+abbrev pub Reads : (ℕ → Wire) → ℕ → Type 0
+Reads c i = Event (c (6 * i + 75)) (c (6 * i + 77)) (c (6 * i + 81)) (c (6 * i + 83)) i
+
+pub attempts : (rom : List ℕ) (b c : ℕ → Wire) → Core rom b c →
+  Launch (c 75) (c 77) → (i : ℕ) →
+  ((j : ℕ) → j < i → c (6 * j + 81) 89 ≡ false) → Reads c i
+attempts rom b c h launched zero off =
+  trial rom b c 0 h ((λ _. launched),(λ bad. absurd (omega only bad)))
+attempts rom b c h launched (suc i) off =
+  let old = attempts rom b c h launched i (λ j lt. off j (omega only lt)) in
+  let held = (old.3 (off i omega)).2 in
+  let at : Retry (c (6 * suc i + 75)) (c (6 * suc i + 77)) =
+    subst (λ q. Retry (c (6 * suc i + 75)) q) (ap c omega)
+      (subst (λ v. Retry v (c (6 * i + 83))) (ap c omega) held) in
+  trial rom (skip b (suc i)) (skip c (suc i)) (suc i) (local rom b c (suc i) h)
+    ((λ bad. absurd (omega only bad)),(λ _. at))
+
+-- Rewrite at an arbitrary external slot numbering that starts at 12.
+pub indexed : (c : ℕ → Wire) (slot : ℕ → ℕ) (i : ℕ) →
+  ((j : ℕ) → slot j ≡ 12 + j) → Reads c i →
+  Event (c (6 * slot i + 3)) (c (6 * slot i + 5))
+    (c (6 * (slot i + 1) + 3)) (c (6 * slot (suc i) + 5)) i
+indexed c slot i start h =
+  let a : c (6 * i + 75) ≡ c (6 * slot i + 3) = ap c (omega only (start i)) in
+  let b : c (6 * i + 77) ≡ c (6 * slot i + 5) = ap c (omega only (start i)) in
+  let d : c (6 * i + 81) ≡ c (6 * (slot i + 1) + 3) = ap c (omega only (start i)) in
+  let e : c (6 * i + 83) ≡ c (6 * slot (suc i) + 5) = ap c (omega only (start (suc i))) in
+  subst (λ q. Event (c (6 * slot i + 3)) (c (6 * slot i + 5)) (c (6 * (slot i + 1) + 3)) q i) e
+    (subst (λ v. Event (c (6 * slot i + 3)) (c (6 * slot i + 5)) v (c (6 * i + 83)) i) d
+      (subst (λ p. Event (c (6 * slot i + 3)) p (c (6 * i + 81)) (c (6 * i + 83)) i) b
+        (subst (λ u. Event u (c (6 * i + 77)) (c (6 * i + 81)) (c (6 * i + 83)) i) a h)))
+
+pub previous : (c : ℕ → Wire) (m : ℕ) → Slot (c 71) (c 75) (c 77) →
+  ((i : ℕ) → i ≤ m → Reads c i) →
+  Slot (skip c m 71) (skip c m 75) (skip c m 77)
+previous c zero first all = first
+previous c (suc j) first all =
+  let p = skip c (suc j) in
+  subst (λ q. Slot (p 71) (p 75) q) (ap c omega)
+    (subst (λ v. Slot (p 71) v (c (6 * j + 83))) (ap c omega)
+      (subst (λ u. Slot u (c (6 * j + 81)) (c (6 * j + 83))) (ap c omega) (all j omega).2))
