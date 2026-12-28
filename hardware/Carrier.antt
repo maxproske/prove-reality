@@ -128,13 +128,19 @@ scaled b g n k x bounds lo hi h l r =
     p.0 p.1 p.2 l r (omega only (lo,old)) (omega only (hi,old)) in
   subst (λ j. Band x (fir (g (k + 1)) 2 (n (k + 1)) j (mix (b (k + 1 - 1))))) (sym h) ok
 
-pub sample : (b : ℕ → Wire) (start : ℕ) (s : Setup) (g n : Stream)
-  (flip mask y t : ℕ) (mark : Bool) → Source b start s g n → Choice flip mask →
+abbrev pub Path : (ℕ → Wire) → ℕ → Setup → Type 0
+Path b start s =
+  ((y : ℕ) → y < 8 → Row s y (Line b start y)) × Timing s (Line b start) × Circuit b
+
+-- The physical phase fixes the second tap's level and keeps its
+-- predecessor off sync, independently of the receiver's gain.
+pub raw : (b : ℕ → Wire) (start : ℕ) (s : Setup)
+  (flip mask y t : ℕ) (mark : Bool) → Path b start s → Choice flip mask →
   y < 8 → 173 ≤ t → t ≤ 251 → t % 2 ≡ 1 →
-  let u = Line b start y t in
+  let u = Line b start y t in let v = Line b start y (t + 1) in
   Drivers u → Pins u flip mask mark →
-  Band (level flip mask mark) (lines (Feed b g n) start y (t + 1))
-sample b start s g n flip mask y t mark src choice row left right odd driver input =
+  (mix v ≡ level flip mask mark) × (52 ≤ mix u) × (mix u ≤ 168)
+raw b start s flip mask y t mark src choice row left right odd driver input =
   let w = Line b start y in let u = w t in let v = w (t + 1) in
   let p = full s y w (src.0 y row) (src.1 y row) in
   let quiet : sink u ≡ false = p t (omega only right) ∙ (grind only left) in
@@ -144,9 +150,22 @@ sample b start s g n flip mask y t mark src choice row left right odd driver inp
   let k = start + 456 * y + t in
   let offset : start + 456 * y + (t + 1) ≡ k + 1 = omega in
   let wire = ap b offset in
-  let h = src.3 k (sym (ap (λ z. z 1132) wire) ∙ phase) in
+  let h = src.2 k (sym (ap (λ z. z 1132) wire) ∙ phase) in
   let gate = subst (Gates u) (sym wire) h in
-  let exact = sym (ap mix wire) ∙ fixed u v flip mask mark choice driver input phase next gate in
   let prev = range u quiet in
-  let a = scaled b g n k (level flip mask mark) src.2 prev.0 prev.1 exact (grind) (grind) in
+  (fixed u v flip mask mark choice driver input phase next gate,prev.0,prev.1)
+
+pub sample : (b : ℕ → Wire) (start : ℕ) (s : Setup) (g n : Stream)
+  (flip mask y t : ℕ) (mark : Bool) → Source b start s g n → Choice flip mask →
+  y < 8 → 173 ≤ t → t ≤ 251 → t % 2 ≡ 1 →
+  let u = Line b start y t in
+  Drivers u → Pins u flip mask mark →
+  Band (level flip mask mark) (lines (Feed b g n) start y (t + 1))
+sample b start s g n flip mask y t mark src choice row left right odd driver input =
+  let taps = raw b start s flip mask y t mark (src.0,src.1,src.3)
+    choice row left right odd driver input in
+  let k = start + 456 * y + t in
+  let offset : start + 456 * y + (t + 1) ≡ k + 1 = omega in
+  let exact = sym (ap (λ i. mix (b i)) offset) ∙ taps.0 in
+  let a = scaled b g n k (level flip mask mark) src.2 taps.1 taps.2 exact (grind) (grind) in
   subst (λ j. Band (level flip mask mark) (Feed b g n j)) (sym offset) a

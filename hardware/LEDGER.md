@@ -1,31 +1,29 @@
 # Dragster proof ledger
 
-## 3 open hardware arguments in [cold-television](Broadcast.antt)
+## 2 open hardware arguments in [cold-television](Broadcast.antt)
 
 | # | Open argument | What is still assumed |
 | ---: | --- | --- |
 | 1 | [CpuChip](InputPower.antt) | CPU settling, stored charge, keeper and bus priority rules, including release timing and separate input captures. |
 | 2 | [TiaChip](../tools/terminals.py) | The TIA obeys the generated switch, storage and tie rules on each raw sample. |
-| 3 | [Bounds](Filter.antt) | The indexed frame theorem uses FIR gain 125 through 127 and noise at most 6. The arbitrary ADC theorem needs local calibration to identify a reading. |
 
-The constructed board leaves **3 of 41** explicit families. That removes
-38 of 41 (92.7%) compared with the signature at `19c28ce`. This counts arguments,
-not hours, physical validation or progress towards a specific finish date.
-**Seven physical questions remain**. In addition to the three above,
-the clock, wiring, reset and memory constructions must apply to an
-actual board. Their former premises are now proved for the constructed
-terminal histories. The correspondence to the physical board is open.
+The model leaves **2 of 41** explicit families, a reduction of
+39 of 41 (95.1%) from the signature at `19c28ce`. The count measures
+only formal premises. It gives no estimate of the time remaining.
+**Seven physical questions remain**. The CPU and TIA laws require
+physical justification. The clock, wiring, reset, memory and receiver
+constructions must also correspond to the actual hardware. Constructing
+those five devices does not prove that correspondence.
 
-### Order of attack, 2026-12-28 11:32 UTC
+### Order of attack, 2026-12-28 11:44 UTC
 
-Rank by expected net removals per hour. There were four formal
-removals in the last hour. A wider input domain by itself counts zero.
+Rank by expected net removals per hour. The last hour removed five
+explicit families. A wider input domain by itself counts zero.
 
 | Rank | Test | Families at stake | Current obstacle |
 | ---: | --- | ---: | --- |
-| 1 | Derive receiver margins from the mixer and taps | 1 | A synchronized but uncalibrated signal can show 5.51. Retain all previously admitted waveforms and match the same lane. |
-| 2 | Derive the TIA rules from the channel graph | 1 | The biased nodes, feedback loops and drivers need a complete discharge and timing argument. |
-| 3 | Derive CPU retention and settling from contacts | 1 | The order of internal precharge and pass-gate closure matters even with fixed external timing. |
+| 1 | Construct the TIA from its actual contacts and coupled storage | 1 | Switched loops and mutual drivers can depend on the same phase. Externally driven pins can also be internally grounded. |
+| 2 | Construct the CPU from the switch network and physical charge transfer | 1 | Static voltages plus keeper rules permit two different discharges with the same external driven inputs. The ordering of pass-gate closure and precharge matters. |
 
 Check joint consistency in parallel. A concrete history can disprove
 an overstrong rule or show simultaneous satisfiability. It cannot
@@ -36,7 +34,7 @@ discharge a universal hardware premise.
 The seven checked cartridge arguments are `Bound`, `Lift`, `Fastest 167`,
 `Stages × Kernel`, `Font`, `Program` and `Hardware`. The separate
 [total CPU checker](../driver/src/lib.rt) supplies the eighth checked
-argument [Certified](../driver/specs/Lib.antt). There are 11 outer
+argument [Certified](../driver/specs/Lib.antt). There are 10 outer
 proof inputs in all, with no extra nested hardware family. The two
 binaries must both accept. The three conditions on `i`, `n` and their
 program counters select a frame in the indexed theorem.
@@ -61,6 +59,57 @@ is open. A successful checker cannot justify a false switching rule.
 The identity of the dump, netlist extraction, physical interpretation
 of pins and samples, receiver model, checker toolchain, executable
 input and verdict reporting remain trusted.
+
+### Continuous receiver and shared lane evidence
+
+[Broadcast](Broadcast.antt) takes an initial machine, raw node sources
+and release delay. With the two chip laws and the checked arguments it
+returns both of the following.
+
+* For the full direct voltage stream, [VoltageObserve](VoltageObserve.antt)
+  ties a legitimate displayed result to the same lane's record at
+  the first subsequent timer reload, including the exact division into
+  hundredths and the lower bound of 557. The row marker and finish
+  checks distinguish a legitimate result from the running timer,
+  disqualification or an off-strip number. The receiver supplies
+  neither the lane nor the time. [VoltageSignal](VoltageSignal.antt)
+  proves sample-by-sample equality to the circuit mixer. The proof
+  represents that signal exactly in the old filter using gain 126
+  and an offset calculated from consecutive raw samples.
+* The indexed statement returns the unfiltered frame and, for
+  every stream of receiver switch positions, the filtered frame.
+  [ColdRun](ColdRun.antt) and [FilterBroadcast](FilterBroadcast.antt)
+  prove equality of the draw and reload selections and both lane
+  witnesses. Each frame includes both sampled and physical CPU
+  conclusions. The switch positions may vary at every sample.
+
+[ReceiverTrim](ReceiverTrim.antt) supplies a two-tap reference receiver.
+Its ten switches cannot alter the beam, the synchronization history or
+the lane selection. Its `covers` and `waveform` theorems recover every
+previously allowed gain and noise stream. One extra setting at two
+successive sync levels of 24 gives 28, above the previous maximum of
+27. [ReceiverRange](ReceiverRange.antt) proves that eight reference
+tests are necessary and sufficient for the two scalar error ranges.
+The first permits seven levels of error on either side. The second
+permits six below and five above on the visible range.
+
+The original bounded statement remains as `bounded-television`.
+For other filters, `marked-television` needs only the local margins
+in [FilterMargin](FilterMargin.antt). An arbitrary ADC stream still
+needs calibration to identify a genuine reading. The transfer
+function of an unspecified television is outside this construction.
+
+The final 68 negative controls failed at proof checking. This included
+an attempted change of the lane witnesses between pictures. In a
+separate trial, exchanging which equivalent switch drove a reference
+tap preserved the arithmetic limits. Driving both taps from one gate
+failed. The clean native run admitted 153,648 declarations in 644
+modules. Stock Rattle built both targets in 699.253 seconds on
+2026-12-28. The original cartridge returned `screen: proved` in
+487 seconds. An export of the index reproduced all 670 inputs
+with manifest SHA-256
+`eaf8ab8070cb278c96a201d8c10a284502ea61a9f8bbf20c94cc69f082f6e059`.
+The CPU checker and complete input matched the accepted pair.
 
 ### Board construction and its inverse
 
@@ -99,8 +148,8 @@ The complete CPU input and executable matched the accepted pair.
 
 ### Reset, memory and receiver at the public theorem
 
-[Broadcast](Broadcast.antt) exposes the indexed `FrameFor true` theorem
-and `cold-readings`. [ColdRun](ColdRun.antt) retains the ordinary
+[Broadcast](Broadcast.antt) exposes direct and filtered frame conclusions
+and the separate arbitrary-stream `cold-readings`. [ColdRun](ColdRun.antt) retains the ordinary
 startup proof. [ReleaseLatch](ReleaseLatch.antt) verifies the five
 affected nodes against the switch table. If RES arrives immediately
 before PHI2 closes, [ReleaseHistory](ReleaseHistory.antt) selects the

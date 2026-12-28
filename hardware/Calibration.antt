@@ -81,7 +81,7 @@ pub threshold : (flip m : ℕ) (mark : Bool) (x z : ℕ) →
 threshold flip m mark x z p q = grind only (p.0,p.1,q.0,q.1)
 
 -- The receiver obtains both operands at their actual ADC indices.
-compare : (a : Stream) (start k y i : ℕ) → Locked a start →
+pub compare : (a : Stream) (start k y i : ℕ) → Locked a start →
   170 ≤ k → k ≤ 234 → y < 8 → i < 8 →
   mask (frame (adapt a) (start + 1 + 3648)) k y i ≡
     asNat (different (lines a start y (k + 2 * i + 3 + 1)) (lines a start y 174))
@@ -156,25 +156,36 @@ Report rom c a start =
    (Visible z × Recorded c × (0 < c.off) × (score z ≡ time c / 100) × (557 ≤ score z))) ×
   (Recorded c → Dot z → Located (adapt a) now × (display a now ≡ Some (time c / 100)))
 
-pub result : (rom : List ℕ) (c : Car) (b : ℕ → Wire) (start : ℕ) (s : Setup)
-  (g n : Stream) (flip m : ℕ) → Font rom → Border rom → Source b start s g n → Choice flip m →
-  let w = Line b start in let a = Feed b g n in
-  Locked a start → Output w → Panel rom c w flip m →
+-- The report proof consumes the actual ADC comparisons at the five
+-- character positions. The two discharge lemmas below and in
+-- FilterProbe give these comparisons from the physical carrier.
+abbrev pub Probe : (ℕ → ℕ → Wire) → Stream → ℕ → ℕ → ℕ → Type 0
+Probe w a start flip m =
+  (k y i : ℕ) (mark : Bool) → 170 ≤ k → k ≤ 234 → k % 2 ≡ 0 →
+  y < 8 → i < 8 → Pixel (light w k) → Pins (w y (k + 2 * i + 3)) flip m mark →
+  mask (frame (adapt a) (start + 1 + 3648)) k y i ≡ asNat mark
+
+pub resolve : (rom : List ℕ) (c : Car) (w : ℕ → ℕ → Wire) (a : Stream) (start flip m : ℕ) →
+  Font rom → Locked a start → Panel rom c w flip m → Output w → Probe w a start flip m →
   Report rom c a start ×
   (Recorded c → Pixel (light w 202) → Separator w c.mid flip m →
     Dot (frame (adapt a) (start + 1 + 3648))) ×
   ((Recorded c → ⊥) → Pixel (light w 202) → Separator w c.mid flip m →
     Clear (frame (adapt a) (start + 1 + 3648)) × (c.mid ≡ 0xAA))
-result rom c b start s g n flip m font margin src choice rx drivers panel =
-  let a = Feed b g n in let w = Line b start in
+resolve rom c w a start flip m font rx panel drivers probe =
+  let draw : (k d : ℕ) → 170 ≤ k → k ≤ 234 → k % 2 ≡ 0 →
+    Pixel (light w k) → Digit rom d w k flip m →
+    Glyph rom d (mask (frame (adapt a) (start + 1 + 3648)) k) =
+    λ k d left right even drivers drawn y i low col.
+      probe k y i (bit (row rom d y) i) left right even low col drivers (drawn y i low col) ∙
+        (let convert : (u j : ℕ) → asNat (bit u j) ≡ pixel u j = λ u j. grind in convert (row rom d y) i) in
   let now = start + 1 + 3648 in let z = frame (adapt a) now in
   let got = retime a start rx in
   let p = tens_index c.high in let q = c.high % 16 in let r = c.mid / 16 in let u = c.mid % 16 in
-  let ref = background rom b start s g n flip m p margin panel.4.0 src choice drivers.0 panel.0 in
-  let one = glyph rom b start s g n flip m 170 p src choice rx ref omega omega refl drivers.0 panel.0 in
-  let two = glyph rom b start s g n flip m 186 q src choice rx ref omega omega refl drivers.1 panel.1 in
-  let three = glyph rom b start s g n flip m 218 r src choice rx ref omega omega refl drivers.2 panel.2 in
-  let four = glyph rom b start s g n flip m 234 u src choice rx ref omega omega refl drivers.3 panel.3 in
+  let one = draw 170 p omega omega refl drivers.0 panel.0 in
+  let two = draw 186 q omega omega refl drivers.1 panel.1 in
+  let three = draw 218 r omega omega refl drivers.2 panel.2 in
+  let four = draw 234 u omega omega refl drivers.3 panel.3 in
   let left = recognize rom font p panel.4.0 (mask z 170) one in
   let second = recognize rom font q panel.4.1 (mask z 186) two in
   let third = recognize rom font r panel.4.2 (mask z 218) three in
@@ -204,13 +215,28 @@ result rom c b start s g n flip m font margin src choice rx drivers panel =
       let found = locate (adapt a) (start + 1) got (live done) shape in
       (found,found.1 ∙ ap Some (read (live done)).1)),
    λ done point dot y i low col.
-     recover b start s g n flip m 202 y i ((eqb i 3 || eqb i 4) && point-level false y)
-       src choice rx ref omega omega refl low col point (decimal-point w (c.mid) flip m dot done.1.0 y i low col),
+     probe 202 y i ((eqb i 3 || eqb i 4) && point-level false y)
+       omega omega refl low col point (decimal-point w (c.mid) flip m dot done.1.0 y i low col),
    λ absent point dot.
      let bad : (c.mid ≡ 170 → ⊥) → ⊥ = λ no.
        absent (panel.6 (λ empty. no (omega only (empty.2,empty.3)))) in
      let clear : c.mid ≡ 170 = grind only bad in
      (λ y low.
        let paper = blank-point w flip m (subst (λ r. Separator w r flip m) clear dot) y 3 low omega in
-       recover b start s g n flip m 202 y 3 false src choice rx ref omega omega refl low omega point paper,
+       probe 202 y 3 false omega omega refl low omega point paper,
       clear))
+
+pub result : (rom : List ℕ) (c : Car) (b : ℕ → Wire) (start : ℕ) (s : Setup)
+  (g n : Stream) (flip m : ℕ) → Font rom → Border rom → Source b start s g n → Choice flip m →
+  let w = Line b start in let a = Feed b g n in
+  Locked a start → Output w → Panel rom c w flip m →
+  Report rom c a start ×
+  (Recorded c → Pixel (light w 202) → Separator w c.mid flip m →
+    Dot (frame (adapt a) (start + 1 + 3648))) ×
+  ((Recorded c → ⊥) → Pixel (light w 202) → Separator w c.mid flip m →
+    Clear (frame (adapt a) (start + 1 + 3648)) × (c.mid ≡ 0xAA))
+result rom c b start s g n flip m font margin src choice rx drivers panel =
+  let ref = background rom b start s g n flip m (tens_index c.high)
+    margin panel.4.0 src choice drivers.0 panel.0 in
+  resolve rom c (Line b start) (Feed b g n) start flip m font rx panel drivers
+    (λ k y i mark. recover b start s g n flip m k y i mark src choice rx ref)

@@ -1,0 +1,50 @@
+-- The exact scalar output of the sync, blanking, colour and luminance
+-- terminals. No free waveform or calibration parameter is present.
+from RattleGenerated.Prelude use
+  ℕ, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌≤◌
+from std.Path use fun_ext, sym
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Composite use mix
+from Rattle.dragster.crate.proofs.Filter use Bounds, fir, output
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.LocalSignal use Match, direct, peak
+from Rattle.dragster.crate.proofs.CableRead use Previous
+
+abbrev pub voltage : Pads → Stream
+voltage beam i = mix (beam i)
+
+-- A representation in the existing FIR interface, proved exact by
+-- integer arithmetic. The previous input includes the preceding line
+-- at a boundary and extends sample zero to the left at the origin.
+abbrev pub gain : Stream
+gain k = 126
+
+abbrev pub correction : ℕ → ℕ → ℕ
+correction x p = x + 3 - (126 * x + 2 * p + 64) / 128
+
+abbrev pub offset : Pads → Stream
+offset beam i = correction (voltage beam i) (voltage beam (i - 1))
+
+pub scalar : (x p : ℕ) → x ≤ 168 → p ≤ 168 →
+  (correction x p ≤ 6) × (fir 126 2 (correction x p) x p ≡ x)
+scalar x p current previous = (omega only current,omega only previous)
+
+pub bounds : (beam : Pads) → Bounds gain (offset beam)
+bounds beam i =
+  (omega,omega,(scalar (voltage beam i) (voltage beam (i - 1))
+    (peak (beam i)) (peak (beam (i - 1)))).0)
+
+pub tap : (beam : Pads) (i : ℕ) →
+  output (voltage beam) gain (offset beam) i ≡ voltage beam i
+tap beam i =
+  (scalar (voltage beam i) (voltage beam (i - 1)) (peak (beam i)) (peak (beam (i - 1)))).1
+
+pub exact : (beam : Pads) → output (voltage beam) gain (offset beam) ≡ voltage beam
+exact beam = fun_ext (tap beam)
+
+pub present : (beam : Pads) (start : ℕ) → Match beam (voltage beam) start
+present beam start =
+  direct beam gain (offset beam) (voltage beam) (bounds beam) start (λ i _. sym (tap beam i))
+
+pub earlier : (beam cpu : Pads) (q : ℕ) → Previous beam cpu (voltage beam) q
+earlier beam cpu q u k _ _ _ _ _ = present beam (6 * (u + k) + 1)
