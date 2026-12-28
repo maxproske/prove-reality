@@ -17,7 +17,7 @@ modules+=(BallWrites BallStorage BallPath BallHistory BallEnable RegisterNet Pad
 modules+=(BallLaunch BallLaunchCycle BallBefore BallPass Ball387 BallPassHit BallSeedTiming)
 modules+=(BallCarry BallCompare BallHmbl BallLows BallWave BallBus BallAny BallEarly)
 modules+=(BallRaster BallLoad BallScans BallPrior BallWarm BallSeed)
-modules+=(CpuConduction CpuSilicon CpuStages CpuBoundary CpuIndex CpuZero CpuStoreClock CpuStore CpuCursor CpuFirstClock CpuFirst CpuEntry CpuVectorClock CpuVectorHead CpuVector CpuReset CpuHold ResetBoard)
+modules+=(CpuConduction CpuSilicon CpuStages CpuBoundary CpuIndex CpuZero CpuStoreClock CpuStore CpuCursor CpuFirstClock CpuFirst CpuEntry CpuVectorClock CpuVectorHead CpuVector CpuReset CpuHold ResetBoard CpuRead)
 modules+=(FrameCuts FrameSteps FramePins TimerWrites ReceiverEvent FrameRam StripRank StripPins StripLive)
 for module in "${modules[@]}"; do
     if [[ -e proofs/$module.antt ]] || grep -qx "pub mod $module" proofs/Lib.antt; then

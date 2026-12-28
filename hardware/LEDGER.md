@@ -1,24 +1,24 @@
 # Dragster proof ledger
 
-## Premises left after tracing decoded readings to the lane and setup
+## Premises left after deriving the running read direction
 
-**17 open hardware and reception families** in [cold-television](Broadcast.antt)
+**16 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
-and both decoders. The 23 outer proof arguments break down as follows.
+and both decoders. The 22 outer proof arguments break down as follows.
 
 | Outer arguments | Count | Names in declaration order |
 | --- | ---: | --- |
 | Checked on the original cartridge | 7 | `Bound`, `Lift`, `Fastest 167`, `Stages × Kernel`, `Font`, `Program`, `Hardware` |
 | Clock and reset | 5 | `ColdStart`, `Laws`, `Cable`, `Asserted`, `Release` |
-| Startup through the clearing loop | 2 | `Power`, `LoopWires` |
-| Running bus and CPU | 6 | `ReadCircuit`, `Responses`, `HeldCircuit`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
+| CPU switches and clearing loop | 2 | `Conduction`, `LoopWires` |
+| Running bus and CPU | 5 | `Responses`, `HeldCircuit`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
 | Beam and receiver | 3 | `PadSwitches`, `Harness`, `Bounds` |
 
-The remaining **16 outer** inputs need justification. The choice of
+The remaining **15 outer** inputs need justification. The choice of
 `R` is data. Its three proof obligations count separately. The **one nested** family in `Screen`
 is `RegisterSwitches`, with colour and decimal-point probes selected
 only for the corresponding branches. The net reduction from 19c28ce
-is 24 of 41 (58.5%).
+is 25 of 41 (61.0%).
 The board laws now derive the reset contacts of the old `ResetTrace`.
 `Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
 `StoreContacts` is now derived. One rule on the register switches
@@ -29,19 +29,20 @@ ball launch now supply `BallSeed`. The register rule also derives
 internal WSYNC feedback. The physical RDY contact remains in `Harness`.
 The entry bus cycles and previous read pins give the initial quiet
 interval and both waits, including the boundary where a strobe is
-masked at the first low sample. One bounded CPU switch law now supplies
+masked at the first low sample. One continuous CPU switch law now supplies
 `IndexHold`, `ZeroCells` and `IndexedCells`, including the address and
 the first store path. The same law supplies both reset-vector reads, the initial
 fetch and the first four instructions through the start of the clearing
 loop. The socket now starts two CPU clocks earlier and covers those two
 reads at the same addresses that the CPU drives. The reset network
 now follows from the switch law and 15 high samples at the external
-reset pin. Those samples still count as a family. `Power` extends the same rule
-back through reset assertion. Only `Asserted` remains of `ResetTrace`.
+reset pin. Those samples still count as a family. `Conduction` applies to consecutive
+samples from clock acquisition onward. It gives the former `Power`
+premise and the running read circuit. Only `Asserted` remains of `ResetTrace`.
 It fixes the low level of the external reset pin. The pad and harness
-laws now start at the first complete CPU clock after acquisition. The name `ReadCircuit` now denotes `Sampled`,
-whose retention requirement on node 1373 applies only when advancing
-or fetching.
+laws now start at the first complete CPU clock after acquisition.
+The read proof uses a guarded keeper
+on node 1373 only when advancing or fetching.
 
 The conditions `k ≤ n`, `pc k ≡ TOP`, `pc n ≡ 0xF226` select a frame.
 The stronger `cold-receiver` result needs no PC or instruction index.
@@ -62,7 +63,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 06:52 UTC
+### Order of attack, 2026-12-28 06:59 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -70,11 +71,11 @@ switch law. A replay or a change of grouping earns zero.
 
 | Work | Potential net reduction | Estimate per hour |
 | --- | ---: | ---: |
-| Derive the running read circuit from the same CPU switch law | 1 | 0.5–0.8 |
+| Derive register and pad laws from one TIA netlist | 1 | 0.7–1.2 |
 | Supply the reset and running input pins from board wiring | 1–2 | 0.3–0.4 |
 | Derive the clearing loop including stalled stores | 1 | 0.2–0.3 |
 | Close the running CPU relation and its startup seed | 3 | below 0.2 |
-| Derive remaining TIA and pad laws from the full netlist | 1 or more | below 0.2 |
+| Derive held fetch contacts while retaining the external pin levels | 0 | 0 |
 
 In parallel, falsify the switch law on boot, race and arbitrary stalls
 and check for a joint history. Neither is a substitute for a proof.
@@ -1242,3 +1243,33 @@ VDEL, serializer drive and local electrical laws remain conditional.
   Stock Rattle passed in 419 s and the original cartridge returned
   `screen: proved` in 471 s. All 300 regenerated inputs matched SHA-256
   `d1e8c1fb7f9bc917da2b42166f83f5abc00fd7ec9e3076568e22eaee67fe29e6`.
+
+### Continuous CPU read law
+
+* [CpuRead](../tools/cpu_read.py) proves the sampled read circuit
+  for each clock from seven consecutive transitions and the clock
+  contacts. The same `Chip` law covers each adjacent pair from the
+  acquisition origin onwards. [Broadcast](Broadcast.antt) restricts it
+  to the reset interval and translates it to the running origin.
+  No separate read network, skipped transition or opcode condition
+  is required. `HeldCircuit` and the instruction proof still remain.
+* During the low phase the branch data line may move. Ten branch
+  signals use the last low sample. The proof connects the other
+  required taps to the middle low sample and propagates the feedback
+  to the next high. The observation for the late bypass uses node 323
+  on that high. [ReadDirection](ReadDirection.antt) obtains the
+  intermediate wire from the proof.
+* The switch law remains an assumption. Its generated table has 142
+  storage sites and 700 guarded keeper clauses. The new storage taps
+  have a single clock-controlled channel. At 1373 either old 248 is
+  low or old 862 is high, with 943 now off. At 559 and 1176 the new
+  clauses require 943 off on both sides. A separate netlist decode
+  matched all 3,220 channels. No mismatches occurred on 61,745,841
+  consecutive simulated pairs, with 14 keeper clauses unexercised.
+  Settled audit windows passed including arbitrary stalls. Including
+  oscillating windows gives failures in m0 and the base case. These
+  tests neither establish physical validity nor provide a joint history.
+  All 33 proof mutations were rejected and the restored proof passed.
+  Stock Rattle passed in 412 s and the original cartridge returned
+  `screen: proved` in 457 s. All 301 regenerated inputs matched SHA-256
+  `d6c7d78f0fdc04832b0a07ef8d08f8455b682231edd73e5ca0249b7e3482c170`.

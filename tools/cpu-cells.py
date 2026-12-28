@@ -2,8 +2,8 @@
 
 Run after generating Ready and ResetVector into the output directory.
 Optional --audit checks the selected storage and keeper rules against
-an independent netlist directory and reports whether its storage list
-includes the reset tap 1036. No trace, cartridge or CPU evaluator is required.
+an independent netlist directory and reports unmatched single-channel
+storage sites and new 1373 enable rules. No trace, cartridge or CPU evaluator is required.
 """
 
 import argparse
@@ -12,6 +12,7 @@ from collections import defaultdict
 from hashlib import sha256
 from pathlib import Path
 
+import cpu_read
 import cpu_store
 import cpu_cursor
 import cpu_first
@@ -171,7 +172,8 @@ def audit(path):
     devices = list(zip(*[iter(values[N:])] * 3, strict=True))
     assert {(g, min(a, b), max(a, b)) for g, a, b in devices} == channels
     missing = store & set(numbers("exclude.txt"))
-    assert missing <= {1036}, sorted(missing)
+    assert missing <= {1036} | read_sites, sorted(missing)
+    extra = []
     lines = (path / "keep.txt").read_text().splitlines()
     assert len(lines) == int(lines[0]) + 1
     candidates = defaultdict(list)
@@ -183,9 +185,12 @@ def audit(path):
             candidates[n].append((bit, old, sorted(tail[:count])))
     for n, rows in ks.items():
         for k in rows:
-            assert k in candidates[n], (n, k)
-    if missing:
-        print("Storage 1036 is outside this reference and requires a separate retention check.")
+            if k in candidates[n]:
+                continue
+            assert n == 1373 and k[1] in ([(248, 0)], [(862, 1)]) and k[2] == [943], (n, k)
+            extra.append((n, k))
+    if extra:
+        print("Additional keeper clauses requiring independent checks:", extra)
     print(f"Compared {kinds()} against {path}, unmatched storage sites: {sorted(missing)}")
 
 
@@ -512,6 +517,7 @@ store.update(cpu_store.latches)
 assert adj[1036] == [(943, 67)] and not pull[1036]
 assert adj[67] == [(943, 449), (943, 1036), (1395, G)] and pull[67]
 store.add(1036)
+read_sites = cpu_read.setup(adj, pull, store, keeper)
 if options.audit is not None:
     audit(options.audit)
 silicon()
@@ -1059,3 +1065,5 @@ write("CpuEntry", cpu_entry.render(prologue, fields, mentioned, IR, pads, A, X, 
 write("CpuVectorHead", cpu_vector.readout(pre, ref, signal_terms))
 write("CpuVector", cpu_vector.render(loading, buffers, adj, ref, prove, signal_terms))
 write("CpuReset", cpu_reset.render(reset, ref, prove, signal_terms))
+
+cpu_read.make(adj, pull, store, ks, series, product, both, bitstr, write)
