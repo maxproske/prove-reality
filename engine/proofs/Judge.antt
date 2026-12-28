@@ -8,7 +8,7 @@ from std.Path use ap, sym, subst, ◌∙◌
 from native.List use get_or, get_elem?
 from Rattle.engine.types use net-Channel, net-Level, net-Keep, net-Block, net-Net
 from Rattle.engine.specs.Law use
-    Wire, Link, Walk, Joined, pulled, stores, big, node, Low, High, Had, Rest, Settled
+    Wire, Link, Walk, Joined, pulled, stores, big, node, precharge, Low, High, Had, Rest, Settled
 
 pub walk-mono : (b : net-Block) (p q : Wire) → ((g : ℕ) → p g ≡ true → q g ≡ true) →
   (i j : ℕ) (hs : List ℕ) → Walk b p i j hs → Walk b q i j hs
@@ -42,7 +42,7 @@ pub record Seen (b : net-Block) (v w : Wire) (i : ℕ) : Type 0 where
   pub lows : Low b w i → p0 ≡ true
   pub high : s1 ≡ true → High b w i
   pub highs : High b w i → p1 ≡ true
-  pub bus : sb ≡ true → (m : ℕ) × Joined b w i m × (big b m ≡ true)
+  pub bus : sb ≡ true → (m : ℕ) × Joined b w i m × (big b m ≡ true) × (precharge (node b m) ≡ true)
   -- c h: some small member may bring level h. d h: some bus line may.
   pub small : (h : Bool) → c h ≡ false → (j : ℕ) → 2 ≤ j → Joined b w i j → big b j ≡ false → Had b v (not h) j
   pub large : (h : Bool) → d h ≡ false → (j : ℕ) → 2 ≤ j → Joined b w i j → big b j ≡ true → Had b v (not h) j
@@ -59,17 +59,20 @@ inner b w i (suc (suc j)) low high g = omega
 
 rest : (b : net-Block) (v w : Wire) (i : ℕ) (s : Seen b v w i) (h : Bool) →
   (Low b w i → ⊥) → (High b w i → ⊥) → Rest b v w i → w (node b i) ≡ h →
-  charge (s.d h) s.sb (s.c h) ≡ true
+  charge (s.d h) (cond h s.s0 s.sb) (s.c h) ≡ true
 rest b v w i s h low high r at = elim (bool (s.d h)) [
     inl lit ↦ grind only lit
   | inr off ↦
       let bus = λ (j : ℕ) (g : Joined b w i j) (l : big b j ≡ true).
         s.large h off j (inner b w i j low high g) g l in
-      elim (bool s.sb) [
+      let off0 : s.s0 ≡ false = elim (bool s.s0) [ inl y ↦ absurd (low (s.low y)) | inr n ↦ n ] in
+      elim (bool (cond h s.s0 s.sb)) [
         inl some ↦
-          let m = s.bus some in
-          let other : w (node b i) ≡ not h = r.1 (not h) m.0 m.1 m.2 bus in
-          absurd (grind only (at,other))
+          let cold : h ≡ false = grind_qf only (off0,some) in
+          let m = s.bus (grind_qf only (some,cold)) in
+          let other = r.1 m.0 m.1 m.2 m.3 (λ j path large.
+            let old = bus j path large in (old.0,grind_qf only (cold,old.1))) in
+          absurd (grind only (at,other,cold))
       | inr none ↦ elim (bool (s.c h)) [
           inl lit ↦ grind only (off,none,lit)
         | inr quiet ↦
@@ -89,7 +92,7 @@ zero-bit b v w i s (inr (inr r)) at =
   let c = rest b v w i s false r.0 r.1 r.2 at in grind only (off,c)
 
 pub one-bit : (b : net-Block) (v w : Wire) (i : ℕ) (s : Seen b v w i) → Settled b v w i →
-  w (node b i) ≡ true → (not s.s0 && (s.p1 || charge (s.d true) s.sb (s.c true))) ≡ true
+  w (node b i) ≡ true → (not s.s0 && (s.p1 || charge (s.d true) s.s0 (s.c true))) ≡ true
 one-bit b v w i s (inl l) at = absurd (apart (w (node b i)) at l.1)
 one-bit b v w i s (inr (inl h)) at =
   let off : s.s0 ≡ false = elim (bool s.s0) [ inl y ↦ absurd (h.0 (s.low y)) | inr n ↦ n ] in

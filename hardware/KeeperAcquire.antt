@@ -1,0 +1,84 @@
+-- Recover redundant feedback from the same sample and its predecessor.
+-- The reset windows and simultaneous input capture are unchanged.
+-- Priority applies only when the precharge transistors are off.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, eqb, inl, inr, ◌⊎◌, ◌≡◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.unified.specs.Lemmas.EngineUnion use switches, bus
+from Rattle.unified.specs.Lemmas.EngineUnified use Priority
+from Rattle.dragster.crate.proofs.FirstPower use Before
+from Rattle.dragster.crate.proofs.ReleaseClock use recognized
+from Rattle.dragster.crate.proofs.ReleaseLatch use Slice
+from Rattle.dragster.crate.proofs.InputPhase use late
+from Rattle.dragster.crate.proofs.InputStep use Law
+from Rattle.dragster.crate.proofs.InputPower use Acquisition as Original
+from Rattle.dragster.crate.proofs.KeeperCore use Dc
+from Rattle.dragster.crate.proofs.PrechargePhase use Sharing, off
+from Rattle.dragster.crate.proofs.KeeperOld use erase, reset
+from Rattle.dragster.crate.proofs.KeeperPrior use Small, Thin, recover as chip, edge, reduce, thin
+
+abbrev pub Compact : Bool → Wire → Wire → Type 0
+Compact flip v w = (flip ≡ false → Small v w) × (flip ≡ true → Thin v w)
+
+abbrev Start : (ℕ → Bool) → ℕ → ℕ → Wire → Wire → Type 0
+Start rise t k v w =
+  (k < t + 36 → Before k v w) ×
+  (k < t + 36 → (j : ℕ) → 3 ≤ j → t + j ≤ k + 21 → k + 16 ≤ t + j →
+    Slice (rise k) j v w)
+
+abbrev Circuit : Pads → ℕ → ℕ → (ℕ → Bool) → Type 0
+Circuit p r t rise = (k : ℕ) →
+  let v = p (k - 1) in let w = p k in
+  Start rise t k v w ×
+  (t + 36 ≤ k → Compact (late p r (k - 1)) v w) ×
+  (t + 103 ≤ k → Sharing v w)
+
+abbrev pub Acquisition : Pads → ℕ → Type 0
+Acquisition p r =
+  (recognized p r ≡ false → Circuit p r r (λ _. false)) ×
+  (recognized p r ≡ true → Circuit p r (r - 1) (λ k. eqb k (r - 1 + 1)))
+
+pub post : (flip : Bool) (v w : Wire) → Compact flip v w → Dc w w
+post flip v w h =
+  let cases : (flip ≡ false) ⊎ (flip ≡ true) = grind_qf in
+  erase v w (elim cases [
+    inl quiet ↦ λ i _. (h.0 quiet).0 i
+  | inr read ↦ λ i p. (h.1 read i p).0 ])
+
+pub recover-step : (flip : Bool) (v w : Wire) → Dc v v → Compact flip v w → Law flip v w
+recover-step flip v w d h =
+  (λ quiet. chip v w d (h.0 quiet),λ read. edge v w d (h.1 read))
+
+pub compact-step : (flip : Bool) (v w : Wire) → Law flip v w → Compact flip v w
+compact-step flip v w h =
+  (λ quiet. reduce v w (h.0 quiet),λ read. thin v w (h.1 read))
+
+state : (p : Pads) (r t : ℕ) (rise : ℕ → Bool) →
+  Circuit p r t rise → (k : ℕ) → Dc (p k) (p k)
+state p r t rise h k =
+  let cases : (k < t + 36) ⊎ (t + 36 ≤ k) = omega in
+  elim cases [
+    inl first ↦ reset (p k) ((h k).0.0 first).0
+  | inr next ↦ post (late p r (k - 1)) (p (k - 1)) (p k) ((h k).1 next) ]
+
+recovering : (p : Pads) (r t : ℕ) (rise : ℕ → Bool) → Circuit p r t rise → (k : ℕ) →
+  let v = p (k - 1) in let w = p k in
+  Start rise t k v w ×
+  (t + 36 ≤ k → Law (late p r (k - 1)) v w) ×
+  (t + 103 ≤ k → Priority switches bus v w)
+recovering p r t rise h k =
+  ((h k).0,λ ge. recover-step (late p r (k - 1)) (p (k - 1)) (p k)
+    (state p r t rise h (k - 1)) ((h k).1 ge),λ ge. off (p (k - 1)) (p k) ((h k).2 ge))
+
+pub recover : (p : Pads) (r : ℕ) → Acquisition p r → Original p r
+recover p r h =
+  (λ low. recovering p r r (λ _. false) (h.0 low),
+   λ high. recovering p r (r - 1) (λ k. eqb k (r - 1 + 1)) (h.1 high))
+
+pub compact : (p : Pads) (r : ℕ) → Original p r → Acquisition p r
+compact p r h =
+  (λ low k. let x = h.0 low k in
+    (x.0,λ ge. compact-step (late p r (k - 1)) (p (k - 1)) (p k) (x.1 ge),λ late _. x.2 late),
+   λ high k. let x = h.1 high k in
+    (x.0,λ ge. compact-step (late p r (k - 1)) (p (k - 1)) (p k) (x.1 ge),λ late _. x.2 late))

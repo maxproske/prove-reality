@@ -4,7 +4,7 @@
 
 | # | Open argument | What is still assumed |
 | ---: | --- | --- |
-| 1 | [CpuChip](InputPower.antt) | CPU settling, stored charge, keeper and bus priority rules, including release timing and separate input captures. |
+| 1 | [CpuChip](KeeperAcquire.antt) | CPU settling, stored charge, keeper and bus priority rules, including release timing and separate input captures. |
 | 2 | [TiaChip](../tools/terminals.py) | The TIA obeys the generated switch, storage and tie rules on each raw sample. |
 
 The model leaves **2 of 41** explicit families, a reduction of
@@ -15,10 +15,10 @@ physical justification. The clock, wiring, reset, memory and receiver
 constructions must also correspond to the actual hardware. Constructing
 those five devices does not prove that correspondence.
 
-### Order of attack, 2026-12-28 11:44 UTC
+### Order of attack, 2026-12-28 12:00 UTC
 
-Rank by expected net removals per hour. The last hour removed five
-explicit families. A wider input domain by itself counts zero.
+Rank by expected net removals per hour. The last two families require
+constructive chip models. A wider input domain by itself counts zero.
 
 | Rank | Test | Families at stake | Current obstacle |
 | ---: | --- | ---: | --- |
@@ -49,16 +49,55 @@ the three is an argument to the cold theorem. Opcode coverage uses
 the program proof to exclude undocumented instructions. The check
 does not select the opcodes by replaying a race.
 
-The running CPU still uses 1,319 storage sites and 1,526 guarded
-keeper clauses, up from 178 and 854. VCC follows from the switch
-graph. VSS comes from board wiring. The full switch law starts 36
-samples after effective reset release. The 32 heavy lines acquire
-priority from sample 103 after that release. Hardware correspondence
-is open. A successful checker cannot justify a false switching rule.
+The running CPU uses 1,319 storage sites and 1,234 explicit checks
+of stored feedback at 197 sites. VCC follows from the switch graph.
+VSS comes from board wiring. The full switch law starts 36 samples
+after effective reset release. Priority starts at sample 103 after that
+release. Hardware correspondence is open. A successful checker cannot
+justify a false switching rule.
 
 The identity of the dump, netlist extraction, physical interpretation
 of pins and samples, receiver model, checker toolchain, executable
 input and verdict reporting remain trusted.
+
+### Feedback and precharged data buses
+
+[KeeperAcquire](KeeperAcquire.antt) recovers all 1,526 previous feedback
+clauses and has an inverse on the same histories. [KeeperStudy](KeeperStudy.antt)
+recovers 278 clauses from the current sample. [KeeperPrior](KeeperPrior.antt)
+uses the previous static levels for another 14, including the first
+sample governed by the running rule. Both reset orders and the sixteen
+input capture cells are covered. The remaining checks may still overlap.
+A transition of RDY between the external strobe and an internal closure
+can violate a remaining guard at node 865 in an isolated CPU experiment.
+Reachability with the coupled TIA and the physical timing of that edge
+are open.
+
+[EngineUnified](../unified/lemmas/EngineUnified.antt) derives the new
+priority rule from the old one. Only an already high SB or IDB terminal
+can initiate the rule. All connected heavy lines must have stored high.
+[PrechargePhase](PrechargePhase.antt) checks each direct switch to VCC
+and removes priority when 943 is on. [PrechargeExamples](PrechargeExamples.antt)
+gives local counterexamples to the former low-level and address-bus rules
+on the pinned network. These examples concern individual components.
+A separate simulation around sample 724 admitted an SB0 and ALUA0
+discharge under static, retention and keeper rules alone. A real voltage
+comparison is still needed to justify preferred high levels.
+
+The independent audit found all 32 direct contacts gated by 943 among
+3,510 raw transistors. Removing every priority trigger broke 27 of the
+190 instruction paths. Omitting any one of the 16 remaining triggers
+broke 8 to 16 of those 27. Restoring them passed all paths in 8.319 s
+in the development checker. A three-run parallel benchmark took
+9.730 ± 1.268 s. The native checker rejected all 34 final proof
+mutations and accepted the restored sources without its cache.
+
+On 2026-12-28 an export of the staged sources reproduced the 677
+stock inputs and CPU cards byte for byte. The stock build completed
+in 1,030 s, followed by `all paths accepted` in 414 s and
+`screen: proved` in 483 s with the original 2,048-byte cartridge.
+This changes neither the number of chip arguments nor the trust
+boundary of the switching model.
 
 ### Continuous receiver and shared lane evidence
 

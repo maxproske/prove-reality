@@ -1,0 +1,84 @@
+-- Strictness of the priority clause on the pinned net, in isolation
+-- from the rest of the chip. Only the indicated component is used.
+from RattleGenerated.Prelude use
+  ℕ, [], ◌∷◌, true, false, eqb, refl, inl, inr, ◌⊎◌, ◌≡◌, ◌||◌
+from std.Path use ap, ◌∙◌
+from Rattle.coupled.specs.Lemmas.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  Joined, High, Low, enclosed, leak
+from Rattle.engine.specs.Law use precharge
+from Rattle.unified.specs.Lemmas.EngineUnion use switches, bus
+from Rattle.unified.specs.Lemmas.EngineUnified use BothLevels, Priority
+
+-- SB0 and ALUA0 are linked by gate 549. The low SB0 value need
+-- not overpower a previously high light node.
+abbrev charged : Wire
+charged n = eqb n 54 || eqb n 1167 || eqb n 549
+
+abbrev lone : ℕ → Wire
+lone i n = eqb n i
+
+small : (i : ℕ) → precharge i ≡ false → (w : Wire) → Priority switches bus (lone i) w
+small i off w n active lo hi m p large trigger all =
+  let at : m ≡ i = grind_qf only (all m p large).1 in
+  let inactive = ap precharge at ∙ off in
+  absurd (grind_qf only (inactive,trigger))
+
+pair : (w : Wire) (a b : ℕ) → leak switches w [ a,b ] [ a,b ] ≡ false →
+  (j : ℕ) → Joined switches w a j → (j ≡ a) ⊎ (j ≡ b)
+pair w a b shut j route =
+  let cut = enclosed switches w [ a,b ] a j route.0 shut (grind_qf) route.1 in
+  grind_qf only cut
+
+-- Neither terminal in the pair has a pull or reaches a rail.
+floating : (w : Wire) (a b : ℕ) → (switches a).1 ≡ false → (switches b).1 ≡ false →
+  eqb 558 a ≡ false → eqb 558 b ≡ false →
+  ((j : ℕ) → Joined switches w a j → (j ≡ a) ⊎ (j ≡ b)) →
+  (Low switches w a → ⊥) × (High switches w a → ⊥)
+floating w a b bare unpowered out away region =
+  (λ g. absurd (grind_qf only (region 558 g,out,away)),
+   λ h.
+    let none : (switches h.0).1 ≡ false = elim (region h.0 h.1) [
+      inl left ↦ ap (λ n. (switches n).1) left ∙ bare
+    | inr right ↦ ap (λ n. (switches n).1) right ∙ unpowered ] in
+    absurd (grind_qf only (none,h.2)))
+
+pub low-relaxed : Priority switches bus (lone 1167) charged ×
+  (BothLevels switches bus (lone 1167) charged → ⊥)
+low-relaxed =
+  let region = pair charged 54 1167 refl in
+  let free = floating charged 54 1167 refl refl refl refl region in
+  let disagree : BothLevels switches bus (lone 1167) charged → ⊥ = λ prior.
+    let forced = prior 54 refl free.0 free.1 false 54 ([],refl) refl (λ j path heavy.
+      elim (region j path) [
+        inl left ↦ (ap (λ n. (switches n).2) left,ap (lone 1167) left)
+      | inr right ↦ let off : bus j ≡ false = ap bus right in
+        absurd (grind_qf only (off,heavy)) ]) in
+    absurd (grind_qf only forced) in
+  (small 1167 refl charged,disagree)
+
+-- Gate 437 connects ADL0 to ALUB0. Even a high address precharge
+-- on its own no longer has priority over this floating load.
+abbrev address : Wire
+address n = eqb n 437
+
+pub address-relaxed : Priority switches bus (lone 413) address ×
+  (BothLevels switches bus (lone 413) address → ⊥)
+address-relaxed =
+  let region = pair address 413 977 refl in
+  let free = floating address 413 977 refl refl refl refl region in
+  let disagree : BothLevels switches bus (lone 413) address → ⊥ = λ prior.
+    let forced = prior 413 refl free.0 free.1 true 413 ([],refl) refl (λ j path heavy.
+      elim (region j path) [
+        inl left ↦ (ap (λ n. (switches n).2) left,ap (lone 413) left)
+      | inr right ↦ let off : bus j ≡ false = ap bus right in
+        absurd (grind_qf only (off,heavy)) ]) in
+    absurd (grind_qf only forced) in
+  (small 413 refl address,disagree)
+
+-- Both countermodels really join the two diffusion nodes.
+pub contact :
+  Joined switches charged 54 1167 × Joined switches charged 1167 54 ×
+  Joined switches address 413 977 × Joined switches address 977 413
+contact = (([ 1167 ],(refl,refl)),([ 54 ],(refl,refl)),
+           ([ 977 ],(refl,refl)),([ 413 ],(refl,refl)))
