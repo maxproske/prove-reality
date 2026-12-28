@@ -1,31 +1,31 @@
 # Dragster proof ledger
 
-## Premises left after deriving the initial horizontal reset interval
+## Premises left after deriving the first WSYNC wait
 
-**32 open hardware and reception families** in [cold-television](Broadcast.antt)
+**31 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
-and both decoders. The 32 outer proof arguments break down as follows.
+and both decoders. The 31 outer proof arguments break down as follows.
 
 | Outer arguments | Count | Names in declaration order |
 | --- | ---: | --- |
 | Checked on the original cartridge | 7 | `Bound`, `Lift`, `Fastest 167`, `Stages × Kernel`, `Font`, `Program`, `Hardware` |
 | Clock and reset | 7 | `ColdStart`, `Laws`, `Cable`, `Warm`, `ResetWires`, `Networks`, `VectorLaws` |
-| Startup through the clearing loop | 7 | `First`, `EntryCells`, `WaitTiming`, `IndexedCells`, `IndexHold`, `ZeroCells`, `LoopWires` |
+| Startup through the clearing loop | 6 | `First`, `EntryCells`, `IndexedCells`, `IndexHold`, `ZeroCells`, `LoopWires` |
 | Running bus and CPU | 7 | `ReadCircuit`, `Responses`, `ReadyCable`, `HeldCircuit`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
 | Beam and receiver | 4 | `Gates`, `Wires`, `Video`, `Bounds` |
 
-The remaining **25 outer** inputs need justification. The choice of
+The remaining **24 outer** inputs need justification. The choice of
 `R` is data. Its three proof obligations count separately. The additional
 **7 nested** families in `Screen` are `Players`, `PositionCircuit`,
 `RegisterSwitches`,
 `BallWires`, `BallSeed`, `ColourCircuit` and `BallCell`. The last is used
-only for the decimal point. The net reduction from 19c28ce is nine.
+only for the decimal point. The net reduction from 19c28ce is ten.
 `Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
 `StoreContacts` is now derived. One rule on the register switches
 replaces `ColourCells`, `MissileBanks`, `FieldCells`, `FieldCircuit` and `Mixer`.
-The second wait follows from the previous pins. The entry bus cycles
-now give the initial idle interval. The first wait still requires
-inactive RSYNC and some samples of node 406.
+The entry bus cycles and previous read pins give the initial quiet
+interval and both waits, including the boundary where a strobe is
+masked at the first low sample.
 
 The conditions `k ≤ n`, `pc k ≡ TOP`, `pc n ≡ 0xF226` select a frame.
 `clean` and `over` qualify the lane. An arbitrary legitimate observed
@@ -36,7 +36,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 02:25 UTC
+### Order of attack, 2026-12-28 02:32 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -44,8 +44,8 @@ switch law. A replay or a change of grouping earns zero.
 
 | Work | Potential net reduction | Estimate per hour |
 | --- | ---: | ---: |
-| Derive the first wait for all reset phases | 1 | 3–5 |
-| Derive the ball reset, divider and relays from the TIA switches | 1 | 2–4 |
+| Derive the ball reset, divider and relays from the TIA switches | 1 | 3–5 |
+| Derive input pads and sync from their channel paths | 1 | 2–3 |
 | Derive independent circuit records from one chip law | 2 or more | 0.5–1 |
 | Recover the ball state from launch | 1 | 0.2–0.5 |
 | Close the running CPU relation and its startup seed | 3 | below 0.2 |
@@ -838,3 +838,19 @@ VDEL, serializer drive and local electrical laws remain conditional.
   passed in 399 s and the real cartridge returned `screen: proved` in
   443 s. All 249 regenerated inputs matched SHA-256
   `ffa0766ba6d3bf6ea5d8059343b4d644bba4efbd21505dc8e807b87e0515c61c`.
+
+### First WSYNC wait
+
+* `first-stops` inducts only on the number of previous unsuccessful
+  retries. Their read pins extend the RSYNC-free prefix through the
+  next sample. Even when node 406 masks the write at offset 77, the
+  address is still live at 79. A clear at the release sample overrides
+  intervening strobes. Phase zero uses that clear directly.
+* The first wait needs no new node-406 law or restriction on the reset
+  delay. `WaitTiming` is now an intermediate result. The proof uses the
+  same physical board and latch inputs for the first and second waits.
+* All 13 mutations failed, including early and late reads, the clock
+  polarity, address retention, release and wrap. Stock Rattle passed in
+  334 s and the original cartridge returned `screen: proved` in 444 s.
+  The 249 regenerated inputs matched SHA-256
+  `acaeb1ed2abcc0ddac41cd0ffb236e2adb39e6ab6683b21bc63f9a0419e500e0`.
