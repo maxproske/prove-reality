@@ -1,6 +1,6 @@
 # Dragster proof ledger
 
-## Premises left after deriving all 256 clearing iterations
+## Premises left after admitting every reset release phase
 
 **10 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
@@ -43,7 +43,9 @@ samples from the initial snapshot. It gives the former `Power`
 premise and the running read circuit. Both chip laws
 start at raw sample zero. A single contact table for the entire board
 supplies the clock leads, power, interrupts, select pins, RDY and bus
-connections. `Pulse` fixes the external reset pin after sample zero.
+connections. `Pulse` fixes the external reset pin after sample zero. Its rise may
+be at any sample from `earliest-reset` onward. This still requires a
+minimum low duration. The raw offset is unrestricted above that threshold.
 An early RSYNC write can delay clock acquisition. The proof now
 computes that offset from the raw pads and derives the later quiet
 interval from both chips, including the skipped transitions.
@@ -77,7 +79,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 07:55 UTC
+### Order of attack, 2026-12-28 08:02 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -85,7 +87,7 @@ switch law. A replay or a change of grouping earns zero.
 
 | Work | Potential net reduction | Estimate per hour |
 | --- | ---: | ---: |
-| Prove the running CPU relation for every instruction and stall | 2 | 0.1–0.4 |
+| Prove the running CPU relation for every instruction and stall | 2 | 0.2–0.5 |
 | Carry a physical CPU boundary through instruction 1,028 | 1 | 0.1–0.3 |
 | Derive the socket response from ROM and RAM contacts | 0–1 | below 0.1 |
 | Match both switch models to physical settling over full histories | 2 | unknown |
@@ -1452,3 +1454,31 @@ VDEL, serializer drive and local electrical laws remain conditional.
   Stock Rattle passed in 512 s and the original cartridge returned
   `screen: proved` in 481 s. All 321 regenerated inputs matched SHA-256
   `b460e313a48d2637dba6bacc6e16419cd51fffffaad5821f91a194709df98d02`.
+
+
+### All six reset-release phases
+
+* [Broadcast](Broadcast.antt) now takes an arbitrary count of extra
+  raw samples beyond `earliest-reset`. That threshold is the chosen
+  opening offset plus the origin of the suffix plus 28. The old
+  releases were aligned to a single phase. `reset-offset` covers
+  every raw index at or above the threshold. `sampled-release` proves
+  the corresponding CPU cycle is unique, and `reset-aligned` agrees
+  with every prior aligned release. `reset-limit` proves 546 samples
+  suffice regardless of initial state. This is a sufficient duration,
+  not a claim about the power supply of a physical console.
+* The proof uses the low and high values on the two sampling phases.
+  It leaves the intermediate samples free in the CPU reset argument.
+  The integrated check rejected nine mutations including both changes
+  of the low sampling bound. One stronger input still allowed the
+  local reset lemma but broke its caller. The restoration passed.
+* The external pulse remains an assumption. Very early release can
+  produce a different vector. In a simulated history with release at
+  64 a single changed initial TIA bit at node 953 gave writes at
+  321 and 413. Their separation of 92 cannot be six times any whole
+  number of CPU cycles. A single change to the wait count cannot fix
+  that case. It needs an argument for nonuniform initial clocks before
+  using the current fixed-period CPU relation. No family was removed.
+  Stock Rattle passed in 443 s and the original cartridge returned
+  `screen: proved` in 444 s. All 321 regenerated inputs matched SHA-256
+  `a022663ec838ece159d739874c0f091186e28db685f0e7f6450dd104e6ed35ba`.

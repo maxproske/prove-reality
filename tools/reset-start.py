@@ -234,7 +234,8 @@ assert (names["vss"], names["clk0"], names["clearIR"], names["t5"]) == (
     909,
 )
 for i in range(24):
-    # 2 and 3 bracket the external pin transition at CLK0 high.
+    # 0 and 3 are consecutive closing PH0 highs. RES may rise
+    # anywhere between them, including at sample 3.
     high = (i % 2 == 0) if i <= 2 or i >= 20 else (i % 2 == 1)
     core = declare(i, f"Core w{i}")
     gnd = declare(i, f"w{i} 558 ≡ false")
@@ -270,7 +271,7 @@ for i in range(24):
 
 checkpoint()
 # Cross-coupled pin latch. The disabled half retains its feedback
-# across the falling edge, while the input stays unchanged.
+# across the falling edge, independently of an intervening RES rise.
 for i, release in [(20, False), (22, False), (0, False), (3, True)]:
     input(i, 159, release)
     nor(i, 312, not release, [159])
@@ -283,8 +284,9 @@ for i, release in [(20, False), (22, False), (0, False), (3, True)]:
         [886 if release else 742],
     )
     p = i + 1
-    input(p, 159, release)
-    nor(p, 312, not release, [159])
+    if p != 1:
+        input(p, 159, release)
+        nor(p, 312, not release, [159])
     retain(p, 975 if release else 854, 943)
     if release:
         nor(p, 854, True, [975, 312], [742])
@@ -300,7 +302,6 @@ for i, release in [(20, False), (22, False), (0, False), (3, True)]:
         transfer(k, 1036, 943)
         transfer(k, 449, 943)
 
-input(2, 159, False)
 input(17, 159, True)
 retain(3, 1395, 710)
 nor(3, 67, True, [1395])

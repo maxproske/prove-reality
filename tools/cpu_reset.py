@@ -27,7 +27,7 @@ def contacts(output, adj):
         bare = re.sub(r'on w\d+ \d+ \d+ d\d+', '', line)
         keys.update((3 + taps[int(i)], int(n)) for i, n in re.findall(r'w(\d+) (\d+)', bare))
         rows[-1].append((line, keys))
-    assert len(rows) == 24 and sum(map(len, rows)) == 1831
+    assert len(rows) == 24 and sum(map(len, rows)) == 1828
     return rows
 
 
@@ -40,7 +40,7 @@ def prepare(output, adj, solve, closure):
         inputs[t + 3, n] = proof
 
     for t in taps:
-        if t <= 17:
+        if t <= 12:
             add(t, 159, 0, f's.2 {t} omega')
     for j, t in enumerate(taps[3:18]):
         add(t, 159, 1, f's.3.{j}')
@@ -116,8 +116,8 @@ Seed c =
     ((i : ℕ) → i < 12 → let k = 6 * i in
       b (k + 3) 1482 ≡ false → c (3 + k) 402 ≡ false →
       (b (k + 9) 1482 ≡ false) × (c (3 + (k + 6)) 89 ≡ true))) ×
-  ((i : ℕ) → i ≤ 17 → c (3 + i) 159 ≡ false) × Release (prefix c) ×
-  ((i : ℕ) → i ≤ 17 → (c (3 + i) 402 ≡ false) × (c (3 + i) 1036 ≡ true))
+  ((i : ℕ) → i ≤ 12 → c (3 + i) 159 ≡ false) × Release (prefix c) ×
+  ((i : ℕ) → i ≤ 12 → (c (3 + i) 402 ≡ false) × (c (3 + i) 1036 ≡ true))
 """]
     for i, batch in enumerate(phases):
         out.extend(signal_terms(inputs, batch, values, set(), 'Seed', 'ResetCircuit'))
