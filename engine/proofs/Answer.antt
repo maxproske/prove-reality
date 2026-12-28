@@ -8,7 +8,7 @@ from native.List use get_or, get_elem?, set, lengths, get_or-eq_default, get_or-
 from Rattle.engine.types use Node, net-Channel, net-Block, settle-Pair
 from Rattle.engine.specs use Env, den, In, Ext, neg, Table
 from Rattle.engine.specs.Law use
-  Wire, Link, Walk, Joined, stores, pulled, big, node, precharge, Low, High, Had, Settled
+  Wire, Link, Walk, Joined, stores, pulled, big, node, precharge, terminal, Low, High, Had, Settled
 from Rattle.engine.specs.Settle use
     any, pair, level, gates, at, Refs, Pairs, Fits, Grown, More, Crossed, Shut, Flow, Spread,
     surely, bring, start, Reached, row, Answers, Judged, Obeys, Follows, Allows, Covers
@@ -35,8 +35,9 @@ start-in b t v k i h p =
   cond-in t (ltb k 2) _ _ (bit (eqb i 0))
     (cond-in t (ltb k 4) _ _ (bit (eqb i 1 || pulled b i))
       (cond-in t (ltb k 5) _ _ (bit (big b i && precharge (node b i)))
-        (cond-in t (ltb i 2) 0 _ z.0
-          (cond-in t (eqb (cond (big b i) 1 0) (cond (ltb k 7) 0 1)) (bring b v k i) 0 br z.0))))
+        (cond-in t (eqb k 9) _ _ (bit (not (terminal (node b i))))
+          (cond-in t (ltb i 2) 0 _ z.0
+            (cond-in t (eqb (cond (big b i) 1 0) (cond (ltb k 7) 0 1)) (bring b v k i) 0 br z.0)))))
 
 -- A list of seeds is the start of its question, and false outside.
 pub seeds-in : (b : net-Block) (t : List Node) (v : List settle-Pair) (k : ℕ) (s : List ℕ) → Table t → Pairs t v →
@@ -88,10 +89,10 @@ bits true false h = absurd (grind only h)
 bits false true h = absurd (grind only h)
 bits false false h = grind
 
-pub seed-is : (b : net-Block) (v : List settle-Pair) (k i : ℕ) → 5 ≤ k → 2 ≤ i →
+pub seed-is : (b : net-Block) (v : List settle-Pair) (k i : ℕ) → 5 ≤ k → eqb k 9 ≡ false → 2 ≤ i →
   beq (big b i) (leb 7 k) ≡ true → stores b i ≡ true →
   start b v k i ≡ cond (eqb (k % 2) 1) (pair v (node b i)).zero (pair v (node b i)).one
-seed-is b v k i hk hi hb hs =
+seed-is b v k i hk outside hi hb hs =
   let k2 : ltb k 2 ≡ false = grind only hk in
   let k4 : ltb k 4 ≡ false = grind only hk in
   let k5 : ltb k 5 ≡ false = grind only hk in
@@ -104,7 +105,10 @@ seed-is b v k i hk hi hb hs =
   let w1 = cond (eqb i 1 || pulled b i) 1 0 in
   let w2 = cond (big b i && precharge (node b i)) 1 0 in
   let r = cond (eqb (cond (big b i) 1 0) (cond (ltb k 7) 0 1)) (bring b v k i) 0 in
-  ap (λ q. cond q w0 (cond (ltb k 4) w1 (cond (ltb k 5) w2 (cond (ltb i 2) 0 r)))) k2 ∙
-    ap (λ q. cond q w1 (cond (ltb k 5) w2 (cond (ltb i 2) 0 r))) k4 ∙
-    ap (λ q. cond q w2 (cond (ltb i 2) 0 r)) k5 ∙ ap (λ q. cond q 0 r) i2 ∙
+  let outer = cond (not (terminal (node b i))) 1 0 in
+  let held = cond (eqb k 9) outer (cond (ltb i 2) 0 r) in
+  ap (λ q. cond q w0 (cond (ltb k 4) w1 (cond (ltb k 5) w2 held))) k2 ∙
+    ap (λ q. cond q w1 (cond (ltb k 5) w2 held)) k4 ∙
+    ap (λ q. cond q w2 held) k5 ∙ ap (λ q. cond q outer (cond (ltb i 2) 0 r)) outside ∙
+    ap (λ q. cond q 0 r) i2 ∙
     ap (λ q. cond q (bring b v k i) 0) g ∙ ap (λ q. cond q v0 1) hs

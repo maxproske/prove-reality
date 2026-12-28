@@ -1,0 +1,130 @@
+-- Storage independence is evaluated on incident contacts. Mask one
+-- return gate, leaving every other gate in its actual sampled state.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use ℕ, List, Bool, [], ◌∷◌, cond, true, false, not,
+  eqb, ◌&&◌, ◌||◌, ◌≡◌, ◌⊎◌, inl, inr, refl
+from std.Path use ap, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.TiaNetwork use Routes, charged, conducting, through
+from Rattle.dragster.crate.proofs.TiaContacts use Edges, member
+from Rattle.dragster.crate.proofs.TiaCircuit use edges
+from Rattle.dragster.crate.proofs.TiaScan use
+  hit, low, fork, paths, enabled, stop, step, target, discharge
+from Rattle.dragster.crate.proofs.TiaTopology use
+  same, lists, routes, verified
+
+abbrev local : Wire → List ℕ → Wire → Edges → Bool
+local v seen next [] = false
+local v seen next (e ∷ l) =
+  (enabled seen e && v e.0 && cond (stop e.1) (low v e.1) (next e.1)) ||
+  local v seen next l
+
+abbrev signal : ℕ → List ℕ → Wire → ℕ → Bool
+signal zero seen v n = false
+signal (suc d) seen v n = local v seen (signal d (n ∷ seen) v) (edges n)
+
+abbrev pub set : Wire → ℕ → Bool → Wire
+set v k b i = cond (eqb i k) b (v i)
+
+-- True if there is still a path to a low source with the feedback
+-- transistor disabled. Four layers are complete for this exact graph.
+abbrev pub other : Wire → ℕ → ℕ → Bool
+other v n k = signal 4 [] (set v k false) n
+
+branch : (v : Wire) (seen : List ℕ) (bs : ℕ → Routes) (next : Wire) (es : Edges) →
+  ((m : ℕ) → hit v (low v) (bs m) ≡ next m) →
+  hit v (low v) (fork seen bs es) ≡ local v seen next es
+branch v seen bs next [] ih = refl
+branch v seen bs next (e ∷ l) ih =
+  let rest = branch v seen bs next l ih in
+  let leaf : target v (low v) bs e.1 ≡
+      cond (stop e.1) (low v e.1) (next e.1) =
+    ap (λ b. cond (stop e.1) (low v e.1) b) (ih e.1) in
+  step v (low v) seen bs e l ∙ grind_qf only (rest,leaf)
+
+scan : (v : Wire) (d : ℕ) (seen : List ℕ) (n : ℕ) →
+  hit v (low v) (paths d seen n) ≡ signal d seen v n
+scan v zero seen n = refl
+scan v (suc d) seen n =
+  branch v seen (paths d (n ∷ seen)) (signal d (n ∷ seen) v) (edges n)
+    (scan v d (n ∷ seen))
+
+pub raw : (v : Wire) (n k : ℕ) (ps : Routes) → verified n ps ≡ true →
+  charged (set v k false) ps ≡ not (other v n k)
+raw v n k ps ok =
+  let w = set v k false in
+  let ids = routes ps (paths 4 [] n) (grind_qf only ok) in
+  ap (charged w) ids ∙ discharge w (paths 4 [] n) ∙ ap not (scan w 4 [] n)
+
+abbrev clean : ℕ → List ℕ × ℕ → Bool
+clean k p = not (member k p.0 || eqb p.1 k)
+
+abbrev pub trim : ℕ → Routes → Routes
+trim k [] = []
+trim k (p ∷ ps) = cond (clean k p) (p ∷ trim k ps) (trim k ps)
+
+abbrev accept : ℕ → List ℕ → Routes → Bool
+accept k feed [] = true
+accept k feed (p ∷ l) =
+  (clean k p || (same p.0 feed && eqb p.1 2229)) && accept k feed l
+
+abbrev present : ℕ → Routes → Bool
+present k [] = false
+present k (p ∷ l) = not (clean k p) || present k l
+
+abbrev pub unique : ℕ → List ℕ → Routes → Bool
+unique k feed ps = accept k feed ps && present k ps
+
+gate : (v : Wire) (k : ℕ) (b : Bool) (g : ℕ) (l : List ℕ) →
+  member k (g ∷ l) ≡ false → through (set v k b) g l ≡ through v g l
+gate v k b g [] h = grind_qf only h
+gate v k b g (m ∷ l) h =
+  let rest = gate v k b m l (grind_qf only h) in
+  grind_qf only (h,rest)
+
+stable : (v : Wire) (k : ℕ) (b : Bool) (l : List ℕ) →
+  member k l ≡ false → conducting (set v k b) l ≡ conducting v l
+stable v k b [] h = refl
+stable v k b (g ∷ l) h = gate v k b g l h
+
+-- With the marked feedback path factored out, the remainder has
+-- exactly the same value on the sampled and the masked network.
+factor : (v w : Wire) (k : ℕ) (feed : List ℕ) (ps : Routes) →
+  ((p : List ℕ × ℕ) → clean k p ≡ true →
+    (low w p.1 && conducting w p.0) ≡ (low v p.1 && conducting v p.0)) →
+  accept k feed ps ≡ true →
+  hit w (low w) ps ≡ (hit v (low v) (trim k ps) || (present k ps && conducting w feed))
+factor v w k feed [] stable-on ok = refl
+factor v w k feed (p ∷ ps) stable-on ok =
+  let info : ((clean k p || (same p.0 feed && eqb p.1 2229)) && accept k feed ps) ≡ true = ok in
+  let rest = factor v w k feed ps stable-on (grind_qf only info) in
+  let split : (clean k p ≡ true) ⊎ (clean k p ≡ false) = grind_qf in
+  let front = λ (b : Bool). hit v (low v) (cond b (p ∷ trim k ps) (trim k ps)) in
+  elim split [
+    inl pass ↦
+      let one = stable-on p pass in
+      let arm = ap front pass in grind_qf only (pass,one,arm,rest)
+  | inr back ↦
+      let seq = lists p.0 feed (grind_qf only (info,back)) in
+      let end : low w p.1 ≡ true = grind_qf only (info,back) in
+      let arm = ap front back in grind_qf only (back,seq,end,arm,rest) ]
+
+pub masked : (v : Wire) (k : ℕ) (b : Bool) (feed : List ℕ) (ps : Routes) →
+  unique k feed ps ≡ true →
+  charged (set v k b) ps ≡
+    (charged v (trim k ps) && not (conducting (set v k b) feed))
+masked v k b feed ps ok =
+  let w = set v k b in
+  let stable-on : (p : List ℕ × ℕ) → clean k p ≡ true →
+      (low w p.1 && conducting w p.0) ≡ (low v p.1 && conducting v p.0) =
+    λ p on.
+      let const = stable v k b p.0 (grind_qf only on) in grind_qf only (on,const) in
+  let eq = factor v w k feed ps stable-on (grind_qf only ok) in
+  discharge w ps ∙ grind_qf only (eq,ok,discharge v (trim k ps))
+
+pub sample : (v : Wire) (k : ℕ) (feed : List ℕ) (ps : Routes) →
+  unique k feed ps ≡ true →
+  charged v ps ≡ (charged v (trim k ps) && not (conducting v feed))
+sample v k feed ps ok =
+  let eq = factor v v k feed ps (λ _ _. refl) (grind_qf only ok) in
+  discharge v ps ∙ grind_qf only (eq,ok,discharge v (trim k ps))

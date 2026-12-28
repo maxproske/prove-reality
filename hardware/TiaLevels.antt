@@ -1,0 +1,121 @@
+-- Instantaneous and sequential parts of the full TIA law.
+from RattleGenerated.Prelude use ℕ, ⊤, cond, true, false,
+  eqb, ◌≡◌, ◌-◌, refl
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.TiaNetwork use
+  Cell, terminal, rail, pulled, driver, plate, loop, pair, charged,
+  device, apply, ties, Chip
+from Rattle.dragster.crate.proofs.TiaContacts use contacts, conducting
+from Rattle.dragster.crate.proofs.TiaCircuit use
+  DC, Drain, Rails, Driver, biased, driven, edges
+from Rattle.dragster.crate.proofs.TiaTopology use correct, topology
+from Rattle.dragster.crate.proofs.TiaDrain use Powered, grounded
+from Rattle.dragster.crate.proofs.TiaDC use
+  voltage, levels, plate as plate-level, loop as loop-level
+
+-- Remaining assumptions concern previous charge only. These will be
+-- discharged by the corresponding storage rules on the incident graph.
+abbrev pub Holds : Wire → Wire → ℕ → Cell → Type 0
+Holds u v n terminal = ⊤
+Holds u v n (rail a) = ⊤
+Holds u v n (pulled ps) = ⊤
+Holds u v n (driver ps) = ⊤
+Holds u v n (plate ps g guard) =
+  v g ≡ false → guard u v ≡ true → v n ≡ u n
+Holds u v n (loop ps gates k) =
+  charged (λ i. cond (eqb i k) false (v i)) ps ≡ true →
+  charged (λ i. cond (eqb i k) true (v i)) ps ≡ false → v n ≡ u n
+Holds u v n (pair ps left right guard) =
+  guard u v ≡ true → charged v left ≡ true → charged v right ≡ true → v n ≡ u n
+
+pub hold : (u v : Wire) (n : ℕ) (p : Cell) → apply u v n p → Holds u v n p
+hold u v n terminal h = tt
+hold u v n (rail _) h = tt
+hold u v n (pulled _) h = tt
+hold u v n (driver _) h = tt
+hold u v n (plate _ _ _) h = h.1
+hold u v n (loop _ _ _) h = h.1
+hold u v n (pair _ _ _ _) h = h.1
+
+pub instant : (v : Wire) (n : ℕ) (p : Cell) → Holds v v n p
+instant v n terminal = tt
+instant v n (rail _) = tt
+instant v n (pulled _) = tt
+instant v n (driver _) = tt
+instant v n (plate _ _ _) = λ _ _. refl
+instant v n (loop _ _ _) = λ _ _. refl
+instant v n (pair _ _ _ _) = λ _ _ _. refl
+
+pub assemble : (u v : Wire) (n : ℕ) (p : Cell) → DC v → correct n p ≡ true →
+  Holds u v n p → apply u v n p
+assemble u v n terminal dc ok h = tt
+assemble u v n (rail a) dc ok h =
+  let supplies = dc.0 in grind_qf only (supplies,ok)
+assemble u v n (pulled ps) dc ok h =
+  voltage v n ps dc (grind_qf only ok) (dc.3 n (grind_qf only ok))
+assemble u v n (driver ps) dc ok h =
+  let act = dc.2 n (grind_qf only ok) in
+  let side = levels v n ps dc.0 (grind_qf only ok) in
+  (act.1 ∙ sym side.0,act.0 ∙ sym side.1)
+assemble u v n (plate ps g guard) dc ok h =
+  (plate-level v n g ps (edges n) dc refl (grind_qf only ok),h)
+assemble u v n (loop ps gates k) dc ok h =
+  let live = loop-level v n gates (edges n) dc refl (grind_qf only ok) in
+  let eq = voltage v n ps dc (grind_qf only ok) live.1 in
+  (eq ∙ sym (ap (λ b. cond b (charged v ps) (u n)) live.0),h)
+assemble u v n (pair ps left right guard) dc ok h =
+  (voltage v n ps dc (grind_qf only ok) (dc.3 n (grind_qf only ok)),h)
+
+pub static : (v : Wire) → DC v → (n : ℕ) →
+  apply v v n (device n).0 × (ties v n (device n).1 ≡ true)
+static v dc n =
+  (assemble v v n (device n).0 dc (topology n) (instant v n (device n).0),
+   contacts v dc.1 n)
+
+power : (u v : Wire) (n : ℕ) (p : Cell) → Rails v → correct n p ≡ true →
+  apply u v n p → driven n ≡ true → Driver v n
+power u v n terminal rails ok h drive = absurd (grind_qf only (ok,drive))
+power u v n (rail _) rails ok h drive = absurd (grind_qf only (ok,drive))
+power u v n (pulled _) rails ok h drive = absurd (grind_qf only (ok,drive))
+power u v n (driver ps) rails ok h drive =
+  let side = levels v n ps rails (grind_qf only ok) in
+  (h.1 ∙ side.1,h.0 ∙ side.0)
+power u v n (plate _ _ _) rails ok h drive = absurd (grind_qf only (ok,drive))
+power u v n (loop _ _ _) rails ok h drive = absurd (grind_qf only (ok,drive))
+power u v n (pair _ _ _ _) rails ok h drive = absurd (grind_qf only (ok,drive))
+
+sink : (u v : Wire) (n : ℕ) (p : Cell) → Powered v → correct n p ≡ true →
+  apply u v n p → biased n ≡ true → v n ≡ false → Drain v n
+sink u v n terminal act ok h bias off = absurd (grind_qf only (ok,bias))
+sink u v n (rail _) act ok h bias off = absurd (grind_qf only (ok,bias))
+sink u v n (pulled ps) act ok h bias off =
+  grounded v n ps act (grind_qf only ok) (sym h ∙ off)
+sink u v n (driver _) act ok h bias off = absurd (grind_qf only (ok,bias))
+sink u v n (plate _ _ _) act ok h bias off = absurd (grind_qf only (ok,bias))
+sink u v n (loop _ _ _) act ok h bias off = absurd (grind_qf only (ok,bias))
+sink u v n (pair ps _ _ _) act ok h bias off =
+  grounded v n ps act (grind_qf only ok) (sym h.0 ∙ off)
+
+pub recover : (u v : Wire) →
+  ((n : ℕ) → apply u v n (device n).0 × (ties v n (device n).1 ≡ true)) → DC v
+recover u v laws =
+  let rails : Rails v = ((laws 2229).0,(laws 1756).0) in
+  let act : Powered v = λ n. power u v n (device n).0 rails (topology n) (laws n).0 in
+  (rails,conducting v (λ n. (laws n).1),act,
+   λ n. sink u v n (device n).0 act (topology n) (laws n).0)
+
+abbrev pub Sequential : Pads → Type 0
+Sequential b = (t : ℕ) → DC (b t) ×
+  ((n : ℕ) → Holds (b (t - 1)) (b t) n (device n).0)
+
+pub from-levels : (b : Pads) → Sequential b → Chip b
+from-levels b law t n =
+  (assemble (b (t - 1)) (b t) n (device n).0 (law t).0 (topology n) ((law t).1 n),
+   contacts (b t) (law t).0.1 n)
+
+pub to-levels : (b : Pads) → Chip b → Sequential b
+to-levels b law t =
+  (recover (b (t - 1)) (b t) (law t),
+   λ n. hold (b (t - 1)) (b t) n (device n).0 (law t n).0)

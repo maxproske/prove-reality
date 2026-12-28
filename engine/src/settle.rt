@@ -137,7 +137,7 @@ fn reach(m: &mut Bdd, b: &Block, w: &[Pair], sure: bool, seed: Vec<usize>) -> Op
     None
 }
 
-ghost { from Rattle.engine.specs.Law use precharge };
+ghost { from Rattle.engine.specs.Law use precharge, terminal };
 
 /// Global Visual6502 node IDs, SB0..7 and IDB0..7.
 #[total]
@@ -151,6 +151,17 @@ fn trigger(n: usize) -> bool
 }
 
 #[total]
+fn bus_terminal(n: usize) -> bool
+    ensures { result ≡ terminal n }
+{
+    trigger(n) ||
+    n == 1167 || n == 1248 || n == 1332 || n == 1680 ||
+    n == 1142 || n == 530 || n == 1627 || n == 1522 ||
+    n == 977 || n == 1432 || n == 704 || n == 96 ||
+    n == 1645 || n == 1678 || n == 235 || n == 1535
+}
+
+#[total]
 fn seed_at(b: &Block, v: &[Pair], k: usize, i: usize) -> usize
     requires { i < length b.now.nodes }
     ensures { result ≡ start b.now v.now k i }
@@ -159,6 +170,7 @@ fn seed_at(b: &Block, v: &[Pair], k: usize, i: usize) -> usize
     if k < 4 { return if i == 1 || flag(&b.pull, i) { 1 } else { 0 }; }
     let big = flag(&b.big, i);
     if k < 5 { return if big && trigger(b.nodes[i]) { 1 } else { 0 }; }
+    if k == 9 { return if bus_terminal(b.nodes[i]) { 0 } else { 1 }; }
     if i < 2 { return 0; }
     if big != (k >= 7) { return 0; }
     if !flag(&b.store, i) { return 1; }
@@ -166,7 +178,7 @@ fn seed_at(b: &Block, v: &[Pair], k: usize, i: usize) -> usize
     if k % 2 == 1 { p.zero } else { p.one }
 }
 
-/// Answer one of the nine questions for every node of a block.
+/// Answer one of the ten questions for every node of a block.
 #[total]
 fn answer(m: &mut Bdd, b: &Block, v: &[Pair], w: &[Pair], k: usize) -> Option<Vec<usize>>
     requires ok { specs.Ok m.old }
@@ -214,7 +226,7 @@ fn charge(m: &mut Bdd, d: usize, s: usize, c: usize) -> usize
     either(m, d, q)
 }
 
-/// The two bits of node i from the nine answers.
+/// The two bits of node i from the ten answers.
 #[total]
 fn judge(m: &mut Bdd, s: &[Vec<usize>], i: usize) -> Pair
     requires ok { specs.Ok m.old }
@@ -225,7 +237,8 @@ fn judge(m: &mut Bdd, s: &[Vec<usize>], i: usize) -> Pair
     ensures one { In m.new.nodes result.one }
     ensures is { Judged m.new.nodes s.now i result }
 {
-    let low = charge(m, cell(s, 7, i), cell(s, 4, i), cell(s, 5, i));
+    let isolated = both(m, cell(s, 4, i), negate(cell(s, 9, i)));
+    let low = charge(m, cell(s, 7, i), isolated, cell(s, 5, i));
     let zero = charge(m, cell(s, 1, i), cell(s, 2, i), low);
     // Only a sure path to ground excludes a possible high charge
     // on a small node. A low bus value has no special weight.
@@ -272,9 +285,9 @@ pub fn infer(m: &mut Bdd, b: &Block, v: &[Pair], w: &mut Vec<Pair>) -> bool
     ensures len { length w.new ≡ length w.old }
     ensures is { Follows m.old.nodes m.new.nodes v.now w.old w.new (Obeys b.now) }
 {
-    let mut s: Vec<Vec<usize>> = Vec::with_capacity(9);
+    let mut s: Vec<Vec<usize>> = Vec::with_capacity(10);
     let mut k: usize = 0;
-    while k < 9 {
+    while k < 10 {
         match answer(m, b, v, w, k) {
             Some(y) => s.push(y),
             None => return false,

@@ -2,6 +2,7 @@
 
 The [proof ledger](LEDGER.md) tracks the open premises of
 `Broadcast.cold-television`, failed approaches, controls and measurements.
+[NEXT.md](NEXT.md) lists what to do next.
 
 The generated proofs use pinned local copies of
 [Visual6502](https://github.com/trebonian/visual6502/tree/d8ecc129b34e0eaf320e0400fcf33329475bdb1e)

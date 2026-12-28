@@ -1,0 +1,102 @@
+-- Compare the existing compiled cells with literal incident transistors.
+from RattleGenerated.Prelude use ℕ, List, Bool, [], ◌∷◌, cond, true, false, not,
+  eqb, ◌&&◌, ◌||◌, ◌≡◌, ◌⊎◌, inl, inr, refl, ◌<◌, ◌≤◌
+from std.Path use ap, ◌∙◌
+from Rattle.dragster.crate.proofs.TiaNetwork use
+  Routes, Cell, terminal, pulled, driver, plate, loop, pair, device, rail
+from Rattle.dragster.crate.proofs.TiaContacts use Edges, rail as supply, all, select, empty
+from Rattle.dragster.crate.proofs.TiaCircuit use biased, driven, edges, bias, drive
+from Rattle.dragster.crate.proofs.TiaScan use paths, complete
+
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (a ∷ l) (b ∷ r) = eqb a b && same l r
+
+abbrev pub equal : Routes → Routes → Bool
+equal [] [] = true
+equal [] (_ ∷ _) = false
+equal (_ ∷ _) [] = false
+equal (a ∷ l) (b ∷ r) = same a.0 b.0 && eqb a.1 b.1 && equal l r
+
+abbrev pub power : Edges → Routes
+power [] = []
+power (e ∷ l) =
+  let rest = power l in
+  cond (supply e.1 && not (eqb e.0 2229)) (((e.0 ∷ []),e.1) ∷ rest) rest
+
+abbrev pub single : ℕ → Routes → Edges → Bool
+single g ps [] = false
+single g ps (_ ∷ _ ∷ _) = false
+single g ps (e ∷ []) = eqb g e.0 && not (supply e.1) &&
+  equal ps ((g ∷ [],e.1) ∷ [])
+
+abbrev pub inv : ℕ → Edges → Bool
+inv g [] = false
+inv g (_ ∷ _ ∷ _) = false
+inv g (e ∷ []) = eqb e.0 g && eqb e.1 2229
+
+abbrev pub inverter : ℕ → ℕ → Bool
+inverter g h = biased g && inv h (edges g)
+
+abbrev pub two : List ℕ → Edges → Bool
+two gs [] = false
+two gs (_ ∷ []) = false
+two gs (_ ∷ _ ∷ _ ∷ _) = false
+two gs (a ∷ b ∷ []) =
+  (same gs (a.0 ∷ b.0 ∷ []) || same gs (b.0 ∷ a.0 ∷ [])) &&
+  (inverter a.0 b.0 || inverter b.0 a.0) &&
+  (biased a.1 || driven a.1) && (biased b.1 || driven b.1)
+
+abbrev pub verified : ℕ → Routes → Bool
+verified n ps = not (supply n) && complete 4 [] n && equal ps (paths 4 [] n)
+
+abbrev pub ordinary : ℕ → Bool
+ordinary n = not (biased n || driven n)
+
+abbrev pub correct : ℕ → Cell → Bool
+correct n terminal = ordinary n
+correct n (rail b) = ordinary n && eqb n (cond b 1756 2229)
+correct n (pulled ps) = biased n && not (driven n) && verified n ps
+correct n (pair ps l r guard) = biased n && not (driven n) && verified n ps
+correct n (driver ps) = not (biased n) && driven n && equal ps (power (edges n))
+correct n (plate ps g guard) = ordinary n && single g ps (edges n)
+correct n (loop ps gates k) = ordinary n && verified n ps && two gates (edges n)
+
+abbrev test : ℕ → Bool
+test n = correct n (device n).0
+
+checked : all test 0 2660 ≡ true
+checked = refl
+
+pub lists : (l r : List ℕ) → same l r ≡ true → l ≡ r
+lists [] [] h = refl
+lists [] (_ ∷ _) h = absurd (grind_qf only h)
+lists (_ ∷ _) [] h = absurd (grind_qf only h)
+lists (a ∷ l) (b ∷ r) h =
+  let info : (eqb a b && same l r) ≡ true = h in
+  let ab : a ≡ b = grind_qf only info in
+  ap (λ k. k ∷ l) ab ∙ ap (λ t. b ∷ t) (lists l r (grind_qf only info))
+
+pub routes : (l r : Routes) → equal l r ≡ true → l ≡ r
+routes [] [] h = refl
+routes [] (_ ∷ _) h = absurd (grind_qf only h)
+routes (_ ∷ _) [] h = absurd (grind_qf only h)
+routes (a ∷ l) (b ∷ r) h =
+  let info : (same a.0 b.0 && eqb a.1 b.1 && equal l r) ≡ true = h in
+  let first = lists a.0 b.0 (grind_qf only info) in
+  let second : a.1 ≡ b.1 = grind_qf only info in
+  let rest = routes l r (grind_qf only info) in
+  ap (λ i. (i,a.1) ∷ l) first ∙ ap (λ i. (b.0,i) ∷ l) second ∙ ap (λ s. b ∷ s) rest
+
+pub topology : (n : ℕ) → correct n (device n).0 ≡ true
+topology n =
+  let split : (n < 2660) ⊎ (2660 ≤ n) = omega in
+  elim split [
+    inl lt ↦ select test 0 n 2660 checked omega (omega only lt)
+  | inr ge ↦
+      let h = empty n ge in
+      let off : ordinary n ≡ true =
+        ap (λ r. not (bias n r || drive n r)) h.0 ∙ grind only ge in
+      ap (λ x. correct n x.0) h.1 ∙ off ]

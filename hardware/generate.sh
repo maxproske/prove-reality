@@ -21,7 +21,9 @@ modules+=(CpuConduction CpuSilicon CpuStages CpuBoundary CpuIndex CpuZero CpuSto
 modules+=(CpuLoopCells CpuLoopAlu CpuLoopFlag CpuLoopLatch CpuLoopState CpuLoopIssue CpuLoopHalt CpuLoopStay)
 modules+=(CpuLoopFetch CpuLoopWake CpuLoopStep CpuLoopTake CpuLoopExit CpuLoopWalk)
 modules+=(FrameCuts FrameSteps FramePins TimerWrites ReceiverEvent FrameRam StripRank StripPins StripLive)
-modules+=(TiaNetwork TiaClock BoardNet ColdPins ColdEdges ColdOrigin)
+modules+=(TiaNetwork TiaFets TiaContacts TiaCircuit TiaScan TiaTopology TiaDrain TiaDC)
+modules+=(TiaLevels TiaFeedback TiaStorage TiaSites)
+modules+=(TiaClock BoardNet ColdPins ColdEdges ColdOrigin)
 modules+=(OverflowPins OverflowNet OverflowWalk OverflowGate OverflowLaw Supply EnginePower ReleaseLatch ReleaseClock ReleaseBoard ReleaseHistory EarlyInputs ResetOpening ResetIdle EarlyLaunch)
 modules+=(EngineBneBoard EngineBneFixed EngineBneFold EngineBneMatch)
 modules+=(EngineBneRun EngineBneSeed EngineBneStart)
@@ -31,10 +33,10 @@ modules+=(InputPins InputBank InputCell InputCharge InputCone InputPhase InputGa
 modules+=(InputBoard InputObservations InputReadings InputStrips InputPower InputLimit)
 modules+=(SocketCells BoardEdge BoardInput BoardOutput BoardSocket BoardTiming BoardCausal BoardPorts)
 modules+=(BoardExamples SocketExamples PrechargeExamples PrechargePhase)
-modules+=(KeeperCore KeeperStudy KeeperOld KeeperPrior KeeperAcquire)
+modules+=(KeeperCore KeeperStudy KeeperOld KeeperPrior PrechargeLoads KeeperAcquire)
 modules+=(FilterMargin FilterProbe FilterViewer FilterExamples FilterBroadcast)
 modules+=(VoltageSignal VoltageFrame VoltageObserve VoltageBroadcast)
-modules+=(ReceiverRange ReceiverTrim Broadcast)
+modules+=(ReceiverRange ReceiverTrim RaceResult Broadcast)
 modules+=(CableNoise)
 modules+=(CableReferences)
 modules+=(ReadStall)
@@ -59,6 +61,8 @@ uv run --no-project python tools/cpu-cells.py "$1" --output "$temp" \
 uv run --no-project python tools/tia-timing.py "$2" >"$temp/Tia.antt"
 uv run --no-project python tools/graphics.py "$2" >"$temp/Graphics.antt"
 uv run --no-project python tools/terminals.py "$2" >"$temp/TiaNetwork.antt"
+uv run --no-project python tools/tia-fets.py "$2" >"$temp/TiaFets.antt"
+uv run --no-project python tools/tia-storage.py "$2" >"$temp/TiaSites.antt"
 uv run --no-project python tools/terminals.py "$2" registers >"$temp/RegisterNet.antt"
 uv run --no-project python tools/terminals.py "$2" ports >"$temp/PadNet.antt"
 uv run --no-project python tools/pads.py "$2" >"$temp/Pads.antt"

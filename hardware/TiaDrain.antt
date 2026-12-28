@@ -1,0 +1,100 @@
+-- Ground reachability is independent of the size of the supplied
+-- conducting walk. Only the topology proof uses a bounded search.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use ℕ, List, [], ◌∷◌, true, false, not,
+  eqb, ◌&&◌, ◌||◌, ◌≡◌, ◌⊎◌, inl, inr, refl
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.TiaNetwork use Routes, charged
+from Rattle.dragster.crate.proofs.TiaContacts use Conduct, member, rail
+from Rattle.dragster.crate.proofs.TiaCircuit use
+  Walk, Simple, simplify, Drain, drained, Rails, Driver, driven, edges, link
+from Rattle.dragster.crate.proofs.TiaScan use
+  low, hit, discharge, paths, complete, stop, covered, enter, target, trace
+from Rattle.dragster.crate.proofs.TiaTopology use verified, equal, routes
+
+abbrev Fresh : List ℕ → List ℕ → Type 0
+Fresh seen path = (x : ℕ) → member x path ≡ true → member x seen ≡ false
+
+cons : (n m : ℕ) (xs seen : List ℕ) → Simple n (m ∷ xs) →
+  Fresh seen (n ∷ m ∷ xs) → Fresh (n ∷ seen) (m ∷ xs)
+cons n m xs seen clean fresh i found =
+  let tail : member i (n ∷ m ∷ xs) ≡ true = grind_qf only found in
+  let old = fresh i tail in
+  let missing : member n (m ∷ xs) ≡ false = clean.0 in
+  grind_qf only (missing,found,old)
+
+discover : (v : Wire) (d : ℕ) (seen : List ℕ) (n : ℕ) (xs : List ℕ) →
+  Rails v → Conduct v → complete d seen n ≡ true →
+  eqb n 2229 ≡ false → Fresh seen (n ∷ xs) → Walk v n xs → Simple n xs →
+  hit v (low v) (paths d seen n) ≡ true
+discover v d seen n [] rails conduct full at fresh walk clean =
+  absurd (grind_qf only (at,walk))
+discover v zero seen n (m ∷ xs) rails conduct full at fresh walk clean =
+  let missing = fresh m (grind_qf) in
+  let none = covered v m seen (λ i. false) (edges n) rails.0 walk.1 missing full in
+  absurd (grind_qf only none)
+discover v (suc d) seen n (m ∷ xs) rails conduct full at fresh walk clean =
+  let missing = fresh m (grind_qf) in
+  let next = λ (i : ℕ). stop i || complete d (n ∷ seen) i in
+  let ok : (stop m || complete d (n ∷ seen) m) ≡ true =
+    covered v m seen next (edges n) rails.0 walk.1 missing full in
+  let choice : (stop m ≡ true) ⊎ (stop m ≡ false) = grind_qf in
+  let found : target v (low v) (paths d (n ∷ seen)) m ≡ true =
+    elim choice [
+      inl last ↦
+        let level = drained v m rails conduct (xs,walk.2) in
+        grind_qf only (last,level,walk.0)
+    | inr more ↦
+        let inside = discover v d (n ∷ seen) m xs rails conduct
+          (grind_qf only (ok,more)) (grind_qf only more)
+          (cons n m xs seen clean fresh) walk.2 clean.1 in
+        grind_qf only (inside,more) ] in
+  enter v (low v) m seen (paths d (n ∷ seen)) (edges n) rails.0 walk.1 missing found
+
+pub forced : (v : Wire) (n : ℕ) (ps : Routes) →
+  Rails v → Conduct v → verified n ps ≡ true → Drain v n → charged v ps ≡ false
+forced v n ps rails conduct ok walk =
+  let info : (not (rail n) && complete 4 [] n && equal ps (paths 4 [] n)) ≡ true = ok in
+  let ids = routes ps (paths 4 [] n) (grind_qf only info) in
+  let simple = simplify v n walk.0 walk.1 in
+  let h = discover v 4 [] n simple.0 rails conduct (grind_qf only info)
+    (grind_qf only info) (λ i found. refl) simple.1 simple.2 in
+  ap (charged v) ids ∙ discharge v (paths 4 [] n) ∙ ap not h
+
+abbrev pub Powered : Wire → Type 0
+Powered v = (n : ℕ) → driven n ≡ true → Driver v n
+
+pub direct : (v : Wire) (n : ℕ) → Driver v n → v n ≡ false → Drain v n
+direct v n driver low-level =
+  let h : v n ≡ not (link v 2229 (edges n)) = driver.1 in
+  (2229 ∷ [],(refl,grind_qf only (h,low-level),refl))
+
+finish : (v : Wire) (m : ℕ) → Powered v → stop m ≡ true → low v m ≡ true → Drain v m
+finish v m power last level =
+  let split : (m ≡ 2229) ⊎ ((driven m ≡ true) × (v m ≡ false)) =
+    grind_qf only (last,level) in
+  elim split [
+    inl ground ↦ ([],ground)
+  | inr driven-low ↦ direct v m (power m driven-low.0) driven-low.1 ]
+
+follow : (v : Wire) (d : ℕ) (seen : List ℕ) (n : ℕ) → Powered v →
+  hit v (low v) (paths d seen n) ≡ true → Drain v n
+follow v zero seen n power found = absurd (grind_qf only found)
+follow v (suc d) seen n power found =
+  let branch = trace v (low v) seen (paths d (n ∷ seen)) (edges n) found in
+  let m = branch.0 in
+  let rest : target v (low v) (paths d (n ∷ seen)) m ≡ true = branch.2 in
+  let off : eqb m 1756 ≡ false = grind_qf only rest in
+  let choice : (stop m ≡ true) ⊎ (stop m ≡ false) = grind_qf in
+  let walk : Drain v m = elim choice [
+    inl last ↦ finish v m power last (grind_qf only (last,rest))
+  | inr more ↦ follow v d (n ∷ seen) m power (grind_qf only (more,rest)) ] in
+  (m ∷ walk.0,(off,branch.1,walk.1))
+
+pub grounded : (v : Wire) (n : ℕ) (ps : Routes) →
+  Powered v → verified n ps ≡ true → charged v ps ≡ false → Drain v n
+grounded v n ps power ok off =
+  let ids = routes ps (paths 4 [] n) (grind_qf only ok) in
+  let h = sym (discharge v (paths 4 [] n)) ∙ sym (ap (charged v) ids) ∙ off in
+  follow v 4 [] n power (grind_qf only h)

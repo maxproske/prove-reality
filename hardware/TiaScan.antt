@@ -1,0 +1,158 @@
+-- Build every simple rail/driver route by taking incident channels.
+-- The stopping-depth check is proved only for the actual net below.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use ℕ, List, Bool, [], ◌∷◌, cond, true, false, not,
+  eqb, ◌&&◌, ◌||◌, ◌≡◌, ◌⊎◌, inl, inr, refl
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.TiaNetwork use
+  Routes, charged, through, conducting, follow, reaches
+from Rattle.dragster.crate.proofs.TiaContacts use Edges, member, rail
+from Rattle.dragster.crate.proofs.TiaCircuit use driven, edges, link
+
+abbrev pub low : Wire → ℕ → Bool
+low v m = eqb m 2229 || (not (eqb m 1756) && not (v m))
+
+abbrev pub hit : Wire → Wire → Routes → Bool
+hit v test [] = false
+hit v test (p ∷ l) = (test p.1 && conducting v p.0) || hit v test l
+
+accum : (v test : Wire) (l : Routes) (a : Bool) →
+  follow v test a l ≡ (a || hit v test l)
+accum v test [] a = grind_qf
+accum v test (p ∷ l) a =
+  let b = cond (test p.1) (a || conducting v p.0) a in
+  accum v test l b ∙ grind_qf
+
+pub show : (v test : Wire) (l : Routes) → reaches v test l ≡ hit v test l
+show v test l = accum v test l false
+
+pub discharge : (v : Wire) (l : Routes) → charged v l ≡ not (hit v (low v) l)
+discharge v l = ap not (show v (low v) l)
+
+abbrev append : Routes → Routes → Routes
+append [] r = r
+append (p ∷ l) r = p ∷ append l r
+
+combine : (v t : Wire) (l r : Routes) →
+  hit v t (append l r) ≡ (hit v t l || hit v t r)
+combine v t [] r = refl
+combine v t (p ∷ l) r =
+  let h = combine v t l r in
+  grind_qf only h
+
+abbrev prefix : ℕ → Routes → Routes
+prefix g [] = []
+prefix g (p ∷ l) = (g ∷ p.0,p.1) ∷ prefix g l
+
+series : (v : Wire) (g : ℕ) (l : List ℕ) →
+  through v g l ≡ (v g && conducting v l)
+series v g [] = grind_qf
+series v g (_ ∷ _) = refl
+
+lead : (v t : Wire) (g : ℕ) (l : Routes) →
+  hit v t (prefix g l) ≡ (v g && hit v t l)
+lead v t g [] = grind_qf
+lead v t g (p ∷ l) =
+  let rest = lead v t g l in
+  let on = series v g p.0 in grind_qf only (rest,on)
+
+abbrev pub stop : ℕ → Bool
+stop m = rail m || driven m
+
+abbrev pub enabled : List ℕ → ℕ × ℕ → Bool
+enabled seen e = not (member e.1 seen || eqb e.0 2229)
+
+abbrev tail : (ℕ → Routes) → ℕ → Routes
+tail next m = cond (stop m) (([],m) ∷ []) (next m)
+
+abbrev pub fork : List ℕ → (ℕ → Routes) → Edges → Routes
+fork seen next [] = []
+fork seen next (e ∷ es) =
+  let branch = prefix e.0 (tail next e.1) in
+  append (cond (enabled seen e) branch []) (fork seen next es)
+
+abbrev pub paths : ℕ → List ℕ → ℕ → Routes
+paths zero seen n = []
+paths (suc d) seen n = fork seen (paths d (n ∷ seen)) (edges n)
+
+abbrev pub explored : List ℕ → Wire → Edges → Bool
+explored seen next [] = true
+explored seen next (e ∷ es) =
+  (not (enabled seen e) || next e.1) && explored seen next es
+
+abbrev pub complete : ℕ → List ℕ → ℕ → Bool
+complete zero seen n = explored seen (λ m. false) (edges n)
+complete (suc d) seen n =
+  explored seen (λ m. stop m || complete d (n ∷ seen) m) (edges n)
+
+-- A direct conducting contact can be followed to any enabled
+-- continuation. Its original gate is recovered from the incident row.
+pub covered : (v : Wire) (m : ℕ) (seen : List ℕ) (next : Wire) (l : Edges) →
+  v 2229 ≡ false → link v m l ≡ true → member m seen ≡ false →
+  explored seen next l ≡ true → next m ≡ true
+covered v m seen next [] gnd contact fresh full = absurd (grind_qf only contact)
+covered v m seen next (e ∷ l) gnd contact fresh full =
+  let h : ((eqb m e.1 && v e.0) || link v m l) ≡ true = contact in
+  let ok : ((not (enabled seen e) || next e.1) && explored seen next l) ≡ true = full in
+  let choice : ((m ≡ e.1) × (v e.0 ≡ true)) ⊎ (link v m l ≡ true) =
+    grind_qf only h in
+  elim choice [
+    inl here ↦ grind_qf only (ok,gnd,fresh,here)
+  | inr rest ↦ covered v m seen next l gnd rest fresh (grind_qf only ok) ]
+
+abbrev pub target : Wire → Wire → (ℕ → Routes) → ℕ → Bool
+target v t next m = cond (stop m) (t m) (hit v t (next m))
+
+end : (v t : Wire) (next : ℕ → Routes) (m : ℕ) →
+  hit v t (tail next m) ≡ target v t next m
+end v t next m =
+  let at = λ (b : Bool). hit v t (cond b (([],m) ∷ []) (next m)) in
+  let x = λ (b : Bool). cond b (t m) (hit v t (next m)) in
+  let split : (stop m ≡ true) ⊎ (stop m ≡ false) = grind_qf in
+  elim split [
+    inl last ↦ ap at last ∙ grind_qf ∙ sym (ap x last)
+  | inr more ↦ ap at more ∙ sym (ap x more) ]
+
+pub step : (v t : Wire) (seen : List ℕ) (next : ℕ → Routes) (e : ℕ × ℕ) (l : Edges) →
+  hit v t (fork seen next (e ∷ l)) ≡
+    ((enabled seen e && v e.0 && target v t next e.1) || hit v t (fork seen next l))
+step v t seen next e l =
+  let branch = prefix e.0 (tail next e.1) in
+  let tmp = λ (b : Bool). hit v t (cond b branch []) in
+  let left : tmp (enabled seen e) ≡ (enabled seen e && v e.0 && target v t next e.1) =
+    let split : (enabled seen e ≡ true) ⊎ (enabled seen e ≡ false) = grind_qf in
+    elim split [
+      inl take ↦ ap tmp take ∙ lead v t e.0 (tail next e.1) ∙
+        grind_qf only (take,end v t next e.1)
+    | inr skip ↦ ap tmp skip ∙ grind_qf only skip ] in
+  combine v t (cond (enabled seen e) branch []) (fork seen next l) ∙
+    ap (λ a. a || hit v t (fork seen next l)) left
+
+pub enter : (v t : Wire) (m : ℕ) (seen : List ℕ) (next : ℕ → Routes) (l : Edges) →
+  v 2229 ≡ false → link v m l ≡ true → member m seen ≡ false →
+  target v t next m ≡ true → hit v t (fork seen next l) ≡ true
+enter v t m seen next [] gnd contact fresh found = absurd (grind_qf only contact)
+enter v t m seen next (e ∷ l) gnd contact fresh found =
+  let h : ((eqb m e.1 && v e.0) || link v m l) ≡ true = contact in
+  let choice : ((m ≡ e.1) × (v e.0 ≡ true)) ⊎ (link v m l ≡ true) =
+    grind_qf only h in
+  step v t seen next e l ∙ elim choice [
+    inl here ↦ grind_qf only (gnd,fresh,found,here)
+  | inr rest ↦
+      let later = enter v t m seen next l gnd rest fresh found in grind_qf only later ]
+
+pub trace : (v t : Wire) (seen : List ℕ) (next : ℕ → Routes) (l : Edges) →
+  hit v t (fork seen next l) ≡ true →
+  (m : ℕ) × (link v m l ≡ true) × (target v t next m ≡ true)
+trace v t seen next [] found = absurd (grind_qf only found)
+trace v t seen next (e ∷ l) found =
+  let h : ((enabled seen e && v e.0 && target v t next e.1) ||
+           hit v t (fork seen next l)) ≡ true = sym (step v t seen next e l) ∙ found in
+  let choice : ((v e.0 ≡ true) × (target v t next e.1 ≡ true)) ⊎
+                (hit v t (fork seen next l) ≡ true) = grind_qf only h in
+  elim choice [
+    inl here ↦ (e.1,grind_qf only here,here.1)
+  | inr rest ↦
+      let later = trace v t seen next l rest in
+      (later.0,grind_qf only later.1,later.2) ]

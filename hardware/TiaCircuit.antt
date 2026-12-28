@@ -1,0 +1,132 @@
+-- Direct voltage constraints. The discharge witness is an arbitrary
+-- finite walk to VSS, with no supplied routes, switch schedule or bound.
+from RattleGenerated.Prelude use ℕ, List, Bool, [], ◌∷◌, cond, true, false, not,
+  eqb, ◌&&◌, ◌||◌, ◌≡◌, ◌⊎◌, inl, inr, refl
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.TiaFets use row, FET, device
+from Rattle.dragster.crate.proofs.TiaContacts use
+  Edges, Conduct, pass, valid, endpoint, agreement, far, member
+
+abbrev pub neighbors : ℕ → List ℕ → Edges
+neighbors n [] = []
+neighbors n (i ∷ l) =
+  let e = device i in (e.0,far n e) ∷ neighbors n l
+
+abbrev pub edges : ℕ → Edges
+edges n = neighbors n (row n).1
+
+abbrev high : Bool → Edges → Bool
+high ratio [] = false
+high ratio (e ∷ l) =
+  (eqb e.1 1756 && cond ratio (eqb e.0 37) (not (eqb e.0 37))) || high ratio l
+
+-- Pin DEL is pulled up externally. RDY has a board pull-up.
+-- A high-side load gated by DEL yields to an active pull-down.
+abbrev pub bias : ℕ → Bool × List ℕ → Bool
+bias n r = r.0 || eqb n 37 || eqb n 769 || high true (neighbors n r.1)
+
+abbrev pub biased : ℕ → Bool
+biased n = bias n (row n)
+
+-- The two tristate data pins are externally driven as well.
+abbrev pub drive : ℕ → Bool × List ℕ → Bool
+drive n r = not (eqb n 2571 || eqb n 1427) && high false (neighbors n r.1)
+
+abbrev pub driven : ℕ → Bool
+driven n = drive n (row n)
+
+abbrev pub link : Wire → ℕ → Edges → Bool
+link v m [] = false
+link v m (e ∷ l) = (eqb m e.1 && v e.0) || link v m l
+
+abbrev pub Walk : Wire → ℕ → List ℕ → Type 0
+Walk v n [] = n ≡ 2229
+Walk v n (m ∷ xs) =
+  (eqb m 1756 ≡ false) × (link v m (edges n) ≡ true) × Walk v m xs
+
+abbrev pub Drain : Wire → ℕ → Type 0
+Drain v n = (xs : List ℕ) × Walk v n xs
+
+abbrev pub Rails : Wire → Type 0
+Rails v = (v 2229 ≡ false) × (v 1756 ≡ true)
+
+abbrev pub Driver : Wire → ℕ → Type 0
+Driver v n = (v n ≡ link v 1756 (edges n)) × (v n ≡ not (link v 2229 (edges n)))
+
+abbrev pub DC : Wire → Type 0
+DC v = Rails v × Conduct v ×
+  ((n : ℕ) → driven n ≡ true → Driver v n) ×
+  ((n : ℕ) → biased n ≡ true → v n ≡ false → Drain v n)
+
+cross : (v : Wire) (n m : ℕ) (e : FET) →
+  eqb n 1756 ≡ false → eqb m 1756 ≡ false →
+  (eqb n e.1 || eqb n e.2) ≡ true → eqb m (far n e) ≡ true →
+  (pass e ≡ true → v e.1 ≡ v e.2) → v n ≡ v m
+cross v n m e from-wire to-wire side matches contact =
+  let ok : pass e ≡ true = grind_qf only (from-wire,to-wire,side,matches) in
+  grind_qf only (side,matches,contact ok)
+
+along : (v : Wire) (n m : ℕ) (l : List ℕ) →
+  Conduct v → valid n l ≡ true → eqb n 1756 ≡ false → eqb m 1756 ≡ false →
+  link v m (neighbors n l) ≡ true → v n ≡ v m
+along v n m [] conduct ok a b h = absurd (grind_qf only h)
+along v n m (i ∷ l) conduct ok a b h =
+  let e = device i in
+  let info : (endpoint n i && valid n l) ≡ true = ok in
+  let head : ((eqb m (far n e) && v e.0) || link v m (neighbors n l)) ≡ true = h in
+  let which : (eqb m (far n e) ≡ true) × (v e.0 ≡ true) ⊎
+      (link v m (neighbors n l) ≡ true) = grind_qf only head in
+  elim which [
+    inl edge ↦ cross v n m e a b (grind_qf only info) edge.0
+      (λ pass-on. conduct i (grind only info) pass-on edge.1)
+  | inr rest ↦ along v n m l conduct (grind_qf only info) a b rest ]
+
+pub linked : (v : Wire) (n m : ℕ) → Conduct v →
+  eqb m 1756 ≡ false → link v m (edges n) ≡ true → v n ≡ v m
+linked v n m conduct off h =
+  let source : (n ≡ 1756) ⊎ (eqb n 1756 ≡ false) = grind_qf in
+  elim source [
+    inl rail ↦
+      let empty : link v m [] ≡ true =
+        sym (ap (λ k. link v m (edges k)) rail) ∙ h in absurd (grind_qf only empty)
+  | inr node ↦ along v n m (row n).1 conduct (agreement n).0 node off h ]
+
+drain : (v : Wire) (n : ℕ) (xs : List ℕ) → Rails v → Conduct v →
+  Walk v n xs → v n ≡ false
+drain v n [] rails conduct at = ap v at ∙ rails.0
+drain v n (m ∷ xs) rails conduct walk =
+  linked v n m conduct walk.0 walk.1 ∙ drain v m xs rails conduct walk.2
+
+pub drained : (v : Wire) (n : ℕ) → Rails v → Conduct v → Drain v n → v n ≡ false
+drained v n rails conduct reach = drain v n reach.0 rails conduct reach.1
+
+-- Removing cycles from a discharge walk preserves its endpoints and
+-- every traversed gate. No length claim about the supplied walk is needed.
+abbrev pub Simple : ℕ → List ℕ → Type 0
+Simple n [] = true ≡ true
+Simple n (m ∷ xs) = (member n (m ∷ xs) ≡ false) × Simple m xs
+
+suffix : (v : Wire) (a n : ℕ) (xs : List ℕ) → Walk v n xs → Simple n xs →
+  member a (n ∷ xs) ≡ true → (ys : List ℕ) × Walk v a ys × Simple a ys
+suffix v a n [] walk clean found =
+  let info : (eqb a n || false) ≡ true = found in
+  ([],grind_qf only (info,walk),refl)
+suffix v a n (m ∷ xs) walk clean found =
+  let info : (eqb a n || member a (m ∷ xs)) ≡ true = found in
+  let split : (n ≡ a) ⊎ (member a (m ∷ xs) ≡ true) = grind_qf only info in
+  elim split [
+    inl here ↦ (m ∷ xs,subst (λ i. Walk v i (m ∷ xs)) here walk,
+                     subst (λ i. Simple i (m ∷ xs)) here clean)
+  | inr rest ↦ suffix v a m xs walk.2 clean.1 rest ]
+
+pub simplify : (v : Wire) (n : ℕ) (xs : List ℕ) →
+  Walk v n xs → (ys : List ℕ) × Walk v n ys × Simple n ys
+simplify v n [] walk = ([],walk,refl)
+simplify v n (m ∷ xs) walk =
+  let rec = simplify v m xs walk.2 in
+  let split : (member n (m ∷ rec.0) ≡ true) ⊎
+              (member n (m ∷ rec.0) ≡ false) = grind_qf in
+  elim split [
+    inl later ↦ suffix v n m rec.0 rec.1 rec.2 later
+  | inr first ↦ (m ∷ rec.0,(walk.0,walk.1,rec.1),(first,rec.2)) ]

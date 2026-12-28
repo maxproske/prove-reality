@@ -1,0 +1,147 @@
+-- Static levels from local transistor laws and discharge paths.
+from RattleGenerated.Prelude use ℕ, List, Bool, [], ◌∷◌, cond, true, false, not,
+  eqb, ◌&&◌, ◌||◌, ◌≡◌, ◌⊎◌, inl, inr, refl
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.TiaNetwork use Routes, charged, reaches, active
+from Rattle.dragster.crate.proofs.TiaContacts use Edges, rail
+from Rattle.dragster.crate.proofs.TiaCircuit use
+  Walk, Drain, drained, Rails, biased, driven, edges, link, linked, DC
+from Rattle.dragster.crate.proofs.TiaScan use low, hit, show, discharge
+from Rattle.dragster.crate.proofs.TiaTopology use
+  verified, power, single, inv, inverter, two, same, lists, equal, routes
+from Rattle.dragster.crate.proofs.TiaDrain use direct, forced, grounded
+
+one : (v t : Wire) (e : ℕ × ℕ) (l : Routes) →
+  hit v t (cond (rail e.1 && not (eqb e.0 2229)) ((e.0 ∷ [],e.1) ∷ l) l) ≡
+  ((rail e.1 && not (eqb e.0 2229) && t e.1 && v e.0) || hit v t l)
+one v t e l =
+  let p = rail e.1 && not (eqb e.0 2229) in
+  let h = λ (b : Bool). hit v t (cond b ((e.0 ∷ [],e.1) ∷ l) l) in
+  let cases : (p ≡ true) ⊎ (p ≡ false) = grind_qf in
+  elim cases [
+    inl on ↦ ap h on ∙ grind_qf only on
+  | inr off ↦ ap h off ∙ grind_qf only off ]
+
+local : (v t : Wire) (k : ℕ) (es : Edges) → v 2229 ≡ false →
+  ((m : ℕ) → (rail m && t m) ≡ eqb k m) → hit v t (power es) ≡ link v k es
+local v t k [] gnd test = refl
+local v t k (e ∷ l) gnd test =
+  let rest = local v t k l gnd test in
+  one v t e (power l) ∙ grind_qf only (rest,gnd,test e.1)
+
+pub levels : (v : Wire) (n : ℕ) (ps : Routes) →
+  Rails v → equal ps (power (edges n)) ≡ true →
+  (charged v ps ≡ not (link v 2229 (edges n))) ×
+  (reaches v (eqb 1756) ps ≡ link v 1756 (edges n))
+levels v n ps rails ok =
+  let paths = routes ps (power (edges n)) ok in
+  (ap (charged v) paths ∙ discharge v (power (edges n)) ∙
+     ap not (local v (low v) 2229 (edges n) rails.0 (λ m. grind_qf)),
+   ap (reaches v (eqb 1756)) paths ∙ show v (eqb 1756) (power (edges n)) ∙
+     local v (eqb 1756) 1756 (edges n) rails.0 (λ m. grind_qf))
+
+pub sink : (v : Wire) (n : ℕ) → DC v →
+  (biased n || driven n) ≡ true → v n ≡ false → Drain v n
+sink v n dc kind off =
+  let split : (biased n ≡ true) ⊎ (driven n ≡ true) = grind_qf only kind in
+  elim split [
+    inl pull ↦ dc.3 n pull off
+  | inr push ↦ direct v n (dc.2 n push) off ]
+
+pub voltage : (v : Wire) (n : ℕ) (ps : Routes) → DC v →
+  verified n ps ≡ true → (v n ≡ false → Drain v n) → v n ≡ charged v ps
+voltage v n ps dc ok walk =
+  let split : (v n ≡ false) ⊎ (v n ≡ true) = grind_qf in
+  elim split [
+    inl off ↦ off ∙ sym (forced v n ps dc.0 dc.1 ok (walk off))
+  | inr on ↦
+      let dead : charged v ps ≡ false → v n ≡ false =
+        λ low-node. drained v n dc.0 dc.1 (grounded v n ps dc.2 ok low-node) in
+      grind_qf only (dead,on) ]
+
+pub plate : (v : Wire) (n g : ℕ) (ps : Routes) (es : Edges) → DC v →
+  edges n ≡ es → single g ps es ≡ true → v g ≡ true → v n ≡ charged v ps
+plate v n g ps [] dc row ok on = absurd (grind_qf only ok)
+plate v n g ps (_ ∷ _ ∷ _) dc row ok on = absurd (grind_qf only ok)
+plate v n g ps (e ∷ []) dc row ok on =
+  let h : (eqb g e.0 && not (rail e.1) && equal ps ((g ∷ [],e.1) ∷ [])) ≡ true = ok in
+  let paths = routes ps ((g ∷ [],e.1) ∷ []) (grind_qf only h) in
+  let contact : link v e.1 (edges n) ≡ true =
+    ap (link v e.1) row ∙ grind_qf only (h,on) in
+  let side = linked v n e.1 dc.1 (grind_qf only h) contact in
+  side ∙ grind_qf only (h,on) ∙ sym (ap (charged v) paths)
+
+head : (v : Wire) (n : ℕ) (xs : List ℕ) → Walk v n xs →
+  (n ≡ 2229) ⊎ ((m : ℕ) × (link v m (edges n) ≡ true))
+head v n [] walk = inl walk
+head v n (m ∷ xs) walk = inr (m,walk.1)
+
+invert : (v : Wire) (g h : ℕ) (es : Edges) →
+  DC v → edges g ≡ es → biased g ≡ true → inv h es ≡ true → (v g || v h) ≡ true
+invert v g h [] dc row pull ok = absurd (grind_qf only ok)
+invert v g h (_ ∷ _ ∷ _) dc row pull ok = absurd (grind_qf only ok)
+invert v g h (e ∷ []) dc row pull ok =
+  let split : (v g ≡ true) ⊎ (v g ≡ false) = grind_qf in
+  elim split [
+    inl on ↦ grind_qf only on
+  | inr off ↦
+      let walk = dc.3 g pull off in
+      let start = head v g walk.0 walk.1 in
+      elim start [
+        inl at-ground ↦
+          let impossible : biased 2229 ≡ true = sym (ap biased at-ground) ∙ pull in
+          absurd (grind_qf only impossible)
+      | inr contact ↦
+          let gate = sym (ap (link v contact.0) row) ∙ contact.1 in
+          grind_qf only (gate,ok) ] ]
+
+opposite : (v : Wire) (g h : ℕ) → DC v → (inverter g h || inverter h g) ≡ true →
+  (v g || v h) ≡ true
+opposite v g h dc ok =
+  let split : (inverter g h ≡ true) ⊎ (inverter h g ≡ true) = grind_qf only ok in
+  elim split [
+    inl a ↦ invert v g h (edges g) dc refl (grind_qf only a) (grind_qf only a)
+  | inr b ↦
+      let rev = invert v h g (edges h) dc refl (grind_qf only b) (grind_qf only b) in
+      grind_qf only rev ]
+
+step : (v : Wire) (n m : ℕ) → DC v →
+  (biased m || driven m) ≡ true → link v m (edges n) ≡ true →
+  v n ≡ false → Drain v n
+step v n m dc kind contact low =
+  let split : (m ≡ 1756) ⊎ (eqb m 1756 ≡ false) = grind_qf in
+  elim split [
+    inl high ↦
+      let impossible : (biased 1756 || driven 1756) ≡ true =
+        sym (ap (λ x. biased x || driven x) high) ∙ kind in
+      absurd (grind_qf only impossible)
+  | inr off ↦
+      let side = linked v n m dc.1 off contact in
+      let walk = sink v m dc kind (sym side ∙ low) in
+      (m ∷ walk.0,(off,contact,walk.1)) ]
+
+-- The 171 feedback plates each have complementary enables. Whichever
+-- contact is live reaches another biased node or rail driver.
+pub loop : (v : Wire) (n : ℕ) (gates : List ℕ) (es : Edges) → DC v →
+  edges n ≡ es → two gates es ≡ true →
+  (active v gates ≡ true) × (v n ≡ false → Drain v n)
+loop v n gates [] dc row ok = absurd (grind_qf only ok)
+loop v n gates (_ ∷ []) dc row ok = absurd (grind_qf only ok)
+loop v n gates (_ ∷ _ ∷ _ ∷ _) dc row ok = absurd (grind_qf only ok)
+loop v n gates (a ∷ b ∷ []) dc row ok =
+  let info : ((same gates (a.0 ∷ b.0 ∷ []) || same gates (b.0 ∷ a.0 ∷ [])) &&
+    (inverter a.0 b.0 || inverter b.0 a.0) &&
+    (biased a.1 || driven a.1) && (biased b.1 || driven b.1)) ≡ true = ok in
+  let on = opposite v a.0 b.0 dc (grind_qf only info) in
+  let order : (same gates (a.0 ∷ b.0 ∷ []) ≡ true) ⊎
+              (same gates (b.0 ∷ a.0 ∷ []) ≡ true) = grind_qf only info in
+  let enabled : active v gates ≡ true = elim order [
+    inl ab ↦ ap (active v) (lists gates (a.0 ∷ b.0 ∷ []) ab) ∙ grind_qf only on
+  | inr ba ↦ ap (active v) (lists gates (b.0 ∷ a.0 ∷ []) ba) ∙ grind_qf only on ] in
+  let split : (v a.0 ≡ true) ⊎ (v b.0 ≡ true) = grind_qf only on in
+  (enabled,elim split [
+    inl first ↦ step v n a.1 dc (grind_qf only info)
+      (ap (link v a.1) row ∙ grind_qf only first)
+  | inr second ↦ step v n b.1 dc (grind_qf only info)
+      (ap (link v b.1) row ∙ grind_qf only second) ])

@@ -265,29 +265,29 @@ from RattleGenerated.Prelude use
 from Rattle.dragster.crate.proofs.Graphics use Wire
 from Rattle.dragster.crate.proofs.Processor use Pads
 
-abbrev Routes : Type 0
+abbrev pub Routes : Type 0
 Routes = List (List ℕ × ℕ)
 
-abbrev closed : ℕ → Wire → Wire → Bool
+abbrev pub closed : ℕ → Wire → Wire → Bool
 closed g u v = not (v g)
 
-abbrev always : Wire → Wire → Bool
+abbrev pub always : Wire → Wire → Bool
 always u v = true
 
-abbrev shielded : ℕ → ℕ → Wire → Wire → Bool
+abbrev pub shielded : ℕ → ℕ → Wire → Wire → Bool
 shielded clock inhibit u v =
   not (u clock && v clock) || (u inhibit && v inhibit)
 
-abbrev unblanked : Wire → Wire → Bool
+abbrev pub unblanked : Wire → Wire → Bool
 unblanked u v = u 2379 && v 2379 && not (u 2431) && not (v 2431)
 
-abbrev motion : Wire → Wire → Bool
+abbrev pub motion : Wire → Wire → Bool
 motion u v = (not (u 1977) && v 1977) || (u 1047 && v 1047)
 
-abbrev single : ℕ → Wire → Wire → Bool
+abbrev pub single : ℕ → Wire → Wire → Bool
 single aux u v = not ((u 2286 || v 2286) && (u aux || v aux))
 
-abbrev stable : ℕ → ℕ → ℕ → Wire → Wire → Bool
+abbrev pub stable : ℕ → ℕ → ℕ → Wire → Wire → Bool
 stable g x y u v = u g || (u x && v x) || (u y && v y)
 
 pub data Cell : Type 0 where
@@ -299,32 +299,32 @@ pub data Cell : Type 0 where
   loop : Routes → List ℕ → ℕ → Cell
   pair : Routes → Routes → Routes → (Wire → Wire → Bool) → Cell
 
-abbrev through : Wire → ℕ → List ℕ → Bool
+abbrev pub through : Wire → ℕ → List ℕ → Bool
 through v g [] = v g
 through v g (h ∷ hs) = v g && through v h hs
 
-abbrev conducting : Wire → List ℕ → Bool
+abbrev pub conducting : Wire → List ℕ → Bool
 conducting v [] = true
 conducting v (g ∷ gs) = through v g gs
 
-abbrev active : Wire → List ℕ → Bool
+abbrev pub active : Wire → List ℕ → Bool
 active v [] = false
 active v (g ∷ gs) = v g || active v gs
 
-abbrev follow : Wire → (ℕ → Bool) → Bool → Routes → Bool
+abbrev pub follow : Wire → (ℕ → Bool) → Bool → Routes → Bool
 follow v test acc [] = acc
 follow v test acc (p ∷ ps) = follow v test
   (cond (test p.1) (acc || conducting v p.0) acc) ps
 
-abbrev reaches : Wire → (ℕ → Bool) → Routes → Bool
+abbrev pub reaches : Wire → (ℕ → Bool) → Routes → Bool
 reaches v test ps = follow v test false ps
 
 -- DEL is pulled high by the board. Its ratioed stages resolve
 -- simultaneous conducting paths to both supplies in favour of VSS.
-abbrev charged : Wire → Routes → Bool
+abbrev pub charged : Wire → Routes → Bool
 charged v ps = not (reaches v (λ k. eqb k 2229 || (not (eqb k 1756) && not (v k))) ps)
 
-abbrev ties : Wire → ℕ → List (ℕ × ℕ) → Bool
+abbrev pub ties : Wire → ℕ → List (ℕ × ℕ) → Bool
 ties v n [] = true
 ties v n (p ∷ ps) =
   (not (v p.0) || cond (v n) (v p.1) (not (v p.1))) && ties v n ps
@@ -332,7 +332,7 @@ ties v n (p ∷ ps) =
 -- If the only remaining discharge depends on the cell's own
 -- inverter, the return path preserves the charge. In a reciprocal
 -- pair both sides must be free of forcing inputs for retention.
-abbrev apply : Wire → Wire → ℕ → Cell → Type 0
+abbrev pub apply : Wire → Wire → ℕ → Cell → Type 0
 apply u v n terminal = ⊤
 apply u v n (rail a) = v n ≡ a
 apply u v n (pulled ps) = v n ≡ charged v ps
@@ -347,7 +347,7 @@ apply u v n (pair ps left right guard) =
   (v n ≡ charged v ps) ×
   (guard u v ≡ true → charged v left ≡ true → charged v right ≡ true → v n ≡ u n)
 
-abbrev device : ℕ → Cell × List (ℕ × ℕ)
+abbrev pub device : ℕ → Cell × List (ℕ × ℕ)
 device n = cond (leb n 2659)
   ("""
         + table(list(range(2660)), "  ")

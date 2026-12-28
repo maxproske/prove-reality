@@ -9,7 +9,7 @@ from std.Path use ap, sym, subst, ◌∙◌
 from native.List use get_elem?
 from Rattle.engine.types use net-Net, net-Block, net-Keep
 from Rattle.engine.specs.Law use
-  Wire, Chip, Link, Walk, Joined, node, stores, big, precharge, Low, High, Had, Kept
+  Wire, Chip, Link, Walk, Joined, node, stores, big, precharge, terminal, Low, High, Had, Kept
 from Rattle.physical.specs.Lemmas.CpuConduction use
   Net, Chip as Die, live, Walk as Route, Joined as Reachable, Low as Grounded, High as Raised,
   Settled as Level, Keeper, Keeps
@@ -65,18 +65,19 @@ BothLevels g heavy v w =
   ((j : ℕ) → Reachable g w i j → heavy j ≡ true → ((g j).2 ≡ true) × (v j ≡ h)) →
   w i ≡ h
 
--- SB or IDB must be present to retain a high precharge. ADH and
--- ADL can still veto it if they are connected and were low.
+-- A floating SB or IDB component may retain its high precharge only
+-- if every path stays on these buses and their ALU input terminals.
 abbrev pub Priority : Net → (ℕ → Bool) → Wire → Wire → Type 0
 Priority g heavy v w =
   (i : ℕ) → live (g i).0 ≡ true → (Grounded g w i → ⊥) → (Raised g w i → ⊥) →
   (m : ℕ) → Reachable g w i m → heavy m ≡ true → precharge m ≡ true →
+  ((j : ℕ) → Reachable g w i j → terminal j ≡ true) →
   ((j : ℕ) → Reachable g w i j → heavy j ≡ true → ((g j).2 ≡ true) × (v j ≡ true)) →
   w i ≡ true
 
 pub narrow : (g : Net) (heavy : ℕ → Bool) (v w : Wire) →
   BothLevels g heavy v w → Priority g heavy v w
-narrow g heavy v w h i exists low high m path big _ = h i exists low high true m path big
+narrow g heavy v w h i exists low high m path big _ _ = h i exists low high true m path big
 
 abbrev pub Transistors : Net → (ℕ → Bool) → ℕ → Wire → Wire → Type 0
 Transistors g heavy k v w =
@@ -141,10 +142,13 @@ priority g heavy b v w i same labels rule lo lt low high =
   let store : (j : ℕ) → Joined b w i j → stores b j ≡ true → (g (node b j)).2 ≡ true =
     λ j path marked. labels.0 j (internal j path)
       (outwards g b w i j path.0 same lt path.1).0 marked in
-  (inl store,λ m path large trigger all.
+  (inl store,λ m path large trigger only-terminals all.
     let mm = outwards g b w i m path.0 same lt path.1 in
     rule (node b i) (same.4 i lo lt) (λ p. low (map.0 p)) (λ p. high (map.2 p))
       (node b m) mm.1 (sym (labels.1 m mm.0) ∙ large) trigger
+      (λ n conn.
+        let p = inwards g b w i n conn.0 same lt conn.1 in
+        sym (ap terminal p.2) ∙ only-terminals p.0 p.3)
       (λ n conn bus-n.
         let p = inwards g b w i n conn.0 same lt conn.1 in
         let mark = labels.1 p.0 p.1 ∙ ap heavy p.2 ∙ bus-n in
