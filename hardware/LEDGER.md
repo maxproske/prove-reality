@@ -1,6 +1,6 @@
 # Dragster proof ledger
 
-## Premises left after deriving the reset network
+## Premises left after checking reset holds and stalled reads
 
 **17 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
@@ -10,7 +10,7 @@ and both decoders. The 23 outer proof arguments break down as follows.
 | --- | ---: | --- |
 | Checked on the original cartridge | 7 | `Bound`, `Lift`, `Fastest 167`, `Stages × Kernel`, `Font`, `Program`, `Hardware` |
 | Clock and reset | 5 | `ColdStart`, `Laws`, `Cable`, `ResetTrace`, `Release` |
-| Startup through the clearing loop | 2 | `ResetCircuit`, `LoopWires` |
+| Startup through the clearing loop | 2 | `Power`, `LoopWires` |
 | Running bus and CPU | 6 | `ReadCircuit`, `Responses`, `HeldCircuit`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
 | Beam and receiver | 3 | `PadSwitches`, `Harness`, `Bounds` |
 
@@ -36,7 +36,11 @@ fetch and the first four instructions through the start of the clearing
 loop. The socket now starts two CPU clocks earlier and covers those two
 reads at the same addresses that the CPU drives. The reset network
 now follows from the switch law and 15 high samples at the external
-reset pin. Those samples still count as a family.
+reset pin. Those samples still count as a family. `Power` extends the same rule
+back through reset assertion. The remaining `ResetTrace` covers the low
+pin and the TIA contacts. The name `ReadCircuit` now denotes `Sampled`,
+whose retention requirement on node 1373 applies only when advancing
+or fetching.
 
 The conditions `k ≤ n`, `pc k ≡ TOP`, `pc n ≡ 0xF226` select a frame.
 `clean` and `over` qualify the lane. An arbitrary legitimate observed
@@ -49,7 +53,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 06:15 UTC
+### Order of attack, 2026-12-28 06:21 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -1135,3 +1139,32 @@ VDEL, serializer drive and local electrical laws remain conditional.
   Stock Rattle passed in 487 s and the original cartridge returned
   `screen: proved` in 655 s. All 287 regenerated inputs matched SHA-256
   `c41ee17d4bef901711378395561f470832b42754138d6d4ed8705665292f39bc`.
+
+### Reset holds and arbitrary stalls
+
+* [CpuHold](CpuHold.antt) derives direction and internal reset levels
+  from the same circuit at each transition starting with the acquired
+  window, through step `6 * (extra + 2) + 140` inclusive. It uses
+  the external low RES level on samples 1 through `32 + 6 * extra`.
+  This adds storage on 1036, connected only to 67 through gate 943.
+  There are now 125 storage sites and 692 retention clauses. The
+  extension in time and that storage site require justification too.
+  The later store-clock argument uses only three edges.
+* Two settled histories falsify unconditional 1373 retention during
+  stalls. The first failing pairs in `s9375016_m4` and `s9375017_m4`
+  were 19424–19425 and 18578–18579. [BranchPad](BranchPad.antt)
+  now needs it only when 248 is low or 862 is high. Fetch and retry
+  use separate timing arguments. [ScanSpan](ScanSpan.antt) derives
+  progress inside a valid action. The last TXS establishes the next
+  timing seed. The hypotheses still include the two held CPU laws
+  and their starting relation. There is no new bound on a wait.
+* The pinned netlist has 3,220 channels. At extra 65 all 422 low pin
+  samples matched. The 76 traces covered 2,724,772 pairs. On the long
+  history 13 clauses never fired. The settled audit passed, including
+  m0. Counting oscillating samples gives three failures on m0 and four
+  on the base audit. The model still needs a settling argument.
+* Two sets of 15 proof mutations failed. Both restorations passed.
+  Net families removed here are zero.
+  Stock Rattle passed in 549 s and the original cartridge returned
+  `screen: proved` in 501 s. All 290 regenerated inputs matched SHA-256
+  `3e70140768899a77b5c73ef1b8a8d5ec908d87c3efaad97284bbe4d2438efcea`.

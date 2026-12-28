@@ -98,12 +98,12 @@ d1703 = [
   (1373, 558, 1703)  -- t2619
   ]
 
-abbrev pub Delay : Wire → Wire → Wire → Type 0
-Delay v q w =
+abbrev DelayWith : Wire → Wire → Wire → Type 0 → Type 0
+DelayWith v q w capture =
   (on v 706 678 d706 ≡ true → v 706 ≡ v 678) ×
   (q 943 ≡ false → q 706 ≡ v 706) ×
   (on v 1373 188 d1373 ≡ true → v 1373 ≡ v 188) ×
-  (q 943 ≡ false → q 1373 ≡ v 1373) ×
+  capture ×
   (on v 940 378 d940 ≡ true → v 940 ≡ v 378) ×
   (q 943 ≡ false → q 940 ≡ v 940) ×
   (q 428 ≡ not ((on q 428 1456 d428 && on q 1456 558 d1456) || (on q 428 1558 d428 && on q 1558 558 d1558))) ×
@@ -116,12 +116,32 @@ Delay v q w =
   (on q 18 468 d18 ≡ true → q 18 ≡ q 468) ×
   (w 710 ≡ false → w 18 ≡ q 18)
 
+abbrev pub Delay : Wire → Wire → Wire → Type 0
+Delay v q w = DelayWith v q w (q 943 ≡ false → q 1373 ≡ v 1373)
+
+-- The high-to-low sample at 1373 may change on a stalled operand.
+-- At a fetch, or while advancing, the previous level is required.
+abbrev pub Grant : Wire → Type 0
+Grant v = (not (v 248) || v 862) ≡ true
+
+abbrev pub GuardedDelay : Wire → Wire → Wire → Type 0
+GuardedDelay v q w = DelayWith v q w (Grant v → q 943 ≡ false → q 1373 ≡ v 1373)
+
 -- Every time index here is a CPU clock, including every held read.
 -- No instruction, timing state, bus level or direction is prescribed.
-abbrev pub Gates : Wire → Wire → Wire → Type 0
-Gates v q w =
+abbrev GatesWith : Wire → Wire → Wire → Type 0 → Type 0
+GatesWith v q w delay =
   Phis q w × Request v q × Products v × Pipeline v q w × Refresh v q w ×
-  Interlock v q w × Terminate v q w × Sync v × Delay v q w
+  Interlock v q w × Terminate v q w × Sync v × delay
+
+abbrev pub Gates : Wire → Wire → Wire → Type 0
+Gates v q w = GatesWith v q w (Delay v q w)
+
+abbrev pub Protected : Wire → Wire → Wire → Type 0
+Protected v q w = GatesWith v q w (GuardedDelay v q w)
+
+abbrev pub Sampled : (ℕ → Wire) → Type 0
+Sampled c = (n : ℕ) → let k = 6 * n in Protected (c (k + 3)) (c (k + 5)) (c (k + 9))
 
 abbrev pub Circuit : (ℕ → Wire) → Type 0
 Circuit c = (n : ℕ) → let k = 6 * n in Gates (c (k + 3)) (c (k + 5)) (c (k + 9))
@@ -170,6 +190,31 @@ shift v q w ph g =
   (grind_qf only (w644,q428,q706,q40,q16,saved),
    grind_qf only (w1606,q472,q1373,q706,q16,saved),
    grind_qf only (w18,q468,q940,q1373,q16,saved))
+
+abbrev pub SafeShift : Wire → Wire → Type 0
+SafeShift v w =
+  (w 644 ≡ not (cond (v 248) (v 678) (v 1575))) ×
+  (Grant v → w 1606 ≡ not (cond (v 248) (v 188) (v 678))) ×
+  (Grant v → w 18 ≡ not (cond (v 248) (v 378) (v 188)))
+
+pub safe-shift : (v q w : Wire) → Phases v q w → Protected v q w → SafeShift v w
+safe-shift v q w ph g =
+  let h = g.8 in
+  let saved = (direction v q w ph.0 ph.1 ph.2 g.1).2 in
+  let q16 : q 16 ≡ not (q 248) = g.3.18 in
+  let q40 : q 40 ≡ v 1575 = g.3.13 ph.4 ∙ g.3.12 ph.1 in
+  let q706 : q 706 ≡ v 678 = h.1 ph.4 ∙ h.0 ph.1 in
+  let q1373 : Grant v → q 1373 ≡ v 188 = λ ok. h.3 ok ph.4 ∙ h.2 ph.1 in
+  let q940 : q 940 ≡ v 378 = h.5 ph.4 ∙ h.4 ph.1 in
+  let q428 : q 428 ≡ not ((q 248 && q 706) || (q 16 && q 40)) = h.6 in
+  let q472 : q 472 ≡ not ((q 248 && q 1373) || (q 16 && q 706)) = h.7 in
+  let q468 : q 468 ≡ not ((q 248 && q 940) || (q 16 && q 1373)) = h.8 in
+  let w644 : w 644 ≡ q 428 = h.10 ph.6 ∙ h.9 ph.3 in
+  let w1606 : w 1606 ≡ q 472 = h.12 ph.6 ∙ h.11 ph.3 in
+  let w18 : w 18 ≡ q 468 = h.14 ph.6 ∙ h.13 ph.3 in
+  (grind_qf only (w644,q428,q706,q40,q16,saved),
+   λ ok. grind_qf only (w1606,q472,q1373 ok,q706,q16,saved),
+   λ ok. grind_qf only (w18,q468,q940,q1373 ok,q16,saved))
 
 -- These are the generated control and read cones verbatim. Each
 -- switch or floating-node equation is a projection of the same circuit.

@@ -12,12 +12,12 @@ modules+=(PortHold ColourAccess FieldAccess PaintHistory PaintFlow PaintSupply)
 modules+=(PlayerGuard PlayerConfig PlayerSources PlayerSerial PlayerSpacing PlayerClear)
 modules+=(PlayerPrefix RasterCircuit RasterCommands StartupPad ReadDirection BranchPad ChipPad LoopControl FetchCycle FetchWait MissileCells FieldColumns)
 modules+=(RasterHistory RasterEntry Opponents DisplayAccess DisplayCells BallShape VideoMixer DigitCircuit)
-modules+=(BallReset BallMotion BallWheel BallRelays BallCircuit HeldInstruction HeldFetch)
+modules+=(BallReset BallMotion BallWheel BallRelays BallCircuit HeldInstruction ScanSpan HeldFetch LastSeed)
 modules+=(BallWrites BallStorage BallPath BallHistory BallEnable RegisterNet PadNet)
 modules+=(BallLaunch BallLaunchCycle BallBefore BallPass Ball387 BallPassHit BallSeedTiming)
 modules+=(BallCarry BallCompare BallHmbl BallLows BallWave BallBus BallAny BallEarly)
 modules+=(BallRaster BallLoad BallScans BallPrior BallWarm BallSeed)
-modules+=(CpuConduction CpuSilicon CpuStages CpuBoundary CpuIndex CpuZero CpuStoreClock CpuStore CpuCursor CpuFirstClock CpuFirst CpuEntry CpuVectorClock CpuVectorHead CpuVector CpuReset)
+modules+=(CpuConduction CpuSilicon CpuStages CpuBoundary CpuIndex CpuZero CpuStoreClock CpuStore CpuCursor CpuFirstClock CpuFirst CpuEntry CpuVectorClock CpuVectorHead CpuVector CpuReset CpuHold)
 for module in "${modules[@]}"; do
     if [[ -e proofs/$module.antt ]] || grep -qx "pub mod $module" proofs/Lib.antt; then
         echo "Use a clean checkout. Found $module" >&2

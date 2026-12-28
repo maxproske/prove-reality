@@ -1,0 +1,90 @@
+-- Transfer the final indexed write to the accepted TXS fetch.
+-- Only the two accepted transfers before the write are needed.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use true, false, not, ℕ, ◌||◌, ◌≡◌, ◌+◌, ◌*◌, ◌-◌, ◌≤◌, ◌<◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Fetch use ir
+from Rattle.dragster.crate.proofs.Processor use Pads, pin
+from Rattle.dragster.crate.proofs.ChipPad use Tracks, drive
+from Rattle.dragster.crate.proofs.BranchPad use Inputs
+from Rattle.dragster.crate.proofs.Ready use sampled
+from Rattle.dragster.crate.proofs.LoopControl use accepted, Quiet
+from Rattle.dragster.crate.proofs.ReadDirection use Clear, inactive, pipeline, End, refresh, decode
+from Rattle.dragster.crate.proofs.HeldInstruction use timing
+from Rattle.dragster.crate.proofs.HeldFetch use Circuit, Seed, Fetch, start, Return, released, low, Both, across
+from Rattle.dragster.crate.proofs.FetchCycle use Open, Ready
+from Rattle.dragster.crate.proofs.Wsync use wsync
+
+-- Both stages keep the indexed store's opcode through the write.
+-- The final two transfers are accepted, clearing all pending writes.
+idle : (p : Pads) → Tracks p → Inputs p → Quiet (p 81)
+idle p net h =
+  let s = p 63 in let u = p 69 in let v = p 75 in let x = p 81 in
+  let a = net 9 in let b = net 10 in let c = net 11 in let d = net 12 in
+  let sta = (refresh (p 57) (p 59) s a.0 a.1.4).0 ∙ h.0 in
+  let off = sym (b.1.3.14 b.0.1) ∙ h.1.0.0 in
+  let old = sym (c.1.3.14 c.0.1) ∙ h.1.2.0 in
+  let rs = refresh s (p 65) u b.0 b.1.4 in let ru = refresh u (p 71) v c.0 c.1.4 in
+  let ps = pipeline s (p 65) u b.0 b.1.1 b.1.3 in
+  let pu = pipeline u (p 71) v c.0 c.1.1 c.1.3 in
+  let pv = pipeline v (p 77) x d.0 d.1.1 d.1.3 in
+  let operand : ir u ≡ 0x95 = rs.0 ∙ rs.1 (grind_qf only (ps.0,off)) ∙ sta in
+  let store : ir v ≡ 0x95 = ru.0 ∙ ru.1 (grind_qf only (pu.0,old)) ∙ operand in
+  let go : u 248 ≡ false = grind_qf only ((sampled (p 65) u b.0.2).1,h.2) in
+  let before = decode u c.0.1 c.1.2 in let now = decode v d.0.1 d.1.2 in
+  let high : v 24 ≡ true = grind_qf only (pu.2,before.1,operand,go) in
+  (grind_qf only (pv.2,now.1,now.3,store,high),
+   grind_qf only (pv.3,now.3,high),grind_qf only (pv.4,now.2,store))
+
+launch : (p : Pads) → Tracks p → Inputs p → p 75 67 ≡ false → Clear (p 81) →
+  Seed (p 81) × (p 81 862 ≡ true) × (p 81 1156 ≡ true → Fetch (p 81))
+launch p net h normal clear =
+  let u = p 69 in let v = p 75 in let q = p 77 in let x = p 81 in
+  let prev = net 11 in let e = net 12 in let next = net 13 in
+  let go : u 248 ≡ false = grind_qf only ((sampled (p 65) u (net 10).0.2).1,h.2) in
+  let ready : v 248 ≡ false = grind_qf only ((sampled (p 71) v prev.0.2).1,h.3) in
+  let bypass = (accepted u (p 71) v prev go).0 in
+  let pulse = (pipeline x (p 83) (p 87) next.0 next.1.1 next.1.3).0 in
+  let hit : x 862 ≡ true = grind_qf only (pulse,h.5) in
+  let clock = timing v q x e normal in
+  let done : x 223 ≡ false = grind only (hit,clock.0,clock.1,clock.4,clock.5,bypass) in
+  let at = accepted v q x e ready in
+  let still = idle p net h in
+  let end : End x = (done,still.0,still.1,still.2) in
+  ((start x (p 83) (p 87) next (hit,at.1 hit,at.0,end),clear),
+   hit,λ read _. (read,grind_qf only ((sampled q x e.0.2).1,read),done,at.1 hit))
+
+
+-- A low WSYNC decode preserves RDY by the physical response, across
+-- the final TXS, INX and fall-through BNE.
+ready-through : (cpu : Pads) → Open cpu → (t n : ℕ) → Ready cpu t →
+  ((i : ℕ) → t < i → i ≤ n → wsync (pin cpu i) ≡ false) →
+  (j : ℕ) → t < j → j ≤ n → (pin cpu j 89 || not (pin cpu j 1156)) ≡ true
+ready-through cpu advance t n head quiet j lo hi =
+  let e : j ≡ t + (j - (t + 1)) + 1 = omega only lo in
+  let high = ap (λ k. pin cpu k 89) e ∙ arrive (j - (t + 1)) (omega only (hi,lo)) in
+  grind_qf only high
+  where
+    arrive : (d : ℕ) → t + d < n → Ready cpu (t + d)
+    arrive zero _ = subst (Ready cpu) omega head
+    arrive (suc d) lt =
+      let a = advance (t + d) (arrive d (omega only lt)) (quiet (t + d + 1) omega (omega only lt)) in
+      subst (Ready cpu) omega a
+
+pub finish : (cpu p : Pads) (z n : ℕ) → Tracks cpu → Tracks p → Circuit cpu →
+  Return (cpu 51) (cpu 53) → ((j : ℕ) → p j ≡ cpu (6 * z + j)) →
+  Inputs p → p 81 1156 ≡ true → n ≡ z + 18 → Open cpu →
+  ((i : ℕ) → z + 12 < i → i ≤ n → wsync (pin cpu i) ≡ false) →
+  Both cpu n
+finish cpu p z n net local cell ret same h read time advance quiet =
+  let t = z + 12 in
+  let v = pin cpu t in let q = low cpu t in let x = pin cpu (t + 1) in
+  let prev : p 75 ≡ v = same 75 ∙ ap cpu omega in
+  let entry : p 81 ≡ x = same 81 ∙ ap cpu omega in
+  let clear = inactive v q x (net t).0 (cell t).1 (released cpu net cell ret t omega) in
+  let init = launch p local h (ap (λ w. w 67) prev ∙ clear.1) (subst Clear (sym entry) clear.0) in
+  let first : Both cpu t = (subst Seed entry init.0,subst Fetch entry (init.2 read)) in
+  let strobe = (drive (p 81) (p 83) (p 87) (local 13)).6.0 in
+  let accept : p 81 89 ≡ true = grind_qf only (strobe,h.5,(init.2 read init.1).1) in
+  let ready : Ready cpu t = ap (λ w. w 89) (sym entry) ∙ accept in
+  across cpu net cell t n first (ready-through cpu advance t n ready quiet) (omega only time)

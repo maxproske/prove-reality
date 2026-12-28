@@ -2,7 +2,8 @@
 
 Run after generating Ready and ResetVector into the output directory.
 Optional --audit checks the selected storage and keeper rules against
-an independent netlist directory. No trace, cartridge or CPU evaluator is required.
+an independent netlist directory and reports whether its storage list
+includes the reset tap 1036. No trace, cartridge or CPU evaluator is required.
 """
 
 import argparse
@@ -169,7 +170,8 @@ def audit(path):
     assert values[:N] == [int(pulls.get(n, False)) for n in range(N)]
     devices = list(zip(*[iter(values[N:])] * 3, strict=True))
     assert {(g, min(a, b), max(a, b)) for g, a, b in devices} == channels
-    assert not (store & set(numbers("exclude.txt")))
+    missing = store & set(numbers("exclude.txt"))
+    assert missing <= {1036}, sorted(missing)
     lines = (path / "keep.txt").read_text().splitlines()
     assert len(lines) == int(lines[0]) + 1
     candidates = defaultdict(list)
@@ -182,7 +184,9 @@ def audit(path):
     for n, rows in ks.items():
         for k in rows:
             assert k in candidates[n], (n, k)
-    print(f"Verified {kinds()} against {path}")
+    if missing:
+        print("Storage 1036 is outside this reference and requires a separate retention check.")
+    print(f"Compared {kinds()} against {path}, unmatched storage sites: {sorted(missing)}")
 
 
 def kinds():
@@ -503,6 +507,11 @@ isolates.update(n for (_, n), rule in reset[1].items() if rule[0] == "isolated")
 store.intersection_update(isolates | set(A + X + Y + S))
 assert all(len(adj[n]) == 1 and adj[n][0][0] == 710 and not pull[n] for n in cpu_store.latches)
 store.update(cpu_store.latches)
+# The reset tap is a floating, single-channel node whenever 943 is low.
+# Its storage rule is independent of the guards on clocked pass latches.
+assert adj[1036] == [(943, 67)] and not pull[1036]
+assert adj[67] == [(943, 449), (943, 1036), (1395, G)] and pull[67]
+store.add(1036)
 if options.audit is not None:
     audit(options.audit)
 silicon()

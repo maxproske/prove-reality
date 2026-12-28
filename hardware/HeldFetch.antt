@@ -15,6 +15,8 @@ from Rattle.dragster.crate.proofs.StartupLock use fetch as progress
 from Rattle.dragster.crate.proofs.FetchCycle use Core, Ready, Drive, instant
 from Rattle.dragster.crate.proofs.Bound use Fine
 from Rattle.dragster.crate.proofs.ChipPad use Edge, Tracks, drive, held
+from Rattle.dragster.crate.proofs.BranchPad use Grant
+from Rattle.dragster.crate.proofs.ScanSpan use span
 from Rattle.dragster.crate.proofs.HeldInstruction use
   Contacts, Timing, Stages, short, branch, indexed, stack,
   predecode, branches, termination, vector, timing, stages
@@ -228,9 +230,9 @@ delayed v q w e h t s state =
   (grind only busy,grind only rmw,grind only first,grind only push)
 
 pub advance : (v q w : Wire) → Edge v q w → Products w → Contacts v q w →
-  v 67 ≡ false → State v → State w × Fetch w
-advance v q w e rows h normal state =
-  let t = timing v q w e normal in let s = stages v q w e rows in
+  v 67 ≡ false → State v → Grant v → State w × Fetch w
+advance v q w e rows h normal state ok =
+  let t = timing v q w e normal in let s = stages v q w e rows ok in
   let read = fetch v q w e t state in
   ((phase v q w e h t s state.0 read,delayed v q w e h t s state),read)
 
@@ -308,31 +310,55 @@ Signals cpu i =
   Timing v q w × Fetch w
 
 edge : (cpu : Pads) → Tracks cpu → Circuit cpu → (i : ℕ) →
-  Seed (pin cpu i) → Seed (pin cpu (i + 1)) × Signals cpu i
-edge cpu net cell i seed =
+  Seed (pin cpu i) → Grant (pin cpu i) → Seed (pin cpu (i + 1)) × Signals cpu i
+edge cpu net cell i seed ok =
   let v = pin cpu i in let q = low cpu i in let w = pin cpu (i + 1) in
   let e = net i in let h = cell i in
   let quiet = inactive v q w e.0 h.1 seed.1 in
-  let step = advance v q w e (net (i + 1)).1.2 h.0 quiet.1 seed.0 in
+  let step = advance v q w e (net (i + 1)).1.2 h.0 quiet.1 seed.0 ok in
   ((step.0,quiet.0),(seed.0,quiet.1,quiet.2,quiet.3,timing v q w e quiet.1,step.1))
 
 abbrev pub Running : Pads → ℕ → Type 0
 Running cpu start = (i : ℕ) → start ≤ i → Signals cpu i
 
-pub run : (cpu : Pads) (z : ℕ) → Tracks cpu → Circuit cpu →
-  Seed (pin cpu z) → Running cpu z
-run cpu z net cell seed i le =
-  let settle = walk (i - z) in
-  (edge cpu net cell i (subst (λ k. Seed (pin cpu k)) (omega only le) settle)).1
-  where
-    walk : (n : ℕ) → Seed (pin cpu (z + n))
-    walk zero = subst (λ k. Seed (pin cpu k)) omega seed
-    walk (suc n) = subst (λ k. Seed (pin cpu k)) omega (edge cpu net cell (z + n) (walk n)).0
+pub held-step : (cpu : Pads) → Tracks cpu → Circuit cpu → (i : ℕ) →
+  Seed (pin cpu i) → Grant (pin cpu i) →
+  Seed (pin cpu (i + 1)) × Fetch (pin cpu (i + 1))
+held-step cpu net cell i seed ok =
+  let e = edge cpu net cell i seed ok in (e.0,e.1.5)
 
-pub cold : (cpu : Pads) → Tracks cpu → Circuit cpu → Return (cpu 51) (cpu 53) → Running cpu 9
-cold cpu net cell ret =
-  run cpu 9 net cell (prime (cpu 45) (cpu 47) (cpu 51) (cpu 53) (cpu 57) (cpu 59) (cpu 63)
-    (net 7) (net 8) (net 9) (cell 8).1 ret)
+initial : (cpu : Pads) → Tracks cpu → Circuit cpu → Return (cpu 51) (cpu 53) → Seed (cpu 57)
+initial cpu net cell ret =
+  prime (cpu 45) (cpu 47) (cpu 51) (cpu 53) (cpu 57) (cpu 59) (cpu 63)
+    (net 7) (net 8) (net 9) (cell 8).1 ret
+
+-- Only interrupt and reset state must propagate over every physical
+-- clock. This step has no condition on RDY, SYNC or the timing chain.
+pub released : (cpu : Pads) → Tracks cpu → Circuit cpu → Return (cpu 51) (cpu 53) →
+  (i : ℕ) → 9 ≤ i → Clear (pin cpu i)
+released cpu net cell ret i after =
+  subst (λ j. Clear (pin cpu j)) (omega only after) (walk (i - 9))
+  where
+    walk : (n : ℕ) → Clear (pin cpu (9 + n))
+    walk zero = (initial cpu net cell ret).1
+    walk (suc n) =
+      let k = 9 + n in
+      let next = inactive (pin cpu k) (low cpu k) (pin cpu (k + 1))
+        (net k).0 (cell k).1 (walk n) in
+      subst (λ j. Clear (pin cpu j)) omega next.0
+
+-- The first three timing transitions use the known fetch strobe
+-- and RDY from the preceding read on each of the next two cycles.
+pub opening : (p : Pads) → Tracks p → Circuit p → Return (p 51) (p 53) →
+  p 59 879 ≡ true → p 63 89 ≡ true → p 69 89 ≡ true →
+  Signals p 9 × Signals p 10 × Signals p 11
+opening p net cell ret pulse ready again =
+  let a = drive (p 57) (p 59) (p 63) (net 9) in
+  let b = drive (p 63) (p 65) (p 69) (net 10) in
+  let x = edge p net cell 9 (initial p net cell ret) (grind_qf only (a.6.0,pulse)) in
+  let y = edge p net cell 10 x.0 (grind_qf only (a.4,ready)) in
+  let z = edge p net cell 11 y.0 (grind_qf only (b.4,again)) in
+  (x.1,y.1,z.1)
 
 -- The fetch boundary precedes the addressed high by one clock in
 -- Processor.Cursor. 862 is the internal timing signal driving SYNC.
@@ -417,3 +443,64 @@ core cpu z R net scan save execute =
     (next.0,λ valid ok.
      let after = next.1 valid ok in
      ((omega only (state.0.0,later),after.0),after.1)))
+
+-- Transfer the inductive timing state only across actual bus actions.
+-- Valid follows from the driven directions and board response in
+-- FetchCycle. No hypothesis of permanently high RDY is needed.
+abbrev pub Live : Pads → ℕ → Data → Data
+Live cpu z R c t =
+  Boundary cpu z R c t × Seed (pin cpu (t + 1)) × Fetch (pin cpu (t + 1))
+
+abbrev pub Both : Pads → ℕ → Type 0
+Both cpu i = Seed (pin cpu (i + 1)) × Fetch (pin cpu (i + 1))
+
+pub across : (cpu : Pads) → Tracks cpu → Circuit cpu → (t n : ℕ) → Both cpu t →
+  ((j : ℕ) → t < j → j ≤ n → (pin cpu j 89 || not (pin cpu j 1156)) ≡ true) →
+  t ≤ n → Both cpu n
+across cpu net cell t n seed window le =
+  subst (Both cpu) (omega only le) (walk (n - t) (omega only le))
+  where
+    walk : (d : ℕ) → t + d ≤ n → Both cpu (t + d)
+    walk zero _ = subst (Both cpu) omega seed
+    walk (suc d) hi =
+      let k = t + d in
+      let old = walk d (omega only hi) in
+      let h = drive (pin cpu k) (low cpu k) (pin cpu (k + 1)) (net k) in
+      let now = window (k + 1) omega (omega only hi) in
+      let ok : Grant (pin cpu (k + 1)) = grind_qf only (now,h.3,h.4) in
+      let next : Both cpu (k + 1) = held-step cpu net cell (k + 1) old.0 ok in
+      subst (Both cpu) omega next
+
+levels : (cpu : Pads) → Tracks cpu → (i : ℕ) → Fetch (pin cpu i) →
+  pin cpu i 862 ≡ true → Polarity (pin cpu i) (low cpu i)
+levels cpu net i read hit =
+  let v = pin cpu i in let e = net i in let h = read hit in
+  let take = (drive v (low cpu i) (pin cpu (i + 1)) e).6.0 in
+  (sync v e.1.7 ∙ hit,h.0,h.1,grind_qf only (take,h.1,hit),h.2,h.3)
+
+pub guarded : (cpu : Pads) (z : ℕ) (R : Data) → Tracks cpu → Circuit cpu →
+  Retain cpu z R → Active cpu z R → Core cpu (Live cpu z R)
+guarded cpu z R net cell save execute =
+  (λ c t live stop.
+    let at = live.0.0 in let i = t + 1 in
+    let v = pin cpu i in let q = low cpu i in let w = pin cpu (i + 1) in
+    let go = levels cpu net i live.2 at.1 in
+    let inhibit = go.2 ∙ ap not stop in
+    let saved = held v q w (net i) inhibit in
+    let step = edge cpu net cell i live.1 (grind_qf only at.1) in
+    let clk = step.1.4.0 in
+    let next : At cpu z i = (omega only at.0,grind_qf only (inhibit,at.1,clk)) in
+    let frozen : Frozen cpu t =
+      (stop,inhibit,(drive v q w (net i)).1 ∙ inhibit,saved.0,saved.1,go,
+       levels cpu net (i + 1) step.1.5 next.1) in
+    (inhibit,((next,save c t at frozen live.0.1),step.0,step.1.5)),
+   λ c t live go.
+    let next = execute c t live.0 go in
+    let later = progress (port cpu instant) (λ d. d.0)
+      (λ d a. omega,λ d a x. omega) c (t,[]) in
+    (next.0,λ valid ok.
+     let after = next.1 valid ok in
+     let slots = step Cursor (port cpu instant) c (t,[]) in
+     let end = across cpu net cell t slots.1.0 (live.1,live.2)
+       (span cpu c t valid) (omega only later) in
+     (((omega only (live.0.0.0,later),after.0),after.1),end.0,end.1)))

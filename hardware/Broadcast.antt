@@ -24,11 +24,12 @@ from Rattle.dragster.crate.proofs.SocketBus use samples, Socket as Responses, me
 from Rattle.dragster.crate.proofs.FetchWait use connect as service
 from Rattle.dragster.crate.proofs.Erase use Clear as ClearRam, equal as cleared
 from Rattle.dragster.crate.proofs.Untimed use cut as reached-state
-from Rattle.dragster.crate.proofs.FetchCycle use Core as ProcessorCore
+from Rattle.dragster.crate.proofs.FetchCycle use Core as ProcessorCore, propagate as propagate-ready
+from Rattle.dragster.crate.proofs.LastSeed use finish as final-seed
 from Rattle.dragster.crate.proofs.HeldFetch use
   Circuit as HeldCircuit, Data as HeldData, Retain as HeldRetain,
-  Active as HeldActive, Boundary as HeldBoundary, At as HeldAt,
-  Return as HeldReturn, cold as held-cold, core as held-core
+  Active as HeldActive, Live as HeldBoundary, At as HeldAt,
+  Return as HeldReturn, guarded as held-core
 from Rattle.dragster.crate.proofs.ReadDirection use sync as pad-sync
 from Rattle.dragster.crate.proofs.Processor use System, From, At as Live, total, live, onward, output as all-writes, pin, continue
 from Rattle.dragster.crate.proofs.RasterLock use seed as epoch-time
@@ -37,7 +38,7 @@ from Prim.Native.Nat use suc, zero
 from Rattle.dragster.crate.proofs.ClockPad use Phi2Pad, phi2
 from std.Path use ap, subst, sym, fun_ext, ◌∙◌
 from Rattle.dragster.specs.Position use DelayCode, Initialized, Prologue, BootCode
-from Rattle.dragster.crate.proofs.BranchPad use Circuit as ReadCircuit, Inputs as LastInputs
+from Rattle.dragster.crate.proofs.BranchPad use Sampled as ReadCircuit, Inputs as LastInputs
 from Rattle.dragster.crate.proofs.LoopControl use
   Read as PinRead, Entry as PinEntry, entry as entry-pins, decoders as indexed-decode, gap as slot-pins,
   Tail as PinTail, tail as tail-pins, Launch as PinLaunch, retries as slot-retries,
@@ -50,6 +51,8 @@ from Rattle.dragster.crate.proofs.ResetStart use vector-read, vector-seeds
 from Rattle.dragster.crate.proofs.CpuSilicon use VectorCircuit, BootCircuit, ResetCircuit
 from Rattle.dragster.crate.proofs.CpuVectorClock use vector as vector-window, running as running-socket, boot as boot-window
 from Rattle.dragster.crate.proofs.CpuReset use Release, Seed as ResetSeed, network as reset-switches
+from Rattle.dragster.crate.proofs.CpuHold use Power, Asserted, pins as hold-pins,
+  window as reset-window-circuit, direction as reset-direction
 from Rattle.dragster.crate.proofs.CpuVectorHead use reads as vector-directions
 from Rattle.dragster.crate.proofs.CpuVector use load as vector-switches
 from Rattle.dragster.crate.proofs.CpuFirstClock use start as vector-start, running as running-switches
@@ -115,7 +118,8 @@ from Rattle.dragster.crate.proofs.Readout use Lane, finish, Storage, Source, Pla
 from Rattle.dragster.crate.proofs.ClockRun use Cable, Aligned, strip as connect-strip, advance as later-line
 from Rattle.dragster.crate.proofs.StartupBus use Store as CpuStore, sample as bus-sample, shift-transfer, route, capture, decoder as reset-decoder, Writes, Output as CpuOutput, Transfer, deliver, contact
 from Rattle.dragster.crate.proofs.FreeClock use levels, origin as start-index, found, Hit, Clock, skip, shifted, later, running as run-clock, wave
-from Rattle.dragster.crate.proofs.ResetHold use Pins as ResetPins, held as held-reset
+from Rattle.dragster.crate.proofs.ResetHold use Pins as ResetPins, held as held-reset,
+  Prefix as ResetPrefix, primed as inhibit-reset
 from Rattle.dragster.crate.proofs.GatedClock use
   Cold, cold as acquire-clock, window as window-gates, Laws, Delay, Group, Seed,
   reference, first as first-reset, prefix as reset-prefix,
@@ -625,7 +629,7 @@ Discharge v =
 
 abbrev pub Warm : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
 Warm s p m =
-  Discharge (s 15) × ResetPins p (32 + 6 * m) × Extra (skip s 2) (skip (reset-cpu p) 2) m
+  Discharge (s 15) × ResetPrefix p (32 + 6 * m) × Extra (skip s 2) (skip (reset-cpu p) 2) m
 
 abbrev Primed : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
 Primed s p m =
@@ -642,7 +646,7 @@ primed s p m gates delay group hit seed link h =
   let c = (link (k + 6)).1 ∙ pins.2 in
   let d = (link 12).1 ∙ pins.3 in let e = (link 13).1 ∙ pins.4 in
   let bound : (0 < k) × (k ≤ 3) = (grind_qf,grind_qf) in
-  let reset = held-reset p (32 + 6 * m) k (k + 3) (k + 6) 12 h.1
+  let reset = inhibit-reset p (32 + 6 * m) k (k + 3) (k + 6) 12 h.1
     bound.0 omega omega (omega only bound.1) omega a b c d e in
   let clear = reset-clear s gates delay group seed in
   (grind_qf only (clear.0,clear.1,h.0.0,h.0.1,h.0.2,h.0.3,h.0.4,h.0.5),reset)
@@ -5067,12 +5071,11 @@ ClockContact u v =
 abbrev pub ResetTrace : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
 ResetTrace s p m =
   let b = skip s 2 in let r = skip (reset-cpu p) 2 in
-  Discharge (s 15) × ResetPins p (32 + 6 * m) ×
+  Discharge (s 15) × Asserted p m ×
   ((i : ℕ) → i < 6 * (m + 12) → ClockContact (b (i + 3)) (b (i + 4))) ×
   ((i : ℕ) → i < m + 12 → let k = 6 * i in
-    Driver (r k) × (b (k + 4) 646 ≡ r k 1156) ×
-    (m ≤ i → (r (k + 5) 89 ≡ b (k + 8) 769) × (r (k + 6) 89 ≡ b (k + 9) 769)) ×
-    (m + 2 ≤ i → i < m + 9 → Direction (r (k + 3)) (r (k + 6))))
+    (b (k + 4) 646 ≡ r k 1156) ×
+    (m ≤ i → (r (k + 5) 89 ≡ b (k + 8) 769) × (r (k + 6) 89 ≡ b (k + 9) 769)))
 
 shift-edge : (b p : ℕ → Wire) (x y i : ℕ) → i + 3 ≡ x → i + 4 ≡ y →
   Edge (b (i + 3)) (b (i + 4)) (p i) → Edge (b x) (b y) (p i)
@@ -5089,13 +5092,14 @@ reset-slots s p m cable h i lt =
     let x = h.2 n l in let y = cable (3 + (6 * 2 + n)) in
     (x.0,y.0,ap (λ j. s j 124) omega ∙ y.2,x.1,x.2) in
   let pin = h.3 i lt in
+  let core = (cable (3 + (6 * 2 + k))).0.0 in
   (get k (omega only lt),
    shift-edge b r (k + 4) (k + 5) (k + 1) omega omega (get (k + 1) (omega only lt)),
    shift-edge b r (k + 5) (k + 6) (k + 2) omega omega (get (k + 2) (omega only lt)),
    shift-edge b r (k + 6) (k + 7) (k + 3) omega omega (get (k + 3) (omega only lt)),
    shift-edge b r (k + 7) (k + 8) (k + 4) omega omega (get (k + 4) (omega only lt)),
    shift-edge b r (k + 8) (k + 9) (k + 5) omega omega (get (k + 5) (omega only lt)),
-   pin.0,pin.1)
+   (core.15,core.18,core.19),pin.0)
 
 -- Move the boundary by the actual number of extra cycles, retaining
 -- the clocks and both adjacent RDY samples at the vector fetches.
@@ -5106,7 +5110,7 @@ released-slots s p m cable h i lt =
   let b = skip s 2 in let r = skip (reset-cpu p) 2 in
   let n = suc (suc m) in
   let x = reset-slots s p m cable h (m + i) (omega only lt) in
-  let y = (h.3 (m + i) (omega only lt)).2 omega in
+  let y = (h.3 (m + i) (omega only lt)).1 omega in
   let old : Six b r (6 * (m + i)) = (x.0,x.1,x.2,x.3,x.4,x.5,x.6,x.7,y.0,y.1) in
   let slide : (t : ℕ) → Six b r (6 * m + t) → Six (skip s n) (skip (reset-cpu p) n) t =
     λ t z.
@@ -5128,34 +5132,32 @@ released-slots s p m cable h i lt =
        ap (λ j. p j 89) omega ∙ z.9 ∙ ap (λ j. s j 769) omega) in
   slide (6 * i) (subst (Six b r) omega old)
 
+reset-cable : (s p : ℕ → Wire) (n : ℕ) → Cable s p → Cable (skip s n) (skip p n)
+reset-cable s p n cable i =
+  let hit = cable (6 * n + i) in (hit.0,hit.1,ap (λ j. s j 124) omega ∙ hit.2)
+
 read-reset : (tia chip : ℕ → Wire) (m : ℕ) →
   let s = window tia tia in let p = window tia chip in let n = suc (suc m) in
-  Cold tia → Laws tia → Cable tia chip → ResetTrace s p m →
+  Cold tia → Laws tia → Cable tia chip → ResetTrace s p m → Power p m →
   Warm s p m × ResetWires (skip s n) (skip (cpu-window tia chip) n)
-read-reset tia chip m before edges common trace =
+read-reset tia chip m before edges common trace power =
   let s = window tia tia in let p = window tia chip in let n = suc (suc m) in
-  let r = skip (cpu-window tia chip) n in let raw = skip (reset-cpu p) 2 in
+  let r = skip (cpu-window tia chip) n in let source = skip s n in let c = skip p n in
   let cable = (common-clock tia chip m common).0 in
   let warm : Warm s p m =
-    (trace.0,trace.1,λ i lt. reset-slots s p m cable trace i (omega only lt)) in
-  let start = acquire-clock tia before edges in
-  let low = (primed s p m (window-gates tia edges) (delayed s p cable) start.1
-    (found tia start.0).1 (first-pulse tia before edges).2 cable warm).1 in
-  let held : (k : ℕ) → k ≤ 9 → Direction (r k) (r (k + 3)) =
-    λ k le.
-      let t = 3 + (6 * n + k) in let u = 3 + (6 * n + (k + 3)) in
-      let cell = (trace.1 t omega (omega only le)).1 in
-      (cell.drive,(low u omega (omega only le)).0 ∙ sym (low t omega (omega only le)).0) in
-  let drive : (i k : ℕ) → 2 ≤ i → i < 9 → k ≡ 6 * i + 3 →
-      Direction (r k) (r (k + 3)) =
-    λ i k lo hi eq.
-      let d = (trace.3 (m + i) (omega only hi)).3 (omega only lo) (omega only hi) in
-      subst (Direction (r k)) (ap p (omega only eq))
-        (subst (λ v. Direction v (raw (6 * (m + i) + 6))) (ap p (omega only eq)) d) in
-  (warm,(released-slots s p m cable trace,held 3 omega,held 9 omega,
-    drive 2 15 omega omega omega,drive 3 21 omega omega omega,drive 4 27 omega omega omega,
-    drive 5 33 omega omega omega,drive 6 39 omega omega omega,drive 7 45 omega omega omega,
-    drive 8 51 omega omega omega))
+    (trace.0,hold-pins s p m cable power trace.1,
+     λ i lt. reset-slots s p m cable trace i (omega only lt)) in
+  let clk = (settle tia chip m before edges cable warm).0 in
+  let aligned = reset-cable s p n cable in
+  let timing = cpu-timing source c clk aligned in
+  let drive : (i : ℕ) → i < 9 → Direction (r (6 * i + 3)) (r (6 * i + 6)) =
+    λ i lt.
+      let d = reset-direction source c aligned timing (reset-window-circuit p m power) i lt in
+      subst (Direction (r (6 * i + 3))) (ap p omega)
+        (subst (λ v. Direction v (c (6 * i + 9))) (ap p omega) d) in
+  (warm,(released-slots s p m cable trace,
+    drive 0 omega,drive 1 omega,drive 2 omega,drive 3 omega,drive 4 omega,
+    drive 5 omega,drive 6 omega,drive 7 omega,drive 8 omega))
 
 
 -- The early reset prefix fixes both R/W directions before the board
@@ -5206,8 +5208,7 @@ reset-network tia chip extra before edges common warm reset high circuit =
   let source = skip s n in let raw = skip (cpu-window tia chip) n in
   let c = skip p n in let r = λ (i : ℕ). c (3 + i) in
   let cable = (common-clock tia chip extra common).0 in
-  let aligned : Cable source c = λ i.
-    let hit = cable (6 * n + i) in (hit.0,hit.1,ap (λ j. s j 124) omega ∙ hit.2) in
+  let aligned = reset-cable s p n cable in
   let setup = settle tia chip extra before edges cable warm in
   let start = acquire-clock tia before edges in
   let init = primed s p extra (window-gates tia edges) (delayed s p cable) start.1
@@ -5234,7 +5235,7 @@ pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 16
   let d = cold-state initial extra beam in let c = registers (cpu 5) in
   let row = (extra + 46) / 76 in let phase = (extra + 46) % 76 in
   ColdStart tia → Laws tia → Cable tia chip → ResetTrace s (window tia chip) extra →
-  Release (prefix raw) → ResetCircuit (skip (window tia chip) (suc (suc extra))) →
+  Release (prefix raw) → Power (window tia chip) extra →
   LoopWires rom (run Machine (bus rom keys) 4 c d).0 beam cpu w →
   let b = bus rom keys in let after = run Machine b 1028 c d in
   ReadCircuit cpu → Responses rom (socket-origin raw) d.ram →
@@ -5245,7 +5246,7 @@ pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 16
   k ≤ n → pc k ≡ TOP → pc n ≡ 0xF226 →
   Frame rom keys c d vector-cpu beam gain noise n
 cold-television rom bound lift fastest checks font program hw initial chip tia extra gain noise
-    cold edges common power high circuit-reset devices
+    cold edges common power high chip-law devices
     silicon socket cell R save execute seed io tracks limits k n le top end =
   let before : Cold tia = λ i lo hi. cold i lo (omega only hi) in
   let gap = cold (start-index tia + 12) omega omega in
@@ -5257,7 +5258,8 @@ cold-television rom bound lift fastest checks font program hw initial chip tia e
   let w = startup-waits extra in
   let ready = board-ready beam cpu io tracks in let wires = board-wires beam cpu tracks in
   let gates = input-ports beam io in let video = sync-driver beam io in
-  let startup = read-reset tia chip extra before edges common power in
+  let startup = read-reset tia chip extra before edges common power chip-law in
+  let circuit-reset = reset-window-circuit (window tia chip) extra chip-law in
   let warm = startup.0 in let reset = startup.1 in
   let start = reset-network tia chip extra before edges common warm reset high circuit-reset in
   let networks = start.0 in let boot = start.1 in
@@ -5325,9 +5327,8 @@ cold-television rom bound lift fastest checks font program hw initial chip tia e
       let stamp = elapsed-time extra w (elapsed w) time in
       let distance : cut.1.beam.now ≡ q + 2073 = omega only (low,prefix.5,stamp 255,stamp 67) in
       let tracks = pin-tracks beam cpu cpu 0 board.0 board.1 silicon (λ j. ap cpu omega) in
-      let scan = held-cold cpu tracks cell prefix.10 in
       let B = HeldBoundary cpu 9 R in
-      let proc = held-core cpu 9 R tracks scan save execute in
+      let proc = held-core cpu 9 R tracks cell save execute in
       -- The final fetch is the wrap fetch at 255. Its SYNC level gives 862.
       let loaded = prefix.2 255 omega in
       let off : stall cut.1.beam ≡ 0 = grind only (done.5) in
@@ -5338,7 +5339,13 @@ cold-television rom bound lift fastest checks font program hw initial chip tia e
       let sync = pad-sync (pin cpu (cut.1.beam.now + 1)) (tracks (cut.1.beam.now + 1)).1.7 in
       let at : HeldAt cpu 9 cut.1.beam.now =
         (omega only prefix.5,sym sync ∙ high) in
-      let fetch : B cut.0 cut.1.beam.now = (at,seed) in
+      let f = clear-frame cpu w 255 in let z = elapsed w 255 in
+      let final = pin-tracks beam cpu f z board.0 board.1 silicon (frame-sample cpu w 255) in
+      let live = final-seed cpu f z cut.1.beam.now tracks final cell prefix.10 (frame-sample cpu w 255)
+        prefix.7 (prefix.9 13 omega omega).1 prefix.5
+        (propagate-ready beam cpu board.0 board.1 gates wires ready)
+        (λ i lo hi. (cold i (omega only (lo,elapsed-le w 67 255 omega)) (omega only (hi,prefix.5))).1) in
+      let fetch : B cut.0 cut.1.beam.now = ((at,seed),live.0,live.1) in
       let boot = service rom beam cpu q d.ram cut.0 cut.1 B hw.1.4 placed ram sock proc fetch
         (omega only distance) (omega only (done.6,distance)) done.5
         (λ j lo hi. (cold j (omega only (lo,low)) (omega only (hi,prefix.5))).1)
