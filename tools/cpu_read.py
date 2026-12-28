@@ -12,7 +12,9 @@ def statements(module, name):
     text = (HARDWARE / f"{module}.antt").read_text()
     block = text.split(f"\n{name} ", 1)[1].split("\n\n", 1)[0]
     return [
-        s.strip().removesuffix(" ×") for s in block.splitlines()[1:] if s.strip().startswith("(")
+        s.strip().removesuffix(" ×")
+        for s in block.replace("\n    ", " ").splitlines()[1:]
+        if s.strip().startswith("(")
     ]
 
 
@@ -64,7 +66,7 @@ def setup(adj, pull, store, keeper):
     # Each added storage bit has a single clock-controlled channel.
     # 1373 may change during a stalled operand read and is not a storage bit.
     selected = {402, 759, 1161, 792, 1528, 1533}
-    for n in (559, 1176):
+    for n in (559, 1176, 799, 1252):
         assert len(adj[n]) == 1 and adj[n][0][0] == 943 and not pull[n]
         for bit in (0, 1):
             keeper(n, bit, [(943, 0)], [943])
@@ -73,6 +75,11 @@ def setup(adj, pull, store, keeper):
             if rhs[0] in "vqw" and rhs[0] != w and len(tests) == 1 and n != 1373:
                 assert tests[0][1] is False and int(rhs[2:]) == n
                 selected.add(n)
+    selected.update({729, 1126, 1452, 1693, 760, 675, 758, 361, 955, 894, 369, 829, 1669, 1690})
+    for bit in (0, 1):
+        for n, other in [(330, 807), (1032, 297)]:
+            keeper(n, bit, [(other, 1 - bit)], [943])
+    keeper(698, 1, [(1290, 1), (1481, 0)], [1126])
     for n in selected:
         assert len(adj[n]) == 1 and not pull[n] and adj[n][0][0] in (943, 710), (n, adj[n])
     store.update(selected)
@@ -122,9 +129,11 @@ from Rattle.dragster.crate.proofs.Tia use Wire
 from Rattle.dragster.crate.proofs.CpuConduction use Chip, high, low, pass, shut, isolated
 from Rattle.dragster.crate.proofs.CpuSilicon use switches
 from Rattle.dragster.crate.proofs.ReadDirection use
-  Phis, Request, Products, Pipeline, Refresh, Interlock, Terminate, Sync
+  Phis, Request, Products, Pipeline, Refresh, Interlock, Terminate, Sync, Inputs
 from Rattle.dragster.crate.proofs.BranchPad use Protected, GuardedDelay, Grant, Sampled
-from Rattle.dragster.crate.proofs.Ready use clocks
+from Rattle.dragster.crate.proofs.Ready use clocks, Load
+from Rattle.dragster.crate.proofs.HeldInstruction use Contacts, Decoder, Vector
+from Rattle.dragster.crate.proofs.HeldFetch use Circuit
 from Rattle.dragster.crate.proofs.FreeClock use Clock, levels, wave
 from Rattle.dragster.crate.proofs.ClockRun use Cable
 
@@ -336,6 +345,54 @@ timing v q w a h hi off =
             f"λ z. {k1} z ({prev},refl) ({off},refl) in grind_qf only (k0,k1))"
         )
 
+    # The two loaded cross-coupled inverters are complementary at
+    # every observed clock level. When 943 closes their feedback
+    # holds, even if the corresponding external input changes.
+    for n, inv, select in [(854, 975, 995), (330, 807, 538), (1032, 297, 284)]:
+        code[f"hold{n}"] = f"""hold{n} : (u v w : Wire) → Chip switches u v → Chip switches v w →
+  w 943 ≡ false → w {n} ≡ v {n}
+hold{n} u v w a b off =
+  let paired : v {inv} ≡ not (v {n}) = grind_qf only
+    ({gate(n)} u v a,{gate(inv)} u v a,{gate(select)} u v a) in
+  let lo : v {n} ≡ false → w {n} ≡ false =
+    λ e. {guard(n, 0, [(inv, 1)], [943], "b")} e (paired ∙ ap not e,refl) (off,refl) in
+  let hi : v {n} ≡ true → w {n} ≡ true =
+    λ e. {guard(n, 1, [(inv, 0)], [943], "b")} e (paired ∙ ap not e,refl) (off,refl) in
+  grind_qf only (lo,hi)
+"""
+
+    # With 248 high and 1126 low, 698 drives the input of its own
+    # latch through two inverters. Both feedback keepers are needed.
+    assert len(ks[698]) == 1 and ks[698][0] == (1, [(1290, 1), (1481, 0)], [1126])
+    code["vectorhold"] = f"""vectorhold : (u v w : Wire) → Chip switches u v → Chip switches v w →
+  v 248 ≡ true → v 1126 ≡ false → w 248 ≡ true → w 1126 ≡ false → w 698 ≡ v 698
+vectorhold u v w a b enabled clear drive off =
+  let inv = {gate(1481)} u v a in
+  let back : v 1290 ≡ v 698 = grind_qf only ({gate(1290)} u v a,inv,enabled,clear) in
+  let lo : v 698 ≡ false → w 698 ≡ false =
+    λ e. (b.1 698).1.0 e (back ∙ e,(inv ∙ ap not e,refl)) (drive,refl) in
+  let hi : v 698 ≡ true → w 698 ≡ true =
+    λ e. (b.1 698).0 e (back ∙ e,(inv ∙ ap not e,refl)) (off,refl) in
+  grind_qf only (lo,hi)
+"""
+
+    code["nmi"] = f"""nmi : (v q w : Wire) → Chip switches v q → Chip switches q w →
+  w 943 ≡ true → w 710 ≡ false → w 1693 ≡ q 264
+nmi v q w a h hi off =
+  let prev = {gate(264)} v q a in
+  let back = {gate(1312)} v q a in
+  let front = gate264 q w h in
+  let hold = gate1312 q w h in
+  let link = pass switches q w 1693 264 264 [] h refl refl hi hi refl refl in
+  let mask = isolated switches q w 1291 h refl refl refl refl (shut off refl) in
+  let stored = isolated switches q w 1149 h refl refl refl refl (shut off refl) in
+  let lo : q 1693 ≡ false → q 264 ≡ false → q 1312 ≡ true → w 1291 ≡ false → w 1693 ≡ false =
+    λ i j k l. {guard(1693, 0, [(264, 0), (1312, 1)], [1291], "h")} i (j,(k,refl)) (l,refl) in
+  let highbit : q 1693 ≡ true → q 264 ≡ true → q 1312 ≡ false → w 1149 ≡ false → w 1693 ≡ true =
+    λ i j k l. {guard(1693, 1, [(264, 1), (1312, 0)], [1149], "h")} i (j,(k,refl)) (l,refl) in
+  grind_qf only (prev,back,front,hold,link,mask,stored,lo,highbit)
+"""
+
     stable_args = "x q r a b qon qoff ron roff"
     stable_ty = """(x q r : Wire) → Chip switches x q → Chip switches q r →
   q 710 ≡ true → q 943 ≡ false → r 710 ≡ true → r 943 ≡ false → """
@@ -354,6 +411,19 @@ timing v q w a h hi off =
 
         if n in [710, 943]:
             proof = "ron ∙ sym qon" if n == 710 else "roff ∙ sym qoff"
+        elif n in (854, 330, 1032):
+            proof = f"hold{n} x q r a b roff"
+        elif n == 698:
+            proof = use(
+                link(698, 1290, ("x", "q", "a"), "qon"),
+                link(698, 1290, ("q", "r", "b"), "ron"),
+                f"{gate(1290)} x q a",
+                "gate1290 q r b",
+                same(248),
+                same(1126),
+                "vectorhold x q r a b",
+            )
+
         elif n == 1132:
             # The two regenerative cases use the keeper. If either
             # pull-down is driven, its gate suffices.
@@ -505,6 +575,10 @@ branch {args} =
   timing q r p qr rp pon poff
 """
 
+    def falling(n):
+        assert n in store
+        return fixed(n, "x", "q", "xq", "qoff") + " ∙\n     " + fixed(n, "v", "x", "vx", "xoff")
+
     def derive(name, w, n, tests, rhs):
         last = name == "Interlock" and w == "q" and n in late
         rule = (
@@ -514,6 +588,42 @@ branch {args} =
         )
         ctx = " ".join(rule)
         bind = ("λ " + " ".join(f"t{j}" for j in range(len(tests))) + ". ") if tests else ""
+        if name == "Inputs" and rhs == "true":
+            return f"pads.{[159, 103, 1297].index(n)}"
+        if name == "Inputs" and n in (854, 330, 1032) and w == "q":
+            return bind + f"hold{n} v x q vx xq qoff ∙ hold{n} u v x uv vx xoff"
+        if name == "Vector" and n == 698 and rhs == "v 698":
+            same(698)
+            return (
+                bind
+                + f"""let keep1126 = {fixed(1126, "v", "x", "vx", "xoff")} in
+     let low1126 : x 1126 ≡ false = sym ({fixed(1126, "x", "q", "xq", "qoff")}) ∙ t3 in
+     let keep197 = {fixed(197, "v", "x", "vx", "xoff")} in
+     let control : x 248 ≡ v 248 = grind_qf only
+       (keep197,{gate(198)} u v uv,gate198 v x vx,stage248 u v uv,stage248 v x vx) in
+     let enable : x 248 ≡ true = sym (same248 v x q vx xq xon xoff qon qoff) ∙ t2 in
+     same698 v x q vx xq xon xoff qon qoff ∙
+       vectorhold u v x uv vx (sym control ∙ enable) (sym keep1126 ∙ low1126) enable low1126"""
+            )
+        if name == "Inputs" and n == 1132 and w == "q":
+            same(1132)
+            return f"""λ _ _ active.
+     let mask = {gate(717)} u v uv in
+     let before : v 1132 ≡ false = grind_qf only (mask,active) in
+     let after : x 1036 ≡ false = {fixed(1036, "v", "x", "vx", "xoff")} ∙ grind_qf only (mask,active) in
+     let lowbit : v 1087 ≡ false = grind_qf only ({gate(1087)} u v uv,active) in
+     same1132 v x q vx xq xon xoff qon qoff ∙
+       {guard(1132, 0, [(717, 1), (1087, 0)], [1036], "vx")} before (active,(lowbit,refl)) (after,refl) ∙ sym lowbit"""
+        if name == "Inputs" and n == 1693 and w == "w":
+            return (
+                bind
+                + f"""nmi p s w ps sw won woff ∙
+     sym (pass switches p s 1693 264 264 [] ps refl refl son son refl refl) ∙
+     nmi r p s rp ps son soff ∙
+     sym (pass switches r p 1693 264 264 [] rp refl refl pon pon refl refl) ∙
+     nmi q r p qr rp pon poff ∙ {nextlow(264)}"""
+            )
+
         if rhs.startswith("not "):
             clip = 943 if (n in (571, 1083, 1605) or tests == [(943, False)]) else None
             func = "stage539" if n == 539 else gate(n, clip)
@@ -540,13 +650,7 @@ branch {args} =
         if len(tests) == 1:
             assert n == m and not tests[0][1]
             if w == "q":
-                assert n in store
-                return (
-                    bind
-                    + fixed(n, "x", "q", "xq", "qoff")
-                    + " ∙\n     "
-                    + fixed(n, "v", "x", "vx", "xoff")
-                )
+                return bind + falling(n)
             return bind + through(n, n not in late)
         if n == 554:
             return bind + "branch " + args
@@ -583,13 +687,89 @@ branch {args} =
         f"pub edge : {prefix}Protected v q w\nedge {args} =\n  (" + ",\n   ".join(groups) + ")\n"
     )
 
+    def load():
+        taps = [
+            "λ ok. low switches u v 539 [ 558 ] uv refl ((let bit : v 445 ≡ true = grind_qf only ok in bit),refl)",
+            f"grind_qf only ({gate(445)} u v uv)",
+            "λ ok. " + link(1011, 862, ("u", "v", "uv"), "ok"),
+            falling(1011),
+            f"grind_qf only ({gate(1214)} x q xq)",
+            f"grind_qf only ({gate(827)} x q xq)",
+            "λ a b. low switches x q 1077 [ 380, 558 ] xq refl (a,(b,refl))",
+        ]
+        # Ready.Load fixes all eight lanes, in order. Its fields
+        # check each mask, inverter and destination independently.
+        for src, pd, mask, inv, mid, reg in [
+            (93, 758, 1622, 409, 724, 310),
+            (1319, 361, 809, 1641, 237, 119),
+            (111, 955, 1671, 571, 343, 1300),
+            (1281, 894, 1587, 1083, 1590, 1620),
+            (1075, 369, 540, 227, 703, 927),
+            (1588, 829, 667, 928, 1378, 1609),
+            (374, 1669, 1460, 1309, 74, 1675),
+            (62, 1690, 1410, 1605, 1183, 541),
+        ]:
+            items = [
+                f"grind_qf only ({gate(src)} u v uv)",
+                "λ ok. " + link(pd, src, ("u", "v", "uv"), "ok"),
+                falling(pd),
+                f"grind_qf only ({gate(mask)} x q xq)",
+                f"grind_qf only ({gate(inv, 943)} x q xq qoff)",
+                "λ ok. " + link(mid, inv, ("x", "q", "xq"), "ok"),
+                "λ ok. " + link(reg, mid, ("x", "q", "xq"), "ok", "qon"),
+            ]
+            taps.append("(" + ",\n    ".join(items) + ")")
+        return "(" + ",\n   ".join(taps) + ")"
+
+    code["load"] = f"fetchLoad : {prefix}Load v q\nfetchLoad {args} =\n  {load()}\n"
+    code["pads"] = """abbrev pub External : Wire → Type 0
+External v = (v 159 ≡ true) × (v 103 ≡ true) × (v 1297 ≡ true)
+"""
+    for name, count, ty in [
+        ("Decoder", 15, "Decoder v q"),
+        ("Vector", 15, "Vector v q w"),
+        ("Inputs", 45, "Inputs v q w"),
+    ]:
+        mod = "ReadDirection" if name == "Inputs" else "HeldInstruction"
+        lines = statements(mod, name)
+        assert len(lines) == count, (name, len(lines))
+        parts = ["fetchLoad " + args] if name == "Decoder" else []
+        for i, line in enumerate(lines):
+            # Here one of the enabling conditions is a disjunction of
+            # gates on the preceding sample. The proof needs only 717.
+            if name == "Inputs" and i == 25:
+                assert line.endswith("v 717 ≡ true → q 1132 ≡ v 1087)")
+                parts.append(derive(name, "q", 1132, [], "v 1087"))
+            else:
+                parts.append(derive(name, *record(adj, line)))
+        label = "prove" + name
+        ext, ev = ("External v → ", " pads") if name == "Inputs" else ("", "")
+        body = "(" + ",\n   ".join(parts) + ")"
+        code[label] = f"{label} : {prefix}{ext}{ty}\n{label} {args}{ev} =\n  {body}\n"
+    code["combined"] = f"""contacts : {prefix}External v → Contacts v q w × Inputs v q w
+contacts {args} pads =
+  ((proveDecoder {args},proveVector {args}),proveInputs {args} pads)
+"""
+
+    code["observe"] = f"""observe : {prefix}
+  Protected v q w × (External v → Contacts v q w × Inputs v q w)
+observe {args} =
+  (edge {args},
+   contacts {args})
+"""
+
     # One consecutive-sample law, with no observation for an older
     # high/low pair and no new condition on the length of a stall.
     code["stream"] = """abbrev pub Conduction : (ℕ → Wire) → Type 0
 Conduction c = (i : ℕ) → Chip switches (c i) (c (i + 1))
 
-pub sampled : (b c : ℕ → Wire) → Clock b → Cable b c → Conduction c → Sampled c
-sampled b c clk cable chip n =
+abbrev pub Enabled : (ℕ → Wire) → Type 0
+Enabled c = (n : ℕ) → External (c (6 * n + 3))
+
+observed : (b c : ℕ → Wire) → Clock b → Cable b c → Conduction c →
+  (n : ℕ) → let k = 6 * n in let v = c (k + 3) in let q = c (k + 5) in let w = c (k + 9) in
+  Protected v q w × (External v → Contacts v q w × Inputs v q w)
+observed b c clk cable chip n =
   let k = 6 * n in
   let level = wave b n clk in
   let hi : b (k + 9) 1123 ≡ true = ap (λ t. b t 1123) omega ∙ (levels b (n + 1) clk).0 in
@@ -606,7 +786,7 @@ sampled b c clk cable chip n =
         w = name[0]
         levels.append(f"({w}clk.1 ∙ {w}in)" if gate_number == 943 else f"({w}clk.0 ∙ ap not {w}in)")
     code["stream"] += (
-        "  edge "
+        "  observe "
         + " ".join(f"(c (k + {j}))" for j in range(2, 10))
         + "\n    "
         + " ".join(
@@ -617,4 +797,16 @@ sampled b c clk cable chip n =
         + "\n    ".join(levels)
         + "\n"
     )
+    code[
+        "public"
+    ] = """pub sampled : (b c : ℕ → Wire) → Clock b → Cable b c → Conduction c → Sampled c
+sampled b c clk cable chip n = (observed b c clk cable chip n).0
+
+pub held : (b c : ℕ → Wire) → Clock b → Cable b c → Conduction c → Enabled c → Circuit c
+held b c clk cable chip inputs n =
+  let v = c (6 * n + 3) in let q = c (6 * n + 5) in
+  subst (λ i. Contacts v q (c i) × Inputs v q (c i))
+    (let eq : 6 * n + 9 ≡ 6 * (n + 1) + 3 = omega in eq)
+    ((observed b c clk cable chip n).1 (inputs n))
+"""
     write("CpuRead", "\n".join([HEADER, *code.values()]))

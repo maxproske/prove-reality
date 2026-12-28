@@ -183,6 +183,7 @@ def audit(path):
         count, *tail = row[2 * length:]
         if tail[count:] == [0]:
             candidates[n].append((bit, old, sorted(tail[:count])))
+    assert "698 0 2 1290 0 1481 1 0 1 248" in lines[1:]
     for n, rows in ks.items():
         for k in rows:
             if k in candidates[n]:
@@ -195,7 +196,7 @@ def audit(path):
 
 
 def kinds():
-    return f"{len(channels)} normalized channels, {len(store)} storage nodes, {sum(map(len, ks.values()))} keepers"
+    return f"{len(channels)} normalized channels, {len(store)} storage nodes, {sum(map(len, ks.values())) + 1} keepers"
 
 
 def bitstr(b):
@@ -212,9 +213,13 @@ def levels(ls):
 
 
 def row(n):
+    guarded = [(b, old, [(g, 0) for g in off]) for b, old, off in ks[n]]
+    if n == 698:
+        # The low feedback path through 912 is enabled when 248 is high.
+        guarded.append((0, [(1290, 0), (1481, 1)], [(248, 1)]))
     keep = series(
-        f"({bitstr(b)}, {levels(old)}, {levels((g, 0) for g in off)})"
-        for b, old, off in ks[n]
+        f"({bitstr(b)}, {levels(old)}, {levels(post)})"
+        for b, old, post in guarded
     )
     return f"({series(adj[n])}, {bitstr(pull[n])}, {bitstr(n in store)}, {keep})"
 

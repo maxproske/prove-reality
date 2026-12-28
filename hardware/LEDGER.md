@@ -1,6 +1,6 @@
 # Dragster proof ledger
 
-## Premises left after deriving the running read direction
+## Premises left after deriving the held fetch circuit
 
 **16 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
@@ -11,7 +11,7 @@ and both decoders. The 22 outer proof arguments break down as follows.
 | Checked on the original cartridge | 7 | `Bound`, `Lift`, `Fastest 167`, `Stages × Kernel`, `Font`, `Program`, `Hardware` |
 | Clock and reset | 5 | `ColdStart`, `Laws`, `Cable`, `Asserted`, `Release` |
 | CPU switches and clearing loop | 2 | `Conduction`, `LoopWires` |
-| Running bus and CPU | 5 | `Responses`, `HeldCircuit`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
+| Running bus and CPU | 5 | `Responses`, `Enabled`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
 | Beam and receiver | 3 | `PadSwitches`, `Harness`, `Bounds` |
 
 The remaining **15 outer** inputs need justification. The choice of
@@ -42,7 +42,10 @@ premise and the running read circuit. Only `Asserted` remains of `ResetTrace`.
 It fixes the low level of the external reset pin. The pad and harness
 laws now start at the first complete CPU clock after acquisition.
 The read proof uses a guarded keeper
-on node 1373 only when advancing or fetching.
+on node 1373 only when advancing or fetching. The same switch network
+supplies the instruction decoder, interrupt and reset circuitry and
+the eight data lanes. `Enabled` counts the three external inputs at
+the high sample of each running CPU clock.
 
 The conditions `k ≤ n`, `pc k ≡ TOP`, `pc n ≡ 0xF226` select a frame.
 The stronger `cold-receiver` result needs no PC or instruction index.
@@ -63,7 +66,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 06:59 UTC
+### Order of attack, 2026-12-28 07:10 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -75,7 +78,7 @@ switch law. A replay or a change of grouping earns zero.
 | Supply the reset and running input pins from board wiring | 1–2 | 0.3–0.4 |
 | Derive the clearing loop including stalled stores | 1 | 0.2–0.3 |
 | Close the running CPU relation and its startup seed | 3 | below 0.2 |
-| Derive held fetch contacts while retaining the external pin levels | 0 | 0 |
+| Derive clock-pad internals from the full CPU netlist | 0 | 0 |
 
 In parallel, falsify the switch law on boot, race and arbitrary stalls
 and check for a joint history. Neither is a substitute for a proof.
@@ -1273,3 +1276,27 @@ VDEL, serializer drive and local electrical laws remain conditional.
   Stock Rattle passed in 412 s and the original cartridge returned
   `screen: proved` in 457 s. All 301 regenerated inputs matched SHA-256
   `d6c7d78f0fdc04832b0a07ef8d08f8455b682231edd73e5ca0249b7e3482c170`.
+
+### Held fetch and vector feedback
+
+* [CpuRead](../tools/cpu_read.py) now proves `HeldFetch.Circuit` on every
+  running CPU clock. The only levels supplied to its input network
+  are the external RES, IRQ and NMI contacts 159, 103 and 1297 at the
+  high sample. These replace one family, with zero net reduction.
+  In particular the proof does not assume that an instruction
+  completes or that a read eventually stops stalling.
+* [CpuSilicon](../tools/cpu-cells.py) has 156 storage sites and 710
+  keeper clauses. The proof uses both feedback directions at 698,
+  retention at 330 and 1032, and low-phase retention at 799 and 1252.
+  The 1693 transfer uses the actual feedback through 264 and 1312
+  for each successive sample. All eight predecode transfers use the
+  same data samples and clock. This is not the instruction driver.
+* All 35 mutations were rejected. All 3,220 channels matched the raw
+  decode. The rules passed 76 startup runs, 2,724,772 pairs and five
+  negative controls. The full simulated run passed 61,745,841 pairs
+  with 18 keepers unexercised. All 772 audited clauses passed settled
+  windows. Including oscillating windows still gives three failures
+  in m0 and four in the base configuration.
+  Stock Rattle passed in 350 s and the original cartridge returned
+  `screen: proved` in 489 s. All 301 regenerated inputs matched SHA-256
+  `259a96bdd4a45c383066a8b6d65f947d1badd95062e8f64437999307faf02e77`.
