@@ -1,24 +1,24 @@
 # Dragster proof ledger
 
-## Premises left after deriving the running pins from the board
+## Premises left after recovering from opening reset writes
 
-**12 open hardware and reception families** in [cold-television](Broadcast.antt)
+**11 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
-and both decoders. The 19 outer proof arguments break down as follows.
+and both decoders. The 18 outer proof arguments break down as follows.
 
 | Outer arguments | Count | Names in declaration order |
 | --- | ---: | --- |
 | Checked on the original cartridge | 7 | `Bound`, `Lift`, `Fastest 167`, `Stages × Kernel`, `Font`, `Program`, `Hardware` |
-| Clock and reset | 4 | `ColdStart`, `Oscillator`, `Wiring`, `Pulse` |
+| Clock and reset | 3 | `Oscillator`, `Wiring`, `Pulse` |
 | CPU switches and clearing loop | 2 | `Powered`, `LoopWires` |
 | Running bus and CPU | 4 | `Responses`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
 | Beam and receiver | 2 | `TiaChip`, `Bounds` |
 
-The remaining **12 outer** inputs need justification. The choice of
+The remaining **11 outer** inputs need justification. The choice of
 `R` is data. Its three proof obligations count separately. There are
 **no additional nested hardware families** for the two screens. `FrameFor true` supplies the register
 probes for every combination of colour and decimal-point selection.
-The net reduction from 19c28ce is 29 of 41 (70.7%).
+The net reduction from 19c28ce is 30 of 41 (73.2%).
 The board laws now derive the reset contacts of the old `ResetTrace`.
 `Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
 `StoreContacts` is now derived. One rule on the register switches
@@ -42,6 +42,9 @@ premise and the running read circuit. Both chip laws
 start at raw sample zero. A single contact table for the entire board
 supplies the clock leads, power, interrupts, select pins, RDY and bus
 connections. `Pulse` fixes the external reset pin after sample zero.
+An early RSYNC write can delay clock acquisition. The proof now
+computes that offset from the raw pads and derives the later quiet
+interval from both chips, including the skipped transitions.
 The read proof uses a guarded keeper
 on node 1373 only when advancing or fetching. The same switch network
 supplies the instruction decoder, interrupt and reset circuitry and
@@ -72,7 +75,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 07:38 UTC
+### Order of attack, 2026-12-28 07:46 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -80,9 +83,9 @@ switch law. A replay or a change of grouping earns zero.
 
 | Work | Potential net reduction | Estimate per hour |
 | --- | ---: | ---: |
-| Recover acquisition after arbitrary opening RSYNC writes | 1 | 2–4 |
-| Derive the clearing loop including stalled stores | 1 | 1–2 |
-| Close the running CPU relation and its startup seed | 3 | below 0.2 |
+| Derive the clearing loop including stalled stores | 1 | 2–4 |
+| Derive the CPU startup seed at the last branch | 1 | 0.1–0.4 |
+| Prove the running CPU relation for every instruction and stall | 2 | below 0.2 |
 | Match both switch models to physical settling over full histories | 2 | unknown |
 
 In parallel, falsify the switch law on boot, race and arbitrary stalls
@@ -1385,3 +1388,30 @@ VDEL, serializer drive and local electrical laws remain conditional.
   Stock Rattle passed in 420 s and the original cartridge returned
   `screen: proved` in 506 s. All 304 regenerated inputs matched SHA-256
   `be0a2f19e308e03dacdd895d42980e724f1ad935c7f169c099fb21cd2e47849f`.
+
+
+### Recovery from an opening RSYNC write
+
+* [ColdEdges](ColdEdges.antt) proves a falling edge in each of two
+  early windows, 1–7 and 9–15, even with arbitrary initial charge.
+  Two earlier falls under reset force a read. [ColdPins](ColdPins.antt)
+  connects CPU direction to the TIA register-three strobe after a
+  falling edge and two low samples. The old quiet interval need not hold.
+* [ColdOrigin](ColdOrigin.antt) examines the early strobe at samples
+  3–18 up to the original acquisition bound. With no such strobe the
+  index stays zero. Otherwise acquisition uses the suffix starting
+  at 16. All switches remain constrained from raw sample zero.
+  Release uses the absolute offset plus the origin on that suffix
+  plus 33 and six times the extra clock count. `unchanged` proves
+  agreement on every formerly quiet opening.
+* An alternate simulated initial state wrote with AB0 and AB1 high
+  at samples 3 and 9. RSYNC was high at 11 and 12. Acquisition moved
+  from 186 to 462, with release at 609 in both cases. A 10,202-row
+  joint check including the join to the saved suffix found no CPU,
+  TIA or contact mismatch. Two deliberately damaged rows were caught.
+  This exercises an opening excluded before and gives no witness for
+  all remaining premises over an infinite history. Fifteen proof
+  mutations failed and the restored version passed.
+  Stock Rattle passed in 487 s and the original cartridge returned
+  `screen: proved` in 482 s. All 307 regenerated inputs matched SHA-256
+  `df26f6771aec2f178451b7f865b6cd435bc112714a8c9f0d1162b9bb28fc7230`.
