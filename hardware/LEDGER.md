@@ -1,24 +1,24 @@
 # Dragster proof ledger
 
-## Premises left after deriving both internal clocks
+## Premises left after deriving the running pins from the board
 
-**15 open hardware and reception families** in [cold-television](Broadcast.antt)
+**12 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
-and both decoders. The 22 outer proof arguments break down as follows.
+and both decoders. The 19 outer proof arguments break down as follows.
 
 | Outer arguments | Count | Names in declaration order |
 | --- | ---: | --- |
 | Checked on the original cartridge | 7 | `Bound`, `Lift`, `Fastest 167`, `Stages × Kernel`, `Font`, `Program`, `Hardware` |
-| Clock and reset | 5 | `ColdStart`, `Oscillator`, `ClockLeads`, `Asserted`, `Release` |
+| Clock and reset | 4 | `ColdStart`, `Oscillator`, `Wiring`, `Pulse` |
 | CPU switches and clearing loop | 2 | `Powered`, `LoopWires` |
-| Running bus and CPU | 5 | `Responses`, `Enabled`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
-| Beam and receiver | 3 | `TiaChip`, `Harness`, `Bounds` |
+| Running bus and CPU | 4 | `Responses`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
+| Beam and receiver | 2 | `TiaChip`, `Bounds` |
 
-The remaining **15 outer** inputs need justification. The choice of
+The remaining **12 outer** inputs need justification. The choice of
 `R` is data. Its three proof obligations count separately. There are
 **no additional nested hardware families** for the two screens. `FrameFor true` supplies the register
 probes for every combination of colour and decimal-point selection.
-The net reduction from 19c28ce is 26 of 41 (63.4%).
+The net reduction from 19c28ce is 29 of 41 (70.7%).
 The board laws now derive the reset contacts of the old `ResetTrace`.
 `Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
 `StoreContacts` is now derived. One rule on the register switches
@@ -26,7 +26,7 @@ replaces `ColourCells`, `MissileBanks`, `FieldCells`, `FieldCircuit`, `Mixer`,
 `BallWires`, `Players` and `PositionCircuit`. The clearing loop and last
 ball launch now supply `BallSeed`. The register rule also derives
 `ColourCircuit` and `BallCell`. The pad switch rule derives `Gates`, `Video` and the
-internal WSYNC feedback. The physical RDY contact remains in `Harness`.
+internal WSYNC feedback. The physical RDY contact remains in `Wiring`.
 The entry bus cycles and previous read pins give the initial quiet
 interval and both waits, including the boundary where a strobe is
 masked at the first low sample. One continuous CPU switch law now supplies
@@ -36,21 +36,21 @@ fetch and the first four instructions through the start of the clearing
 loop. The socket now starts two CPU clocks earlier and covers those two
 reads at the same addresses that the CPU drives. The reset network
 now follows from the switch law and 15 high samples at the external
-reset pin. Those samples still count as a family. `Powered` applies to consecutive
+reset pin. The board and reset waveform supply those samples. `Powered` applies to consecutive
 samples from the initial snapshot. It gives the former `Power`
-premise and the running read circuit. Only `Asserted` remains of `ResetTrace`.
-It fixes the low level of the external reset pin. Both chip laws
-now start at raw sample zero. The harness starts at the first
-complete CPU clock after acquisition.
+premise and the running read circuit. Both chip laws
+start at raw sample zero. A single contact table for the entire board
+supplies the clock leads, power, interrupts, select pins, RDY and bus
+connections. `Pulse` fixes the external reset pin after sample zero.
 The read proof uses a guarded keeper
 on node 1373 only when advancing or fetching. The same switch network
 supplies the instruction decoder, interrupt and reset circuitry and
-the eight data lanes. `Enabled` counts the three external inputs at
-the high sample of each running CPU clock. A single TIA network
+the eight data lanes. The board and reset waveform
+derive all three external inputs at the running clock samples. A single TIA network
 from the initial snapshot proves the gated clock and both
 `PadSwitches` and `RegisterSwitches`, including the shift to the
 beam epoch after any number of reset clocks. The external oscillator,
-the two clock connections and CPU ground still need justification.
+board conductors and reset waveform still need justification.
 
 The conditions `k ≤ n`, `pc k ≡ TOP`, `pc n ≡ 0xF226` select a frame.
 The stronger `cold-receiver` result needs no PC or instruction index.
@@ -72,7 +72,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 07:27 UTC
+### Order of attack, 2026-12-28 07:38 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -80,9 +80,8 @@ switch law. A replay or a change of grouping earns zero.
 
 | Work | Potential net reduction | Estimate per hour |
 | --- | ---: | ---: |
-| Derive the active input pins from the board and a reset waveform | 1–3 | 0.8–1.5 |
-| Prove the reset bus cannot strobe RSYNC before acquisition | 1 | 0.2–0.5 |
-| Derive the clearing loop including stalled stores | 1 | 0.2–0.3 |
+| Recover acquisition after arbitrary opening RSYNC writes | 1 | 2–4 |
+| Derive the clearing loop including stalled stores | 1 | 1–2 |
 | Close the running CPU relation and its startup seed | 3 | below 0.2 |
 | Match both switch models to physical settling over full histories | 2 | unknown |
 
@@ -1361,3 +1360,28 @@ VDEL, serializer drive and local electrical laws remain conditional.
   Stock Rattle passed in 407 s and the original cartridge returned
   `screen: proved` in 481 s. All 303 regenerated inputs matched SHA-256
   `7bf2de51d49a1442aa3cd56aab368b099ef6c9ec8c10772b572cd1c2d9dc9361`.
+
+
+### Board contacts and reset pulse
+
+* [BoardNet](BoardNet.antt) gives a single list of 25 physical contacts
+  with their sampling rules. A low CPU phase witnessed after time zero
+  enables direction and data transfers on later high phases. The TIA
+  write decoder selects driven data. RDY connects at the same sample.
+  The clock proof supplies the earlier low phase before the bus is used.
+  An opening high alone cannot justify a direction transfer.
+* Five assumptions (`ClockLeads`, `Harness`, `Asserted`, `Release`,
+  `Enabled`) are derived from two rules closer to the physical pins.
+  These rules cover additional samples. They remain assumptions.
+  The reset waveform is low from raw sample one up to the release
+  at the acquired origin plus 33 plus six times the extra clock count.
+  The level at zero is free.
+* The simulated capture matched the rails, RDY, interrupt and reset
+  pins for 61,745,842 samples, both clocks for 61,745,841 transitions,
+  addresses for 30,872,921 high phases, direction for 30,872,918 and
+  each driven data bit for 1,924,332 transfers. All 33 proof mutations
+  (25 contacts, four guards and four timing changes) failed. The
+  restored proof passed.
+  Stock Rattle passed in 420 s and the original cartridge returned
+  `screen: proved` in 506 s. All 304 regenerated inputs matched SHA-256
+  `be0a2f19e308e03dacdd895d42980e724f1ad935c7f169c099fb21cd2e47849f`.

@@ -1,0 +1,122 @@
+-- The board table names die pads, with no access to game state,
+-- acquisition time, CPU instructions or the contents of memory.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, [], ◌∷◌, ⊤, true, false, not, leb, ◌+◌, ◌*◌, ◌-◌,
+  ◌≤◌, ◌≡◌, ◌&&◌, ◌||◌
+from native.List use get_or
+from std.Path use ap, subst, ◌∙◌
+from Rattle.dragster.specs.Ntsc use tia
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Ready use pads
+from Rattle.dragster.crate.proofs.IoSelect use chips
+from Rattle.dragster.crate.proofs.Coupling use Wires
+from Rattle.dragster.crate.proofs.BoardContact use Cable as Pins
+from Rattle.dragster.crate.proofs.Wsync use Feedback
+from Rattle.dragster.crate.proofs.PadNet use Switches, ports, video
+from Rattle.dragster.crate.proofs.ResetBoard use Board
+
+-- The two chips are sampled after their respective clock edges.
+-- A return from the TIA to the CPU is in the same numbered sample.
+-- A CPU drive reaches the TIA in the following sample.
+pub data Lead : Type 0 where
+  absent : Lead
+  input : ℕ → ℕ → Lead
+  strap : ℕ → ℕ → Lead
+  clock : ℕ → ℕ → Lead
+  address : ℕ → ℕ → Lead
+  direction : ℕ → ℕ → Lead
+  data-bit : ℕ → ℕ → Lead
+
+-- VSS, IRQ, NMI, PH0, RDY, CLK2, fixed chip selects, AB0..AB5,
+-- AB7, AB12, R/W, DB0..DB7. Every fixed level uses a die rail.
+abbrev traces : List Lead
+traces = [
+  input 558 2229, input 103 1756, input 1297 1756,
+  input 1171 1123, input 89 769, clock 124 421,
+  strap 955 1756, strap 21 2229,
+  address 1824 268, address 1088 451, address 52 1340,
+  address 1144 211, address 2259 435, address 1156 736,
+  address 1174 1493, address 1093 1237, direction 646 1156,
+  data-bit 1160 1005, data-bit 1577 82, data-bit 1841 945,
+  data-bit 64 650, data-bit 2079 1393, data-bit 1647 175,
+  data-bit 2571 1591, data-bit 1427 1349 ]
+
+-- The first observed high need not have been preceded by a low.
+-- Leave direction and data unconstrained until the first low.
+abbrev pub Off : Pads → ℕ → Type 0
+Off c i = (j : ℕ) × (1 ≤ j) × (j ≤ i) × (c j 421 ≡ false)
+
+abbrev write : Wire → Bool
+write v = not (v 646 || v 1174 || v 1093) && v 955 && not (v 21)
+
+abbrev transfer : Pads → Pads → ℕ → Lead → Type 0
+transfer b c i absent = ⊤
+transfer b c i (input d s) = c i d ≡ b i s
+transfer b c i (strap d s) = b i d ≡ b i s
+transfer b c i (clock d s) = b (i + 1) d ≡ c i s
+transfer b c i (address d s) =
+  b (i + 1) 124 ≡ true → b (i + 1) d ≡ c i s
+transfer b c i (direction d s) =
+  Off c i → b (i + 1) 124 ≡ true → b (i + 1) d ≡ c i s
+transfer b c i (data-bit d s) =
+  Off c i → b (i + 1) 124 ≡ true → write (b (i + 1)) ≡ true → b (i + 1) d ≡ c i s
+
+abbrev pub Wiring : Pads → Pads → Type 0
+Wiring b c = (i n : ℕ) → transfer b c i (get_or traces n absent)
+
+pub leads : (b c : Pads) → Chip b → Wiring b c → (i : ℕ) →
+  (c i 558 ≡ false) × (c i 1171 ≡ b i 1123) × (b (i + 1) 124 ≡ c i 421)
+leads b c net h i = (h i 0 ∙ (net i 2229).0,h i 3,h i 5)
+
+pub interrupts : (b c : Pads) → Chip b → Wiring b c → (i : ℕ) →
+  (c i 103 ≡ true) × (c i 1297 ≡ true)
+interrupts b c net h i = (h i 1 ∙ (net i 1756).0,h i 2 ∙ (net i 1756).0)
+
+pub address-zero : (b c : Pads) → Wiring b c → (i : ℕ) →
+  c i 421 ≡ true → b (i + 1) 1824 ≡ c i 268
+address-zero b c h i high = h i 8 (h i 5 ∙ high)
+
+pub read-write : (b c : Pads) → Wiring b c → (i : ℕ) →
+  Off c i → c i 421 ≡ true → b (i + 1) 646 ≡ c i 1156
+read-write b c h i off high = h i 16 off (h i 5 ∙ high)
+
+abbrev Link : Wire → Wire → Type 0
+Link v p =
+  (p 646 ≡ v 1156) ×
+  (v 1156 ≡ false → (v 1493 ≡ false → p 1093 ≡ v 1237) ×
+    (p 1174 ≡ v 1493) × (tia (pads v) ≡ true → Pins v p))
+
+bus : (b c : Pads) → Chip b → Wiring b c → (i : ℕ) →
+  Off c i → c i 421 ≡ true → Link (c i) (b (i + 1))
+bus b c net h i off high =
+  let p = b (i + 1) in let v = c i in
+  let top = h i 5 ∙ high in
+  let rw = h i 16 off top in
+  let a = h i 14 top in let d = h i 15 top in
+  let hi : p 955 ≡ true = h (i + 1) 6 ∙ (net (i + 1) 1756).0 in
+  let lo : p 21 ≡ false = h (i + 1) 7 ∙ (net (i + 1) 2229).0 in
+  (rw,λ store. (λ _. d,a,λ selected.
+    let gate : write p ≡ true = grind_qf only (store,rw,a,d,hi,lo,selected,(chips v).1) in
+    (h i 8 top,h i 9 top,h i 10 top,h i 11 top,h i 12 top,h i 13 top,
+     d,hi,lo,a,rw,h i 17 off top gate,h i 18 off top gate,h i 19 off top gate,
+     h i 20 off top gate,h i 21 off top gate,h i 22 off top gate,
+     h i 23 off top gate,h i 24 off top gate)))
+
+abbrev pub cut : Pads → ℕ → Pads
+cut b s i = b (s + i)
+
+pub mounted : (b c : Pads) (s : ℕ) → Chip b → Wiring b c → Off c s →
+  Switches (cut b s) → Board (cut b s) (cut c s)
+mounted b c s net h ready cells =
+  let u = cut b s in let v = cut c s in
+  let wires : Wires u v = λ i high _.
+    let off : Off c (s + i) = (ready.0,ready.1,omega only ready.2,ready.3) in
+    subst (Link (v i)) (ap b omega) (bus b c net h (s + i) off high) in
+  let feedback : (n : ℕ) → Feedback u v n = λ n.
+    (h (s + (6 * n + 3)) 4,λ j lo hi.
+     let past : u (j + 1 - 1) ≡ u j = ap u omega in
+     let active : leb 4 (j + 1) ≡ true = grind only lo in
+     grind_qf only (active,cells 1482 (j + 1) omega,ap (λ v. v 1482) past)) in
+  (ports u cells,wires,feedback,video u cells)
