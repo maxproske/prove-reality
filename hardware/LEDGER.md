@@ -1,6 +1,6 @@
 # Dragster proof ledger
 
-## Premises left after deriving the reset contacts
+## Premises left after identifying the lane and its next timer reload
 
 **17 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
@@ -44,8 +44,11 @@ whose retention requirement on node 1373 applies only when advancing
 or fetching.
 
 The conditions `k ≤ n`, `pc k ≡ TOP`, `pc n ≡ 0xF226` select a frame.
-`clean` and `over` qualify the lane. An arbitrary legitimate observed
-finish must still be related to that frame and lane. The older decoder
+The stronger `cold-receiver` result needs no PC or instruction index.
+It ties each physical score-row marker to its first later timer reload
+and finds a unique marker for each completed, non-disqualified lane
+at each reload. Only a qualifying lane supplies the strip result.
+The strip setup is still existential in that result. The older decoder
 also uses `Active`, the calibrated decoder does not. Both visible branches
 derive `Recorded`. The calibrated blank branch excludes it. The legacy
 first-read implication in `Frame` keeps its original type.
@@ -54,7 +57,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 06:36 UTC
+### Order of attack, 2026-12-28 06:44 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -1191,3 +1194,27 @@ VDEL, serializer drive and local electrical laws remain conditional.
   Stock Rattle passed in 370 s and the original cartridge returned
   `screen: proved` in 496 s. All 291 regenerated inputs matched SHA-256
   `046f4a60005f187caa5beb74045f2df7f635c79de1e41791b33a530af4d93a69`.
+
+### Reload and row identification
+
+* [StripPins](StripPins.antt) defines a row by the WSYNC write with
+  data 7 or 10 and the following read at 0x11DE including retries.
+  [TimerWrites](TimerWrites.antt) identifies a reload by a write of
+  33 to 0x296. The proof gives the first such write strictly after
+  the row. The lane byte is read at the marker and its race state
+  is read at that reload. A disqualified or unfinished lane is
+  excluded from the finish implication.
+* The cartridge check now verifies routes in the closed instruction
+  graph. [StripLive](StripLive.antt) uses their descending labels
+  and a secondary counter at DEY and BPL, including Y wrapping to
+  255. The startup position check now reaches TOP at instruction
+  1,183. The proof includes writes before the first picture.
+  The statement of the older frame consequence remains available.
+* This removes the manual frame choice from `cold-receiver`.
+  The 17 counted electrical and reception families remain. In
+  particular the physical register contacts are still needed for a
+  decoded score. Setup and the proximity test deserve separate checks.
+  All 15 proof mutations failed and the restored proof passed.
+  Stock Rattle passed in 426 s and the original cartridge returned
+  `screen: proved` in 513 s. All 300 regenerated inputs matched SHA-256
+  `db3b53c7af363d12a7bbeaff992615145c102bcb206d199d17547533f514a716`.

@@ -109,6 +109,9 @@ ghost { from Rattle.dragster.specs.BeamTime use away, offset_ok, store_ok, push_
 ghost { from Rattle.dragster.specs.BeamTime use private_page, final_only, final_at };
 ghost { from Rattle.dragster.specs.BeamTime use paint_index, paint_at };
 ghost { from Rattle.dragster.specs.BeamTime use retrace, passage, passages, vertical_op, vertical_at };
+ghost { from Rattle.dragster.specs.BeamTime use game_tag, game_pc, game_at, game_edge, game_edges };
+ghost { from Rattle.dragster.specs.BeamTime use timer_at };
+ghost { from Rattle.dragster.specs.BeamTime use strip_rank, strip_known, strip_first, strip_edge, strip_edges, strip_at };
 
 #[total]
 fn away(a: u16) -> bool
@@ -228,7 +231,7 @@ pub fn guard(rom: &[u8], s: &State, base: u16, i: u16) -> bool
         && (index <= 237 || checked_op(op, v.wrapping_add(243), s))
         && (index <= 279 || checked_op(op, v.wrapping_add(242), s))
         && (index <= 199 || checked_op(op, v.wrapping_add(239), s))
-        && s.pc != 0xF200
+        && s.pc != 0xF200 && s.pc != 0xF209
 }
 
 #[total]
@@ -294,6 +297,7 @@ fn passage(p: u16, q: u16) -> bool
     };
     vertical && (!position_call(p) || p == 0xF524 || position_call(q))
         && (q != 0xF524 || p == 0xF522)
+        && (q != 0xF226 || p == 0xF223)
 }
 
 #[total]
@@ -304,6 +308,52 @@ fn passages(p: u16, next: Next) -> bool
         Next::Stuck => false,
         Next::One(t) => passage(p, t.pc),
         Next::Two(t, u) => passage(p, t.pc) && passage(p, u.pc),
+    }
+}
+
+// The shared positioning code can return into either half of a frame.
+// Test the low return address on the stack for TOP or $F30C. Unknown
+// data is conservative on both source and destination.
+#[total]
+fn game_tag(c: Cell, fallback: bool) -> bool
+    ensures { result ≡ game_tag c fallback }
+{
+    match c {
+        Cell::Byte(v) => v == 0x15 || v == 0x0B,
+        _ => fallback,
+    }
+}
+
+#[total]
+fn game_pc(p: u16, tag: bool) -> bool
+    ensures { result ≡ game_pc p tag }
+{
+    (p >= 0xF004 && p <= 0xF013) || (p >= 0xF226 && p <= 0xF4E4)
+        || (p >= 0xF6D3 && p <= 0xF6F3) || (p >= 0xF4E9 && p <= 0xF52C && tag)
+}
+
+#[total]
+fn game_at(s: &State, fallback: bool) -> bool
+    ensures { result ≡ game_at s.now fallback }
+{
+    game_pc(s.pc, game_tag(s.ram[126], fallback))
+}
+
+#[total]
+fn game_edge(t: &State) -> bool
+    ensures { result ≡ game_edge t.now }
+{
+    t.pc == 0xF016 || (t.pc != 0xF226 && game_at(t, false))
+}
+
+#[total]
+fn game_edges(next: Next) -> bool
+    ensures { result ≡ game_edges next }
+{
+    match next {
+        Next::Stuck => false,
+        Next::One(t) => game_edge(&t),
+        Next::Two(t, u) => game_edge(&t) && game_edge(&u),
     }
 }
 
@@ -321,12 +371,93 @@ fn vertical_op(op: u8, v: u8, s: &State) -> bool
     }
 }
 
+// Only the two timer reloads may write outside the low two pages.
+#[total]
+fn timer_at(rom: &[u8], s: &State) -> bool
+    ensures { result ≡ timer_at rom.now s.now }
+{
+    if s.pc == 0xF223 { return match s.a { Some(a) => a == 33, None => false }; }
+    if s.pc == 0xF2C5 { return match s.a { Some(a) => a == 25, None => false }; }
+    let k = (s.pc % 2048) as usize;
+    low_op(read(rom, k), read(rom, k + 2))
+}
+
+// Count strips in physical order. The disqualification branch into
+// $F209 can skip a strip altogether. It still advances the rank.
+#[total]
+fn strip_first(s: &State) -> bool
+    ensures { result ≡ strip_first s.now }
+{
+    s.pc == 0xF1DC && match s.y { Some(y) => y == 7, None => false }
+}
+
+#[total]
+fn strip_rank(s: &State) -> u16
+    ensures { result ≡ strip_rank s.now }
+{
+    if s.pc < 0xF051 || game_at(s, false) { return 0; }
+    let lane = match s.ram[42] { Cell::Byte(x) => x, _ => 0 };
+    if s.pc >= 0xF1DC && s.pc <= 0xF20D && !strip_first(s) {
+        lane as u16 + 1
+    } else {
+        lane as u16
+    }
+}
+
+#[total]
+fn strip_known(s: &State) -> bool
+    ensures { result ≡ strip_known s.now }
+{
+    let lane = match s.ram[42] { Cell::Byte(_) => true, _ => false };
+    let row = match s.y { Some(_) => true, None => false };
+    s.pc < 0xF051 || game_at(s, false) || (!game_at(s, true) && lane && (s.pc != 0xF1DC || row))
+}
+
+#[total]
+fn strip_edge(s: &State, t: &State) -> bool
+    ensures { result ≡ strip_edge s.now t.now }
+{
+    let a = strip_rank(s);
+    let b = strip_rank(t);
+    strip_known(t)
+        && (t.pc != 0xF1DE || s.pc == 0xF1DC)
+        && (s.pc != 0xF1DC || t.pc == 0xF1DE)
+        && (s.pc != 0xF223 || t.pc == 0xF226)
+        && (s.pc == 0xF223 || a <= b)
+        && (!strip_first(s) || a < b)
+        && (s.pc == 0xF223 || strip_first(s) || t.pc == 0xF209 || a == b)
+}
+
+#[total]
+fn strip_edges(s: &State, next: Next) -> bool
+    ensures { result ≡ strip_edges s.now next }
+{
+    match next {
+        Next::Stuck => false,
+        Next::One(t) => strip_edge(s, &t),
+        Next::Two(t, u) => strip_edge(s, &t) && strip_edge(s, &u),
+    }
+}
+
+#[total]
+fn strip_at(rom: &[u8], s: &State) -> bool
+    ensures { result ≡ strip_at rom.now s.now }
+{
+    let valid = match s.a {
+        Some(a) => if a == 7 || a == 10 { strip_first(s) } else { !strip_first(s) },
+        None => false,
+    };
+    strip_known(s) && strip_rank(s) <= 2 && (s.pc != 0xF1DC || valid)
+        && strip_edges(s, a_step(rom, *s))
+}
+
 #[total]
 pub fn vertical_at(rom: &[u8], s: &State) -> bool
     ensures { result ≡ vertical_at rom.now s.now }
 {
     let k = (s.pc % 2048) as usize;
     vertical_op(read(rom, k), read(rom, k + 1), s) && passages(s.pc, a_step(rom, *s))
+        && (!game_at(s, true) || game_edges(a_step(rom, *s))) && timer_at(rom, s) && strip_at(rom, s)
 }
 
 ghost { from Rattle.dragster.specs.BeamTime use tested, player_at };
@@ -922,6 +1053,117 @@ pub fn minimum(rom: &[u8]) -> bool
     search(rom, start, start, 0xF223, 60000, false, &mut seen, &mut first, &mut second);
     let ds = propose(rom, &seen, &first, &second);
     certified(rom, &seen, &ds, &first, &second)
+}
+
+ghost { from Rattle.dragster.specs.BeamTime use decrement, repeat, delay_edge, Lower, Grade, Routes };
+
+#[total]
+fn decrement(p: u16) -> bool
+    ensures { result ≡ decrement p }
+{
+    p == 0xF07E || p == 0xF513
+}
+
+#[total]
+fn repeat(p: u16) -> bool
+    ensures { result ≡ repeat p }
+{
+    p == 0xF07F || p == 0xF514
+}
+
+#[total]
+fn delay_edge(rom: &[u8], p: u16, q: u16) -> bool
+    ensures { result ≡ delay_edge rom.now p q }
+{
+    (decrement(p) && repeat(q) && octet(rom, p) == 0x88)
+        || (repeat(p) && decrement(q) && octet(rom, p) == 0x10)
+}
+
+// The proposed heights are untrusted. Give both ends of a DEY/BPL
+// loop the height of the branch, ignoring its back edge here.
+#[total]
+fn height(seen: &[State], ds: &[u16], i: usize, j: usize) -> u16 {
+    if i >= seen.len() || j >= seen.len() || j >= ds.len() { return 0; }
+    let p = seen[i].pc;
+    let q = seen[j].pc;
+    if repeat(p) && decrement(q) { return 1; }
+    let h = ds[j];
+    if decrement(p) && repeat(q) { return h; }
+    if h == 0 || h == 65535 { return 0; }
+    h + 1
+}
+
+#[total]
+fn heights(seen: &[State], first: &[usize], second: &[usize]) -> Vec<u16> {
+    let mut ds: Vec<u16> = vec![0; 40000];
+    for pass in 0..64 {
+        let mut changed = false;
+        for offset in 0..40000 {
+            let i = 39999 - offset;
+            if i < seen.len() && i < ds.len() && ds[i] == 0 && i < first.len() && i < second.len() {
+                let a = height(seen, &ds, i, first[i]);
+                let b = if second[i] == 0 { a } else { height(seen, &ds, i, second[i]) };
+                if seen[i].pc == 0xF226 {
+                    ds[i] = 1;
+                    changed = true;
+                } else if a > 0 && b > 0 {
+                    ds[i] = if a > b { a } else { b };
+                    changed = true;
+                }
+            }
+        }
+        if !changed { return ds; }
+    }
+    ds
+}
+
+#[total]
+fn lower(rom: &[u8], seen: &[State], ds: &[u16], p: u16, d: u16, t: &State, j: usize) -> bool
+    ensures { result ≡ true → Lower rom.now seen.now ds.now p d t.now }
+{
+    let next = label(ds, j);
+    if j >= seen.len() || next == 0 || next > d { return false; }
+    if next == d && !delay_edge(rom, p, t.pc) { return false; }
+    under(t, &seen[j])
+}
+
+#[total]
+fn grade(rom: &[u8], seen: &[State], ds: &[u16], i: usize, s: &State, a: usize, b: usize) -> bool
+    ensures { result ≡ true → Grade rom.now seen.now ds.now i s.now }
+{
+    let d = label(ds, i);
+    if d == 0 { return s.pc != 0xF1DC && s.pc != 0xF04D; }
+    if s.pc == 0xF226 { return true; }
+    match a_step(rom, *s) {
+        Next::Stuck => false,
+        Next::One(t) => lower(rom, seen, ds, s.pc, d, &t, a),
+        Next::Two(t, u) => lower(rom, seen, ds, s.pc, d, &t, a)
+            && lower(rom, seen, ds, s.pc, d, &u, b),
+    }
+}
+
+#[total]
+fn grades(rom: &[u8], seen: &[State], ds: &[u16], first: &[usize], second: &[usize]) -> bool
+    ensures { result ≡ true → Routes rom.now seen.now }
+{
+    let mut k = 0;
+    while k < seen.len() {
+        let a = if k < first.len() { first[k] } else { 0 };
+        let b = if k < second.len() { second[k] } else { 0 };
+        if !grade(rom, seen, ds, k, &seen[k], a, b) { return false; }
+        k += 1;
+    }
+    true
+}
+
+// Check liveness from entry to the drawing region and every score
+// row. An unbounded wait at the earlier timer poll is allowed.
+#[total]
+pub fn routes(rom: &[u8], seen: &[State], first: &[usize], second: &[usize]) -> bool
+    ensures { result ≡ true → Routes rom.now seen.now }
+{
+    let ds = heights(seen, first, second);
+    grades(rom, seen, &ds, first, second)
 }
 
 ghost { from Rattle.dragster.specs.BeamTime use member, tiny, pair, writes, indexed, branches, edge, octet, Edge, Region };

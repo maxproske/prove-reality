@@ -1,0 +1,182 @@
+-- Bind the continuous program to the actual VSYNC pin requests.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  List, None, Some, [], ◌∷◌, ltb, cond, true, false, refl, ℕ,
+  ◌+◌, ◌%◌, ◌<◌, ◌≤◌, ◌≡◌
+from std.Path use sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.specs.Bound use TOP, DRAWN, Bound, Lift, Draws, Wired, vector
+from Rattle.dragster.specs.BeamTime use retrace
+from Rattle.dragster.specs.Position use Initialized
+from Rattle.dragster.specs.Scope use RasterSafe
+from Rattle.dragster.specs.Rules use Fastest
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads, pin, System, From, total, continue, output
+from Rattle.dragster.crate.proofs.StartupBus use Store
+from Rattle.dragster.crate.proofs.Contact use events
+from Rattle.dragster.specs.Frame use view
+from Rattle.dragster.crate.proofs.Acquisition use request
+from Rattle.dragster.crate.proofs.Sweep use event, Rule
+from Rattle.dragster.crate.proofs.StartupLock use elapsed
+from Rattle.dragster.crate.proofs.VerticalSync use stamp, times, unique, clear, silent, Silent
+from Rattle.dragster.crate.proofs.VerticalFlow use path
+from Rattle.dragster.crate.proofs.Provenance use last
+from Rattle.dragster.crate.proofs.FrameCuts use section, opening, Interval, retracing
+
+-- Partition all clocks after any instruction boundary, including retries
+-- and intermediate accesses. The endpoint is computed from t itself.
+pub owner : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c →
+  let now = λ (i : ℕ). (run Machine (bus rom keys) i c d).1.beam.now in
+  let end = stamp rom keys c d in
+  (cut t : ℕ) → now cut < t →
+  (i : ℕ) × (cut ≤ i) × (now i < t) × (t ≤ end i) ×
+    ((k : ℕ) → now k < t → t ≤ end k → k ≡ i)
+owner rom keys c d bound reset wired cut t late =
+  let now = λ (i : ℕ). (run Machine (bus rom keys) i c d).1.beam.now in
+  let clock = times rom keys c d bound reset wired in
+  let fine = total rom keys c d bound reset wired in
+  let past : cut ≤ t = omega only (late,elapsed rom keys c d fine cut) in
+  let begun = λ (i : ℕ). cond (ltb (now i) t) 1 0 in
+  let seed : begun cut ≡ 1 = grind only late in
+  let h = last begun 1 cut t past seed in
+  let i = h.0 in
+  let begin : now i < t = grind only h.2 in
+  let right : i < t = grind only (begin,elapsed rom keys c d fine t,h.1) in
+  let end : t ≤ stamp rom keys c d i =
+    grind only (clock.0 i,h.3 (suc i) (omega only right)) in
+  (i,h.3 cut past seed,begin,end,λ k. unique rom keys c d clock t i k begin end)
+
+abbrev pub Selection : List ℕ → Inputs → Cpu → Machine → ℕ → Type 0
+Selection rom keys c d t =
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  let now = λ (i : ℕ). (r i).1.beam.now in let pc = λ (i : ℕ). (r i).0.pc in
+  let end = stamp rom keys c d in
+  (i : ℕ) × (now i < t) × (t ≤ end i) ×
+    ((k : ℕ) → now k < t → t ≤ end k → k ≡ i) × Interval pc i
+
+-- Any actual request on any alias after startup is in retrace.
+-- Return the last TOP and the drawing endpoint that opened this
+-- retrace, on this very machine, with no instruction-index inputs.
+during : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (cpu : Pads) (sys : System rom keys cpu) →
+  Bound rom → Fastest 167 → Lift rom → Draws rom → Initialized rom →
+  RasterSafe rom → c.pc ≡ vector rom → Wired c → (cut : ℕ) → 273 ≤ cut → From sys c d cut →
+  (t : ℕ) → (run Machine (bus rom keys) cut c d).1.beam.now < t →
+  request (pin cpu t) ≡ true → Selection rom keys c d t
+during rom keys c d cpu sys bound fastest lift draws init graph reset wired cut lo-cut live t late hit =
+  let h = owner rom keys c d bound reset wired cut t late in
+  let i = h.0 in let r = run Machine (bus rom keys) i c d in
+  let lo : 273 ≤ i = omega only (lo-cut,h.1) in
+  let checked = (path rom keys c d bound reset wired init graph i lo).0 in
+  let inside : retrace r.0.pc ≡ true =
+    let away : retrace r.0.pc ≡ false → true ≡ false = λ out.
+      let P = λ (v : Wire). request v ≡ false in
+      let rule : Rule P Silent (λ a. a % 8192) =
+        (λ v rd. grind_qf only rd,λ xs prev. prev,
+         λ xs a v p prev h. (prev.0,grind_qf only (h.0,prev.1))) in
+      sym hit ∙ event rom keys cpu sys r.0 r.1 (live i h.1) P Silent rule
+        (silent rom keys r.0 r.1 checked out) t h.2 h.3 in
+    grind_qf only away in
+  (i,h.2,h.3,h.4,retracing rom keys c d bound fastest lift draws init graph reset wired i lo inside)
+
+-- After the second horizontal reset the rest of the startup loop
+-- contains no VSYNC alias. The cold entry proves this from its own
+-- indexed stores and direction wires.
+abbrev pub Quiet : List ℕ → Inputs → Cpu → Machine → Pads → Type 0
+Quiet rom keys c d cpu =
+  let now = λ (i : ℕ). (run Machine (bus rom keys) i c d).1.beam.now in
+  (t : ℕ) → now 273 < t → t ≤ now 1028 → request (pin cpu t) ≡ false
+
+pub prefix : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (cpu : Pads) (sys : System rom keys cpu) →
+  Bound rom → Fastest 167 → Lift rom → Draws rom → Initialized rom →
+  RasterSafe rom → c.pc ≡ vector rom → Wired c → From sys c d 0 →
+  Quiet rom keys c d cpu
+prefix rom keys c d cpu sys bound fastest lift draws init graph reset wired live t lo hi =
+  let clock = times rom keys c d bound reset wired in
+  let no : request (pin cpu t) ≡ true → ⊥ = λ hit.
+    let found = during rom keys c d cpu sys bound fastest lift draws init graph reset wired
+       273 omega (λ i _. live i omega) t lo hit in
+    let late : 1028 ≤ found.0 = omega only (found.4.2,found.4.3,found.4.4) in
+    omega only (clock.1 1028 found.0 late,hi,found.1) in
+  grind_qf only no
+
+pub selected : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (cpu : Pads) (sys : System rom keys cpu) →
+  Bound rom → Fastest 167 → Lift rom → Draws rom → Initialized rom →
+  RasterSafe rom → c.pc ≡ vector rom → Wired c → From sys c d 1028 →
+  Quiet rom keys c d cpu → (t : ℕ) → (run Machine (bus rom keys) 273 c d).1.beam.now < t →
+  request (pin cpu t) ≡ true → Selection rom keys c d t
+selected rom keys c d cpu sys bound fastest lift draws init graph reset wired live quiet t late hit =
+  let past : (run Machine (bus rom keys) 1028 c d).1.beam.now < t =
+    grind only (quiet t late,hit) in
+  during rom keys c d cpu sys bound fastest lift draws init graph reset wired 1028 omega live t past hit
+
+-- A completed pass cannot evade selection. For every two successive
+-- TOPs the real CPU writes VSYNC low in between. The request below is
+-- the last such write through the second TOP, even with held accesses.
+abbrev pub Clearance : List ℕ → Inputs → Cpu → Machine → Pads → ℕ → ℕ → Type 0
+Clearance rom keys c d cpu j k =
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  let now = λ (i : ℕ). (r i).1.beam.now in let pc = λ (i : ℕ). (r i).0.pc in
+  (m : ℕ) × (s : ℕ) × (j < m) × (m ≤ s) × (s < k) ×
+  (pc m ≡ DRAWN) × (view (r m).1.ram ≡ view (r j).1.ram) ×
+  (pc s ≡ 0xF298) × (events rom keys (r s).0 (r s).1 ≡ [ Some (0,0),None,None ]) ×
+  (let t = stamp rom keys c d s in
+   (now 273 < t) × (t ≤ now k) × Store (pin cpu t) 0 0 × (request (pin cpu t) ≡ true) ×
+   ((u : ℕ) → t < u → u ≤ now k → request (pin cpu u) ≡ false))
+
+pub clearance : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (cpu : Pads) (sys : System rom keys cpu) →
+  Bound rom → Fastest 167 → Lift rom → Draws rom → Initialized rom →
+  RasterSafe rom → c.pc ≡ vector rom → Wired c → From sys c d 1028 →
+  let pc = λ (i : ℕ). (run Machine (bus rom keys) i c d).0.pc in
+  (j k : ℕ) → j < k → pc j ≡ TOP → pc k ≡ TOP → Clearance rom keys c d cpu j k
+clearance rom keys c d cpu sys bound fastest lift draws init graph reset wired live j k lt top end =
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  let now = λ (i : ℕ). (r i).1.beam.now in let pc = λ (i : ℕ). (r i).0.pc in
+  let flag = λ (i : ℕ). cond (retrace (pc i)) 1 0 in
+  let drawn = section rom keys c d fastest lift draws reset wired j k lt top end in
+  let m = drawn.0 in
+  let hit : flag m ≡ 1 = grind only drawn.3 in
+  let h = last flag 1 m k (omega only drawn.2) hit in
+  let s = h.0 in
+  let since = h.3 m (omega only drawn.2) hit in
+  let initial = opening rom keys c d fastest lift draws init reset wired in
+  let late : 1028 ≤ s = omega only (initial.3 m drawn.3,since) in
+  let small : s < k = grind only (h.1,h.2,end) in
+  let away : (i : ℕ) → s < i → i ≤ k → retrace (pc i) ≡ false =
+    λ i lo hi. grind only (lo,h.3 i hi) in
+  let valid = path rom keys c d bound reset wired init graph in
+  let edge = valid s (omega only late) in
+  let gate : pc s ≡ 0xF298 = grind only (h.2,away (suc s) omega (omega only small),edge.1) in
+  let seen = clear rom keys (r s).0 (r s).1 edge.0 gate in
+  let fine = total rom keys c d bound reset wired in
+  let clock = times rom keys c d bound reset wired in
+  let t = stamp rom keys c d s in
+  let pins : Store (pin cpu t) 0 0 =
+    output rom keys cpu sys (r s).0 (r s).1 (live s late) (continue rom keys c d fine s)
+      0 0 0 [ None,None ] seen.0 refl in
+  let front : now 273 < t =
+    let q = owner rom keys c d bound reset wired 273 (now 273 + 1) omega in
+    let wr : now s < t = omega only (seen.1) in
+    omega only (wr,clock.1 273 s (omega only late)) in
+  let through : t ≤ now k = omega only (clock.0 s,clock.1 (suc s) k (omega only small)) in
+  (m,s,drawn.1,since,small,drawn.3,drawn.4,gate,seen.0,
+   (front,through,pins,grind_qf only (pins.0,pins.2),
+    λ u lo hi.
+      let point = owner rom keys c d bound reset wired (suc s) u (omega only (lo,clock.0 s)) in
+      let i = point.0 in
+      let lower : 1028 ≤ i = omega only (late,point.1) in
+      let upper : i ≤ k = grind only (hi,point.2,clock.1 k i) in
+      let miss = silent rom keys (r i).0 (r i).1 (valid i (omega only lower)).0
+        (away i (omega only point.1) upper) in
+      let P = λ (v : Wire). request v ≡ false in
+      let rule : Rule P Silent (λ a. a % 8192) =
+        (λ v rd. grind_qf only rd,λ xs prev. prev,
+         λ xs a v p prev h. (prev.0,grind_qf only (h.0,prev.1))) in
+      event rom keys cpu sys (r i).0 (r i).1 (live i lower) P Silent rule miss
+        u point.2 point.3))

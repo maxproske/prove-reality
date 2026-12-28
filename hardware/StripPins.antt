@@ -1,0 +1,281 @@
+-- Physical signature of a first score row. The release address is
+-- checked on the first completed read after the WSYNC store, including
+-- any number of preceding RDY retries.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  List, [], ◌∷◌, None, false, true, refl, inl, inr,
+  ℕ, ◌+◌, ◌*◌, ◌-◌, ◌%◌, ◌≡◌, ◌≢◌, ◌<◌, ◌≤◌, ◌⊎◌
+from native.List use get_or
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run, step, ahead
+from Rattle.dragster.specs.Bound use Bound, vector, Wired, DRAWN
+from Rattle.dragster.specs.Position use Initialized
+from Rattle.dragster.specs.Scope use RasterSafe
+from Rattle.dragster.specs.Video use Program
+from Rattle.dragster.specs.Ntsc use stall
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring
+from Rattle.dragster.crate.proofs.Processor use Pads, System, From, At, Watch, marked, pin, Read, total, last-write
+from Rattle.dragster.crate.proofs.SocketBus use Ram, memory
+from Rattle.dragster.crate.proofs.FrameRam use Reads
+from Rattle.dragster.crate.proofs.FramePins use owner
+from Rattle.dragster.crate.proofs.Ready use pads, pad-byte
+from Rattle.dragster.crate.proofs.Observe use empty
+from Rattle.dragster.crate.proofs.Contact use events
+from Rattle.dragster.crate.proofs.PaintHistory use Silent
+from Rattle.dragster.crate.proofs.FinalWrite use Laws, monitor
+from Rattle.dragster.crate.proofs.RasterCommands use Older, prior, advance
+from Rattle.dragster.crate.proofs.StripRank use Trace, Tagged, rank, first, Lead, placed, unique
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.crate.proofs.Install use Installed
+from Rattle.dragster.crate.proofs.TimerWrites use FirstAfter, reload
+from Rattle.dragster.crate.proofs.VerticalSync use Times, stamp, times
+from Rattle.dragster.crate.proofs.VerticalFlow use path
+from Rattle.dragster.crate.proofs.Quiet use Checked
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.BallBus use fetch-read
+from Rattle.dragster.crate.proofs.StartupLock use prefix, fetch
+from Rattle.dragster.crate.proofs.WsStore use recorded
+from Rattle.dragster.crate.proofs.Wsync use wsync
+from Rattle.dragster.crate.proofs.Monitor use sync
+
+abbrev pub Marker : Pads → ℕ → ℕ → Type 0
+Marker cpu u w =
+  let v = pin cpu u in
+  (v 1156 ≡ false) × (pads v ≡ 2) × (Lead (pad-byte v) ≡ true) × Read cpu u w 0x11DE
+
+-- RMW and JSR can include an earlier write, but it cannot select TIA.
+-- All other writes to WSYNC must occur at the instruction's last slot.
+earlier : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Checked rom c → Older 2 (events rom keys c d)
+earlier rom keys c d h =
+  let b = marked rom keys in let s = h.0 in let p = empty d in let f = b.after_read p c.pc in
+  let op : b.value p c.pc ≡ get_or rom (s.pc % 2048) 0 % 256 =
+    grind_qf only (h.1.0,h.2.0.0,h.2.0.1) in
+  let arg : b.value f (ahead c.pc 1) ≡ get_or rom (s.pc % 2048 + 1) 0 % 256 =
+    grind_qf only (h.1.0,h.2.0.0,h.2.0.1) in
+  let t = (step Watch b c p).1.console.beam.now in
+  let P = λ (w : Watch). (w.console.beam.now ≤ t → Older 2 w.history) ×
+    (w.console.beam.now < t → Silent 2 w.history) in
+  let L = λ (w : Watch). w.console.beam.now ≡ t in
+  let law : Laws b P L =
+    (λ w a prev. (λ le. prev.1 (omega only le),λ lt. prev.1 (omega only lt)),
+     λ w a v prev bit. (λ le. prev.1 (omega only le),λ lt. (prev.1 (omega only lt),grind only bit)),
+     λ w a v prev eq. (λ le. prev.1 (omega only le),λ lt. absurd (omega only (eq,lt)))) in
+  let ok = monitor b P L law rom c p s h.1 op arg h.2.1 (λ _. refl,λ _. refl) refl in
+  ok.0 omega
+
+read-once : (cpu : Pads) (u w k a b : ℕ) → Read cpu u w a → Read cpu u k b →
+  (w ≡ k) × (a ≡ b)
+read-once cpu u w k a b first second =
+  let less : w < k → ⊥ = λ lt. grind_qf only (first.2,(second.0 w lt).1) in
+  let more : k < w → ⊥ = λ lt. grind_qf only (second.2,(first.0 k lt).1) in
+  let same : w ≡ k = omega only (less,more) in
+  (same,sym first.3 ∙ ap (λ j. pads (pin cpu (u + j + 1))) same ∙ second.3)
+
+abbrev pub Capture : List ℕ → Inputs → Cpu → Machine → Pads → ℕ → ℕ → Type 0
+Capture rom keys c d cpu u w =
+  let r = λ (k : ℕ). run Machine (bus rom keys) k c d in
+  (i : ℕ) × (1028 ≤ i) × (first (r i).0 ≡ true) × ((r (suc i)).1.beam.now ≡ u) ×
+  (release (r (suc i)).1.beam ≡ u + w) ×
+  (rank (r i).0 (r i).1.ram ≡ memory cpu d.ram u 42 % 256) × ((r i).1.beam.now < u)
+
+during : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (cpu : Pads) (sys : System rom keys cpu) →
+  Bound rom → Initialized rom → RasterSafe rom → Program rom → c.pc ≡ vector rom → Wired c →
+  Trace rom keys c d → Reads rom keys c d cpu → (cut : ℕ) → 273 ≤ cut → From sys c d cut →
+  (u w : ℕ) → (run Machine (bus rom keys) cut c d).1.beam.now < u →
+  Marker cpu u w → Capture rom keys c d cpu u w
+during rom keys c d cpu sys bound init graph program reset wired steps history cut start live u w lo marker =
+  let b = bus rom keys in let h = owner rom keys c d bound reset wired cut u lo in
+  let i = h.0 in let r = run Machine b i c d in let n = run Machine b (suc i) c d in
+  let late : 273 ≤ i = omega only (start,h.1) in
+  let checked = path rom keys c d bound reset wired init graph in
+  let ok = (checked i late).0 in let next = (checked (suc i) (omega only late)).0 in
+  let at = live i h.1 in
+  let last : stamp rom keys c d i ≡ u =
+    let no : u < stamp rom keys c d i → ⊥ = λ lt.
+      let silent = prior rom keys cpu sys r.0 r.1 2 at (earlier rom keys r.0 r.1 ok) u h.2 lt in
+      grind_qf only (silent,marker.0,marker.1) in
+    omega only (h.3,no) in
+  let clock = times rom keys c d bound reset wired in
+  let time = sym (clock.0 i) ∙ last in
+  let actual = fetch-read rom keys cpu sys n.0 n.1 (live (suc i) (omega only h.1)) in
+  let rd = subst (λ t. Read cpu t (stall n.1.beam) (n.0.pc % 8192)) time actual in
+  let unique = read-once cpu u (stall n.1.beam) w (n.0.pc % 8192) 0x11DE rd marker.3 in
+  let fetch : n.0.pc ≡ 0xF1DE =
+    omega only (unique.1,next.1.0,next.2.0.0,next.2.0.1) in
+  let edge = steps i late in let pc = edge.0.0 fetch in
+  let write = last-write rom keys cpu sys r.0 r.1 at 2 r.0.a [ None,None ]
+    (recorded rom keys r.0 r.1 program pc) in
+  let value = sym write.1 ∙ ap (λ t. pad-byte (pin cpu t)) last in
+  let on = sym (edge.2 pc) ∙ ap Lead value ∙ marker.2 in
+  let past = prefix rom keys c d reset wired init i pc in
+  let store = sync Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) program r.0 r.1 pc in
+  let span = join Machine b i 1 (suc i) c d omega (total rom keys c d bound reset wired i) in
+  let one : (run Machine b 1 r.0 r.1).1 ≡ (step Machine b r.0 r.1).1 = grind only in
+  let kept = ap (λ z. z.ram) (span.1 ∙ one) ∙ ap (λ z. z.1.ram) store.0 ∙ store.1 in
+  let ram = sym kept ∙ history (suc i) (omega only past) ∙ ap (memory cpu d.ram) time in
+  let tag : rank r.0 r.1.ram ≡ r.1.ram 42 % 256 = grind only (pc,on) in
+  (i,omega only past,on,time,omega only (time,unique.0),tag ∙ ap (λ z. z 42 % 256) ram,h.2)
+
+abbrev pub Prefix : List ℕ → Inputs → Cpu → Machine → Pads → Type 0
+Prefix rom keys c d cpu =
+  let r = λ (k : ℕ). run Machine (bus rom keys) k c d in
+  (u w : ℕ) → (r 273).1.beam.now < u → u ≤ (r 1028).1.beam.now → Marker cpu u w → ⊥
+
+pub early : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (cpu : Pads) (sys : System rom keys cpu) →
+  Bound rom → Initialized rom → RasterSafe rom → Program rom → c.pc ≡ vector rom → Wired c →
+  Trace rom keys c d → Reads rom keys c d cpu → From sys c d 0 → Prefix rom keys c d cpu
+early rom keys c d cpu sys bound init graph program reset wired steps history live u w lo hi marker =
+  let h = during rom keys c d cpu sys bound init graph program reset wired steps history
+    273 omega (λ i _. live i omega) u w lo marker in
+  let clock = times rom keys c d bound reset wired in
+  omega only (h.6,clock.1 1028 h.0 h.1,hi)
+
+pub capture : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (cpu : Pads) (sys : System rom keys cpu) →
+  Bound rom → Initialized rom → RasterSafe rom → Program rom → c.pc ≡ vector rom → Wired c →
+  Trace rom keys c d → Reads rom keys c d cpu → From sys c d 1028 → Prefix rom keys c d cpu →
+  (u w : ℕ) → (run Machine (bus rom keys) 273 c d).1.beam.now < u →
+  Marker cpu u w → Capture rom keys c d cpu u w
+capture rom keys c d cpu sys bound init graph program reset wired steps history live quiet u w lo marker =
+  let past : (run Machine (bus rom keys) 1028 c d).1.beam.now < u =
+    let no : u ≤ (run Machine (bus rom keys) 1028 c d).1.beam.now → ⊥ = λ hi. quiet u w lo hi marker in
+    omega only no in
+  during rom keys c d cpu sys bound init graph program reset wired steps history 1028 omega live u w past marker
+
+pub strict : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Times rom keys c d → (i j : ℕ) → i < j →
+  (run Machine (bus rom keys) i c d).1.beam.now < (run Machine (bus rom keys) j c d).1.beam.now
+strict rom keys c d clock i j lt =
+  let b = bus rom keys in let r = run Machine b i c d in
+  let moved = fetch b (λ z. z.beam.now) (λ z a. omega, λ z a v. omega) r.0 r.1 in
+  omega only (moved,clock.0 i,clock.1 (suc i) j (omega only lt))
+
+-- Read lane identity from the physical write history. The supplied
+-- timer sample must be the first one after the observed WSYNC.
+pub tag : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (cpu : Pads) →
+  let r = λ (k : ℕ). run Machine (bus rom keys) k c d in
+  let now = λ (k : ℕ). (r k).1.beam.now in
+  Times rom keys c d → Trace rom keys c d →
+  ((k : ℕ) → (r k).0.pc ≡ DRAWN → reload (pin cpu (now k)) ≡ true) →
+  (m t u w : ℕ) → now m ≡ t → FirstAfter cpu (6 * u) t →
+  (h : Capture rom keys c d cpu u w) →
+  let x = memory cpu d.ram u 42 % 256 in
+  (x < 2) × Tagged rom keys c d m x h.0
+tag rom keys c d cpu clock proof reload-at m t u w exact after h =
+  let i = h.0 in let r = λ (k : ℕ). run Machine (bus rom keys) k c d in
+  let now = λ (k : ℕ). (r k).1.beam.now in
+  let late : 273 ≤ i = omega only h.1 in
+  let edge = (proof i late).0 in
+  let row : (r i).0.pc ≡ 0xF1DC = grind_qf only h.2 in
+  let live = edge.1 row in
+  let before : i < m =
+    let no : m ≤ i → ⊥ = λ le. omega only (clock.1 m i le,exact,after.0,h.6) in
+    omega only no in
+  (omega only (h.5,edge.3 h.2,(proof (suc i) (omega only late)).1),
+   (late,before,h.2,h.5,λ k lo hit.
+      let apart : suc i ≢ k = λ same.
+        absurd (omega only (sym live ∙ ap (λ n. (r n).0.pc) same ∙ hit)) in
+      let past : suc i < k = omega only (lo,apart) in
+      let seen = strict rom keys c d clock (suc i) k past in
+      let ordered = after.2 (now k) (omega only (seen,h.3)) (reload-at k hit) in
+      let no : k < m → ⊥ = λ early.
+        omega only (strict rom keys c d clock k m early,ordered,exact) in
+      omega only no))
+
+-- Each selected first row actually produces the entire pin pattern.
+pub issued : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (cpu : Pads) (sys : System rom keys cpu) →
+  Bound rom → Initialized rom → Program rom → c.pc ≡ vector rom → Wired c →
+  Trace rom keys c d → From sys c d 1028 →
+  (i : ℕ) → let r = λ (k : ℕ). run Machine (bus rom keys) k c d in
+  let b = (r (suc i)).1.beam in
+  first (r i).0 ≡ true → Marker cpu b.now (stall b)
+issued rom keys c d cpu sys bound init program reset wired proof live i lead =
+  let r = run Machine (bus rom keys) i c d in let next = run Machine (bus rom keys) (suc i) c d in
+  let pc : r.0.pc ≡ 0xF1DC = grind_qf only lead in
+  let late = prefix rom keys c d reset wired init i pc in
+  let edge = proof i (omega only late) in
+  let hit = edge.0.1 pc in
+  let rd = fetch-read rom keys cpu sys next.0 next.1 (live (suc i) (omega only late)) in
+  let write = last-write rom keys cpu sys r.0 r.1 (live i (omega only late)) 2 r.0.a [ None,None ]
+    (recorded rom keys r.0 r.1 program pc) in
+  let time = sym ((times rom keys c d bound reset wired).0 i) in
+  let value = ap (λ k. pad-byte (pin cpu k)) time ∙ write.1 in
+  (ap (λ k. pin cpu k 1156) time ∙ write.2,ap (λ k. pads (pin cpu k)) time ∙ write.0,
+   ap Lead value ∙ edge.2 pc ∙ lead,
+   subst (Read cpu next.1.beam.now (stall next.1.beam)) (ap (λ x. x % 8192) hit) rd)
+
+-- Each qualifying lane has a physical row marker, with this timer
+-- as its first following reload. Every such marker for this lane and
+-- timer has the same release time, including all held cycles.
+abbrev pub Listed : Pads → Ram → ℕ → ℕ → ℕ → ℕ → Type 0
+Listed cpu initial e t x o =
+  ((u : ℕ) × (w : ℕ) × (e ≤ u) × Marker cpu u w × FirstAfter cpu (6 * u) t ×
+    (memory cpu initial u 42 % 256 ≡ x) × (o ≡ u + w)) ×
+  ((u w : ℕ) → e ≤ u → Marker cpu u w → FirstAfter cpu (6 * u) t →
+    memory cpu initial u 42 % 256 ≡ x → o ≡ u + w)
+
+abbrev pub Section : List ℕ → Inputs → Cpu → Machine → Pads → ℕ → ℕ → ℕ → ℕ → ℕ →
+  Type 0
+Section rom keys c d cpu e j m t x =
+  let r = λ (k : ℕ). run Machine (bus rom keys) k c d in
+  let s = r j in let a = car s.1.ram x in
+  (h : Installed rom keys c d j (m - j) x) → (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let o = release (run Machine (bus rom keys) (h.0.3 clean over).0 s.0 s.1).1.beam in
+  Listed cpu d.ram e t x o
+
+abbrev pub Markers : List ℕ → Inputs → Cpu → Machine → Pads → ℕ → Type 0
+Markers rom keys c d cpu e =
+  (u w : ℕ) → e ≤ u → Marker cpu u w → Capture rom keys c d cpu u w
+
+pub identify : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (cpu : Pads) (sys : System rom keys cpu) →
+  Bound rom → Initialized rom → RasterSafe rom → Program rom → c.pc ≡ vector rom → Wired c →
+  Trace rom keys c d → From sys c d 1028 →
+  let r = λ (k : ℕ). run Machine (bus rom keys) k c d in
+  let now = λ (k : ℕ). (r k).1.beam.now in
+  (e : ℕ) → Markers rom keys c d cpu e →
+  ((k : ℕ) → (r k).0.pc ≡ DRAWN → reload (pin cpu (now k)) ≡ true) →
+  (j m t : ℕ) → 273 ≤ j → e ≤ now j → now m ≡ t → (r m).0.pc ≡ DRAWN →
+  ((i : ℕ) → j ≤ i → (r i).0.pc ≡ DRAWN → m ≤ i) →
+  ((q : ℕ) → 6 * now j ≤ q → q < 6 * t → FirstAfter cpu q t) →
+  (x : ℕ) → Section rom keys c d cpu e j m t x
+identify rom keys c d cpu sys bound init graph program reset wired steps live e detect every
+    j m t late start time stop end after x h clean over =
+  let r = λ (k : ℕ). run Machine (bus rom keys) k c d in
+  let now = λ (k : ℕ). (r k).1.beam.now in
+  let i = j + (h.0.5 clean over).2 in
+  let row = placed rom keys c d bound init graph reset wired steps j m x h late end clean over in
+  let clock = times rom keys c d bound reset wired in
+  let increases = strict rom keys c d clock in
+  let u = now (suc i) in let w = stall (r (suc i)).1.beam in
+  let early = clock.1 j (suc i) omega in
+  let enough : e ≤ u = omega only (start,early) in
+  let pc : (r i).0.pc ≡ 0xF1DC = grind_qf only row.0.2 in
+  let past : suc i < m =
+    let no : suc i ≢ m = λ eq.
+      let hit = (steps i row.0.0).0.1 pc in
+      absurd (omega only (sym hit ∙ ap (λ k. (r k).0.pc) eq ∙ stop)) in
+    omega only (row.0.1,no) in
+  let mark = issued rom keys c d cpu sys bound init program reset wired steps live i row.0.2 in
+  let caught = detect u w enough mark in
+  let same : caught.0 ≡ i =
+    let prev : caught.0 < i → ⊥ = λ lt.
+      omega only (increases (suc caught.0) (suc i) (omega only lt),caught.3) in
+    let next : i < caught.0 → ⊥ = λ lt.
+      omega only (increases (suc i) (suc caught.0) (omega only lt),caught.3) in
+    omega only (prev,next) in
+  let lane = sym caught.5 ∙ ap (λ k. rank (r k).0 (r k).1.ram) same ∙ row.0.3 in
+  ((u,w,enough,mark,after (6 * u) (omega only early)
+      (omega only (increases (suc i) m past,time)),lane,sym row.1),
+   λ v count high signal next select.
+     let hit = detect v count high signal in
+     let out = tag rom keys c d cpu clock steps every m t v count time next hit in
+     let equal = unique rom keys c d steps m x i hit.0 row.0
+       (subst (λ n. Tagged rom keys c d m n hit.0) select out.1) in
+     sym row.1 ∙ ap (λ k. release (r (suc k)).1.beam) equal ∙ hit.4)

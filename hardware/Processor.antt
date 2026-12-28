@@ -211,18 +211,26 @@ abbrev Last : Pads → Watch → Type 0
 Last cpu w = (a v : ℕ) (xs : History) → w.history ≡ Some (a,v) ∷ xs →
   Store (pin cpu w.console.beam.now) a v
 
-pub output : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
-  (c : Cpu) (d : Machine) → At sys c d → Total rom keys c d → Output rom keys c d cpu
-output rom keys cpu sys c d initial ok n a v xs hit sel =
-  let b = bus rom keys in let r = run Machine b n c d in let w = empty r.1 in
+-- The processor drives its pins for every destination, including RIOT.
+pub last-write : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) → At sys c d →
+  (a v : ℕ) (xs : History) → events rom keys c d ≡ Some (a,v) ∷ xs →
+  Store (pin cpu (step Machine (bus rom keys) c d).1.beam.now) a v
+last-write rom keys cpu sys c d at a v xs hit =
+  let b = bus rom keys in let w = empty d in
   let m = marked rom keys in let proj = marks rom keys in
   let monitor : Monitor m cpu (Last cpu) =
     (λ p i h read a v xs hit. grind_qf only hit,
      λ p i j h write a v xs hit. grind_qf only (write,hit)) in
-  let at = live rom keys cpu sys c d initial ok n in
-  let last = one rom keys cpu sys m proj (Last cpu) monitor r.0 w at (λ a v xs hit. grind_qf only hit) in
-  let eq = step-same Watch Machine m b (λ w. w.console) proj r.0 w in
+  let last = one rom keys cpu sys m proj (Last cpu) monitor c w at (λ a v xs hit. grind_qf only hit) in
+  let eq = step-same Watch Machine m b (λ w. w.console) proj c w in
   subst (λ z. Store (pin cpu z.beam.now) a v) (sym eq.1) (last.0 a v xs hit)
+
+pub output : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) → At sys c d → Total rom keys c d → Output rom keys c d cpu
+output rom keys cpu sys c d initial ok n a v xs hit sel =
+  let r = run Machine (bus rom keys) n c d in
+  last-write rom keys cpu sys r.0 r.1 (live rom keys cpu sys c d initial ok n) a v xs hit
 
 -- A reset proof can discharge a prefix separately. All later
 -- instructions use the very same physical time and console state.

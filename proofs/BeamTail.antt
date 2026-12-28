@@ -12,6 +12,10 @@ from Rattle.cpu.types use
     Cpu, Instr, ReadImm, ReadMem, Store, ModifyMem, ModifyA, OneByte, Branch, Pha, Php, Pla, Plp, Jmp, JmpInd, Jsr,
     Rts, Rti, Brk, Mode, Zp, ZpX, ZpY, Abs, AbsX, AbsY, IndX, IndY, RegA, RegX, RegY, Reg, Ldy, Lda, Bne
 from Rattle.dragster.types use ntsc-Beam as Beam
+from Rattle.dragster.types use lift-State as State
+from Rattle.dragster.specs.Abstract use Holds
+from Rattle.dragster.specs.BeamTime use quiet, short_mode, short_op
+from Rattle.dragster.crate.proofs.BeamPins use safe-store, safe-stack
 from Rattle.dragster.specs.Ntsc use Board, board, counter
 from Rattle.dragster.specs.BeamTime use DrawTime, away
 from Rattle.dragster.crate.proofs.Tape use run-same, pins-map
@@ -116,6 +120,42 @@ SafeOp c d = elim (decode (bus.value d c.pc)) [
   None ↦ ⊥
   | Some i ↦ Allowed bus i c (bus.after_read d c.pc)
 ]
+
+-- The low-page check is independent of the device attached to
+-- the bus. It applies to the board and the continuous bus monitor.
+small : {D : Type 0} (b : Bus D) (d : D) (c : Cpu) (m : Mode) → short_mode m (b.value (b.after_read d (ahead c.pc 1)) (ahead c.pc 2)) ≡ true → c.y < 256 →
+  b.value d (ahead c.pc 1) < 256 → (find b true m c d).addr < 512
+small b d c Zp mode y byte = omega only byte
+small b d c ZpX mode y byte = omega
+small b d c AbsY mode y byte = grind_qf only (mode, y, byte)
+small b d c ZpY mode y byte = absurd (grind_qf only mode)
+small b d c Abs mode y byte = absurd (grind_qf only mode)
+small b d c AbsX mode y byte = absurd (grind_qf only mode)
+small b d c IndX mode y byte = absurd (grind_qf only mode)
+small b d c IndY mode y byte = absurd (grind_qf only mode)
+
+pub permitted : {D : Type 0} (b : Bus D) (c : Cpu) (d : D) (s : State) (i : Instr) → Holds s c → b.value d (ahead c.pc 1) < 256 →
+  quiet i (b.value d (ahead c.pc 1)) s.x s.y s.s ≡ true → short_op i (b.value (b.after_read d (ahead c.pc 1)) (ahead c.pc 2)) ≡ true → Allowed b i c d
+permitted b c d s (Store reg m) h byte ok size =
+  (small b d c m size h.12 byte, safe-store b m c d s h ok)
+permitted b c d s (ModifyMem op m) h byte ok size =
+  (small b d c m size h.12 byte, safe-store b m c d s h ok)
+permitted b c d s Jsr h byte ok size =
+  let good = safe-stack s.s c.s h.4 ok in ((omega, good.0), (omega, good.1))
+permitted b c d s (ReadImm op) h byte ok size = tt
+permitted b c d s (ReadMem op m) h byte ok size = tt
+permitted b c d s (ModifyA op) h byte ok size = tt
+permitted b c d s (OneByte op) h byte ok size = tt
+permitted b c d s (Branch test) h byte ok size = tt
+permitted b c d s Pla h byte ok size = tt
+permitted b c d s Plp h byte ok size = tt
+permitted b c d s Jmp h byte ok size = tt
+permitted b c d s JmpInd h byte ok size = tt
+permitted b c d s Rts h byte ok size = tt
+permitted b c d s Rti h byte ok size = tt
+permitted b c d s Pha h byte ok size = absurd (grind_qf only ok)
+permitted b c d s Php h byte ok size = absurd (grind_qf only ok)
+permitted b c d s Brk h byte ok size = absurd (grind_qf only ok)
 
 find-phase : {D : Type 0} (b : Bus D) (P : D → Type 0) → Conforms b P →
   (w : Bool) (m : Mode) (c : Cpu) (d : D) → P d → P (find b w m c d).bus
