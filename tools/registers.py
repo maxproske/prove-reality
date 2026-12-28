@@ -63,13 +63,26 @@ from Rattle.dragster.crate.proofs.FieldColumns use Circuit as Columns
 from Rattle.dragster.crate.proofs.Pads use Driven
 from Rattle.dragster.crate.proofs.VideoMixer use Gates, Memory
 from Rattle.dragster.crate.proofs.DigitCircuit use Circuit as Display
+from Rattle.dragster.crate.proofs.BallCircuit use Circuit as Ball
 
 -- A closed cross-coupled pair is evaluated in two steps. First the
 -- preceding charge drives the opposite inverter, then that inverter
 -- drives the output. At a blanking boundary a master can close on a
 -- changing input. Only the current discharge is specified there.
 abbrev Back : Type 0
-Back = ℕ × Net × Bool
+Back = ℕ × Net × (Wire → Wire → Bool)
+
+abbrev always : Wire → Wire → Bool
+always u v = true
+
+abbrev unblanked : Wire → Wire → Bool
+unblanked u v = u 2379 && v 2379 && not (u 2431) && not (v 2431)
+
+abbrev low : ℕ → Wire → Wire → Bool
+low n u v = not (v n)
+
+abbrev rising : ℕ → Wire → Wire → Bool
+rising n u v = not (u n) && v n
 
 abbrev Probe : Type 0
 Probe = ℕ × ℕ × ℕ × Net × Bool × Option Back
@@ -84,8 +97,7 @@ gates u v n None = v
 gates u v n (Some q) =
   let first = λ (i : ℕ). cond (eqb n i) (u n) (v i) in
   let next = high first q.1 9999 q.0 in
-  let stable = u 2379 && v 2379 && not (u 2431) && not (v 2431) in
-  λ i. cond (eqb q.0 i && (not q.2 || stable)) next (v i)
+  λ i. cond (eqb q.0 i && q.2 u v) next (v i)
 
 -- Each terminal has two rail drivers, a pull, or a floating contact.
 abbrev Resolve : Bool → Wire → Wire → ℕ → Probe → Type 0
@@ -233,7 +245,7 @@ for bank in loops:
     for x in bank:
         [y] = [n for n in cone_gates(x) if n in probes and x in cone_gates(n)]
         assert probes[y][:3] == probes[x][:3] == (absent, absent, 1)
-        cross[x] = y, bank == loops[0]
+        cross[x] = y, "unblanked" if bank == loops[0] else "always"
 assert len(cross) == 18
 
 # The four register inputs use the same two inverters and two pass
@@ -256,6 +268,35 @@ for n in [601, 2150]:
     add(n, source, absent, 1, [i])
 
 
+# Clock, motion, divider and both banks of the ball shift register.
+# Each pass has exactly one incident transistor. Include the opposite
+# end of a pass as a boundary so a floating contact can take its level.
+motor = [1078, 1929, 799, 1047]
+drive = [1977, 2626, 2411]
+divider = [690, 245, 1187, 1351, 2460, 296, 197, 1120, 359, 195, 1960, 995, 1000, 540]
+relays = [
+    [2098, 1354, 351, 23, 711, 55, 625, 631],
+    [652, 1953, 1760, 2342],
+    [1528, 1584, 944, 697, 1986, 73, 2189, 2047, 140, 649, 204, 896, 1101],
+    1018, 1702, 2412,
+]
+contacts = [[1107, 2611, 137], [450, 1299, 1556, 222, 1389, 2350],
+            [2204, 2225, 1048, 681, 1306, 2074]]
+for n in terminals([387, motor, drive, divider, relays]):
+    inverter(n, 0)
+for n in terminals(contacts):
+    [(i, gate, source)] = inc(n)
+    assert not pu[n]
+    add(n, source, absent, 1, [i])
+
+# 1977 is the output shared by the ordinary and motion clocks.
+# Do not force a new rising edge during a handover.
+for pair, guard in [([245, 1120], "low 1977"), ([1351, 195], "rising 1977"), ([1702], "always")]:
+    for x in pair:
+        [y] = [n for n in cone_gates(x) if n in probes and x in cone_gates(n)]
+        cross[x] = y, guard
+
+
 def lookup(nodes, indent):
     if len(nodes) == 1:
         [n] = nodes
@@ -266,7 +307,7 @@ def lookup(nodes, indent):
         if n in cross:
             other, guard = cross[n]
             partner = [ts[i] for i in probes[other][3]]
-            loop = f"Some ({other}, {partner}, {str(guard).lower()})"
+            loop = f"Some ({other}, {partner}, {guard})"
         return f"cond (eqb n {n}) (Some ({bus}, {lag}, {first}, {channels}, {pulled}, {loop})) None"
     mid = len(nodes) // 2
     left = lookup(nodes[:mid], indent + "  ")
@@ -400,7 +441,7 @@ print("  " + product(equilibrium, stages))
 def update(n):
     y, guard = cross[n]
     terms = [f"h {n} (j + 1) omega", f"ap (λ v. v {n}) prev"]
-    if guard:
+    if guard == "unblanked":
         terms += ["active", "next", "start", "end",
                   "ap (λ v. v 2379) prev", "ap (λ v. v 2431) prev"]
     return "grind_qf only (" + ",".join(terms) + ")"
@@ -444,3 +485,42 @@ display b h =
       (grind_qf only (h 601 (j + 1) omega,ap (λ v. v 601) prev),
        grind_qf only (h 2150 (j + 1) omega,ap (λ v. v 2150) prev))))
 """)
+
+
+def static(n):
+    if n in cross:
+        y, _ = cross[n]
+        return f"grind_qf only (h {n} j omega,h {y} j omega)"
+    return f"h {n} j omega"
+
+
+def transfer(n):
+    terms = [pin(n), f"ap (λ v. v {n}) prev"]
+    if n in cross:
+        _, guard = cross[n]
+        if guard == "low 1977":
+            terms += ["off"]
+        elif guard == "rising 1977":
+            terms += ["off", "on", "ap (λ v. v 1977) prev"]
+    return "grind_qf only (" + ",".join(terms) + ")"
+
+
+print(f'''
+pub ball : (b : Pads) → Circuit b → Ball b
+ball b h =
+  (λ j. h 387 j omega,
+   ((λ j. {product(static, motor)},
+     λ j.
+       let prev : b (j + 1 - 1) ≡ b j = ap b omega in
+       {product(transfer, contacts[0])}),
+    λ j. {product(static, drive)},
+    λ j. {product(static, divider)},
+    λ j.
+      let prev : b (j + 1 - 1) ≡ b j = ap b omega in
+      (λ off. {product(transfer, [245, 1120])},
+       λ off on. {product(transfer, [1351, 195])})),
+   (λ j. {product(static, relays)},
+    λ j.
+      let prev : b (j + 1 - 1) ≡ b j = ap b omega in
+      {product(transfer, [contacts[1], contacts[2], 1702])}))
+''')

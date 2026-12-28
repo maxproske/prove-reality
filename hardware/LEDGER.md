@@ -1,8 +1,8 @@
 # Dragster proof ledger
 
-## Premises left after deriving the first WSYNC wait
+## Premises left after deriving the ball reset, divider and relays
 
-**31 open hardware and reception families** in [cold-television](Broadcast.antt)
+**30 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
 and both decoders. The 31 outer proof arguments break down as follows.
 
@@ -16,13 +16,13 @@ and both decoders. The 31 outer proof arguments break down as follows.
 
 The remaining **24 outer** inputs need justification. The choice of
 `R` is data. Its three proof obligations count separately. The additional
-**7 nested** families in `Screen` are `Players`, `PositionCircuit`,
-`RegisterSwitches`,
-`BallWires`, `BallSeed`, `ColourCircuit` and `BallCell`. The last is used
-only for the decimal point. The net reduction from 19c28ce is ten.
+**6 nested** families in `Screen` are `Players`, `PositionCircuit`,
+`RegisterSwitches`, `BallSeed`, `ColourCircuit` and `BallCell`. The last is used
+only for the decimal point. The net reduction from 19c28ce is eleven.
 `Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
 `StoreContacts` is now derived. One rule on the register switches
-replaces `ColourCells`, `MissileBanks`, `FieldCells`, `FieldCircuit` and `Mixer`.
+replaces `ColourCells`, `MissileBanks`, `FieldCells`, `FieldCircuit`, `Mixer`
+and `BallWires`.
 The entry bus cycles and previous read pins give the initial quiet
 interval and both waits, including the boundary where a strobe is
 masked at the first low sample.
@@ -36,7 +36,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 02:32 UTC
+### Order of attack, 2026-12-28 02:38 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -44,8 +44,8 @@ switch law. A replay or a change of grouping earns zero.
 
 | Work | Potential net reduction | Estimate per hour |
 | --- | ---: | ---: |
-| Derive the ball reset, divider and relays from the TIA switches | 1 | 3–5 |
-| Derive input pads and sync from their channel paths | 1 | 2–3 |
+| Derive input pads and sync from their channel paths | 1 | 3–5 |
+| Recover ready feedback and remove unused chip-select observations | 1 | 2–3 |
 | Derive independent circuit records from one chip law | 2 or more | 0.5–1 |
 | Recover the ball state from launch | 1 | 0.2–0.5 |
 | Close the running CPU relation and its startup seed | 3 | below 0.2 |
@@ -854,3 +854,19 @@ VDEL, serializer drive and local electrical laws remain conditional.
   334 s and the original cartridge returned `screen: proved` in 444 s.
   The 249 regenerated inputs matched SHA-256
   `acaeb1ed2abcc0ddac41cd0ffb236e2adb39e6ab6683b21bc63f9a0419e500e0`.
+
+### Ball reset, divider and relays
+
+* The switch lookup now includes 337 terminals. This adds the local
+  reset and motion paths, a driver pair, the gated divider and both
+  banks of the serial counter. A native check of the converse derives
+  every entry from the previous 272-terminal rule and `BallWires`.
+  The phase seed and the decimal-point enable remain separate.
+* Across boot and race the 50 discharge equations, one positive rail,
+  15 pass contacts and five guarded feedback paths agreed. Forcing
+  feedback without the divider guard gave 22 failures on the short
+  boot capture. Thirteen proof mutations failed, including changes
+  to the clock, rail, endpoints and feedback path. Stock Rattle passed
+  in 319 s. The original cartridge returned `screen: proved` in 443 s.
+  The 249 regenerated inputs matched SHA-256
+  `1a80081ac42044c1e6ab5bd55383c28226ab9d2bed1d363bcf61dab1afd11710`.
