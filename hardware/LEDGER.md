@@ -1,6 +1,6 @@
 # Dragster proof ledger
 
-## Premises left after identifying the lane and its next timer reload
+## Premises left after tracing decoded readings to the lane and setup
 
 **17 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
@@ -48,7 +48,12 @@ The stronger `cold-receiver` result needs no PC or instruction index.
 It ties each physical score-row marker to its first later timer reload
 and finds a unique marker for each completed, non-disqualified lane
 at each reload. Only a qualifying lane supplies the strip result.
-The strip setup is still existential in that result. The older decoder
+The stronger `cold-decoded` result computes the strip setup from
+the physical writes. It classifies an arbitrary calibrated number
+relative to every qualifying strip. If the detector matches, the
+selected lane has finished without disqualification and the register
+switches hold, the reading is its recorded time and is at least 557.
+Off-strip numbers are not automatically finishes. The older decoder
 also uses `Active`, the calibrated decoder does not. Both visible branches
 derive `Recorded`. The calibrated blank branch excludes it. The legacy
 first-read implication in `Frame` keeps its original type.
@@ -57,7 +62,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 06:44 UTC
+### Order of attack, 2026-12-28 06:52 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -1218,3 +1223,22 @@ VDEL, serializer drive and local electrical laws remain conditional.
   Stock Rattle passed in 426 s and the original cartridge returned
   `screen: proved` in 513 s. All 300 regenerated inputs matched SHA-256
   `db3b53c7af363d12a7bbeaff992615145c102bcb206d199d17547533f514a716`.
+
+### Decoded numbers and palette setup
+
+* [Broadcast](Broadcast.antt) now quantifies over any decoded number
+  and its receiver time. The detector recovers the WSYNC write and wait.
+  For the converse, take any physical reload and a qualified lane.
+  Its unique marker fixes the setup using the last RESP0 write through
+  the cutoff. [StripPins](StripPins.antt) supplies the address and
+  timing from the CPU history. No choice of an instruction index, frame
+  or candidate setup is required.
+* The classification in [Broadcast](Broadcast.antt) uses
+  [ReceiverEvent](ReceiverEvent.antt) to separate readings entirely outside
+  the strip from aligned numbers and later windows following a blank.
+  The last case need not encode a result for that blank lane. The
+  register-switch premise and all 17 counted families remain.
+  All 15 mutations were rejected and the original proof passed.
+  Stock Rattle passed in 419 s and the original cartridge returned
+  `screen: proved` in 471 s. All 300 regenerated inputs matched SHA-256
+  `d1e8c1fb7f9bc917da2b42166f83f5abc00fd7ec9e3076568e22eaee67fe29e6`.

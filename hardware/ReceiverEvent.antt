@@ -2,11 +2,16 @@
 -- needs only the transmitter's sync pulses. The wide window also
 -- checks the decimal-point pattern in the lane, not the digits.
 from RattleGenerated.Prelude use
-  Some, true, inl, inr, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌⊎◌
-from std.Path use ap, ◌∙◌
+  Some, true, false, ltb, inl, inr, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌≤◌, ◌<◌, ◌≡◌, ◌⊎◌
+from Prim.Native.Nat use suc
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Composite use Signal, mask
+from Rattle.dragster.crate.proofs.Graphics use asNat
+from Rattle.dragster.crate.proofs.Point use level
 from Rattle.dragster.crate.proofs.ReceiverLock use Stream
 from Rattle.dragster.crate.proofs.Acquisition use
-  frame, marker, ready, found, reading, emitted, lock, recognise, spacing, separate
+  frame, marker, ready, found, reading, emitted, lock, recognise, spacing, separate,
+  Dot, phase, accepted, sample
 
 abbrev pub Nearby : Stream → ℕ → ℕ → Type 0
 Nearby a event q =
@@ -26,3 +31,79 @@ same a event q v aligned near sent =
       let second : found a q ≡ true = grind_qf only (active,recognise (frame a q) read.3) in
       grind only (overlap.0,overlap.1,separate a event q first second,separate a q event second first)
   ]
+
+-- At least one of the receiver's three dark centre samples lies in
+-- the eight scanlines of this lane. The centre of column 3 is 211.
+abbrev pub Touches : ℕ → ℕ → Type 0
+Touches start q =
+  (y : ℕ) × (5 ≤ y) × (y < 8) ×
+  (start ≤ q - 3648 + 456 * y + 211) × (q - 3648 + 456 * y + 211 < start + 3648)
+
+pub covers : (start : ℕ) → Touches start (start + 3648)
+covers start = (5,omega,omega,omega,omega)
+
+abbrev pub Clear : Signal → Type 0
+Clear z = (y : ℕ) → y < 8 → mask z 202 y 3 ≡ 0
+
+-- A matching centre sample cannot occur at any neighbouring offset.
+-- If all eight centre samples are paper then even this offset fails.
+pub overlap : (a : Stream) (start q v : ℕ) → ready a (start + 3648) ≡ true →
+  Clear (frame a (start + 3648)) ⊎ Dot (frame a (start + 3648)) →
+  Touches start q → reading a q ≡ Some v → q ≡ start + 3648
+overlap a start q v ready0 center hit seen =
+  let read = emitted a q v seen in
+  let r = read.0 in let y = hit.0 in let t = r + 456 * y + 211 in
+  let inside : (start ≤ t) × (t < start + 3648) = omega only (read.1,hit.3,hit.4) in
+  let near : (start < r + 3604) × (r < start + 3604) = omega only (inside,hit.1,hit.2) in
+  elim center [
+    inl paper ↦
+      let p = accepted a start ready0 in
+      let j = (t - start) / 456 in
+      let jlt : j < 8 = omega only inside in
+      let cases : (start ≤ r) ⊎ (r ≤ start) = omega in
+      let at : t ≡ start + 456 * j + 211 = elim cases [
+        inl lo ↦
+          let shift = phase a start r p read.2 lo (omega only near.1) in
+          omega only (shift,inside)
+      | inr hi ↦
+          let shift = phase a r start read.2 p hi (omega only near.0) in
+          omega only (shift,inside) ] in
+      let same : frame a q y 211 ≡ frame a (start + 3648) j 211 =
+        ap (λ n. frame a n y 211) read.1 ∙ sample a r y 211 hit.2 omega ∙
+        ap a at ∙ sym (sample a start j 211 jlt omega) in
+      let high : level false y ≡ true =
+        ap (level false) (let h : y ≡ suc (y - 1) = omega only hit.1 in h) ∙
+          grind only hit.1 in
+      let on : mask (frame a q) 202 y 3 ≡ 1 = read.3 y 3 hit.2 omega ∙ ap asNat high in
+      let off = ap (λ x. asNat (ltb x 108)) same ∙ paper j jlt in
+      absurd (omega only (on,off))
+  | inr dot ↦ same a (start + 3648) q v ready0
+      (inr (omega only (read.1,near.1),omega only (read.1,near.0),
+        recognise (frame a (start + 3648)) dot)) seen ]
+
+-- A reading whose buffer substantially overlaps a strip but whose
+-- point misses it must start three to seven complete rows later.
+-- Even its first dark point sample then falls after the entire strip.
+pub displaced : (a : Stream) (start q v : ℕ) →
+  let event = start + 3648 in
+  ready a event ≡ true → q < event + 3604 → event < q + 3604 →
+  reading a q ≡ Some v → (Touches start q → ⊥) →
+  let rows = (q - event) / 456 in
+  (3 ≤ rows) × (rows < 8) × (q ≡ event + 456 * rows) ×
+  ((y : ℕ) → 5 ≤ y → y < 8 → event ≤ q - 3648 + 456 * y + 211)
+displaced a start q v ready0 lo hi seen miss =
+  let read = emitted a q v seen in let r = read.0 in
+  let p = accepted a start ready0 in
+  let sides : (r ≤ start) ⊎ (start ≤ r) = omega in
+  let after : start ≤ r = elim sides [
+    inl early ↦
+      let whole = phase a r start read.2 p early (omega only (read.1,hi)) in
+      absurd (miss (7,omega,omega,omega only (whole,read.1,hi),omega only (early,read.1)))
+  | inr late ↦ late ] in
+  let whole = phase a start r p read.2 after (omega only (read.1,lo)) in
+  let rows = (q - (start + 3648)) / 456 in
+  let three : 3 ≤ rows = elim (let h : (rows < 3) ⊎ (3 ≤ rows) = omega in h) [
+    inl short ↦ absurd (miss (5,omega,omega,omega only (after,read.1),omega only (whole,read.1,short)))
+  | inr far ↦ far ] in
+  (three,omega only (whole,read.1,lo),omega only (whole,read.1),
+   λ y low high. omega only (low,three,read.1))

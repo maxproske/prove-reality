@@ -10,14 +10,18 @@ from Rattle.dragster.crate.proofs.StartupMatch use
   elapsed-time, start as release-at
 from RattleGenerated.Prelude use ◌↔◌, None
 from Rattle.dragster.crate.proofs.Acquisition use Reception, Blank,
-  Located, acquire, locate, reading as displayed, frame, emitted, Dot as Shape, request as vsync
+  Located, acquire, locate, reading as displayed, frame, emitted, Dot as Shape, request as vsync,
+  ready as synchronised
 from Rattle.dragster.crate.proofs.FrameCuts use opening, preserved
+from Rattle.dragster.crate.proofs.Bound use join
 from Rattle.dragster.crate.proofs.FrameSteps use once as single-draw
 from Rattle.dragster.crate.proofs.FrameRam use
   Reads as BusMemory, follow as memory-from, after as memory-after
 from Rattle.dragster.crate.proofs.StripRank use Trace as RowOrder, order as row-order
 from Rattle.dragster.crate.proofs.StripLive use reloaded as later-reload
 from Rattle.dragster.crate.proofs.StripPins use
+  source-slot, source-write, source-wait, detector, detected, complete as detect-complete,
+  setup-at, setup as setup-clock,
   Marker as RowMarker, Prefix as BeforeRows, early as early-rows, Markers as RowMarkers,
   Section as RowsOf, identify as find-row, tag as row-tag, capture as row-capture, strict as clock-strict
 from Rattle.dragster.crate.proofs.FramePins use
@@ -117,7 +121,7 @@ from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, slice, de
 from Rattle.dragster.crate.proofs.Console use console-bound
 from Rattle.dragster.specs.Palette use PaletteSafe
 from Rattle.dragster.crate.proofs.Palette use Visible as Active, Lit, Values, equivalent
-from Rattle.dragster.crate.proofs.Held use values
+from Rattle.dragster.crate.proofs.Held use samples as colour-samples
 from Rattle.dragster.crate.proofs.RegisterNet use
   SurveyFor as RegisterSwitches, base-survey, carrier as read-carrier, general as general-switches, position as read-position,
   colours as read-colours, fields as read-fields, missiles as read-missiles, columns as read-columns,
@@ -153,7 +157,8 @@ from Rattle.dragster.crate.proofs.TopPalette use Choice, choices
 from Rattle.dragster.specs.Scope use Border
 from Rattle.dragster.crate.proofs.Spectrum use project
 from Rattle.dragster.crate.proofs.Calibration use Report, result as calibrate, adapt, display, retime
-from Rattle.dragster.crate.proofs.ReceiverEvent use Nearby, same as same-event
+from Rattle.dragster.crate.proofs.ReceiverEvent use
+  Nearby, same as same-event, Touches, covers, displaced, Clear as NoPoint, overlap as dot-overlap
 from Rattle.dragster.crate.proofs.Graphics use Wire, Glyph, asNat
 from Rattle.dragster.crate.proofs.PlayerStrip use before as charges, lead
 from Rattle.dragster.crate.proofs.DigitCircuit use install as display-controls, supply as digits
@@ -199,6 +204,17 @@ wired v =
    small (v 64) (v 1148) (v 573) (v 305) (v 989) (v 615) (v 115) (v 843),
    small (v 1403) (v 183) (v 81) (v 1532) (v 1702) (v 1098) (v 1212) (v 1435))
 
+-- The calibrated decoder either rules out a record, or gives the
+-- exact recorded value with a located decimal point.
+abbrev pub CalibratedAt : Stream → ℕ → Car → Type 0
+CalibratedAt signal event a =
+  let picture = frame (adapt signal) event in
+  (Blank picture × (display signal event ≡ None) × NoPoint picture × (Recorded a → ⊥) ×
+    (a.mid ≡ 0xAA)) ⊎
+  (Visible picture × Recorded a × (0 < a.off) × (557 ≤ score picture) ×
+   (score picture ≡ time a / 100) × Shape picture × Located (adapt signal) event ×
+   (display signal event ≡ Some (time a / 100)))
+
 -- Use the physical alternatives throughout. All inputs and outputs
 -- refer to this race, the selected lane and one unbroken scalar stream.
 abbrev pub Screen : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ) →
@@ -234,7 +250,8 @@ Screen rom keys c d j n x lane beam cpu gain noise =
      (Blank picture × (display signal event ≡ None)) ⊎
      (Visible picture × Recorded a × (0 < a.off) × (557 ≤ score picture) ×
       (score picture ≡ time a / 100) × Shape picture × Located (adapt signal) event ×
-      (display signal event ≡ Some (time a / 100))))) ×
+      (display signal event ≡ Some (time a / 100)))) ×
+    (decimal ≡ true → CalibratedAt signal event a)) ×
   (Active flip mask-byte →
   (((value : ℕ) → displayed signal now ≡ Some value →
     Recorded a × (0 < a.off) × (value ≡ time a / 100) × (557 ≤ value)) ×
@@ -244,7 +261,9 @@ Screen rom keys c d j n x lane beam cpu gain noise =
   Glyph rom (tens_index a.high) (mask z 170) × Glyph rom (a.high % 16) (mask z 186) ×
   Glyph rom (a.mid / 16) (mask z 218) × Glyph rom (a.mid % 16) (mask z 234) ×
   ((y k : ℕ) → y < 8 → k ≤ 461 → 6 * o + 456 * y + k < 6 * (run Machine b (j + n) c d).1.beam.now) ×
-  (decimal ≡ true → Shape z × Located signal now × (displayed signal now ≡ Some (time a / 100)))))))))
+  (decimal ≡ true → Shape z × Located signal now × (displayed signal now ≡ Some (time a / 100))))))))) ×
+  (setup-at cpu o ≡ first) ×
+  Values (λ _ k. shade 238 k) flip mask-byte
 
 pub screen : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ)
   (lane : Lane rom keys c d j n x) (beam cpu : ℕ → Wire) (gain noise : Stream) →
@@ -268,8 +287,9 @@ screen rom keys c d j n x lane beam cpu gain noise bound reset init code lift fa
     (wiring rom keys) bound d c reset init m).0 in
   let last : j + (h.0.0.0 + 300) < j + n =
     omega only (h.0.4 clean over,(h.0.3 clean over).1) in
-  let exact = values rom keys c d code.66 safe lift fastest reset init fine
+  let colours = colour-samples rom keys c d code.66 safe lift fastest reset init fine
     j (j + n) h.0.0.0 root earliest last in
+  let exact = colours.0 in
   let match-colours = equivalent shade (s.1.ram 4 % 256) (s.1.ram 5 % 256) exact in
   let drives : CpuOutput rom keys c d cpu = λ i a v xs event sel.
     let u = board.1 i a v xs event sel in (u.5, u.6, u.7) in
@@ -378,15 +398,22 @@ screen rom keys c d j n x lane beam cpu gain noise bound reset init code lift fa
       let lines = (feed rom keys c d bound reset init code j n x h clean over beam contacts storage config).0 in
       let decoded = calibrate rom (car s.1.ram x) beam (6 * o) setup gain noise
         (s.1.ram 4 % 256) (s.1.ram 5 % 256) font border (lines,rx.0,bounds,carrier) palette rx.1 drivers picture.0 in
-      (decoded.0,picture.2,omega only ((lane.2 clean over).1 7 461 omega omega),
+      let separator = λ (on : decimal ≡ true).
+        let latch = enabled on in let network = pixels.5 latch.1 latch.2 in
+        picture.3 latch.0 point network gap raster channels store decoder in
+      let exact : decimal ≡ true → CalibratedAt signal (6 * o + 1 + 3648) a =
        λ on. elim decoded.0.6 [
-         inl blank ↦ inl (blank.0,blank.1)
+         inl blank ↦
+           let absent = decoded.2 blank.2 point (separator on) in
+           inl (blank.0,blank.1,absent.0,blank.2,absent.1)
        | inr shown ↦
-         let latch = enabled on in
-         let carry = latch.0 in let network = pixels.5 latch.1 latch.2 in
-         let dot = decoded.1 shown.1 point (picture.3 carry point network gap raster channels store decoder) in
+         let dot = decoded.1 shown.1 point (separator on) in
          let found = decoded.0.7 shown.1 dot in
-         inr (shown.0,shown.1,shown.2,shown.4,shown.3,dot,found.0,found.1) ]),
+         inr (shown.0,shown.1,shown.2,shown.4,shown.3,dot,found.0,found.1) ] in
+      (decoded.0,picture.2,omega only ((lane.2 clean over).1 7 461 omega omega),
+       λ on. elim (exact on) [
+         inl blank ↦ inl (blank.0,blank.1)
+       | inr shown ↦ inr shown ],exact),
     λ active.
     let Safe = (value : ℕ) → displayed signal now ≡ Some value →
       Recorded a × (0 < a.off) × (value ≡ time a / 100) × (557 ≤ value) in
@@ -411,7 +438,9 @@ screen rom keys c d j n x lane beam cpu gain noise bound reset init code lift fa
       let dot = picture.7 (lane.4 clean over).0 carry point
           (proof.15 (inr (src,inr (off,inr (background,network)))) gap) raster channels store decoder in
       let found = locate signal (6 * o) rx.1 lit dot in
-      (dot,found,found.1 ∙ ap Some picture.1))) ]))
+      (dot,found,found.1 ∙ ap Some picture.1))) ]),
+   setup-clock rom keys c d beam cpu sys j n x h bound reset init code program run-live
+     (omega only (clear.1,clear.2)) clean over,colours.1)
 
 abbrev pub Pins : List ℕ → (ℕ → Wire) → Type 0
 Pins rom cpu =
@@ -4115,6 +4144,72 @@ Frame rom keys c d cpu beam gain noise n =
 abbrev pub TimedFinish : ℕ → Car → Type 0
 TimedFinish v a = Recorded a × (0 < a.off) × (v ≡ time a / 100) × (557 ≤ v)
 
+-- Once both switch paths are available, the calibrated reading is
+-- selected solely by the sample times of the decimal point. The
+-- blank case excludes a record and any such reading.
+abbrev pub CalibratedStrip : Stream → (ℕ → Wire) → ℕ → ℕ → ℕ → Car → Type 0
+CalibratedStrip signal cpu start t o a =
+  let p = 6 * o + 1 in let event = p + 3648 in
+  CalibratedAt signal event a × FirstAfter cpu event t ×
+  ((q v : ℕ) → Touches p q → display signal q ≡ Some v →
+    (q ≡ event) × (6 * start ≤ q) × FirstAfter cpu q t × TimedFinish v a) ×
+  (synchronised (adapt signal) event ≡ true)
+
+-- A decoded number anywhere within this span either has this exact
+-- source or follows a blank lane by at least three complete rows.
+-- No advance check of the digits or the canonical point is required.
+abbrev pub WideReading : Stream → (ℕ → Wire) → ℕ → ℕ → ℕ → ℕ → Car → Type 0
+WideReading signal cpu t o q v a =
+  let event = 6 * o + 1 + 3648 in let picture = frame (adapt signal) event in
+  let rows = (q - event) / 456 in
+  ((q ≡ event) × FirstAfter cpu q t × TimedFinish v a) ⊎
+  (Blank picture × (display signal event ≡ None) × NoPoint picture × (Recorded a → ⊥) ×
+   (a.mid ≡ 0xAA) × (3 ≤ rows) × (rows < 8) × (q ≡ event + 456 * rows) ×
+   ((y : ℕ) → 5 ≤ y → y < 8 → event ≤ q - 3648 + 456 * y + 211))
+
+pub wide-reading : (signal : Stream) (cpu : ℕ → Wire) (start t o : ℕ) (a : Car) →
+  CalibratedStrip signal cpu start t o a →
+  let event = 6 * o + 1 + 3648 in
+  (q v : ℕ) → display signal q ≡ Some v → q < event + 3604 → event < q + 3604 →
+  WideReading signal cpu t o q v a
+wide-reading signal cpu start t o a strip q v seen lo hi =
+  let p = 6 * o + 1 in let event = p + 3648 in
+  elim strip.0 [
+    inl blank ↦
+      let miss : Touches p q → ⊥ = λ hit. blank.3 (strip.2 q v hit seen).3.0 in
+      let late = displaced (adapt signal) p q v strip.3 lo hi seen miss in
+      inr (blank.0,blank.1,blank.2,blank.3,blank.4,late.0,late.1,late.2,late.3)
+  | inr shown ↦
+      let same : q ≡ event = grind_qf only (shown.6.2 q lo hi,seen) in
+      let hit = subst (Touches p) (sym same) (covers p) in
+      let exact = strip.2 q v hit seen in
+      inl (exact.0,exact.2,exact.3) ]
+
+-- The interval [44,412) includes every numeral and decimal-point
+-- tap. The two outside cases put every one of these samples on
+-- the same side of the strip. The inner case distinguishes a real
+-- reading from a later window following a blank lane.
+abbrev pub Relative : Stream → (ℕ → Wire) → ℕ → ℕ → ℕ → ℕ → Car → Type 0
+Relative signal cpu t o q v a =
+  let p = 6 * o + 1 in let event = p + 3648 in
+  ((q + 3604 ≤ event) × ((y k : ℕ) → y < 8 → 44 ≤ k → k < 412 → q - 3648 + 456 * y + k < p)) ⊎
+  ((event + 3604 ≤ q) × ((y k : ℕ) → y < 8 → 44 ≤ k → k < 412 → event ≤ q - 3648 + 456 * y + k)) ⊎
+  WideReading signal cpu t o q v a
+
+pub classify-reading : (signal : Stream) (cpu : ℕ → Wire) (start t o : ℕ) (a : Car) →
+  CalibratedStrip signal cpu start t o a →
+  (q v : ℕ) → display signal q ≡ Some v → Relative signal cpu t o q v a
+classify-reading signal cpu start t o a strip q v seen =
+  let event = 6 * o + 1 + 3648 in
+  let clock = (emitted (adapt signal) q v seen).1 in
+  let cases : (q + 3604 ≤ event) ⊎ (event + 3604 ≤ q) ⊎
+    ((q < event + 3604) × (event < q + 3604)) = omega in
+  elim cases [
+    inl early ↦ inl (early,λ y k row lo hi. omega only (clock,early,row,hi))
+  | inr rest ↦ inr (elim rest [
+      inl late ↦ inl (late,λ y k row lo hi. omega only (late,lo))
+    | inr near ↦ inr (wide-reading signal cpu start t o a strip q v seen near.0 near.1) ]) ]
+
 -- Both lanes share a reset, beam, CPU, controller inputs and receiver.
 -- The timer, phase and RAM at CPU entry are arbitrary. Only the tick
 -- number is normalised, so the first low CPU sample is running cpu 5.
@@ -4143,7 +4238,16 @@ LaneRead rom keys c d j m x lane beam cpu gain noise t =
    (Nearby signal now q → displayed signal q ≡ Some v →
      (q ≡ now) × (6 * s.1.beam.now ≤ q) × FirstAfter cpu q t ×
        (RegisterSwitches beam (epoch rom keys c d) first lines false false →
-         Active (s.1.ram 4 % 256) (s.1.ram 5 % 256) → TimedFinish v f)))
+         Active (s.1.ram 4 % 256) (s.1.ram 5 % 256) → TimedFinish v f))) ×
+   (let o = release (run Machine b (lane.0.0.3 clean over).0 s.0 s.1).1.beam in
+    let first = release (run Machine b (lane.0.0.0.0 + 227) s.0 s.1).1.beam in
+    let signal = output (λ k. mix (beam k)) gain noise in
+    RegisterSwitches beam (epoch rom keys c d) first (distance first o) true true →
+     CalibratedStrip signal cpu s.1.beam.now t o f) ×
+   (let o = release (run Machine b (lane.0.0.3 clean over).0 s.0 s.1).1.beam in
+    setup-at cpu o ≡ release (run Machine b (lane.0.0.0.0 + 227) s.0 s.1).1.beam) ×
+   Values (λ _ k. (run Machine b (j + (lane.0.0.0.0 + 238)) c d).1.ram k % 256)
+     (s.1.ram 4 % 256) (s.1.ram 5 % 256)
 
 lane-read : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j m x : ℕ)
   (lane : Lane rom keys c d j (m - j) x) (beam cpu : ℕ → Wire) (gain noise : Stream) (t : ℕ) →
@@ -4156,12 +4260,12 @@ lane-read rom keys c d j m x lane beam cpu gain noise t screen before boundary s
   let b = bus rom keys in let s = run Machine b j c d in
   let clean = sym (ap (λ z. z.out) same) ∙ valid in
   let over = subst (λ z. 0x61 ≤ z.far) same far in
-  (clean,over,λ q v.
   let o = release (run Machine b (lane.0.0.3 clean over).0 s.0 s.1).1.beam in
   let signal = output (λ k. mix (beam k)) gain noise in
   let now = 6 * o + 3648 in let event = 6 * o + 1 + 3648 in
   let show = screen clean over in let clock = show.5.1 in
   let start = forward rom keys (lane.0.0.3 clean over).0 s.0 s.1 in
+  (clean,over,λ q v.
   (λ near seen.
      let eq = same-event (adapt signal) event q v (retime signal (6 * o) clock).1 near seen in
      let lo : 6 * s.1.beam.now ≤ q = omega only (eq,start) in
@@ -4173,7 +4277,19 @@ lane-read rom keys c d j m x lane beam cpu gain noise t screen before boundary s
      let lo : 6 * s.1.beam.now ≤ q = omega only (eq,start) in
      (eq,lo,boundary q lo (omega only (eq,show.6,before)),λ gates active.
        subst (TimedFinish v) (sym same)
-         (((show.7 false false gates).1 active).0 v (sym (ap (displayed signal) eq) ∙ seen)))))
+         (((show.7 false false gates).1 active).0 v (sym (ap (displayed signal) eq) ∙ seen)))),
+   λ gates.
+     let h = (show.7 true true gates).0 refl in
+     let exact = h.4 refl in
+     let at = boundary event (omega only start) (omega only (before,h.2)) in
+     let picture = frame (adapt signal) event in
+     let centre : NoPoint picture ⊎ Shape picture = elim exact [
+       inl blank ↦ inl blank.2 | inr shown ↦ inr shown.5 ] in
+     subst (CalibratedStrip signal cpu s.1.beam.now t o) (sym same)
+       (exact,at,λ q v hit seen.
+         let eq = dot-overlap (adapt signal) (6 * o + 1) q v h.0.0.1 centre hit seen in
+         (eq,omega only (eq,start),subst (λ i. FirstAfter cpu i t) (sym eq) at,
+          h.0.5 v (sym (ap (display signal) eq) ∙ seen)),h.0.0.1),show.8,show.9)
 
 -- For any physical VSYNC request after the last horizontal reset,
 -- locate its owner and the retrace entry. The two transmitted lanes
@@ -4207,6 +4323,11 @@ AtReload rom keys c d cpu beam gain noise t =
   LaneRead rom keys c d picture.4 picture.5 1 picture.12.2 beam (running cpu) gain noise t ×
   ((x : ℕ) → RowsOf rom keys c d (running cpu) (epoch rom keys c d) picture.4 picture.5 t x)
 
+-- The numeric decoder's contrast test uses the three palette bytes
+-- together at RESP0. This is equivalent to the original flip/mask test.
+abbrev pub PaletteAt : (ℕ → Wire) → (ℕ → ℕ) → ℕ → Type 0
+PaletteAt cpu initial setup = Lit (λ _ k. memory cpu initial (setup + 28) k % 256)
+
 -- No instruction coordinates are needed for the observation. The
 -- lane byte is sampled at WSYNC, and its car is read at the next
 -- timer write. Both streams and all three RAM images share one CPU.
@@ -4216,17 +4337,20 @@ StripRead beam cpu gain noise initial e t x o =
   let f = car (memory cpu initial t) x in
   let signal = output (λ k. mix (beam k)) gain noise in
   let now = 6 * o + 3648 in let event = 6 * o + 1 + 3648 in
-  (start : ℕ) × (setup : ℕ) × (e ≤ start) × (start ≤ setup) ×
+  let setup = setup-at cpu o in
+  (e ≤ setup) ×
   (setup + 231 ≤ o) × (o ≡ setup + 76 * suc (distance setup o)) ×
   ((q v : ℕ) →
-   let lines = distance setup o in let ram = memory cpu initial start in
+   let lines = distance setup o in
    (Nearby (adapt signal) event q → display signal q ≡ Some v →
-     (q ≡ event) × (6 * start ≤ q) × FirstAfter cpu q t ×
+     (q ≡ event) × (6 * setup ≤ q) × FirstAfter cpu q t ×
        (RegisterSwitches beam e setup lines false true → TimedFinish v f)) ×
    (Nearby signal now q → displayed signal q ≡ Some v →
-     (q ≡ now) × (6 * start ≤ q) × FirstAfter cpu q t ×
+     (q ≡ now) × (6 * setup ≤ q) × FirstAfter cpu q t ×
        (RegisterSwitches beam e setup lines false false →
-         Active (ram 4 % 256) (ram 5 % 256) → TimedFinish v f)))
+         PaletteAt cpu initial setup → TimedFinish v f))) ×
+  (RegisterSwitches beam e setup (distance setup o) true true →
+    CalibratedStrip signal cpu setup t o f)
 
 abbrev pub ObservedLane : (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → (ℕ → ℕ) →
   ℕ → ℕ → ℕ → ℕ → Type 0
@@ -4238,13 +4362,13 @@ receive-strip : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
   (beam cpu : ℕ → Wire) (gain noise : Stream) →
   Bound rom → c.pc ≡ vector rom → Wired c → DelayCode rom →
   (j m t u w : ℕ) → let s = run Machine (bus rom keys) j c d in let e = epoch rom keys c d in
-  (s.1.ram ≡ memory cpu d.ram s.1.beam.now) → e ≤ s.1.beam.now →
+  BusMemory rom keys c d cpu → 1028 ≤ j → e ≤ s.1.beam.now →
   e ≤ u → RowMarker cpu u w → FirstAfter cpu (6 * u) t →
   ((x : ℕ) → RowsOf rom keys c d cpu e j m t x) →
   (x : ℕ) → (lane : Lane rom keys c d j (m - j) x) →
   LaneRead rom keys c d j m x lane beam cpu gain noise t →
   memory cpu d.ram u 42 % 256 ≡ x → ObservedLane beam cpu gain noise d.ram e t (u + w) x
-receive-strip rom keys c d beam cpu gain noise bound reset valid code j m t u w ram late
+receive-strip rom keys c d beam cpu gain noise bound reset valid code j m t u w history entered late
     lo pins next find x lane source select clean over =
   let b = bus rom keys in let s = run Machine b j c d in let e = epoch rom keys c d in
   let read = source clean over in let h = lane.0 in
@@ -4254,14 +4378,34 @@ receive-strip rom keys c d beam cpu gain noise bound reset valid code j m t u w 
   let phase = release-phase rom keys c d code j (m - j) x h read.0 read.1 in
   let begin = forward rom keys (h.0.0.0 + 227) s.0 s.1 in
   let same = (find x h read.0 read.1).1 u w lo pins next select in
+  let n = h.0.0.0 + 238 in
+  let cut = join Machine b j n (j + n) c d refl (total rom keys c d bound reset valid j) in
+  let stamp : (run Machine b (j + n) c d).1.beam.now ≡ setup + 28 =
+    ap (λ z. z.beam.now) cut.1 ∙ h.0.1.0.1 in
+  let ram = history (j + n) (omega only entered) ∙ ap (memory cpu d.ram) stamp in
+  let shade = λ (_ k : ℕ). (run Machine b (j + n) c d).1.ram k % 256 in
+  let test = equivalent shade (s.1.ram 4 % 256) (s.1.ram 5 % 256) read.5 in
+  let active : PaletteAt cpu d.ram (setup-at cpu o) → Active (s.1.ram 4 % 256) (s.1.ram 5 % 256) =
+    λ lit. test.1 (subst (λ r. Lit (λ _ k. r k % 256)) (sym ram)
+      (subst (PaletteAt cpu d.ram) read.4 lit)) in
+  let send = λ (a b : Bool).
+    subst (λ s. RegisterSwitches beam e s (distance s o) a b) read.4 in
   let show : StripRead beam cpu gain noise d.ram e t x o =
-    (s.1.beam.now,setup,late,omega only begin,rows.0,(rows.1 phase).1,
+    (omega only (late,begin,read.4),omega only (rows.0,read.4),grind_qf only ((rows.1 phase).1,read.4),
      λ q v.
        let pulse = read.2 q v in
-       (pulse.0,λ near seen.
+       (λ near seen.
+         let sent = pulse.0 near seen in
+         (sent.0,omega only (sent.0,rows.0,read.4),sent.2,λ gates. sent.3 (send false true gates)),
+        λ near seen.
          let sent = pulse.1 near seen in
-         (sent.0,sent.1,sent.2,λ gates active.
-           sent.3 gates (subst (λ r. Active (r 4 % 256) (r 5 % 256)) (sym ram) active)))) in
+         (sent.0,omega only (sent.0,rows.0,read.4),sent.2,λ gates lit.
+           sent.3 (send false false gates) (active lit))),
+     λ gates.
+       let pulse = read.3 (send true true gates) in
+       (pulse.0,pulse.1,λ q v hit seen.
+         let sent = pulse.2 q v hit seen in
+         (sent.0,omega only (sent.0,rows.0,read.4),sent.2,sent.3),pulse.3)) in
   subst (StripRead beam cpu gain noise d.ram e t x) same show
 
 abbrev pub Observation : (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → (ℕ → ℕ) → ℕ → Type 0
@@ -4323,7 +4467,7 @@ observe-reload rom keys c d cpu beam gain noise bound reset valid code init orde
       let j = picture.4 in let pos = start j picture.8 in
       let first = clock-strict rom keys c d clock 273 j (omega only pos) in
       let read = receive-strip rom keys c d beam p gain noise bound reset valid code j picture.5 t u w
-        (history j (omega only pos)) (omega only (anchor,first)) late pins next h.8 in
+        history (omega only pos) (omega only (anchor,first)) late pins next h.8 in
       let one : (x ≡ 0) ⊎ (x ≡ 1) = omega only small in
       let P = ObservedLane beam p gain noise d.ram e t (u + w) in
       inr (small,elim one [
@@ -6064,6 +6208,147 @@ cold-receiver rom bound lift fastest checks font program hw initial chip tia ext
       inl early ↦ absurd (omega only (pre.2 t hit,early,h.1))
     | inr found ↦ each-lane rom keys c d beam v gain noise t late rows found x small ]) in
   (subst (Receiver beam cpu gain noise d.ram) h.1 live,pre)
+
+-- The three dark rows of a displayed decimal point are 5, 6 and 7.
+-- Its candidate centre sample must fall in the lane's scanlines.
+-- The lane, reload and register window are all derived on this bus.
+pub cold-finish : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
+  Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
+  (initial : Machine) (chip tia : ℕ → Wire) (extra : ℕ) (gain noise : Stream) →
+  let s = window tia tia in let r = cpu-window tia chip in
+  let source = skip s (suc (suc extra)) in let raw = skip r (suc (suc extra)) in
+  let beam = later source in let vector-cpu = vector-phase raw in
+  let cpu = running vector-cpu in let w = startup-waits extra in let keys = samples cpu in
+  let d = cold-state initial extra beam in let c = registers (cpu 5) in
+  let row = (extra + 46) / 76 in let phase = (extra + 46) % 76 in
+  ColdStart tia → Laws tia → Cable tia chip → Asserted (window tia chip) extra →
+  Release (prefix raw) → Power (window tia chip) extra →
+  LoopWires rom (run Machine (bus rom keys) 4 c d).0 beam cpu w →
+  let b = bus rom keys in let after = run Machine b 1028 c d in
+  ReadCircuit cpu → Responses rom (socket-origin raw) d.ram →
+  HeldCircuit cpu → (R : HeldData) → HeldRetain cpu 9 R → HeldActive cpu 9 R →
+  R after.0 after.1.beam.now →
+  PadSwitches (skip s 2) → Harness (skip s 2) (skip (window tia chip) 2) → Bounds gain noise →
+  let signal = output (λ k. mix (beam k)) gain noise in
+  let e = elapsed w 67 + 13 in
+  (u k q v y : ℕ) → RowMarker cpu u k → display signal q ≡ Some v →
+  let o = u + k in let start = 6 * o + 1 in let pixel = q - 3648 + 456 * y + 211 in
+  5 ≤ y → y < 8 → start ≤ pixel → pixel < start + 3648 →
+  let x = memory cpu d.ram u 42 % 256 in
+  (t : ℕ) × FirstAfter cpu (6 * u) t × (x < 2) ×
+  (let f = car (memory cpu d.ram t) x in
+   f.out ≡ 0 → 0x61 ≤ f.far →
+   let setup = setup-at cpu o in
+   (e ≤ setup) × (setup + 231 ≤ o) × (o ≡ setup + 76 * suc (distance setup o)) ×
+   (RegisterSwitches beam e setup (distance setup o) true true →
+    (q ≡ start + 3648) × FirstAfter cpu q t ×
+    Recorded f × (0 < f.off) × (v ≡ time f / 100) × (557 ≤ v)))
+cold-finish rom bound lift fastest checks font program hw initial chip tia extra gain noise
+    cold edges common asserted high chip-law devices
+    silicon socket cell R save execute seed io tracks limits u k q v y marker seen low top lo hi =
+  let h = cold-receiver rom bound lift fastest checks font program hw initial chip tia extra gain noise
+    cold edges common asserted high chip-law devices
+    silicon socket cell R save execute seed io tracks limits in
+  let row = h.0.0 u k marker in
+  (row.0,row.1,row.3,λ clean over.
+    let strip = row.4 clean over in
+    (strip.0,strip.1,strip.2,λ switches.
+      let result = (strip.4 switches).2 q v (y,low,top,lo,hi) seen in
+      (result.0,result.2,result.3.0,result.3.1,result.3.2,result.3.3)))
+
+-- Start with an arbitrary calibrated output. Its clock and the pin
+-- history alone determine whether the receiver has a score-row source.
+-- The first conclusion proves coverage for *every* qualifying lane
+-- touching this decimal point. A miss excludes each such lane.
+-- The final conclusion compares this reading with every qualified
+-- lane at every reload, with no timing or proximity premise.
+pub cold-decoded : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
+  Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
+  (initial : Machine) (chip tia : ℕ → Wire) (extra : ℕ) (gain noise : Stream) →
+  let s = window tia tia in let r = cpu-window tia chip in
+  let source = skip s (suc (suc extra)) in let raw = skip r (suc (suc extra)) in
+  let beam = later source in let vector-cpu = vector-phase raw in
+  let cpu = running vector-cpu in let w = startup-waits extra in let keys = samples cpu in
+  let d = cold-state initial extra beam in let c = registers (cpu 5) in
+  let row = (extra + 46) / 76 in let phase = (extra + 46) % 76 in
+  ColdStart tia → Laws tia → Cable tia chip → Asserted (window tia chip) extra →
+  Release (prefix raw) → Power (window tia chip) extra →
+  LoopWires rom (run Machine (bus rom keys) 4 c d).0 beam cpu w →
+  let b = bus rom keys in let after = run Machine b 1028 c d in
+  ReadCircuit cpu → Responses rom (socket-origin raw) d.ram →
+  HeldCircuit cpu → (R : HeldData) → HeldRetain cpu 9 R → HeldActive cpu 9 R →
+  R after.0 after.1.beam.now →
+  PadSwitches (skip s 2) → Harness (skip s 2) (skip (window tia chip) 2) → Bounds gain noise →
+  let signal = output (λ k. mix (beam k)) gain noise in
+  let e = elapsed w 67 + 13 in
+  (q v : ℕ) → display signal q ≡ Some v →
+  ((u k : ℕ) → RowMarker cpu u k → Touches (6 * (u + k) + 1) q →
+   let x = memory cpu d.ram u 42 % 256 in let o = u + k in
+   (t : ℕ) × FirstAfter cpu (6 * u) t × (x < 2) ×
+   (let f = car (memory cpu d.ram t) x in
+    f.out ≡ 0 → 0x61 ≤ f.far →
+    let setup = setup-at cpu o in (e ≤ setup) × (setup + 231 ≤ o) × (o ≡ setup + 76 * suc (distance setup o)) ×
+    (RegisterSwitches beam e setup (distance setup o) true true →
+     (detector cpu q ≡ true) × (source-write cpu q ≡ u) × (source-wait cpu q ≡ k)))) ×
+  ((detector cpu q ≡ false) ⊎
+   (let u = source-write cpu q in let o = source-slot q in let x = memory cpu d.ram u 42 % 256 in
+    (detector cpu q ≡ true) × RowMarker cpu u (source-wait cpu q) ×
+    (t : ℕ) × FirstAfter cpu (6 * u) t × (x < 2) ×
+    (let f = car (memory cpu d.ram t) x in
+     f.out ≡ 0 → 0x61 ≤ f.far →
+     let setup = setup-at cpu o in (e ≤ setup) × (setup + 231 ≤ o) × (o ≡ setup + 76 * suc (distance setup o)) ×
+     (RegisterSwitches beam e setup (distance setup o) true true →
+      (q ≡ 6 * o + 1 + 3648) × FirstAfter cpu q t ×
+      Recorded f × (0 < f.off) × (v ≡ time f / 100) × (557 ≤ v))))) ×
+  ((t x : ℕ) → reload (pin cpu t) ≡ true → x < 2 →
+   let f = car (memory cpu d.ram t) x in
+   f.out ≡ 0 → 0x61 ≤ f.far →
+   (u k : ℕ) × RowMarker cpu u k × FirstAfter cpu (6 * u) t ×
+   (memory cpu d.ram u 42 % 256 ≡ x) ×
+   ((w j : ℕ) → RowMarker cpu w j → FirstAfter cpu (6 * w) t →
+     memory cpu d.ram w 42 % 256 ≡ x → (w ≡ u) × (j ≡ k)) ×
+   (let o = u + k in let setup = setup-at cpu o in
+    RegisterSwitches beam e setup (distance setup o) true true →
+    Relative signal cpu t o q v f))
+cold-decoded rom bound lift fastest checks font program hw initial chip tia extra gain noise
+    cold edges common asserted high chip-law devices
+    silicon socket cell R save execute seed io tracks limits q v seen =
+  let cpu = running (vector-phase (skip (cpu-window tia chip) (suc (suc extra)))) in
+  let beam = later (skip (window tia tia) (suc (suc extra))) in
+  let signal = output (λ k. mix (beam k)) gain noise in
+  let d = cold-state initial extra beam in
+  let receiver = cold-receiver rom bound lift fastest checks font program hw initial chip tia extra gain noise
+    cold edges common asserted high chip-law devices
+    silicon socket cell R save execute seed io tracks limits in
+  let read = cold-finish rom bound lift fastest checks font program hw initial chip tia extra gain noise
+    cold edges common asserted high chip-law devices
+    silicon socket cell R save execute seed io tracks limits in
+  let which : (detector cpu q ≡ false) ⊎ (detector cpu q ≡ true) = grind_qf in
+  (λ u k marker hit.
+     let row = read u k q v hit.0 marker seen hit.1 hit.2 hit.3 hit.4 in
+     (row.0,row.1,row.2,λ clean over.
+       let h = row.3 clean over in
+       (h.0,h.1,h.2,λ gates. detect-complete cpu q u k marker (h.3 gates).0)),
+   elim which [
+     inl miss ↦ inl miss
+   | inr hit ↦
+       let u = source-write cpu q in let k = source-wait cpu q in
+       let found = detected cpu q hit in
+       let row = read u k q v 5 found.0 seen omega omega (omega only found.1) (omega only found.1) in
+       inr (hit,found.0,row.0,row.1,row.2,λ clean over.
+         let h = row.3 clean over in
+         let same = found.1 in
+         (grind_qf only (h.0,same),grind_qf only (h.1,same),grind_qf only (h.2,same),λ gates.
+           let result = h.3 (subst (λ o. RegisterSwitches
+             (later (skip (window tia tia) (suc (suc extra)))) (elapsed (startup-waits extra) 67 + 13)
+             (setup-at cpu o) (distance (setup-at cpu o) o) true true) (sym same) gates) in
+           (omega only (result.0,same),result.1,result.2,result.3,result.4,result.5))) ],
+   λ t x written small clean over.
+     let lane = receiver.0.1 t x written small clean over in
+     let o = lane.0 + lane.1 in
+     (lane.0,lane.1,lane.2,lane.3,lane.4,lane.5,λ gates.
+       classify-reading signal cpu (setup-at cpu o) t o (car (memory cpu d.ram t) x)
+         (lane.6.4 gates) q v seen))
 
 -- Retain the original indexed theorem as a projection.
 pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
