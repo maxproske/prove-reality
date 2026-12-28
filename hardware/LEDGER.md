@@ -1,29 +1,30 @@
 # Dragster proof ledger
 
-## Premises left after deriving three TIA register banks
+## Premises left after deriving the second WSYNC wait
 
-**36 open hardware and reception families** in [cold-television](Broadcast.antt)
+**35 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
-and both decoders. The 34 outer proof arguments break down as follows.
+and both decoders. The 33 outer proof arguments break down as follows.
 
 | Outer arguments | Count | Names in declaration order |
 | --- | ---: | --- |
 | Checked on the original cartridge | 7 | `Bound`, `Lift`, `Fastest 167`, `Stages × Kernel`, `Font`, `Program`, `Hardware` |
 | Clock and reset | 7 | `Cold`, `Laws`, `Cable`, `Warm`, `ResetWires`, `Networks`, `VectorLaws` |
-| Startup through the clearing loop | 9 | `First`, `EntryCells`, initial `Idle`, `WaitTiming`, `ReturnTiming`, `IndexedCells`, `IndexHold`, `ZeroCells`, `LoopWires` |
+| Startup through the clearing loop | 8 | `First`, `EntryCells`, initial `Idle`, `WaitTiming`, `IndexedCells`, `IndexHold`, `ZeroCells`, `LoopWires` |
 | Running bus and CPU | 7 | `ReadCircuit`, `Responses`, `ReadyCable`, `HeldCircuit`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
 | Beam and receiver | 4 | `Gates`, `Wires`, `Video`, `Bounds` |
 
-The remaining **27 outer** inputs need justification. The choice of
+The remaining **26 outer** inputs need justification. The choice of
 `R` is data. Its three proof obligations count separately. The additional
 **9 nested** families in `Screen` are `Players`, `PositionCircuit`,
 `RegisterSwitches`, `FieldCircuit`, `Mixer`,
 `BallWires`, `BallSeed`, `ColourCircuit` and `BallCell`. The last is used
-only for the decimal point. The net reduction from 19c28ce is five.
+only for the decimal point. The net reduction from 19c28ce is six.
 `Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
 `StoreContacts` is now derived. One rule on the register switches
-replaces `ColourCells`, `MissileBanks` and `FieldCells`. `WaitTiming` and `ReturnTiming` each
-still count once for inactive RSYNC and the remaining node 406 samples.
+replaces `ColourCells`, `MissileBanks` and `FieldCells`.
+The second wait follows from the previous pins. The first wait still
+requires inactive RSYNC and some samples of node 406.
 
 The conditions `k ≤ n`, `pc k ≡ TOP`, `pc n ≡ 0xF226` select a frame.
 `clean` and `over` qualify the lane. An arbitrary legitimate observed
@@ -34,7 +35,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 01:49 UTC
+### Order of attack, 2026-12-28 01:55 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -42,8 +43,7 @@ switch law. A replay or a change of grouping earns zero.
 
 | Work | Potential net reduction | Estimate per hour |
 | --- | ---: | ---: |
-| Prove the entire second wait from the earlier pins | 1 | 3–6 |
-| Derive the playfield column circuit from the switch rule | 1 | 2–4 |
+| Derive the playfield column circuit from the switch rule | 1 | 4–8 |
 | Derive the initial idle interval and first wait | 1–2 | 0.5–1 |
 | Derive independent circuit records from one chip law | 2 or more | 0.5–1 |
 | Recover the ball state from launch | 1 | 0.2–0.5 |
@@ -775,3 +775,16 @@ VDEL, serializer drive and local electrical laws remain conditional.
   The original cartridge returned `screen: proved` in 465 s. All 249
   inputs matched the regenerated manifest SHA-256
   `fb2ce8ff14fe38f00bc2f381d84182e593dce76b8def6c20f1b6ab4609d00722`.
+
+### Second WSYNC wait
+
+* The clearing loop now carries the earlier addresses and read directions
+  in `Trail`. Each retry uses only the preceding prefix of the tenth line.
+  Pin 773 on the last retry is a read, so the WSYNC decoder is quiet
+  throughout release. This supplies all 68 retries and removes
+  `ReturnTiming`. The first wait can release during a write.
+* Ten mutations to the prefix, pins, phase, count, locations and release
+  proof failed at their intended checks. The restored native proof passed.
+  All six stock targets passed in 354 s. The original cartridge returned
+  `screen: proved` in 467 s. All 249 regenerated and source inputs matched
+  SHA-256 `191eb526f446fa9c5cbd1e0fdf6b4eda53eef2ce22af257f3506d43ba5fdb24c`.

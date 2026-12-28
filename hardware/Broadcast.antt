@@ -18,7 +18,7 @@ from Rattle.dragster.crate.proofs.Coupling use Circuit as Gates, Wires, transfer
 from Rattle.dragster.crate.proofs.Coupling use slot as reset-slot, quiet as no-sync
 from Rattle.dragster.crate.proofs.Pads use phase as pad-phase
 from Rattle.dragster.crate.proofs.Retention use low as pad-retain
-from Rattle.dragster.crate.proofs.Wsync use wsync, Feedback as ReadyCable
+from Rattle.dragster.crate.proofs.Wsync use wsync, Feedback as ReadyCable, pulses as wait-pulses
 from Rattle.dragster.crate.proofs.SocketBus use samples, Socket as Responses, memory
 from Rattle.dragster.crate.proofs.FetchWait use connect as service
 from Rattle.dragster.crate.proofs.Erase use Clear as ClearRam, equal as cleared
@@ -60,7 +60,7 @@ from Rattle.cpu.specs.Decode use decode
 from Rattle.dragster.crate.proofs.StartupLock use at-reset, anchor as epoch
 from Rattle.dragster.crate.proofs.Horizontal use Decode, pulses
 from Rattle.dragster.crate.proofs.WsEdge use asserted as ws-asserted
-from Rattle.dragster.crate.proofs.Tia use address2, writing as tia-writing, behavior as tia-behavior, four as tia-four, Scan as HorizontalScan, scan-quiet, next-line, clear as tia-clear, Captured, capture as tia-capture, Four as TiaFour, Stable, Retain, sense, color as tia-color, pad-high, At, zero-six, advance, ready as pad-ready, high
+from Rattle.dragster.crate.proofs.Tia use address2, writing as tia-writing, behavior as tia-behavior, four as tia-four, Scan as HorizontalScan, scan-quiet, scan-quiet-prefix, next-line, clear as tia-clear, Captured, capture as tia-capture, Four as TiaFour, Stable, Retain, sense, color as tia-color, pad-high, At, zero-six, advance, ready as pad-ready, high
 from Rattle.dragster.crate.proofs.FieldWrite use stores
 from Rattle.dragster.crate.proofs.PfStore use retained
 from Rattle.dragster.crate.proofs.Playfield use Retained as Saved
@@ -1094,12 +1094,12 @@ abbrev pub reset-line : (ℕ → Wire) → ℕ → ℕ → Wire
 reset-line beam n t = beam (83 + 456 * n + t)
 
 reset-scans : (beam : ℕ → Wire) → Laws beam → At (beam 83) zero-six true →
-  ((j : ℕ) → j < 10 → Idle (reset-line beam j) 456) →
-  (n : ℕ) → n < 10 → HorizontalScan (reset-line beam n)
-reset-scans beam laws seed quiet zero lt =
+  (m : ℕ) → ((j : ℕ) → j < m → Idle (reset-line beam j) 456) →
+  (n : ℕ) → n < m → HorizontalScan (reset-line beam n)
+reset-scans beam laws seed m quiet zero lt =
   (seed,scan-groups (reset-line beam 0) 57 (from-low beam 83 refl laws) seed.0 (quiet 0 lt))
-reset-scans beam laws seed quiet (suc n) lt =
-  let prev = reset-scans beam laws seed quiet n (omega only lt) in
+reset-scans beam laws seed m quiet (suc n) lt =
+  let prev = reset-scans beam laws seed m quiet n (omega only lt) in
   let done = next-line (reset-line beam n) prev in
   let row = reset-line beam (suc n) in
   let start : At (row 0) zero-six true = subst (λ j. At (beam j) zero-six true) omega done in
@@ -1244,11 +1244,11 @@ pub second-wait : (beam cpu : ℕ → Wire) →
   pads (p 75) ≡ 66 → p 75 1156 ≡ false →
   ((k : ℕ) → k ≤ 408 → ClearGates (b (77 + k))) →
   ((k : ℕ) → k ≤ 412 → LatchStep (b (76 + k)) (b (77 + k)) × (k % 6 ≡ 4 → p (77 + k) 89 ≡ b (77 + k) 769)) →
-  ReleaseGroup b 68 →
+  ((k : ℕ) → 408 ≤ k → k ≤ 412 → b (77 + k) 332 ≡ false) →
   (beam 77 826 ≡ true) × At (beam 83) zero-six true ×
   WaitInputs (WaitPort b p) b p 68 ×
   ((i : ℕ) → i < 68 → high-read p i 89 ≡ false) × (high-read p 68 89 ≡ true)
-second-wait beam cpu clk cable board addr wr laws groups mirror store gates link released =
+second-wait beam cpu clk cable board addr wr laws groups mirror store gates link quiet =
   let first-byte = pad-byte (cpu 75) in
   let out = route beam cpu 12 3 first-byte clk cable board refl (addr,refl,wr) in
   let sent = capture beam cpu 72 3 first-byte cable (levels beam 12 clk) refl out in
@@ -1258,7 +1258,7 @@ second-wait beam cpu clk cable board addr wr laws groups mirror store gates link
   let local = reset-window beam 12 laws (delayed beam cpu cable) clk pulse (groups 0 omega 0 omega) in
   let seed = at-reset beam 77 local pulse in
   let row = reset-line beam 9 in
-  let scan = reset-scans beam laws seed groups 9 omega in
+  let scan = reset-scans beam laws seed 10 groups 9 omega in
   let b = skip beam (63 * 11) in let p = skip cpu (63 * 11) in
   let same : (k : ℕ) → k ≤ 408 → b (77 + k) ≡ row (48 + k) =
     λ k _. ap beam omega in
@@ -1267,7 +1267,6 @@ second-wait beam cpu clk cable board addr wr laws groups mirror store gates link
   let pins : Cable b p = λ i.
     let j = 6 * (63 * 11) + i in
     ((cable j).0,(cable j).1,ap (λ t. beam t 124) omega ∙ (cable j).2) in
-  let quiet = release-mask b p row 68 (shift-gates beam (63 * 11) laws) scan (same 408 omega) released link in
   let ready = positive-wait b p row 8 clock pins bus (ap tia mirror) (ap (λ n. n % 64) mirror)
     store omega omega scan same (λ bad. grind only bad) gates link quiet in
   (pulse,seed,ready.0,ready.1,ready.2)
@@ -2263,14 +2262,14 @@ abbrev Progress : List ℕ → Cpu → (ℕ → Wire) → (ℕ → Wire) → (�
 Progress rom c beam cpu waits K =
   (i : ℕ) → suc i < 256 →
   let b = clear-frame beam waits i in let p = clear-frame cpu waits i in
-  Launch p → ClearState c beam cpu waits i →
+  K i → Launch p → ClearState c beam cpu waits i →
   WaitInputs (WaitPort b p) b p (waits i) → Prior (clear-frame beam waits (suc i)) (suc i) → K (suc i)
 
 abbrev pub StoreTiming : (ℕ → Wire) → (ℕ → Wire) → (ℕ → ℕ) → (ℕ → Type 0) → Type 0
 StoreTiming beam cpu waits K =
   (i : ℕ) → i < 256 →
   let b = clear-frame beam waits i in let p = clear-frame cpu waits i in
-  K i → Prior b i → StorePins p i → (3 < i → StorePins (clear-frame cpu waits 3) 3) →
+  K i → Launch p → Prior b i → StorePins p i → (3 < i → StorePins (clear-frame cpu waits 3) 3) →
   WaitInputs (WaitPort b p) b p (waits i)
 
 -- The $03 pins are already known when the loop reaches $42.
@@ -2305,22 +2304,22 @@ timed-walk rom c beam cpu waits paths K timing ready step seed first start initi
   let taken : eqb ((x.x + 1) % 256) 0 ≡ false = ap (λ n. eqb n 0) y ∙ grind_qf in
   let path = (paths i small).5 (omega only lt) in
   let back = seq.3 path.0 taken in
-  let past = timing i small prior.3 prior.2 (prior.0.5,prior.0.7) prior.1 in
+  let past = timing i small prior.3 prior.4 prior.2 (prior.0.5,prior.0.7) prior.1 in
   let reset = (released-pad (WaitPort b p) b p m past 3 omega).0 in
   let carry : b (6 * m + (66 + 15)) 1482 ≡ false = ap (λ t. b t 1482) omega ∙ reset in
   let shift = λ (j : ℕ). 6 * m + (66 + j) in
   let link : Cable (later (skip b m)) (later (skip p m)) = λ j.
     ((prior.0.1 (shift j)).0,(prior.0.1 (shift j)).1,ap (λ k. b k 124) omega ∙ (prior.0.1 (shift j)).2) in
   let clk = run-clock (skip b m) (shifted b m prior.0.0) in
-  let history = step i lt prior.4 prior.0 past carry in
+  let history = step i lt prior.3 prior.4 prior.0 past carry in
   let rd = ready i lt history clk link carry in
   let store = (back.2 path.1).1 (path.2,rd) in
   let saved : 3 < suc i → StorePins (clear-frame cpu waits 3) 3 = λ le.
     remember (clear-frame cpu waits) i (prior.0.5,prior.0.7) prior.1 (omega only le) in
   let addr = store.0.2 ∙ y in
-  let delay = timing (suc i) lt history carry (addr,store.0.4) saved in
   let launch : Launch (clear-frame cpu waits (suc i)) =
     ((back.2 path.1).0.2,path.2.5,inr (seq.2 ∙ taken,back.3,path.1.10),rd) in
+  let delay = timing (suc i) lt history launch carry (addr,store.0.4) saved in
   let next = store.1 (waits (suc i)) ((paths (suc i) lt).0 delay launch) in
   ((clk,link,y,prior.0.3,prior.0.4,
     addr,store.0.3 ∙ prior.0.3,store.0.4,next),saved,carry,history,launch)
@@ -2353,13 +2352,13 @@ timed-loop rom keys c d beam cpu waits clk cable entry pc x a operand path hold 
   let arg = cartridge rom (cpu 63) path.0.8.4 (omega only addr) ∙
     ap (λ n. get_or rom n 0 % 256) page ∙ operand in
   let dest : pads (cpu 75) ≡ 0 = indexed.4 ∙ omega only (arg,x) in
-  let delay = timing 0 omega seed store.4 (dest,store.7) (λ bad. grind only bad) in
+  let delay = timing 0 omega seed (store.11,path.0.15,inl store.2,store.3) store.4 (dest,store.7) (λ bad. grind only bad) in
   let start : ClearState c beam cpu waits 0 =
     (clk,cable,x,a,refl,dest,store.8 ∙ a,store.7,first.2 (waits 0) ((paths 0 omega).0 delay (store.11,path.0.15,inl store.2,store.3))) in
   let seen = timed-walk rom c beam cpu waits paths K timing ready step seed
     (store.11,path.0.15,inl store.2,store.3) start store.4 i lt in
   let state = seen.0 in
-  let w = timing i lt seen.3 seen.2 (state.5,state.7) seen.1 in
+  let w = timing i lt seen.3 seen.4 seen.2 (state.5,state.7) seen.1 in
   let branch = clear-branch rom c beam cpu waits paths i lt state in
   let base = state.4 ∙ pc in
   ((state,ordinary-store c beam cpu waits i lt state w.1,branch.1 ∙ ap (λ n. ahead n 6 % 8192) base,
@@ -2385,8 +2384,8 @@ clear-loop rom keys c d beam cpu waits clk cable entry pc x a operand path hold 
       let next = row.5 small in (next.0,next.1,next.2.0)) in
   let K = λ (i : ℕ). i < 256 in
   let ready : DummyReady beam cpu waits K = λ j le _ _ _ _. ((h j (omega only le)).5 (omega only le)).2.1 in
-  let timing : StoreTiming beam cpu waits K = λ j le _ _ _ _. (h j le).0.0.3 in
-  (timed-loop rom keys c d beam cpu waits clk cable entry pc x a operand path hold z one two paths K timing ready (λ _ ok _ _ _ _. ok) omega i lt).0
+  let timing : StoreTiming beam cpu waits K = λ j le _ _ _ _ _. (h j le).0.0.3 in
+  (timed-loop rom keys c d beam cpu waits clk cable entry pc x a operand path hold z one two paths K timing ready (λ _ ok _ _ _ _ _. ok) omega i lt).0
 
 -- The first opcode after LDA uses the device left by its operand read.
 abbrev pub Fifth : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → (ℕ → Wire) → Type 0
@@ -3127,13 +3126,30 @@ loop-board b p waits h (suc i) =
     (loop-board b p waits h i) in
   offset-board (skip (clear-frame b waits i) (waits i)) (skip (clear-frame p waits i) (waits i)) 11 a
 
+-- What the loop already knows when it reaches the $42 store, on the
+-- frame of the $03 store: every earlier direction and address since
+-- $03, both store pins, and the launch of the $42 instruction.
+abbrev pub ReturnTrail : (ℕ → Wire) → Type 0
+ReturnTrail cpu =
+  let p = skip cpu (63 * 11) in
+  ((n k : ℕ) → 1 ≤ n → n ≤ 63 → 2 ≤ k → k < 12 → pin cpu (11 * n + k) 1156 ≡ true) ×
+  ((n : ℕ) → 1 ≤ n → n ≤ 63 → pads (pin cpu (11 * n + 12)) ≡ 3 + n) ×
+  StorePins cpu 3 × (p 75 1156 ≡ false) × Launch p
+
+-- The last stalled pin is a read. Its five following WSYNC samples
+-- are therefore quiet regardless of the floating release qualifier.
+abbrev pub ReturnIdle : (ℕ → Wire) → (ℕ → Wire) → Type 0
+ReturnIdle beam cpu =
+  ((j : ℕ) → j < 10 → Idle (reset-line beam j) 456) ×
+  (pin cpu 773 1156 ≡ true)
+
 abbrev pub ReturnScan : (ℕ → Wire) → (ℕ → Wire) → Type 0
 ReturnScan beam cpu =
   let b = skip beam (63 * 11) in let p = skip cpu (63 * 11) in
-  ((j : ℕ) → j < 10 → Idle (reset-line beam j) 456) ×
+  (Laws beam → ReturnTrail cpu → ReturnIdle beam cpu) ×
   ((k : ℕ) → k ≤ 408 → ClearGates (b (77 + k))) ×
   ((k : ℕ) → k ≤ 412 → LatchStep (b (76 + k)) (b (77 + k)) × (k % 6 ≡ 4 → p (77 + k) 89 ≡ b (77 + k) 769)) ×
-  ReleaseGroup b 68
+  (pin cpu 773 1156 ≡ true → (k : ℕ) → 408 ≤ k → k ≤ 412 → b (77 + k) 332 ≡ false)
 
 abbrev pub WindowWait : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
 WindowWait b p m = WaitInputs (WaitPort b p) b p m
@@ -3258,22 +3274,298 @@ wait-circuit b p row (suc n) store ports h =
   (h.0,λ one. (store.1.1,store.1.3,h.1 one),λ k _. ports.0 k,λ k _. ports.1 k,
    (h.2.0,h.2.1,h.2.2,λ k _ _. ports.0 k))
 
-abbrev pub ReturnTiming : (ℕ → Wire) → Type 0
-ReturnTiming beam =
-  ((j : ℕ) → j < 10 → Idle (reset-line beam j) 456) ×
-  ClearTimingInputs (at-clear (skip beam (63 * 11)) 68)
+-- The loop carries its own history. At iteration i it knows the read
+-- directions of every earlier gap and the address of every earlier store.
+abbrev Passed : (ℕ → Wire) → (ℕ → ℕ) → ℕ → ℕ → Type 0
+Passed p w i j =
+  DirectionSlots (clear-frame p w j) j × (j < i → pads (clear-frame p w j 75) ≡ j)
 
-return-scan : (beam cpu : ℕ → Wire) (w : ℕ → ℕ) → Board beam cpu → Gates beam →
-  ((i : ℕ) → ReadyCable beam cpu i) →
-  ReturnTiming (clear-frame beam w 3) → ReturnScan (clear-frame beam w 3) (clear-frame cpu w 3)
-return-scan beam cpu w board gates ready h =
+abbrev Trail : (ℕ → Wire) → (ℕ → Wire) → (ℕ → ℕ) → ℕ → Type 0
+Trail b p w i = Intervals b p w i × ((j : ℕ) → j ≤ i → Passed p w i j)
+
+passed : (p : ℕ → Wire) (w : ℕ → ℕ) (i : ℕ) → ((j : ℕ) → j ≤ i → Passed p w i j) →
+  pads (clear-frame p w i 75) ≡ i → DirectionSlots (clear-frame p w (suc i)) (suc i) →
+  (j : ℕ) → j ≤ suc i → Passed p w (suc i) j
+passed p w i old addr slots j le =
+  let split : (j ≤ i) ⊎ (j ≡ suc i) = omega only le in
+  elim split [
+    inl small ↦
+      let o = old j small in
+      (o.0,λ _.
+        let which : (j < i) ⊎ (j ≡ i) = omega only small in
+        elim which [
+          inl lt ↦ o.1 lt
+        | inr same ↦ subst (λ m. pads (clear-frame p w m 75) ≡ m) (sym same) addr ])
+  | inr top ↦ subst (Passed p w (suc i)) (sym top) (slots,λ bad. grind only bad) ]
+
+-- Restate the history from $04 to $42 on the frame of the $03 store.
+return-trail : (p : ℕ → Wire) (extra : ℕ) → let w = startup-waits extra in
+  ((j : ℕ) → j ≤ 66 → Passed p w 66 j) → StorePins (clear-frame p w 66) 66 →
+  StorePins (clear-frame p w 3) 3 → Launch (clear-frame p w 66) →
+  ReturnTrail (clear-frame p w 3)
+return-trail p extra old pins first launch =
+  let w = startup-waits extra in let y = clear-frame p w 3 in
+  let none : (i : ℕ) → 3 ≤ i → i < 66 → startup-waits extra i ≡ 0 =
+    λ i lo hi. grind only (lo,hi) in
+  let at = gap p w none in
+  let same = mirror-frame p extra in
+  ((λ n k lo hi a b.
+     let j = 3 + n in
+     let prev : j ≡ suc (2 + n) = omega in
+     let two : begin-cycle j ≡ 2 = ap begin-cycle prev in
+     let begin : begin-cycle j ≤ k = omega only (two,a) in
+     let read = (old j (omega only hi)).0 k begin b in
+     ap (λ t. y t 1156) omega ∙ sym (ap (λ v. v 1156) (at n hi (6 * k + 3))) ∙ read.1),
+   (λ n lo hi.
+     let j = 3 + n in
+     let which : (n < 63) ⊎ (n ≡ 63) = omega only hi in
+     let addr : pads (clear-frame p w j 75) ≡ j = elim which [
+         inl lt ↦ (old j (omega only hi)).1 (omega only lt)
+       | inr top ↦ subst (λ m. pads (clear-frame p w m 75) ≡ m) (omega only top) pins.0 ] in
+     ap (λ t. pads (y t)) omega ∙ sym (ap (λ v. pads v) (at n hi 75)) ∙ addr),
+   first,sym (ap (λ v. v 75 1156) same) ∙ pins.1,subst Launch same launch)
+
+-- Finite form of the RSYNC slot. Two samples of each cycle follow the
+-- CPU pin. The four around them are low on every cycle, so the last
+-- known pin also covers the first four samples of the next cycle.
+abbrev SlotQuiet : (ℕ → Wire) → (ℕ → Wire) → Type 0
+SlotQuiet beam cpu = (lo hi : ℕ) →
+  ((n : ℕ) → lo ≤ n → n ≤ hi → request-reset (pin cpu n) ≡ false) →
+  (t : ℕ) → 6 * lo + 5 ≤ t → t ≤ 6 * hi + 10 → beam t 826 ≡ false
+
+slot-idle : (beam cpu : ℕ → Wire) →
+  Clock beam → Cable beam cpu → Gates beam → Wires beam cpu → SlotQuiet beam cpu
+slot-idle beam cpu clk cable gates wires lo hi absent t lo-t hi-t =
+  let n = t / 6 in let r = t % 6 in
+  let u = reset-slot beam cpu n clk cable gates wires in
+  let u' = reset-slot beam cpu (n - 1) clk cable gates wires in
+  let ok : (r ≤ 5) × (t ≡ 6 * n + r) = (omega,omega) in
+  let y : (r ≡ 5) ⊎ ((r ≡ 3) ⊎ ((r ≡ 4) ⊎ ((r ≡ 0) ⊎ ((r ≡ 1) ⊎ (r ≡ 2))))) =
+    omega only ok.0 in
+  elim y [
+    inl a ↦ ap (λ j. beam j 826) (omega only (ok.1,a)) ∙ u.2 ∙
+      absent n (omega only (lo-t,hi-t,ok.1,a)) (omega only (lo-t,hi-t,ok.1,a))
+  | inr x ↦ elim x [
+      inl a ↦ ap (λ j. beam j 826) (omega only (ok.1,a)) ∙ u.0
+    | inr x ↦ elim x [
+        inl a ↦ ap (λ j. beam j 826) (omega only (ok.1,a)) ∙ u.1
+      | inr x ↦ elim x [
+          inl a ↦ ap (λ j. beam j 826) (omega only (lo-t,ok.1,a)) ∙ u'.3 ∙
+            absent (n - 1) (omega only (lo-t,hi-t,ok.1,a)) (omega only (lo-t,hi-t,ok.1,a))
+        | inr x ↦ elim x [
+            inl a ↦ ap (λ j. beam j 826) (omega only (lo-t,ok.1,a)) ∙ u'.4
+          | inr a ↦ ap (λ j. beam j 826) (omega only (lo-t,ok.1,a)) ∙ u'.5 ] ] ] ] ]
+
+frame-quiet : (beam cpu : ℕ → Wire) (w : ℕ → ℕ) (i : ℕ) →
+  Clock beam → Cable beam cpu → Gates beam → Wires beam cpu →
+  SlotQuiet (clear-frame beam w i) (clear-frame cpu w i)
+frame-quiet beam cpu w i clk cable gates wires lo hi absent t lo-t hi-t =
+  let e = elapsed w i in
+  ap (λ v. v 826) (frame-sample beam w i t) ∙
+  slot-idle beam cpu clk cable gates wires (e + lo) (e + hi)
+    (λ n a b.
+      let at : clear-frame cpu w i (6 * (n - e) + 3) ≡ pin cpu n =
+        frame-sample cpu w i (6 * (n - e) + 3) ∙ ap cpu (omega only a) in
+      sym (ap request-reset at) ∙ absent (n - e) (omega only a) (omega only (a,b)))
+    (6 * e + t) (omega only lo-t) (omega only hi-t)
+
+-- No store from $04 to $42 selects RSYNC, and every other cycle reads.
+return-body : (cpu : ℕ → Wire) → ReturnTrail cpu →
+  (c : ℕ) → 13 ≤ c → c ≤ 705 → request-reset (pin cpu c) ≡ false
+return-body cpu h c lo hi =
+  let n = (c - 2) / 11 in let k = c - 11 * n in
+  let place : (c ≡ 11 * n + k) × (1 ≤ n) × (n ≤ 63) × (2 ≤ k) × (k ≤ 12) =
+    (omega only (lo,hi),omega only (lo,hi),omega only (lo,hi),omega only (lo,hi),omega only (lo,hi)) in
+  let cases : (k < 12) ⊎ (k ≡ 12) = omega only place.4 in
+  elim cases [
+    inl rd ↦
+      let high : pin cpu c 1156 ≡ true =
+        ap (λ t. pin cpu t 1156) place.0 ∙ h.0 n k place.1 place.2 place.3 rd in
+      grind_qf only high
+  | inr wr ↦
+      let addr : pads (pin cpu c) ≡ 3 + n =
+        ap (λ t. pads (pin cpu t)) (omega only (place.0,wr)) ∙ h.1 n place.1 place.2 in
+      grind only (addr,place.1,place.2) ]
+
+-- A scan known to be idle only up to m still has its clear low on
+-- every sample whose own group ends by m.
+prefix-clear : (row : ℕ → Wire) → FromLow row → At (row 0) zero-six true →
+  (m : ℕ) → Idle row m →
+  (t : ℕ) → 8 ≤ t → 8 * ((t + 7) / 8) ≤ m → t < 456 → tia-clear (row t) ≡ false
+prefix-clear row span seed m idle t lo hi top =
+  let n = (t + 7) / 8 in
+  let g = scan-groups row n span seed.0 (λ i le. idle i (omega only (le,hi))) in
+  scan-quiet-prefix row seed n g t lo omega top
+
+-- The latch stays set while clear is known low. Only the samples up
+-- to the attempt in question are required.
+waiting-prefix : (b p : ℕ → Wire) (bound : ℕ) → WaitLinks b p →
+  (b 77 1482 || b 78 332) ≡ true →
+  ((k : ℕ) → 1 ≤ k → k ≤ bound → (b (77 + k) 2337 && b (77 + k) 232) ≡ false) →
+  (k : ℕ) → suc k ≤ bound →
+  (b (77 + suc k) 1482 ≡ true) × (suc k % 6 ≡ 4 → p (77 + suc k) 89 ≡ false)
+waiting-prefix b p bound links started quiet zero le =
+  let e = links.1 1 in
+  let s = wait-on (b 77) (b 78) e.0 started (quiet 1 omega (omega only le)) in
+  (s.0,λ hit. e.1 hit ∙ s.1)
+waiting-prefix b p bound links started quiet (suc k) le =
+  let j = suc (suc k) in
+  let e = links.1 j in
+  let prior = waiting-prefix b p bound links started quiet k (omega only le) in
+  let old : b (76 + j) 1482 ≡ true = ap (λ t. b t 1482) omega ∙ prior.0 in
+  let s = wait-on (b (76 + j)) (b (77 + j)) e.0 (grind_qf only old)
+    (quiet j (omega only le) (omega only le)) in
+  (s.0,λ hit. e.1 hit ∙ s.1)
+
+attempt-rdy : (b p : ℕ → Wire) (bound : ℕ) → WaitLinks b p →
+  (b 77 1482 || b 78 332) ≡ true →
+  ((k : ℕ) → 1 ≤ k → k ≤ bound → (b (77 + k) 2337 && b (77 + k) 232) ≡ false) →
+  (j : ℕ) → suc (3 + 6 * j) ≤ bound → p (81 + 6 * j) 89 ≡ false
+attempt-rdy b p bound links started quiet j le =
+  ap (λ t. p t 89) omega ∙ (waiting-prefix b p bound links started quiet (3 + 6 * j) le).1 omega
+
+-- The held attempts after the $42 store, one at a time. Stops at the
+-- earlier attempts make this attempt a read. That read keeps RSYNC
+-- idle through its own cycle, which is as far as the tenth line must
+-- be known for clear to stay low up to this attempt's RDY sample.
+-- The wait being proved is never an input.
+held-stops : (beam cpu : ℕ → Wire) → SlotQuiet beam cpu →
+  let b = skip beam (63 * 11) in let p = skip cpu (63 * 11) in let row = reset-line beam 9 in
+  PinTracks p → PinLaunch p → WaitLinks b p → Started b →
+  FromLow row → At (row 0) zero-six true →
+  ((n : ℕ) → 13 ≤ n → n ≤ 705 → request-reset (pin cpu n) ≡ false) →
+  (m : ℕ) → m ≤ 68 → (j : ℕ) → j < m → pin-attempt p j 89 ≡ false
+held-stops beam cpu quiet net launch links started span seed body zero le j lt = grind only lt
+held-stops beam cpu quiet net launch links started span seed body (suc m) le j lt =
+  let b = skip beam (63 * 11) in let p = skip cpu (63 * 11) in let row = reset-line beam 9 in
+  let prior = held-stops beam cpu quiet net launch links started span seed body m (omega only le) in
+  let which : (j < m) ⊎ (j ≡ m) = omega only lt in
+  elim which [
+    inl small ↦ prior j small
+  | inr same ↦
+      let absent : (n : ℕ) → 13 ≤ n → n ≤ 706 + m → request-reset (pin cpu n) ≡ false = λ n lo hi.
+        let part : (n ≤ 705) ⊎ (706 ≤ n) = omega in
+        elim part [
+          inl early ↦ body n lo early
+        | inr late ↦
+            let i = n - 706 in
+            let read : pin-attempt p i 1156 ≡ true =
+              (slot-retries p net launch i (λ a less. prior a (omega only (less,hi)))).0.1 in
+            let high : pin cpu n 1156 ≡ true = ap (λ t. cpu t 1156) (omega only late) ∙ read in
+            grind_qf only high ] in
+      let idle : Idle row (59 + 6 * m) = λ i up.
+        ap (λ t. beam t 826) omega ∙ quiet 13 (706 + m) absent (4187 + i) omega (omega only up) in
+      let clear : (k : ℕ) → 1 ≤ k → k ≤ 4 + 6 * m →
+          (b (77 + k) 2337 && b (77 + k) 232) ≡ false = λ k lo hi.
+        let at : b (77 + k) ≡ row (48 + k) = ap beam omega in
+        clear-gates (b (77 + k)) (links.0 k) ∙ ap tia-clear at ∙
+          prefix-clear row span seed (59 + 6 * m) idle (48 + k) omega (omega only hi) (omega only (hi,le)) in
+      let stop = attempt-rdy b p (4 + 6 * m) links started clear m omega in
+      ap (λ i. pin-attempt p i 89) same ∙ ap (λ t. p t 89) omega ∙ stop ]
+
+-- RSYNC is idle from the $03 pulse until the accepted read after the
+-- $42 wait. The first nine lines need only the unstalled history. On the
+-- tenth, each held attempt is derived in order before the next sample
+-- of the line is used.
+return-quiet : (beam cpu : ℕ → Wire) →
+  Clock beam → Cable beam cpu → Transfer beam cpu → SlotQuiet beam cpu →
+  let b = skip beam (63 * 11) in let p = skip cpu (63 * 11) in
+  PinTracks p → (p 69 646 ≡ false) × (p 71 899 ≡ false) × (p 71 926 ≡ false) →
+  WaitLinks b p → Laws beam → ReturnTrail cpu → ReturnIdle beam cpu
+return-quiet beam cpu clk cable board quiet net extra links laws trail =
+  let b = skip beam (63 * 11) in let p = skip cpu (63 * 11) in let row = reset-line beam 9 in
+  let body = return-body cpu trail in
+  let lines : (j : ℕ) → j < 9 → Idle (reset-line beam j) 456 = λ j lt i le.
+    ap (λ t. beam t 826) omega ∙ quiet 13 705 body (83 + 456 * j + i) omega (omega only (lt,le)) in
+  let part : Idle row 48 = λ i le.
+    ap (λ t. beam t 826) omega ∙ quiet 13 705 body (4187 + i) omega (omega only le) in
+  let first-byte = pad-byte (cpu 75) in
+  let out = route beam cpu 12 3 first-byte clk cable board refl (trail.2.0,refl,trail.2.1) in
+  let sent = capture beam cpu 72 3 first-byte cable (levels beam 12 clk) refl out in
+  let signal = (strobes (beam 76) (beam 77) sent.0).7
+    (reset-decoder beam cpu 12 clk cable board) (levels beam 12 clk).2 in
+  let pulse : beam 77 826 ≡ true = signal ∙ grind only (sent.4,sent.5) in
+  let local = reset-window beam 12 laws (delayed beam cpu cable) clk pulse (lines 0 omega 0 omega) in
+  let start = at-reset beam 77 local pulse in
+  let scan = reset-scans beam laws start 9 lines 8 omega in
+  let seed : At (row 0) zero-six true =
+    subst (λ t. At (beam t) zero-six true) omega (next-line (reset-line beam 8) scan) in
+  let span : FromLow row = from-low beam (83 + 456 * 9) omega laws in
+  let clock = shifted beam (63 * 11) clk in
+  let pins : Cable b p = λ i.
+    let j = 6 * (63 * 11) + i in
+    ((cable j).0,(cable j).1,ap (λ t. beam t 124) omega ∙ (cable j).2) in
+  let bus : Transfer b p = shift-transfer beam cpu (63 * 11) board in
+  let mirror : pads (p 75) ≡ 66 = ap (λ t. pads (cpu t)) omega ∙ trail.1 63 omega omega in
+  let interior : b 77 406 ≡ true → Late (b 77) (b 78) = λ on.
+    let low : b 77 2461 ≡ false = (clock.0.1 37).0 in
+    let at : b 77 ≡ row 48 = ap beam omega in
+    let active : tia-clear (row 48) ≡ true = sym (ap tia-clear at) ∙ grind_qf only (on,low) in
+    let off = prefix-clear row span seed 48 part 48 omega omega omega in
+    let bad : false ≡ true = sym off ∙ active in
+    grind only bad in
+  let addr = pads (p 75) in let octet = pad-byte (p 75) in
+  let drive = route b p 12 addr octet clock pins bus (ap tia mirror) (refl,refl,trail.3) in
+  let write = capture b p 72 addr octet pins (levels b 12 clock) (ap tia mirror) drive in
+  let started : Started b =
+    wait-pulse (b 76) (b 77) (b 78) addr octet write (ap (λ n. n % 64) mirror) interior in
+  let launch : PinLaunch p =
+    (trail.4.0,trail.4.1,trail.4.2,trail.4.3,extra.0,extra.1,extra.2) in
+  let stops = held-stops beam cpu quiet net launch links started span seed body 68 omega in
+  let absent : (n : ℕ) → 13 ≤ n → n ≤ 773 → request-reset (pin cpu n) ≡ false = λ n lo hi.
+    let side : (n ≤ 705) ⊎ (706 ≤ n) = omega in
+    elim side [
+      inl early ↦ body n lo early
+    | inr late ↦
+        let i = n - 706 in
+        let read : pin-attempt p i 1156 ≡ true =
+          (slot-retries p net launch i (λ a less. stops a (omega only (less,hi)))).0.1 in
+        let high : pin cpu n 1156 ≡ true = ap (λ t. cpu t 1156) (omega only late) ∙ read in
+        grind_qf only high ] in
+  ((λ j lt i le.
+     ap (λ t. beam t 826) omega ∙ quiet 13 773 absent (83 + 456 * j + i) omega (omega only (lt,le))),
+   (slot-retries p net launch 67 (λ a less. stops a (omega only less))).0.1)
+
+-- The decoder follows the CPU write strobe at +5,+6,+7. The next two
+-- samples are off by clock phase. No value of 406 is used at release.
+read-quiet : (beam cpu : ℕ → Wire) (n : ℕ) → Clock beam → Cable beam cpu →
+  Gates beam → Wires beam cpu → pin cpu n 1156 ≡ true →
+  (j : ℕ) → 5 ≤ j → j ≤ 9 → beam (6 * n + j) 332 ≡ false
+read-quiet beam cpu n clk cable gates wires read j lo hi =
+  let z = wait-pulses beam cpu n clk (wave beam n clk) cable gates wires in
+  let a : beam (6 * n + 5) 332 ≡ false = grind_qf only (z.1,read) in
+  let b : beam (6 * n + 6) 332 ≡ false = grind_qf only (z.2,read) in
+  let c : beam (6 * n + 7) 332 ≡ false = grind_qf only (z.3,read) in
+  grind only (lo,hi,a,b,c,z.4,z.5)
+
+return-scan : (beam cpu : ℕ → Wire) (extra : ℕ) → let w = startup-waits extra in
+  Board beam cpu → Gates beam → Wires beam cpu → ((i : ℕ) → ReadyCable beam cpu i) →
+  ReadCircuit cpu → StorePc (clear-frame cpu w 66) →
+  ReturnScan (clear-frame beam w 3) (clear-frame cpu w 3)
+return-scan beam cpu extra board gates wires ready silicon pc =
+  let w = startup-waits extra in
   let n = elapsed w 3 + 63 * 11 in
   let eq : (z : ℕ → Wire) → skip z n ≡ skip (clear-frame z w 3) (63 * 11) = λ z.
     fun_ext (λ i. ap z omega ∙ sym (frame-sample z w 3 (6 * (63 * 11) + i))) in
   let b = skip (clear-frame beam w 3) (63 * 11) in
+  let p = skip (clear-frame cpu w 3) (63 * 11) in
   let x = subst (λ p. WaitLinks p (skip cpu n)) (eq beam) (wait-links beam cpu n board gates ready) in
   let ports = subst (WaitLinks b) (eq cpu) x in
-  (h.0,λ k _. ports.0 k,λ k _. ports.1 k,(h.1.0,h.1.1,h.1.2,λ k _ _. ports.0 k))
+  let link = loop-board beam cpu w board 3 in
+  let quiet = frame-quiet beam cpu w 3 board.0 board.1 gates wires in
+  let net = pin-tracks beam cpu p n board.0 board.1 silicon
+    (λ j. frame-sample cpu w 3 (6 * (63 * 11) + j) ∙ ap cpu omega) in
+  let s = subst StorePc (mirror-frame cpu extra) pc in
+  let no : p 69 646 ≡ false = grind_qf only s.1.8 in
+  (return-quiet (clear-frame beam w 3) (clear-frame cpu w 3) link.0 link.1 link.2 quiet net
+     (no,s.4.1,s.4.3) ports,
+   λ k _. ports.0 k,λ k _. ports.1 k,λ read k lo hi.
+     let t = elapsed w 3 + 773 in
+     let at : pin cpu t 1156 ≡ true =
+       ap (λ j. cpu j 1156) omega ∙ sym (ap (λ v. v 1156) (frame-sample cpu w 3 (6 * 773 + 3))) ∙ read in
+     ap (λ v. v 332) (frame-sample beam w 3 (6 * (63 * 11) + (77 + k))) ∙
+       ap (λ j. beam j 332) (omega only lo) ∙
+       read-quiet beam cpu t board.0 board.1 gates wires at (k - 403) (omega only lo) (omega only hi))
 
 store-contacts : (b p : ℕ → Wire) (extra : ℕ) → Board b p → Gates b → Wires b p →
   ((i : ℕ) → ReadyCable b p i) → StoreContacts b p extra
@@ -3326,7 +3618,7 @@ progression : (rom : List ℕ) (c : Cpu) (beam cpu : ℕ → Wire) (extra : ℕ)
   let w = startup-waits extra in
   Board beam cpu → ReadCircuit cpu → ReadClocks beam cpu → StoreContacts beam cpu extra →
   LoopPaths rom c beam cpu w → Progress rom c beam cpu w (Intervals beam cpu w)
-progression rom c beam cpu extra board silicon clock contacts paths i lt launch state wait start =
+progression rom c beam cpu extra board silicon clock contacts paths i lt _ launch state wait start =
   let w = startup-waits extra in let m = w i in let x = clear-index c i in
   let b = clear-frame beam w i in let p = clear-frame cpu w i in
   let sb = skip b m in let r = skip p m in let small : i < 256 = omega only lt in
@@ -3350,11 +3642,12 @@ progression rom c beam cpu extra board silicon clock contacts paths i lt launch 
 abbrev OnStore : (ℕ → Wire) → (ℕ → Wire) → ℕ → ℕ → Type 0
 OnStore b p extra i =
   let w = startup-waits extra in
-  Prior (clear-frame b w i) i → StorePins (clear-frame p w i) i → (3 < i → StorePins (clear-frame p w 3) 3) →
+  Launch (clear-frame p w i) → Prior (clear-frame b w i) i → StorePins (clear-frame p w i) i → (3 < i → StorePins (clear-frame p w 3) 3) →
   WindowWait (clear-frame b w i) (clear-frame p w i) (w i)
 
 schedule : (b p : ℕ → Wire) (extra : ℕ) → Board b p → StoreContacts b p extra →
-  OnStore b p extra 2 → OnStore b p extra 66 → StoreTiming b p (startup-waits extra) (Intervals b p (startup-waits extra))
+  OnStore b p extra 2 → (Trail b p (startup-waits extra) 66 → OnStore b p extra 66) →
+  StoreTiming b p (startup-waits extra) (Trail b p (startup-waits extra))
 schedule b p extra board quiet first second i lt history =
   let w = startup-waits extra in let u = clear-frame b w i in let v = clear-frame p w i in
   let laws = loop-board b p w board i in
@@ -3362,9 +3655,9 @@ schedule b p extra board quiet first second i lt history =
   split-bit (eqb i 2) (test i)
     (λ hit. subst test (grind only hit) first)
     (λ miss. split-bit (eqb i 66) (test i)
-      (λ hit. subst test (grind only hit) second)
-      (λ other initial pins _.
-        let idle = ordinary-wait u v i lt miss other laws.0 laws.1 laws.2 pins (history.1,(quiet i lt).1 miss other) in
+      (λ hit. subst (λ j. Trail b p w j → test j) (grind only hit) second history)
+      (λ other _ initial pins _.
+        let idle = ordinary-wait u v i lt miss other laws.0 laws.1 laws.2 pins (history.0.1,(quiet i lt).1 miss other) in
         let zero : w i ≡ 0 = grind_qf only (miss,other) in
         subst (WindowWait u v) (sym zero) idle.0))
 
@@ -3378,7 +3671,7 @@ pub startup-timing : (tia chip : ℕ → Wire) (extra : ℕ) →
   ((j : ℕ) → j < n → Idle (initial-line s j) 456) →
   WaitCircuit (skip b 22) (skip p 22) (initial-line s n) phase →
   ReturnScan (clear-frame b w 3) (clear-frame p w 3) → StoreContacts b p extra →
-  Board b p × StoreTiming b p w (Intervals b p w)
+  Board b p × StoreTiming b p w (Trail b p w)
 startup-timing tia chip extra before edges common warm transfer groups circuit ret quiet =
   let s = window tia tia in let r = cpu-window tia chip in
   let source = skip s (suc (suc extra)) in let b = later source in
@@ -3387,7 +3680,7 @@ startup-timing tia chip extra before edges common warm transfer groups circuit r
   let pair = common-clock tia chip extra common in
   let start = settle tia chip extra before edges pair.0 warm in
   let board : Board b p = (run-clock source start.0,pair.1,transfer) in
-  let first : OnStore b p extra 2 = λ _ pins _.
+  let first : OnStore b p extra 2 = λ _ _ pins _.
     move-wait (clear-frame b w 2) (clear-frame p w 2) (skip b 22) (skip p 22) 2 (w 2)
       (first-frame b extra) (first-frame p extra)
       (λ addr. (first-wait tia chip extra before edges common warm transfer addr.0 addr.1 groups circuit).0) pins in
@@ -3395,11 +3688,13 @@ startup-timing tia chip extra before edges common warm transfer groups circuit r
   let link = loop-board b p w board 3 in
   let gates = shift-gates source 11 (shift-gates s (suc (suc extra)) (window-gates tia edges)) in
   let scan : Laws x = subst Laws (sym (fun_ext (frame-sample b w 3))) (shift-gates b (elapsed w 3) gates) in
-  let second : OnStore b p extra 66 = λ _ pins prev.
+  let second : Trail b p w 66 → OnStore b p extra 66 = λ history launch _ pins prev.
     let a = prev omega in
+    let idle = ret.0 scan (return-trail p extra history.1 pins a launch) in
     move-wait (clear-frame b w 66) (clear-frame p w 66) (skip x (63 * 11)) (skip y (63 * 11)) 66 68
       (mirror-frame b extra) (mirror-frame p extra)
-      (λ addr. (second-wait x y link.0 link.1 link.2 a.0 a.1 scan ret.0 addr.0 addr.1 ret.1 ret.2 ret.3).2) pins in
+      (λ addr. (second-wait x y link.0 link.1 link.2 a.0 a.1 scan idle.0 addr.0 addr.1 ret.1 ret.2
+        (ret.3 idle.1)).2) pins in
   (board,schedule b p extra board quiet first second)
 
 -- The controller and machine are the same as at the first indexed
@@ -3438,16 +3733,22 @@ startup-loop rom keys c d tia chip extra before edges common warm transfer group
   let slot = ((store.10 hold).3 z).3 in
   let first : DirectionSlots cpu 0 = λ n lo hi.
     subst (λ t. PinRead (cpu t)) {x = 69} (omega only (lo,hi)) slot in
-  let seed = during beam cpu 0 h.0.0 h.0.1 clock (quiet 0 omega).0 first store.4 in
-  let next = progression rom c beam cpu extra h.0 silicon clock quiet paths in
-  let ready : DummyReady beam cpu w (Intervals beam cpu w) =
-    λ j le history _ _ _. history.2 10 omega omega in
+  let row = during beam cpu 0 h.0.0 h.0.1 clock (quiet 0 omega).0 first store.4 in
+  let seed : Trail beam cpu w 0 = (row,λ j le.
+    let same : 0 ≡ j = omega only le in
+    subst (Passed cpu w 0) same (first,λ bad. grind only bad)) in
+  let step = progression rom c beam cpu extra h.0 silicon clock quiet paths in
+  let next : Progress rom c beam cpu w (Trail beam cpu w) = λ j le old launch state wait start.
+    let here = step j le old.0 launch state wait start in
+    (here,passed cpu w j old.1 state.5 here.0) in
+  let ready : DummyReady beam cpu w (Trail beam cpu w) =
+    λ j le history _ _ _. history.0.2 10 omega omega in
   let answer = timed-loop rom keys c d beam cpu w h.0.0 h.0.1 entry pc x a operand indexed hold z
-    one two paths (Intervals beam cpu w) h.1 ready next seed i lt in
+    one two paths (Trail beam cpu w) h.1 ready next seed i lt in
   let state = answer.0.0 in
   let b = clear-frame beam w i in let p = clear-frame cpu w i in
   let late = after-retries rom c beam cpu w h.0 silicon paths i lt answer.4 state answer.1 in
-  (answer.0,attempts b p (w i) state.0 state.1 state.7 answer.1,answer.3.2,answer.3,late.0)
+  (answer.0,attempts b p (w i) state.0 state.1 state.7 answer.1,answer.3.0.2,answer.3.0,late.0)
 
 -- One frame and two lanes on the original bus, with a shared television.
 abbrev pub Frame : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → ℕ → Type 0
@@ -3679,8 +3980,13 @@ bridge rom keys start initial tia chip extra bytes pc origin before edges common
   let indexed : IndexedPath rom cpu = (path,at.0,at.1) in
   let installed = (entry sta).0 indexed (clock 9) (clock 10) in
   let prior = installed.4 in
-  let wait = board.1 0 omega (loop 0 omega).3 prior (state.5,state.7) (λ bad. grind only bad) in
-  let txs = (row.0 wait (installed.11,path.15,inl installed.2,installed.3)).8 in
+  let launch : Launch cpu = (installed.11,path.15,inl installed.2,installed.3) in
+  let rows = (loop 0 omega).3 in
+  let trail : Trail beam cpu w 0 = (rows,λ j le.
+    let same : 0 ≡ j = omega only le in
+    subst (Passed cpu w 0) same (rows.0,λ bad. grind only bad)) in
+  let wait = board.1 0 omega trail launch prior (state.5,state.7) (λ bad. grind only bad) in
+  let txs = (row.0 wait launch).8 in
   let inc = delayed-next rom first.0 beam cpu (w 0) state.0 state.1 state.8 row.1 row.2 in
   let taken = (inc.5 row.3).2 ∙ ap (λ x. eqb ((x + 1) % 256) 0) ready.1 in
   let displacement = (again.0 taken).3 in
@@ -4045,7 +4351,6 @@ pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 16
   First rom (startup vector-cpu) → EntryCells rom (startup vector-cpu 3) cpu →
   ((j : ℕ) → j < row → Idle (initial-line s j) 456) →
   WaitTiming (skip beam 22) (initial-line s row) phase →
-  ReturnTiming (clear-frame beam w 3) →
   IndexedCells rom cpu → IndexHold cpu → ZeroCells (cpu 63) (cpu 65) (cpu 69) (cpu 71) (cpu 75) →
   LoopWires rom (run Machine (bus rom keys) 4 c d).0 beam cpu w →
   let b = bus rom keys in let after = run Machine b 1028 c d in
@@ -4057,7 +4362,7 @@ pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 16
   k ≤ n → pc k ≡ TOP → pc n ≡ 0xF226 →
   Frame rom keys c d vector-cpu beam gain noise n
 cold-television rom bound lift fastest checks font program hw initial chip tia extra gain noise
-    before edges common warm reset networks laws first h groups circuit remaining path hold z devices
+    before edges common warm reset networks laws first h groups circuit path hold z devices
     silicon sock ready cell R save execute seed gates wires video limits k n le top end =
   let s = window tia tia in let beam = later (skip s (suc (suc extra))) in
   let cpu = running (vector-phase (skip (cpu-window tia chip) (suc (suc extra)))) in
@@ -4070,7 +4375,7 @@ cold-television rom bound lift fastest checks font program hw initial chip tia e
       let row = (extra + 46) / 76 in let phase = (extra + 46) % 76 in
       let stop = wait-circuit (skip beam 22) (skip cpu 22) (initial-line s row) phase
         (store-window beam cpu 22 board gates wires ready) (wait-links beam cpu 22 board gates ready) circuit in
-      let ret = return-scan beam cpu w board gates ready remaining in
+      let ret = return-scan beam cpu extra board gates wires ready silicon (devices 66 omega).0.1 in
       let quiet = store-contacts beam cpu extra board gates wires ready in
       let clock = read-clock beam cpu board.0 board.1 gates wires ready in
       let paths = loop-wires rom (run Machine b 4 c d).0 beam cpu w board silicon devices in
