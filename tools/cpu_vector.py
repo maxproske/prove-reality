@@ -162,7 +162,7 @@ from Rattle.dragster.crate.proofs.ClockRun use Cable
 from Rattle.dragster.crate.proofs.CpuVectorClock use pulses, before
 from Rattle.dragster.crate.proofs.Ready use Buffers, pad-byte, pads
 from Rattle.dragster.crate.proofs.IoSelect use cartridge
-from Rattle.dragster.crate.proofs.SocketBus use Ram, Socket
+from Rattle.dragster.crate.proofs.SocketBus use Card
 from Rattle.dragster.crate.proofs.ResetVector use Latch, Data, Sum, Paths
 from Rattle.dragster.crate.proofs.ResetStart use VectorLaws, Half, T5, VectorMarks,
   RemainingSequence, RemainingStrobes, RemainingControl, RemainingPrecharge, RemainingSelect
@@ -210,20 +210,20 @@ half{p} b c h s link =
    {e[4]},(link {p}).0.1,(link {v}).0.1,
    {e[5]},{e[6]})""")
     out.append("""
-pub load : (rom : List ℕ) (m : Ram) (b c : ℕ → Wire) →
+pub load : (rom : List ℕ) (b c : ℕ → Wire) →
   BootCircuit c → Cable b c → Timing c → T5 (before c) × VectorMarks (before c) →
   (c 3 89 ≡ true) × (c 9 89 ≡ true) × (c 15 89 ≡ true) × (c 21 89 ≡ true) →
-  vector rom ≡ 0xF000 → Socket rom c m →
+  vector rom ≡ 0xF000 → Card rom c →
   VectorLaws rom (pulses c) × (c 9 1156 ≡ true) × (c 15 1156 ≡ true)
-load rom m b c h link clock marks ready value sock =
+load rom b c h link clock marks ready value sock =
   let lo : c 9 1156 ≡ true → pads (c 9) ≡ 0x1FFC → pad-byte (c 9) ≡ 0 =
     λ rd addr. let sample : pad-byte (c 9) ≡ get_or rom 0x7FC 0 % 256 =
-      cartridge rom (c 9) (sock 0 rd ready.1).0 (omega only addr) ∙
+      cartridge rom (c 9) (sock 0 rd ready.1) (omega only addr) ∙
       ap (λ i. get_or rom (i % 2048) 0 % 256) addr in
       omega only (sample,value) in
   let hi : c 15 1156 ≡ true → pads (c 15) ≡ 0x1FFD → pad-byte (c 15) ≡ 0xF0 =
     λ rd addr. let sample : pad-byte (c 15) ≡ get_or rom 0x7FD 0 % 256 =
-      cartridge rom (c 15) (sock 1 rd ready.2).0 (omega only addr) ∙
+      cartridge rom (c 15) (sock 1 rd ready.2) (omega only addr) ∙
       ap (λ i. get_or rom (i % 2048) 0 % 256) addr in
       omega only (sample,value) in
   let s : Seed c = (clock,marks.0,marks.1,ready,lo,hi) in
@@ -231,7 +231,7 @@ load rom m b c h link clock marks ready value sock =
     remainingSequence3 c h s,remainingStrobes3 c h s,remainingStrobes9 c h s,
     remainingPrecharge3 c h s,latch3 c h s,drivers9 c h s,
     remainingPrecharge9 c h s,latch9 c h s,drivers15 c h s,
-    (sock 0 (w9x1156 c h s) ready.1).0,(sock 1 (w15x1156 c h s) ready.2).0,
+    sock 0 (w9x1156 c h s) ready.1,sock 1 (w15x1156 c h s) ready.2,
     data9 c h s,data15 c h s,sum15 c h s,paths11 c h s,
     remainingControl9 c h s,remainingSelect15 c h s),
    w9x1156 c h s,w15x1156 c h s)

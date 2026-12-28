@@ -110,7 +110,7 @@ from Rattle.dragster.crate.proofs.Tia use Wire
 from Rattle.dragster.crate.proofs.Ready use Buffers, sampled
 from Rattle.dragster.crate.proofs.ResetVector use Latch, Reset
 from Rattle.dragster.crate.proofs.ResetStart use Access, FirstCycle
-from Rattle.dragster.crate.proofs.SocketBus use Ram, Socket
+from Rattle.dragster.crate.proofs.SocketBus use Card
 from Rattle.dragster.crate.proofs.CpuConduction use high, low, shut, isolated
 from Rattle.dragster.crate.proofs.CpuSilicon use switches, VectorCircuit
 from Rattle.dragster.crate.proofs.CpuFirstClock use Start, pulses
@@ -133,15 +133,15 @@ from Rattle.dragster.crate.proofs.CpuFirstClock use Start, pulses
         terms.append('(' + ',\n   '.join(parts) + ')')
     out.append(f'drivers : {common} Buffers (c 18)\ndrivers c h s = (\n  '
                + ',\n  '.join(terms) + ')\n')
-    out.append("""pub first : (rom : List ℕ) (m : Ram) (c : ℕ → Wire) →
-  VectorCircuit c → Start c → Reset rom (pulses c) → Socket rom (λ i. c (i + 9)) m →
+    out.append("""pub first : (rom : List ℕ) (c : ℕ → Wire) →
+  VectorCircuit c → Start c → Reset rom (pulses c) → Card rom (λ i. c (i + 9)) →
   FirstCycle rom (pulses c)
-first rom m c h s reset sock =
+first rom c h s reset sock =
   let t = c 14 in let u = c 18 in
   let e = access c h s in
   let gate : t 187 ≡ not (((((((t 710) && false) || (t 1131)) || (t 248)) ||
     ((t 710) && false)) || ((t 710) && false)) || (t 926)) = reset.2.0.14 in
   let read : u 1156 ≡ true = grind_qf only (gate,e.2,(sampled t u reset.2).0) in
-  (e,latch c h s,drivers c h s,(s.3 1).0.0.0,(sock 0 read s.2.2).0)
+  (e,latch c h s,drivers c h s,(s.3 1).0.0.0,sock 0 read s.2.2)
 """)
     return '\n'.join(out)

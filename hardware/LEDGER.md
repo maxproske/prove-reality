@@ -1,6 +1,6 @@
 # Dragster proof ledger
 
-## Premises left after deriving the socket from the memory devices
+## Premises left after dropping reads of unwritten RAM
 
 **10 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
@@ -36,7 +36,7 @@ fetch and the first four instructions. It also proves the clearing
 loop through the last untaken branch, including waits at both
 WSYNC stores. This uses 178 storage sites and 854 guarded keeper
 clauses. The switch rule remains a physical assumption. The socket follows from individual cartridge and RAM contacts
-starting with the raw samples. RAM has arbitrary initial bits. The reset network
+starting with the raw samples. RAM reads before the first write to each row are arbitrary. The reset network
 now follows from the switch law and 15 high samples at the external
 reset pin. The board and reset waveform supply those samples. `Powered` applies to consecutive
 samples from the initial snapshot. It gives the former `Power`
@@ -79,7 +79,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 08:18 UTC
+### Order of attack, 2026-12-28 08:29 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -89,7 +89,7 @@ switch law. A replay or a change of grouping earns zero.
 | --- | ---: | ---: |
 | Prove the running CPU relation for every instruction and stall | 2 | 0.2–0.5 |
 | Carry a physical CPU boundary through instruction 1,028 | 1 | 0.1–0.3 |
-| Remove the read law before each RAM cell is written | 0 | unchanged |
+| Derive device behaviour from the memory circuits | 1 | unknown |
 | Match both switch models to physical settling over full histories | 2 | unknown |
 
 In parallel, falsify the switch law on boot, race and arbitrary stalls
@@ -1506,3 +1506,23 @@ VDEL, serializer drive and local electrical laws remain conditional.
   Stock Rattle passed in 473 s and the original cartridge returned
   `screen: proved` in 564 s. All 322 regenerated inputs matched SHA-256
   `38c78df23e3c91a11c8850540d3404d27df07a74bb5d39af2048a89e63ca424f`.
+
+
+### Reads before a row has been written
+
+* `Installed` now permits two different replies to repeated reads of
+  an unwritten row. The RAM read rule needs an earlier write to that
+  very row. The cartridge proof handles the opening on its own.
+  The clearing proof supplies an earlier write for every row, and
+  the CPU gets the full memory contract from instruction 1,028 on.
+  This weakens one family without changing the count.
+* Of the 1,013,290 accepted RAM reads in the diagnostic, 104 were
+  before the first write to their row. Changing those replies, or
+  changing ignored and stalled reads, passed the device check.
+  Altering the first subsequent RAM read at 18,267 failed, as did
+  altering the cartridge read at 651. Altering the first RAM store
+  at 9,831 was detected at 18,315. The restoration passed. All
+  seventeen formal mutations failed and the original proof passed.
+  Stock Rattle passed in 608 s and the original cartridge returned
+  `screen: proved` in 476 s. All 322 regenerated inputs matched SHA-256
+  `ede265af71ecec1179e62e212f7c0ca234f0111e46abddc57b9faf2957d0101f`.

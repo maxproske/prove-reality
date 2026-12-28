@@ -3,7 +3,7 @@
 -- initialization or clearing action on the external RES pin.
 from Prim.Native.Nat use zero, suc
 from RattleGenerated.Prelude use
-  Bool, List, true, false, cond, eqb, ltb, not, refl, [], ℕ, ◌∷◌, inl, inr,
+  Bool, List, true, false, cond, eqb, not, refl, [], ℕ, ◌∷◌, inl, inr, ◌⊎◌,
   ◌+◌, ◌*◌, ◌%◌, ◌/◌, ◌≡◌, ◌≤◌, ◌<◌, ◌&&◌
 from native.List use get_or
 from std.Path use ap, subst, sym, ◌∙◌
@@ -12,7 +12,7 @@ from Rattle.dragster.crate.proofs.Pla use opcode
 from Rattle.dragster.crate.proofs.Ready use pad-byte
 from Rattle.dragster.crate.proofs.Processor use Pads, pin
 from Rattle.dragster.crate.proofs.IoSelect use DataPins, cell, offset, address, ram
-from Rattle.dragster.crate.proofs.SocketBus use Ram, Socket, memory
+from Rattle.dragster.crate.proofs.SocketBus use Ram, Card, Since, memory
 from Rattle.dragster.crate.proofs.ClockPad use phi2
 from Rattle.dragster.crate.proofs.ClockRun use Cable
 from Rattle.dragster.crate.proofs.FreeClock use Clock, wave
@@ -51,9 +51,11 @@ abbrev Cartridge : List ℕ → Pads → Type 0
 Cartridge rom c = (i a j : ℕ) → a < 2048 → j < 8 → Receive c i →
   c i 1237 ≡ true → offset (c i) ≡ a → c i (db j) ≡ bit (get_or rom a 0) j
 
+-- Even repeated reads of an unwritten cell can return unrelated bits.
+-- A selected write, regardless of RDY, establishes its first known bit.
 abbrev Sense : Pads → Cells → Type 0
 Sense c q = (i a j : ℕ) → a < 128 → j < 8 → Receive c i →
-  select (c i) a ≡ true → c i (db j) ≡ q i a j
+  select (c i) a ≡ true → (r : ℕ) → r < i → write c r a ≡ true → c i (db j) ≡ q i a j
 
 abbrev pub Installed : List ℕ → Pads → Type 0
 Installed rom c = (q : Cells) × Storage c q × Sense c q × Cartridge rom c
@@ -73,7 +75,9 @@ suffix rom c k h =
      ap (λ t. h.0 t a j) omega ∙ h.1 (k + i) a j small lo ∙
      ap (λ b. cond (b && not (r i 1156) && select (r i) a) (r i (db j)) (h.0 (k + i) a j))
        (sym (same i)),
-   λ i a j small lo e. h.2 (k + i) a j small lo (take i e),
+   λ i a j small lo e hit t before set.
+     h.2 (k + i) a j small lo (take i e) hit (k + t) (omega only before)
+       (ap (λ b. b && not (r t 1156) && select (r t) a) (sym (same t)) ∙ set),
    λ i a j small lo e. h.3 (k + i) a j small lo (take i e))
 
 abbrev pack : (ℕ → Bool) → ℕ
@@ -134,18 +138,17 @@ quiet c q store i a small off =
   let closed : write c i a ≡ false = grind_qf only off in
   latched c q store i a small ∙ ap (λ b. cond b (pad-byte (c i)) (pack (q i a))) closed
 
--- Only locations 0..127 are exposed on the pins. Preserve the caller's
--- padding so total-function equality can be used after the erase loop.
-abbrev image : Cells → Ram → Ram
-image q m a = cond (ltb a 128) (pack (q 9 a)) (m a)
+abbrev pub Covered : Pads → ℕ → Type 0
+Covered c start = (a : ℕ) → a < 128 →
+  (k : ℕ) × (k < start) × (pin c (k + 1) 1156 ≡ false) × (select (pin c (k + 1)) a ≡ true)
 
 recover : (b c : Pads) (q : Cells) (m : Ram) → Clock b → Cable b c → Storage c q →
-  (t a : ℕ) → a < 128 → pack (q (slot t) a) ≡ memory c (image q m) t a
-recover b c q m clk wire store zero a small = grind_qf only small
-recover b c q m clk wire store (suc t) a small =
+  (t a : ℕ) → a < 128 → (k : ℕ) → k < t → write c (slot k) a ≡ true →
+  pack (q (slot t) a) ≡ memory c m t a
+recover b c q m clk wire store zero a small k lt set = absurd (omega only lt)
+recover b c q m clk wire store (suc t) a small k lt set =
   let i = slot t in let v = c i in
   let step = edges b c clk wire t in
-  let same = recover b c q m clk wire store t a small in
   let rest : (j : ℕ) → falling c j ≡ false → pack (q (j + 1) a) ≡ pack (q j a) =
     λ j. quiet c q store j a small in
   let update = latched c q store i a small in
@@ -155,27 +158,42 @@ recover b c q m clk wire store (suc t) a small =
     ap (λ j. pack (q j a)) omega ∙ rest (i + 3) step.3 ∙
     ap (λ j. pack (q j a)) omega ∙ rest (i + 2) step.2 ∙
     ap (λ j. pack (q j a)) omega ∙ rest (i + 1) step.1 in
-  from ∙ update ∙ grind_qf only (same,step.0)
+  let split : (k < t) ⊎ (k ≡ t) = omega only lt in
+  from ∙ update ∙ elim split [
+    inl before ↦
+      let same = recover b c q m clk wire store t a small k before set in
+      grind_qf only (same,step.0)
+  | inr now ↦
+      let current = ap (λ j. write c (slot j) a) (sym now) ∙ set in
+      grind_qf only current ]
 
 
--- Reconstruct the socket interface on this regular suffix. No RAM
--- image or equality to the software's initial RAM is supplied.
-pub socket : (rom : List ℕ) (b c : Pads) (initial : Ram) →
-  Clock b → Cable b c → Installed rom c →
-  (m : Ram) × ((a : ℕ) → 128 ≤ a → m a ≡ initial a) × Socket rom c m
-socket rom b c initial clk wire h =
-  let q = h.0 in let m = image q initial in
-  (m,λ a hi. grind_qf only hi,λ t rw ready.
-    let i = slot t in let v = c i in
-    let act : Receive c i = ((edges b c clk wire t).0,rw,ready) in
-    let small : cell v < 128 = omega only (address v).1 in
-    let lo : offset v < 2048 = omega only (address v).2 in
-    (λ high. spread v (get_or rom (offset v) 0)
-       (λ j lt. h.3 i (offset v) j lo lt act high refl),
-     λ hit.
-       let line : select v (cell v) ≡ true = grind_qf only hit in
-       let driven = together (λ j. v (db j)) (q i (cell v))
-         (λ j lt. h.2 i (cell v) j small lt act line) in
-       let byte : pad-byte v ≡ memory c m t (cell v) =
-         driven ∙ recover b c q initial clk wire h.1 t (cell v) small in
-       subst (DataPins v) byte (packed v)))
+-- Cartridge pins alone supply reset-vector reads and the prologue.
+pub card : (rom : List ℕ) (b c : Pads) → Clock b → Cable b c → Installed rom c → Card rom c
+card rom b c clk wire h t rw ready high =
+  let i = slot t in let v = c i in
+  let act : Receive c i = ((edges b c clk wire t).0,rw,ready) in
+  let lo : offset v < 2048 = omega only (address v).2 in
+  spread v (get_or rom (offset v) 0) (λ j lt. h.3 i (offset v) j lo lt act high refl)
+
+-- Reconstruct data after the physical writes have covered every row.
+-- The conclusion holds for every software seed, including different
+-- initial contents and padding. Prior RAM reads play no role.
+pub socket : (rom : List ℕ) (b c : Pads) (m : Ram) (start : ℕ) →
+  Clock b → Cable b c → Installed rom c → Covered c start → Since rom c m start
+socket rom b c m start clk wire h cover t after rw ready =
+  let q = h.0 in let i = slot t in let v = c i in
+  let act : Receive c i = ((edges b c clk wire t).0,rw,ready) in
+  let small : cell v < 128 = omega only (address v).1 in
+  let row = cover (cell v) small in
+  let k = row.0 in
+  let set : write c (slot k) (cell v) ≡ true =
+    grind_qf only ((edges b c clk wire k).0,row.2,row.3) in
+  (card rom b c clk wire h t rw ready,
+   λ hit.
+     let line : select v (cell v) ≡ true = grind_qf only hit in
+     let driven = together (λ j. v (db j)) (q i (cell v))
+       (λ j lt. h.2 i (cell v) j small lt act line (slot k) (omega only (row.1,after)) set) in
+     let byte : pad-byte v ≡ memory c m t (cell v) =
+       driven ∙ recover b c q m clk wire h.1 t (cell v) small k (omega only (row.1,after)) set in
+     subst (DataPins v) byte (packed v))

@@ -103,7 +103,7 @@ from Rattle.dragster.crate.proofs.NextPc use
 from Rattle.dragster.crate.proofs.LoopControl use Entry
 from Rattle.dragster.crate.proofs.HeldFetch use Return
 from Rattle.dragster.crate.proofs.IoSelect use cartridge
-from Rattle.dragster.crate.proofs.SocketBus use Socket, Ram
+from Rattle.dragster.crate.proofs.SocketBus use Card
 from Rattle.dragster.crate.proofs.StartupPad use ReadStep
 from Rattle.dragster.specs.Position use Prologue
 from Rattle.dragster.crate.proofs.CpuBoundary use Earlier
@@ -117,7 +117,7 @@ Given c =
   let p = λ (i : ℕ). c (i + 9) in
   Start c ×
   ((b : ℕ → Wire) × (b 9 1482 ≡ false) × ((i : ℕ) → ReadStep b p i)) ×
-  ((rom : List ℕ) × (m : Ram) × Socket rom p m × Prologue rom × (get_or rom 6 0 % 256 ≡ 0x95))
+  ((rom : List ℕ) × Card rom p × Prologue rom × (get_or rom 6 0 % 256 ≡ 0x95))
 """
 
 
@@ -133,7 +133,7 @@ def render(plan, fields, mentioned, ir, pads, a, x, ref, prove, signal_terms):
         i = cuts[j]
         t = 18 + 6 * i
         index = reads[i]
-        known = f's.2.3.{index}' if index < 6 else 's.2.4'
+        known = f's.2.2.{index}' if index < 6 else 's.2.3'
         out.append(f"""
 addr{i} : {ty}pads (c {t}) ≡ {4096 + index}
 addr{i} c h s = {prove({(t, n) for n in pads})}
@@ -141,7 +141,7 @@ addr{i} c h s = {prove({(t, n) for n in pads})}
 byte{i} : {ty}pad-byte (c {t}) ≡ {code[index]}
 byte{i} c h s =
   let addr = addr{i} c h s in
-  let pins = (s.2.2 {i} {ref(t, 1156)} {ref(t, 89)}).0 in
+  let pins = s.2.1 {i} {ref(t, 1156)} {ref(t, 89)} in
   cartridge s.2.0 (c {t}) pins (omega only addr) ∙
     ap (λ z. get_or s.2.0 (z % 2048) 0 % 256) addr ∙ {known}""")
         if i + 1 < len(reads):

@@ -46,10 +46,11 @@ from Rattle.dragster.crate.proofs.Coupling use slot as reset-slot, quiet as no-s
 from Rattle.dragster.crate.proofs.Pads use phase as pad-phase
 from Rattle.dragster.crate.proofs.Retention use low as pad-retain
 from Rattle.dragster.crate.proofs.Wsync use wsync, Feedback as ReadyCable, pulses as wait-pulses
-from Rattle.dragster.crate.proofs.SocketBus use samples, Socket as Responses, memory, Ram
-from Rattle.dragster.crate.proofs.MemoryBoard use Installed, suffix as memory-suffix, socket as memory-socket
+from Rattle.dragster.crate.proofs.SocketBus use samples, Card, Socket as Responses, memory, Ram
+from Rattle.dragster.crate.proofs.MemoryBoard use
+  Installed, Covered, suffix as memory-suffix, card as memory-card, socket as memory-socket
 from Rattle.dragster.crate.proofs.FetchWait use connect as service
-from Rattle.dragster.crate.proofs.Erase use Clear as ClearRam, equal as cleared, replace as erased-image
+from Rattle.dragster.crate.proofs.Erase use Clear as ClearRam, equal as cleared, covered as written-all
 from Rattle.dragster.crate.proofs.Untimed use cut as reached-state
 from Rattle.dragster.crate.proofs.FetchCycle use Core as ProcessorCore, propagate as propagate-ready
 from Rattle.dragster.crate.proofs.LastSeed use finish as final-seed
@@ -4282,7 +4283,7 @@ classify-reading signal cpu start t o a strip q v seen =
 -- Its first subsequent timer marker is fixed. Neither a score, a location
 -- certificate nor a working decimal-point circuit is presumed.
 -- Qualification and score are computed from the CPU's physical RAM
--- writes through the reload, using the same initial image as the socket.
+-- writes through the reload. The clearing loop overwrites every row.
 abbrev pub LaneRead : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j m x : ℕ) →
   Lane rom keys c d j (m - j) x → (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → ℕ → Type 0
 LaneRead rom keys c d j m x lane beam cpu gain noise t =
@@ -5210,8 +5211,7 @@ ram-cut : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (beam cpu : �
   ((i : ℕ) → i < 256 → Matched rom keys c d cpu (clear-frame cpu w) w (elapsed w) i) →
   let stop = (run Machine (bus rom keys) 1028 c d).1 in
   stop.beam.now ≡ elapsed w 255 + 18 →
-  (stop.ram ≡ memory cpu d.ram stop.beam.now) ×
-  ((m : Ram) → ((a : ℕ) → 128 ≤ a → m a ≡ d.ram a) → stop.ram ≡ memory cpu m stop.beam.now)
+  (stop.ram ≡ memory cpu d.ram stop.beam.now) × Covered cpu stop.beam.now
 ram-cut rom keys c d beam cpu extra board h tail code pc match stop =
   let w = startup-waits extra in let e = elapsed w in
   let timing : ClearTiming extra w e = (refl,λ _. refl,loop-delay extra holds refl (λ _. refl)) in
@@ -5230,7 +5230,7 @@ ram-cut rom keys c d beam cpu extra board h tail code pc match stop =
   let gap : (j : ℕ) → j < 6 → pin cpu (time 256 + j + 1) 1156 ≡ true =
     λ j lt. tail-read cpu w tail (time 256 + j + 1) omega (omega only lt) in
   let old = cleared rom keys c d code pc cpu time body (omega only stop) gap in
-  (old,λ m above. old ∙ erased-image cpu d.ram m time end.beam.now above body (omega only stop) gap)
+  (old,written-all cpu time end.beam.now body (omega only stop))
 
 -- The next alias after k + 64 is outside TIA. Restrict the
 -- statement to stores at or after the second RSYNC.
@@ -5676,7 +5676,7 @@ clear-wiring rom c beam cpu extra board silicon quiet timing start i lt =
   let here = clear-until rom c beam cpu extra 256 board silicon quiet plan start i (omega only lt) lt in
   (clear-advance rom c beam cpu extra i board silicon quiet lt here (plan i lt lt here)).0
 
-pub early-pins : (rom : List ℕ) (initial : Machine) (m : Ram) (tia chip : ℕ → Wire) (extra : ℕ) →
+pub early-pins : (rom : List ℕ) (initial : Machine) (tia chip : ℕ → Wire) (extra : ℕ) →
   let s = window tia tia in let r = cpu-window tia chip in
   let source = skip s (suc (suc extra)) in let raw = skip r (suc (suc extra)) in
   let beam = later source in let vector-cpu = vector-phase raw in
@@ -5687,7 +5687,7 @@ pub early-pins : (rom : List ℕ) (initial : Machine) (m : Ram) (tia chip : ℕ 
   ResetWires source raw → Networks (prior raw) (prefix raw) → VectorLaws rom (startup vector-cpu) →
   VectorCircuit vector-cpu →
   LoopBytes rom → Conduction cpu →
-  ReadCircuit cpu → Responses rom cpu m → HeldCircuit cpu →
+  ReadCircuit cpu → Card rom cpu → HeldCircuit cpu →
   ((i : ℕ) → ReadyCable beam cpu i) → Gates beam → Wires beam cpu →
   InitialStore cpu × EarlyPins cpu × IndexHold cpu ×
   ZeroCells (cpu 63) (cpu 65) (cpu 69) (cpu 71) (cpu 75) × IndexedCells rom cpu ×
@@ -5697,7 +5697,7 @@ pub early-pins : (rom : List ℕ) (initial : Machine) (m : Ram) (tia chip : ℕ 
   Mask rom keys c d (startup vector-cpu 3) cpu beam ×
   ((n : ℕ) → n ≤ 11 → pin cpu n 1156 ≡ true) ×
   ClearBoundary rom (run Machine (bus rom keys) 4 c d).0 beam cpu w 0
-early-pins rom initial m tia chip extra bound vector-value bytes before edges common warm
+early-pins rom initial tia chip extra bound vector-value bytes before edges common warm
     reset networks laws circuit loop continuous silicon sock cell ready gates wires =
   let s = window tia tia in let r = cpu-window tia chip in
   let source = skip s (suc (suc extra)) in let raw = skip r (suc (suc extra)) in
@@ -5719,7 +5719,7 @@ early-pins rom initial m tia chip extra bound vector-value bytes before edges co
     (shifted source 10 clk) (vector-link tia chip extra common) in
   let seed = vector-start rom v samples (reset-t5 (prior raw) (prefix raw) held)
     (release.0.8,release.0.9,release.1) cell pins vector-value circuit in
-  let first = first-switches rom m v circuit seed pins sock in
+  let first = first-switches rom v circuit seed pins sock in
   let network = running-switches v circuit in
   let tick = run-clock source clk in
   let fr = read-cycle rom keys d raw beam tick cable bound held tail first in
@@ -5731,7 +5731,7 @@ early-pins rom initial m tia chip extra bound vector-value bytes before edges co
   let stage = pin-stage cpu net in
   let ready0 = entry-state rom keys c d bytes pc0 in
   let sta = loop.0 in let operand = loop.1 in
-  let report = entry-report v circuit (seed,(beam,release.2,clock),(rom,m,sock,bytes,sta)) in
+  let report = entry-report v circuit (seed,(beam,release.2,clock),(rom,sock,bytes,sta)) in
   let er = report.0 in
   let cycle = switched-entry rom keys c d beam cpu tick cable bytes pc0 sta er report.1 in
   let low2 = er.2.6 in let low4 = er.2.7 in
@@ -5750,7 +5750,7 @@ early-pins rom initial m tia chip extra bound vector-value bytes before edges co
   let read : u 402 ≡ false = e.1 ∙ grind_qf only (direction,gate.1.2,select) in
   let rd = read-pin u (stage 9).1 read in
   let again = clock 10 rdy.0 read in
-  let socket = (sock 9 rd rdy.1).0 in
+  let socket = sock 9 rd rdy.1 in
   let count = count-pc-general (cpu 53) x y gate.0 gate.1 in
   let step-on : (cpu 53 832 || cpu 53 248 || cpu 53 1019) ≡ false =
     grind_qf only (gate.2,gate.3,gate.4) in
@@ -5790,8 +5790,8 @@ early-pins rom initial m tia chip extra bound vector-value bytes before edges co
     (λ i rw ok.
        let same : pin cpu (i + 1) ≡ cpu (6 * i + 9) = ap cpu omega in
        let pins = sock i (ap (λ v. v 1156) same ∙ rw) (ap (λ v. v 89) same ∙ ok) in
-       subst (λ v. v 1237 ≡ true → DataPins v (get_or rom (offset v) 0)) same pins.0),clock) in
-  let init = loop-seed v circuit (seed,(beam,release.2,clock),(rom,m,sock,bytes,sta)) in
+       subst (λ v. v 1237 ≡ true → DataPins v (get_or rom (offset v) 0)) same pins),clock) in
+  let init = loop-seed v circuit (seed,(beam,release.2,clock),(rom,sock,bytes,sta)) in
   let set = issue cpu continuous (loop-context rom beam cpu core,init,rdy) in
   let start : ClearBoundary rom c4 beam cpu w 0 =
     (core,set.0,set.1,launch,store.4,trail,(λ bad. absurd (omega only bad)),
@@ -6097,15 +6097,15 @@ read-reset tia chip m before edges common low board power =
 -- The early reset prefix fixes both R/W directions before the board
 -- returns RDY. The resulting vector loads use the same physical socket
 -- as every later accepted or retried read.
-pub load-vectors : (rom : List ℕ) (m : Ram) (tia chip : ℕ → Wire) (extra : ℕ) →
+pub load-card : (rom : List ℕ) (tia chip : ℕ → Wire) (extra : ℕ) →
   let s = window tia tia in let r = cpu-window tia chip in
   let source = skip s (suc (suc extra)) in let raw = skip r (suc (suc extra)) in
   let v = vector-phase raw in let c = socket-origin raw in
   vector rom ≡ 0xF000 → Cold tia → Laws tia → Cable tia chip → Warm s (window tia chip) extra →
   ResetWires source raw → Networks (prior raw) (prefix raw) →
-  BootCircuit c → Responses rom c m →
-  VectorLaws rom (startup v) × VectorCircuit v × Responses rom (running v) m
-load-vectors rom m tia chip extra value before edges common warm reset networks boot sock =
+  BootCircuit c → Card rom c →
+  VectorLaws rom (startup v) × VectorCircuit v × (c 9 1156 ≡ true) × (c 15 1156 ≡ true)
+load-card rom tia chip extra value before edges common warm reset networks boot sock =
   let s = window tia tia in let r = cpu-window tia chip in
   let source = skip s (suc (suc extra)) in let raw = skip r (suc (suc extra)) in
   let v = vector-phase raw in let c = socket-origin raw in
@@ -6123,10 +6123,26 @@ load-vectors rom m tia chip extra value before edges common warm reset networks 
   let rw = vector-directions c boot (timing,old.0,old.1,old.2,a.7,a.8) in
   let ready = finish-ready source raw clk wire reset ten rw in
   let held : Start p q = (switches,phases,ready.0) in
-  let gates = vector-switches rom m (skip source 9) c boot link timing (vector-seeds p q held)
+  let gates = vector-switches rom (skip source 9) c boot link timing (vector-seeds p q held)
     (a.7,a.8,ready.0.9,ready.1) value sock in
-  (gates.0,vector-window c v (λ i. ap raw omega) boot,
-   running-socket rom c (running v) m (λ i. ap raw omega) sock gates.1 gates.2)
+  (gates.0,vector-window c v (λ i. ap raw omega) boot,gates.1,gates.2)
+
+-- Recover the original full-socket result for callers with a known
+-- image. Cold startup uses only the cartridge projection above.
+pub load-vectors : (rom : List ℕ) (m : Ram) (tia chip : ℕ → Wire) (extra : ℕ) →
+  let s = window tia tia in let r = cpu-window tia chip in
+  let source = skip s (suc (suc extra)) in let raw = skip r (suc (suc extra)) in
+  let v = vector-phase raw in let c = socket-origin raw in
+  vector rom ≡ 0xF000 → Cold tia → Laws tia → Cable tia chip → Warm s (window tia chip) extra →
+  ResetWires source raw → Networks (prior raw) (prefix raw) →
+  BootCircuit c → Responses rom c m →
+  VectorLaws rom (startup v) × VectorCircuit v × Responses rom (running v) m
+load-vectors rom m tia chip extra value before edges common warm reset networks boot sock =
+  let raw = skip (cpu-window tia chip) (suc (suc extra)) in
+  let v = vector-phase raw in let c = socket-origin raw in
+  let h = load-card rom tia chip extra value before edges common warm reset networks boot
+    (λ i rw rd. (sock i rw rd).0) in
+  (h.0,h.1,running-socket rom c (running v) m (λ i. ap raw omega) sock h.2 h.3)
 
 -- The reset and socket windows are offsets of the same switch history.
 -- ResetHold supplies the asserted pin. Release contains only the high
@@ -6446,12 +6462,15 @@ cold-catalogue rom bound lift fastest checks font program hw initial die tv dela
   let first = begin tv + start-index tia + 6 * n + 54 in
   let align : (λ (i : ℕ). die (first + i)) ≡ port = fun_ext (λ i. ap die omega) in
   let mounted = subst (Installed rom) align (memory-suffix rom die first socket) in
-  let image = memory-socket rom (skip (skip s n) 9) port d.ram
+  let card = memory-card rom (skip (skip s n) 9) port
     (shifted (skip s n) 9 clk) (socket-link tia chip extra common) mounted in
-  let lifted = load-vectors rom image.0 tia chip extra hw.1.5.0 before edges common warm
-    reset networks boot image.2 in
-  let laws = lifted.0 in let circuit = lifted.1 in let sock = lifted.2 in
-  let early = early-pins rom initial image.0 tia chip extra bound hw.1.5.0 hw.1.5.1 before edges common warm
+  let lifted = load-card rom tia chip extra hw.1.5.0 before edges common warm
+    reset networks boot card in
+  let laws = lifted.0 in let circuit = lifted.1 in
+  let running-port : (λ (i : ℕ). port (12 + i)) ≡ cpu = fun_ext (λ i. ap die omega) in
+  let active = subst (Installed rom) running-port (memory-suffix rom port 12 mounted) in
+  let sock = memory-card rom beam cpu ticks pair.1 active in
+  let early = early-pins rom initial tia chip extra bound hw.1.5.0 hw.1.5.1 before edges common warm
     reset networks laws circuit hw.1.5.2 (running-law (window tia chip) extra conduction)
     silicon sock cell ready gates wires in
   let groups = initial-quiet rom tia chip extra before edges common warm reset networks laws
@@ -6542,7 +6561,8 @@ cold-catalogue rom bound lift fastest checks font program hw initial die tv dela
         (propagate-ready beam cpu board.0 board.1 gates wires ready)
         (λ i lo hi. (cold i (omega only (lo,elapsed-le w 67 255 omega)) (omega only (hi,prefix.5))).1) in
       let fetch : B cut.0 cut.1.beam.now = ((at,seed),live.0,live.1) in
-      let boot = service rom beam cpu q image.0 cut.0 cut.1 B hw.1.4 placed (ram.1 image.0 image.1) sock proc fetch
+      let replies = memory-socket rom beam cpu d.ram cut.1.beam.now ticks pair.1 active ram.1 in
+      let boot = service rom beam cpu q d.ram cut.0 cut.1 B hw.1.4 placed ram.0 replies proc fetch
         (omega only distance) (omega only (done.6,distance)) done.5
         (λ j lo hi. (cold j (omega only (lo,low)) (omega only (hi,prefix.5))).1)
         origin board.0 board.1 silicon gates wires ready in

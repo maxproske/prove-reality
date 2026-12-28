@@ -9,7 +9,8 @@ from Rattle.cpu.specs.Step use run
 from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
 from Rattle.dragster.crate.proofs.StartupMatch use Code, entry, index, ram-step
 from Rattle.dragster.crate.proofs.SocketBus use Ram, change, memory, held, writing
-from Rattle.dragster.crate.proofs.IoSelect use address
+from Rattle.dragster.crate.proofs.IoSelect use address, chips
+from Rattle.dragster.crate.proofs.MemoryBoard use Covered
 from Rattle.dragster.crate.proofs.StartupBus use Store
 from Rattle.dragster.crate.proofs.Processor use Pads, pin
 
@@ -111,3 +112,24 @@ replace cpu initial other time t above erase stop tail =
     | inr high ↦ x.0 high ∙ sym (above a high) ∙ sym (y.0 high) ]) in
   ap (memory cpu initial) stop ∙ held cpu initial (time 256) 6 tail ∙ same ∙
   sym (ap (memory cpu other) stop ∙ held cpu other (time 256) 6 tail)
+
+before-end : (cpu : Pads) (time : ℕ → ℕ) → Clear cpu time →
+  (n i : ℕ) → 128 ≤ i → i + n ≡ 256 → time i ≤ time 256
+before-end cpu time h zero i hi last =
+  let same : time i ≡ time 256 = ap time (omega only last) in omega only same
+before-end cpu time h (suc n) i hi last =
+  let step = (h i hi (omega only last)).0 in
+  let tail = before-end cpu time h n (suc i) (omega only hi) (omega only last) in
+  omega only (step,tail)
+
+-- Every physical RAM address has its own confirmed write at the cut.
+pub covered : (cpu : Pads) (time : ℕ → ℕ) (t : ℕ) → Clear cpu time →
+  time 256 ≤ t → Covered cpu t
+covered cpu time t h stop a small =
+  let i = 128 + a in let k = time i + 10 in
+  let step = h i omega (omega only small) in
+  let next = before-end cpu time h (256 - suc i) (suc i) omega (omega only small) in
+  let v = pin cpu (k + 1) in
+  let wr : Store v i 0 = subst (λ u. Store (pin cpu u) i 0) (omega only step.0) step.2 in
+  (k,omega only (step.0,next,stop),wr.2,
+   grind_qf only (small,wr.0,(chips v).2,(address v).1))
