@@ -1,0 +1,181 @@
+-- Board contacts at raw 6507 PHI2 falls. The cartridge is the
+-- 2 KiB image on A0..A10. RIOT stores independent bits, with no
+-- initialization or clearing action on the external RES pin.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, true, false, cond, eqb, ltb, not, refl, [], ℕ, ◌∷◌, inl, inr,
+  ◌+◌, ◌*◌, ◌%◌, ◌/◌, ◌≡◌, ◌≤◌, ◌<◌, ◌&&◌
+from native.List use get_or
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Pla use opcode
+from Rattle.dragster.crate.proofs.Ready use pad-byte
+from Rattle.dragster.crate.proofs.Processor use Pads, pin
+from Rattle.dragster.crate.proofs.IoSelect use DataPins, cell, offset, address, ram
+from Rattle.dragster.crate.proofs.SocketBus use Ram, Socket, memory
+from Rattle.dragster.crate.proofs.ClockPad use phi2
+from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.FreeClock use Clock, wave
+from Rattle.dragster.crate.proofs.Pick use either
+
+abbrev db : ℕ → ℕ
+db j = get_or [ 1005, 82, 945, 650, 1393, 175, 1591, 1349 ] j 0
+
+abbrev bit : ℕ → ℕ → Bool
+bit n j = eqb (n / get_or [ 1, 2, 4, 8, 16, 32, 64, 128 ] j 1 % 2) 1
+
+abbrev falling : Pads → ℕ → Bool
+falling c i = c i 421 && not (c (i + 1) 421)
+
+-- A7 enables the RIOT when A12 is low. A9 high selects its
+-- register file, including the direction registers, outside RAM.
+abbrev select : Wire → ℕ → Bool
+select v a = not (v 1237) && v 1493 && not (v 148) && eqb (cell v) a
+
+abbrev write : Pads → ℕ → ℕ → Bool
+write c i a = falling c i && not (c i 1156) && select (c i) a
+
+-- Each cell holds between addressed write strobes. RDY controls
+-- which reads are sampled. It does not gate writes or stop the clock.
+abbrev Cells : Type 0
+Cells = ℕ → ℕ → ℕ → Bool
+
+abbrev Storage : Pads → Cells → Type 0
+Storage c q = (i a j : ℕ) → a < 128 → j < 8 →
+  q (i + 1) a j ≡ cond (write c i a) (c i (db j)) (q i a j)
+
+abbrev Receive : Pads → ℕ → Type 0
+Receive c i = (falling c i ≡ true) × (c i 1156 ≡ true) × (c i 89 ≡ true)
+
+abbrev Cartridge : List ℕ → Pads → Type 0
+Cartridge rom c = (i a j : ℕ) → a < 2048 → j < 8 → Receive c i →
+  c i 1237 ≡ true → offset (c i) ≡ a → c i (db j) ≡ bit (get_or rom a 0) j
+
+abbrev Sense : Pads → Cells → Type 0
+Sense c q = (i a j : ℕ) → a < 128 → j < 8 → Receive c i →
+  select (c i) a ≡ true → c i (db j) ≡ q i a j
+
+abbrev pub Installed : List ℕ → Pads → Type 0
+Installed rom c = (q : Cells) × Storage c q × Sense c q × Cartridge rom c
+
+-- A suffix starts with the state accumulated over all earlier
+-- strobes, including any before the vector and during reset.
+pub suffix : (rom : List ℕ) (c : Pads) (k : ℕ) → Installed rom c →
+  Installed rom (λ i. c (k + i))
+suffix rom c k h =
+  let r = λ (i : ℕ). c (k + i) in
+  let same : (i : ℕ) → falling r i ≡ falling c (k + i) =
+    λ i. ap (λ t. c (k + i) 421 && not (c t 421)) omega in
+  let take : (i : ℕ) → Receive r i → Receive c (k + i) =
+    λ i e. (sym (same i) ∙ e.0,e.1,e.2) in
+  (λ i. h.0 (k + i),
+   λ i a j small lo.
+     ap (λ t. h.0 t a j) omega ∙ h.1 (k + i) a j small lo ∙
+     ap (λ b. cond (b && not (r i 1156) && select (r i) a) (r i (db j)) (h.0 (k + i) a j))
+       (sym (same i)),
+   λ i a j small lo e. h.2 (k + i) a j small lo (take i e),
+   λ i a j small lo e. h.3 (k + i) a j small lo (take i e))
+
+abbrev pack : (ℕ → Bool) → ℕ
+pack row = opcode (not (row 0)) (not (row 1)) (not (row 2)) (not (row 3))
+                  (not (row 4)) (not (row 5)) (not (row 6)) (not (row 7))
+
+packed : (v : Wire) → DataPins v (pad-byte v)
+packed v = (grind_qf,grind_qf,grind_qf,grind_qf,grind_qf,grind_qf,grind_qf,grind_qf)
+
+spread : (v : Wire) (n : ℕ) → ((j : ℕ) → j < 8 → v (db j) ≡ bit n j) → DataPins v n
+spread v n h = (h 0 omega ∙ (grind_qf),h 1 omega,h 2 omega,h 3 omega,h 4 omega,h 5 omega,h 6 omega,h 7 omega)
+
+together : (x y : ℕ → Bool) → ((j : ℕ) → j < 8 → x j ≡ y j) → pack x ≡ pack y
+together x y h =
+  λ t. opcode (not (h 0 omega t)) (not (h 1 omega t)) (not (h 2 omega t)) (not (h 3 omega t))
+              (not (h 4 omega t)) (not (h 5 omega t)) (not (h 6 omega t)) (not (h 7 omega t))
+
+latched : (c : Pads) (q : Cells) → Storage c q → (i a : ℕ) → a < 128 →
+  pack (q (i + 1) a) ≡ cond (write c i a) (pad-byte (c i)) (pack (q i a))
+latched c q h i a small =
+  elim (either (write c i a)) [
+    inl on ↦
+      together (q (i + 1) a) (λ j. c i (db j)) (λ j lt.
+        h i a j small lt ∙ ap (λ b. cond b (c i (db j)) (q i a j)) on) ∙
+      ap (λ b. cond b (pad-byte (c i)) (pack (q i a))) (sym on)
+  | inr off ↦
+      together (q (i + 1) a) (q i a) (λ j lt.
+        h i a j small lt ∙ ap (λ b. cond b (c i (db j)) (q i a j)) off) ∙
+      ap (λ b. cond b (pad-byte (c i)) (pack (q i a))) (sym off) ]
+
+-- The CPU output driver and the TIA divider give exactly one falling
+-- edge per slot. The other five transitions preserve every bit.
+abbrev slot : ℕ → ℕ
+slot t = 6 * (t + 1) + 3
+
+edges : (b c : Pads) → Clock b → Cable b c → (t : ℕ) →
+  let i = slot t in
+  (falling c i ≡ true) × (falling c (i + 1) ≡ false) ×
+  (falling c (i + 2) ≡ false) × (falling c (i + 3) ≡ false) ×
+  (falling c (i + 4) ≡ false) × (falling c (i + 5) ≡ false)
+edges b c clk wire t =
+  let i = slot t in
+  let pad : (j : ℕ) → c j 421 ≡ b j 1123 =
+    λ j. (phi2 (c j) (wire j).0).0 ∙ (wire j).1 in
+  let w = wave b (t + 1) clk in
+  let a = pad i ∙ w.0 in
+  let f = pad (i + 1) ∙ ap (λ n. b n 1123) omega ∙ w.1 in
+  let g = pad (i + 2) ∙ ap (λ n. b n 1123) omega ∙ w.2 in
+  let h = pad (i + 3) ∙ ap (λ n. b n 1123) omega ∙ w.3 in
+  let x = pad (i + 4 + 1) ∙ ap (λ n. b n 1123) omega ∙ w.5 in
+  let z = pad (i + 5 + 1) ∙ ap (λ n. b n 1123) omega ∙ (wave b (t + 2) clk).0 in
+  (grind_qf only (a,f),grind_qf only f,grind_qf only g,
+   grind_qf only h,grind_qf only x,grind_qf only z)
+
+quiet : (c : Pads) (q : Cells) → Storage c q → (i a : ℕ) → a < 128 →
+  falling c i ≡ false → pack (q (i + 1) a) ≡ pack (q i a)
+quiet c q store i a small off =
+  let closed : write c i a ≡ false = grind_qf only off in
+  latched c q store i a small ∙ ap (λ b. cond b (pad-byte (c i)) (pack (q i a))) closed
+
+-- Only locations 0..127 are exposed on the pins. Preserve the caller's
+-- padding so total-function equality can be used after the erase loop.
+abbrev image : Cells → Ram → Ram
+image q m a = cond (ltb a 128) (pack (q 9 a)) (m a)
+
+recover : (b c : Pads) (q : Cells) (m : Ram) → Clock b → Cable b c → Storage c q →
+  (t a : ℕ) → a < 128 → pack (q (slot t) a) ≡ memory c (image q m) t a
+recover b c q m clk wire store zero a small = grind_qf only small
+recover b c q m clk wire store (suc t) a small =
+  let i = slot t in let v = c i in
+  let step = edges b c clk wire t in
+  let same = recover b c q m clk wire store t a small in
+  let rest : (j : ℕ) → falling c j ≡ false → pack (q (j + 1) a) ≡ pack (q j a) =
+    λ j. quiet c q store j a small in
+  let update = latched c q store i a small in
+  let from : pack (q (slot (suc t)) a) ≡ pack (q (i + 1) a) =
+    ap (λ j. pack (q j a)) omega ∙ rest (i + 5) step.5 ∙
+    ap (λ j. pack (q j a)) omega ∙ rest (i + 4) step.4 ∙
+    ap (λ j. pack (q j a)) omega ∙ rest (i + 3) step.3 ∙
+    ap (λ j. pack (q j a)) omega ∙ rest (i + 2) step.2 ∙
+    ap (λ j. pack (q j a)) omega ∙ rest (i + 1) step.1 in
+  from ∙ update ∙ grind_qf only (same,step.0)
+
+
+-- Reconstruct the socket interface on this regular suffix. No RAM
+-- image or equality to the software's initial RAM is supplied.
+pub socket : (rom : List ℕ) (b c : Pads) (initial : Ram) →
+  Clock b → Cable b c → Installed rom c →
+  (m : Ram) × ((a : ℕ) → 128 ≤ a → m a ≡ initial a) × Socket rom c m
+socket rom b c initial clk wire h =
+  let q = h.0 in let m = image q initial in
+  (m,λ a hi. grind_qf only hi,λ t rw ready.
+    let i = slot t in let v = c i in
+    let act : Receive c i = ((edges b c clk wire t).0,rw,ready) in
+    let small : cell v < 128 = omega only (address v).1 in
+    let lo : offset v < 2048 = omega only (address v).2 in
+    (λ high. spread v (get_or rom (offset v) 0)
+       (λ j lt. h.3 i (offset v) j lo lt act high refl),
+     λ hit.
+       let line : select v (cell v) ≡ true = grind_qf only hit in
+       let driven = together (λ j. v (db j)) (q i (cell v))
+         (λ j lt. h.2 i (cell v) j small lt act line) in
+       let byte : pad-byte v ≡ memory c m t (cell v) =
+         driven ∙ recover b c q initial clk wire h.1 t (cell v) small in
+       subst (DataPins v) byte (packed v)))

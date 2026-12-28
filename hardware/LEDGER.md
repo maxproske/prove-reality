@@ -1,6 +1,6 @@
 # Dragster proof ledger
 
-## Premises left after admitting every reset release phase
+## Premises left after deriving the socket from the memory devices
 
 **10 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
@@ -11,7 +11,7 @@ and both decoders. The 17 outer proof arguments break down as follows.
 | Checked on the original cartridge | 7 | `Bound`, `Lift`, `Fastest 167`, `Stages × Kernel`, `Font`, `Program`, `Hardware` |
 | Clock and reset | 3 | `Oscillator`, `Wiring`, `Pulse` |
 | CPU switches | 1 | `Powered` |
-| Running bus and CPU | 4 | `Responses`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
+| Running bus and CPU | 4 | `Installed`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
 | Beam and receiver | 2 | `TiaChip`, `Bounds` |
 
 The remaining **10 outer** inputs need justification. The choice of
@@ -35,8 +35,8 @@ the first store path. The same law supplies both reset-vector reads, the initial
 fetch and the first four instructions. It also proves the clearing
 loop through the last untaken branch, including waits at both
 WSYNC stores. This uses 178 storage sites and 854 guarded keeper
-clauses. The switch rule remains a physical assumption. The socket now starts two CPU clocks earlier and covers those two
-reads at the same addresses that the CPU drives. The reset network
+clauses. The switch rule remains a physical assumption. The socket follows from individual cartridge and RAM contacts
+starting with the raw samples. RAM has arbitrary initial bits. The reset network
 now follows from the switch law and 15 high samples at the external
 reset pin. The board and reset waveform supply those samples. `Powered` applies to consecutive
 samples from the initial snapshot. It gives the former `Power`
@@ -79,7 +79,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 08:02 UTC
+### Order of attack, 2026-12-28 08:18 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -89,7 +89,7 @@ switch law. A replay or a change of grouping earns zero.
 | --- | ---: | ---: |
 | Prove the running CPU relation for every instruction and stall | 2 | 0.2–0.5 |
 | Carry a physical CPU boundary through instruction 1,028 | 1 | 0.1–0.3 |
-| Derive the socket response from ROM and RAM contacts | 0–1 | below 0.1 |
+| Remove the read law before each RAM cell is written | 0 | unchanged |
 | Match both switch models to physical settling over full histories | 2 | unknown |
 
 In parallel, falsify the switch law on boot, race and arbitrary stalls
@@ -1482,3 +1482,27 @@ VDEL, serializer drive and local electrical laws remain conditional.
   Stock Rattle passed in 443 s and the original cartridge returned
   `screen: proved` in 444 s. All 321 regenerated inputs matched SHA-256
   `a022663ec838ece159d739874c0f091186e28db685f0e7f6450dd104e6ed35ba`.
+
+
+### Derive the socket from physical address and data contacts
+
+* [MemoryBoard](MemoryBoard.antt) gives a rule for the 128 rows of
+  eight bits. A falling PHI2 edge with A12 low, A7 high, A9 low and
+  R/W low updates the selected row regardless of RDY. Other bits
+  hold. An accepted RAM read receives the eight selected bits.
+  The cartridge drives accepted reads with A12 high using A0 through
+  A10. The rule leaves other reads open. The suffix argument includes
+  the effects of writes during reset. [Erase](Erase.antt) shows why
+  the initial memory image makes no difference after clearing.
+* This replaces a CPU-cycle response with a raw device law, including
+  obligations on earlier edges. It still costs one family. The local
+  Sim2600 model uses emulated RIOT memory. It cannot establish the
+  transistor implementation of the RIOT.
+* A diagnostic checked 61,745,842 raw samples. It found 10,290,973
+  falling edges, 138,640 selected writes, 6,186,098 accepted cartridge
+  reads and 1,013,290 accepted RAM reads. It caught flipped RAM and
+  cartridge bits at samples 27 and 651. Thirteen formal mutations
+  failed and the restoration passed. The diagnostic concerns one trace.
+  Stock Rattle passed in 473 s and the original cartridge returned
+  `screen: proved` in 564 s. All 322 regenerated inputs matched SHA-256
+  `38c78df23e3c91a11c8850540d3404d27df07a74bb5d39af2048a89e63ca424f`.

@@ -6,7 +6,7 @@ modules=(Pla Tia Ready Fetch Timer Startup Graphics Luma Ball Divider Blank Moti
 
 modules+=(VerticalFlow VerticalSync VerticalMargins TopPalette)
 modules+=(Deflection Coupling Refine Processor Sweep Transmitter)
-modules+=(SocketBus Untimed Wsync Release Erase)
+modules+=(SocketBus MemoryBoard Untimed Wsync Release Erase)
 modules+=(PlayerStrip Spectrum Carrier Calibration)
 modules+=(PortHold ColourAccess FieldAccess PaintHistory PaintFlow PaintSupply)
 modules+=(PlayerGuard PlayerConfig PlayerSources PlayerSerial PlayerSpacing PlayerClear)
