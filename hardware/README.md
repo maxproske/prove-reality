@@ -80,20 +80,23 @@ The four 8-bit registers and the six status bits are read from storage
 nodes. The tick count starts at zero. The initial RIOT model state,
 RAM and beam phase are arbitrary.
 
-[Broadcast.cold-television](Broadcast.antt) reaches the same `Frame`
-conclusion using the startup circuit path. It derives the beam phase
-from the reset interval and samples the hold bit on the running TIA.
+[Broadcast.cold-television](Broadcast.antt) proves the indexed
+`FrameFor true` conclusion for both lanes. The [ordinary startup
+proof](ColdRun.antt) and [one-clock opening](OneClock.antt) cover
+both orders of a reset release coincident with the falling clock.
 [StartupMatch](StartupMatch.antt) links the first four instructions,
-256 iterations of the clearing loop and the next fetch to the actual
-behavioral bus. Both branches use the same ROM, CPU history and beam.
-Both entry points derive `CpuOutput`, all read directions on the strip,
-and the absence of any physical RSYNC after the second one. They use
-[Processor.System](Processor.antt). The general entry point takes a
-live fetch and device relation. The cold entry point constructs the
-device relation and the instruction simulation with retries. It still
-requires the startup gate, timing and data laws in `EntryCells`,
-`IndexedCells`, `ZeroCells`, `LoopWires`, `StoreContacts` and the other
-arguments to `from-cold`.
+256 iterations of the clearing loop and the next fetch to the
+behavioral bus. [ReleaseHistory](ReleaseHistory.antt) identifies the
+phase and CPU window from the same physical histories.
+
+The cold theorem derives the startup store and fetch paths, the
+instruction relation at 1,028 and the running proof with retries.
+[Broadcast.cold-readings](Broadcast.antt) also lets the caller give
+an arbitrary ADC stream. [ReleaseScreen](ReleaseScreen.antt) states
+the marker, local signal, lane and completion conditions for that
+decoder. See the [ledger](LEDGER.md) for the seven physical inputs
+and the known limits of the sampled circuit rules.
+
 The cartridge check includes all twelve startup bytes. [StartupPad](StartupPad.antt)
 uses the read driver and WSYNC feedback for the two pre-loop steps.
 [ReadDirection](ReadDirection.antt) and [ChipPad](ChipPad.antt)

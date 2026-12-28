@@ -2,7 +2,7 @@
 # Run once in a disposable checkout, then build normally.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-modules=(Pla Tia Ready Fetch Timer Startup Graphics Luma Ball Divider Blank Motion Positioning Provenance Capture StripTime DotStore Glass Continuous Alignment Overlay Spacing SpacingMove Retention Contact Install Tint Back Paint Overlap Phase DotWidth Point BallCount BallClock Ctrl Sync After Ports Colour Swatch Clear Previous WsStore WsEdge ClockPad BoardSync BoardContact NextPc EntryFetch Composite ReceiverLock StripBoard StripSelect ClockRun Filter Missile Playfield PfStore FreeClock GatedClock ResetHold PhaseLock StartupBus IoSelect RiotPair ResetVector ResetStart Readout FieldWrite StartupLock RasterLock WriteStream Palette Held Horizontal StartupMatch Acquisition Broadcast Pads)
+modules=(Pla Tia Ready Fetch Timer Startup Graphics Luma Ball Divider Blank Motion Positioning Provenance Capture StripTime DotStore Glass Continuous Alignment Overlay Spacing SpacingMove Retention Contact Install Tint Back Paint Overlap Phase DotWidth Point BallCount BallClock Ctrl Sync After Ports Colour Swatch Clear Previous WsStore WsEdge ClockPad BoardSync BoardContact NextPc EntryFetch Composite ReceiverLock StripBoard StripSelect ClockRun Filter Missile Playfield PfStore FreeClock GatedClock ResetHold PhaseLock StartupBus IoSelect RiotPair ResetVector ResetStart Readout FieldWrite StartupLock RasterLock WriteStream Palette Held Horizontal StartupMatch Acquisition ColdRun Pads)
 
 modules+=(VerticalFlow VerticalSync VerticalMargins TopPalette)
 modules+=(Deflection Coupling Refine Processor Sweep Transmitter)
@@ -17,13 +17,18 @@ modules+=(BallWrites BallStorage BallPath BallHistory BallEnable RegisterNet Pad
 modules+=(BallLaunch BallLaunchCycle BallBefore BallPass Ball387 BallPassHit BallSeedTiming)
 modules+=(BallCarry BallCompare BallHmbl BallLows BallWave BallBus BallAny BallEarly)
 modules+=(BallRaster BallLoad BallScans BallPrior BallWarm BallSeed)
-modules+=(CpuConduction CpuSilicon CpuStages CpuBoundary CpuIndex CpuZero CpuStoreClock CpuStore CpuCursor CpuFirstClock CpuFirst CpuEntry CpuVectorClock CpuVectorHead CpuVector CpuReset CpuHold ResetBoard CpuRead)
+modules+=(CpuConduction CpuSilicon CpuStages CpuBoundary CpuIndex CpuZero CpuStoreClock CpuStore CpuCursor CpuFirstClock CpuFirst CpuEntry CpuVectorClock CpuVectorHead CpuVector CpuAperture CpuReset FirstPower ResetSteps CpuHold ResetBoard CpuRead)
 modules+=(CpuLoopCells CpuLoopAlu CpuLoopFlag CpuLoopLatch CpuLoopState CpuLoopIssue CpuLoopHalt CpuLoopStay)
 modules+=(CpuLoopFetch CpuLoopWake CpuLoopStep CpuLoopTake CpuLoopExit CpuLoopWalk)
 modules+=(FrameCuts FrameSteps FramePins TimerWrites ReceiverEvent FrameRam StripRank StripPins StripLive)
 modules+=(TiaNetwork TiaClock BoardNet ColdPins ColdEdges ColdOrigin)
+modules+=(OverflowPins OverflowNet OverflowWalk OverflowGate OverflowLaw Supply EnginePower ReleaseLatch ReleaseClock ReleaseBoard ReleaseHistory EarlyInputs ResetOpening ResetIdle EarlyLaunch)
 modules+=(EngineBneBoard EngineBneFixed EngineBneFold EngineBneMatch)
 modules+=(EngineBneRun EngineBneSeed EngineBneStart)
+modules+=(LocalSignal CableRead ReleaseScreen OneClock Broadcast)
+modules+=(CableNoise)
+modules+=(CableReferences)
+modules+=(ReadStall)
 
 for module in "${modules[@]}"; do
     if [[ -e proofs/$module.antt ]] || grep -qx "pub mod $module" proofs/Lib.antt; then

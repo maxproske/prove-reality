@@ -1,0 +1,131 @@
+-- VCC is an endpoint whose pull flag is already true. No switch
+-- gate or keeper test reads the auxiliary voltage sample at 657.
+-- The packed instruction law can use a canonical value for this
+-- sample without changing an active switch or an observed CPU pin.
+from RattleGenerated.Prelude use
+  Bool, List, true, false, not, cond, eqb, [], refl, ℕ, inl, inr,
+  ◌≡◌, ◌⊎◌, ◌<◌, ◌≤◌, ◌∷◌, ◌++◌, ◌&&◌, ◌||◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.CpuConduction use
+  Row, Edges, Levels, Keeper, live, Test, Keeps, on, Walk, Joined, High, Low, Settled, Chip
+from Rattle.unified.specs.Lemmas.EngineUnion use switches, extra, Delta, bus
+from Rattle.unified.specs.Lemmas.EngineUnified use Priority
+from Rattle.dragster.crate.proofs.OverflowNet use all, select, empty, no-extra
+
+abbrev pub raised : Wire → Wire
+raised w i = cond (eqb i 657) true (w i)
+
+abbrev pub supplied : Pads → Pads
+supplied die k = raised (die k)
+
+same : (w : Wire) (i : ℕ) → eqb i 657 ≡ false → raised w i ≡ w i
+same w i h = ap (λ t. cond t true (w i)) h
+
+separate : (f : ℕ → Bool) (i : ℕ) → f 657 ≡ false → f i ≡ true → eqb i 657 ≡ false
+separate f i off on = grind only (off,on)
+
+present : (i : ℕ) → live (switches i).0 ≡ true → eqb i 657 ≡ false
+present i = separate (λ j. live (switches j).0) i refl
+
+abbrev edges : Edges → Bool
+edges [] = true
+edges (x ∷ xs) = not (eqb x.0 657) && edges xs
+
+abbrev tests : Levels → Bool
+tests [] = true
+tests (x ∷ xs) = not (eqb x.0 657) && tests xs
+
+abbrev holds : List Keeper → Bool
+holds [] = true
+holds (k ∷ ks) = tests k.1 && (tests k.2 && holds ks)
+
+abbrev safe : Row → Bool
+safe r = edges r.0 && holds r.3
+
+abbrev check : ℕ → Bool
+check i = safe (switches i)
+
+checked : all check 0 1725 ≡ true
+checked = refl
+
+independent : (i : ℕ) → (edges (switches i).0 && holds (switches i).3) ≡ true
+independent i =
+  let split : (i < 1725) ⊎ (1725 ≤ i) = omega in
+  elim split [
+    inl lt ↦ select check 0 i 1725 checked omega (omega only lt)
+  | inr ge ↦
+      let merge-at = λ (s : Row) (d : Delta). safe (s.0,s.1,s.2 || d.0,s.3 ++ d.2) in
+      ap (λ s. merge-at s (extra i)) (empty i ge) ∙ ap (merge-at ([],false,false,[])) (no-extra i ge) ]
+
+along : (w : Wire) (j : ℕ) (es : Edges) (a : Bool) → edges es ≡ true →
+  on (raised w) j es a ≡ on w j es a
+along w j [] a good = refl
+along w j (e ∷ es) a good =
+  let bits : (not (eqb e.0 657) && edges es) ≡ true = good in
+  let gate = same w e.0 (grind_qf only bits) in
+  let next = λ (b : Bool). cond (eqb j e.1) (a || b) a in
+  along w j es (next (raised w e.0)) (grind_qf only bits) ∙ ap (λ b. on w j es (next b)) gate
+
+route : (w : Wire) (i j : ℕ) (xs : List ℕ) →
+  Walk switches (raised w) i j xs ≡ Walk switches w i j xs
+route w i j [] = refl
+route w i j (h ∷ hs) =
+  let gate = along w h (switches i).0 false (grind_qf only (independent i)) in
+  λ t. (gate t ≡ true) × route w h j hs t
+
+joined : (w : Wire) (i j : ℕ) → Joined switches (raised w) i j ≡ Joined switches w i j
+joined w i j = λ t. (xs : List ℕ) × route w i j xs t
+
+high : (w : Wire) (i : ℕ) → High switches (raised w) i ≡ High switches w i
+high w i = λ t. (m : ℕ) × joined w i m t × ((switches m).1 ≡ true)
+
+move : {A B : Type 0} → A ≡ B → A → B
+move path h = subst (λ T. T) path h
+
+settled : (v w : Wire) (i : ℕ) → eqb i 657 ≡ false → Settled switches v w i →
+  Settled switches (raised v) (raised w) i
+settled v w i out (inl down) =
+  inl (move (sym (joined w i 558)) down.0,same w i out ∙ down.1)
+settled v w i out (inr (inl up)) =
+  inr (inl (λ d. up.0 (move (joined w i 558) d),move (sym (high w i)) up.1,same w i out ∙ up.2))
+settled v w i out (inr (inr rest)) =
+  inr (inr (λ d. rest.0 (move (joined w i 558) d),λ u. rest.1 (move (high w i) u),
+    λ level uniform. same w i out ∙ rest.2 level (λ j path.
+       let p = uniform j (move (sym (joined w i j)) path) in
+       let other = separate (λ n. (switches n).2) j refl p.0 in
+       (p.0,sym (same v j other) ∙ p.1))))
+
+verify : (w : Wire) (ts : Levels) → tests ts ≡ true → Test (raised w) ts → Test w ts
+verify w [] ok seen = refl
+verify w (x ∷ xs) ok seen =
+  let bits : (not (eqb x.0 657) && tests xs) ≡ true = ok in
+  (sym (same w x.0 (grind_qf only bits)) ∙ seen.0,verify w xs (grind_qf only bits) seen.1)
+
+keeps : (v w : Wire) (i : ℕ) (ks : List Keeper) → eqb i 657 ≡ false → holds ks ≡ true →
+  Keeps v w i ks → Keeps (raised v) (raised w) i ks
+keeps v w i [] out ok old = refl
+keeps v w i (k ∷ ks) out ok old =
+  let bits : (tests k.1 && (tests k.2 && holds ks)) ≡ true = ok in
+  (λ bit pre post. same w i out ∙ old.0 (sym (same v i out) ∙ bit)
+      (verify v k.1 (grind_qf only bits) pre) (verify w k.2 (grind_qf only bits) post),
+   keeps v w i ks out (grind_qf only bits) old.1)
+
+pub chip : (v w : Wire) → Chip switches v w → Chip switches (raised v) (raised w)
+chip v w h =
+  (λ i e. settled v w i (present i e) (h.0 i e),
+   λ i.
+     let split : (eqb i 657 ≡ true) ⊎ (eqb i 657 ≡ false) = grind_qf in
+     elim split [
+       inl hit ↦ let at : 657 ≡ i = grind only hit in
+         subst (λ n. Keeps (raised v) (raised w) n (switches n).3) at refl
+     | inr away ↦ keeps v w i (switches i).3 away (grind_qf only (independent i)) (h.1 i) ])
+
+pub priority : (v w : Wire) → Priority switches bus v w → Priority switches bus (raised v) (raised w)
+priority v w rule i e low up x m path big uniform =
+  same w i (present i e) ∙ rule i e (λ d. low (move (sym (joined w i 558)) d))
+    (λ u. up (move (sym (high w i)) u)) x m (move (joined w i m) path) big
+    (λ j walk heavy.
+      let p = uniform j (move (sym (joined w i j)) walk) heavy in
+      let away = separate bus j refl heavy in (p.0,sym (same v j away) ∙ p.1))

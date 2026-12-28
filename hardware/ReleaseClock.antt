@@ -1,0 +1,133 @@
+-- A RES rise coincident with the falling phase can be recognized
+-- before that phase closes. Its timing is observed on the reset
+-- latch itself. There is no instruction or address test.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, false, not, cond, eqb, leb, refl, [], inl, inr,
+  ◌≡◌, ◌∷◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌, ◌&&◌, ◌⊎◌
+from std.Path use ap, subst, sym, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.CpuConduction use Chip, low, high, shut
+from Rattle.dragster.crate.proofs.CpuSilicon use switches as original
+from Rattle.dragster.crate.proofs.FirstPower use Before
+from Rattle.dragster.crate.proofs.ResetSteps use Step
+from Rattle.unified.specs.Lemmas.EngineUnion use switches, bus
+from Rattle.unified.specs.Lemmas.EngineUnified use Priority
+from Rattle.dragster.crate.proofs.EnginePower use Silicon
+from Rattle.dragster.crate.proofs.ReleaseLatch use
+  Slice, standard, prior, earlier, next, later, release, update, steady-edge
+
+abbrev pub Drive : Pads → ℕ → Type 0
+Drive p r = (i : ℕ) → 0 < i → p i 159 ≡ leb r i
+
+abbrev pub recognized : Pads → ℕ → Bool
+recognized p r = p (r - 1) 943 && not (p (r - 1) 710) && not (p r 943) && p r 854
+
+abbrev pub effective : Pads → ℕ → ℕ
+effective p r = cond (recognized p r) (r - 1) r
+
+-- Only the one falling sample lacks the 854 retention clause. All
+-- storage and priority windows are measured from effective release.
+abbrev pub Crossing : Pads → ℕ → Type 0
+Crossing die t = (k : ℕ) →
+  let v = die (k - 1) in let w = die k in
+  (k < t + 36 → Before k v w) ×
+  (k < t + 36 → (j : ℕ) → 3 ≤ j → t + j ≤ k + 21 → k + 16 ≤ t + j →
+    Slice (eqb k (t + 1)) j v w) ×
+  (t + 36 ≤ k → Chip switches v w) ×
+  (t + 103 ≤ k → Priority switches bus v w)
+
+abbrev pub Power : Pads → ℕ → Type 0
+Power p r = (recognized p r ≡ false → Silicon p r) ×
+  (recognized p r ≡ true → Crossing p (r - 1))
+
+-- The previous law ruled out this order: 854 was forced low at
+-- the predecessor and the unconditional keeper carried it over.
+pub legacy : (p : Pads) (r : ℕ) → 1 < r → Drive p r → Silicon p r →
+  recognized p r ≡ false
+legacy p r pos line old =
+  let t = r - 1 in let u = p t in let v = p t in
+  let pin : v 159 ≡ false = line t (omega only pos) ∙ (grind only pos) in
+  let h = ((old t).0 omega).0 in
+  let gate = high original u v 312 312 [] [ 312 ] h refl refl refl refl refl
+    (shut (shut pin refl) refl) in
+  let off = low original u v 995 [ 558 ] h refl (gate,refl) in
+  let reject : v 943 ≡ true → p r 943 ≡ false → p r 854 ≡ false = λ on closed.
+    let bit = low original u v 854 [ 742,558 ] h refl (gate,(on,refl)) in
+    let stored = high original u v 975 975 [] [ 975 ] h refl refl refl refl refl
+      (shut (shut bit (shut off refl)) refl) in
+    (((old r).1 omega 16 omega omega omega).2 854 refl).0 bit (stored,refl) (closed,refl) in
+  grind_qf only reject
+
+pub from-legacy : (p : Pads) (r : ℕ) → 1 < r → Drive p r → Silicon p r →
+  Power p r × (effective p r ≡ r)
+from-legacy p r pos line old =
+  let no = legacy p r pos line old in
+  ((λ _. old,λ bad. absurd (grind_qf only (no,bad))),ap (λ b. cond b (r - 1) r) no)
+
+abbrev pub moved : Pads → ℕ → Pads
+moved p t i = update (eqb i t) (p i)
+
+pub other : (p : Pads) (t i : ℕ) → eqb i t ≡ false → moved p t i ≡ p i
+other p t i quiet =
+  ap (λ b. update b (p i)) quiet ∙ fun_ext (steady-edge (p i))
+
+here : (p : Pads) (t : ℕ) → moved p t t ≡ release (p t)
+here p t =
+  let yes : eqb t t ≡ true = grind in
+  ap (λ b. update b (p t)) yes
+
+pub shifted : (p : Pads) (t : ℕ) → Drive p (t + 1) → Drive (moved p t) t
+shifted p t line i pos =
+  let bit = line i pos in
+  let active : cond (eqb i t) true (p i 159) ≡ leb t i = grind only bit in active
+
+-- Transport only adjacent samples. The switch law itself supplies
+-- both levels of the shifted reset feedback at the changed sample.
+pair : (R : Wire → Wire → Type 0) (p : Pads) (t k : ℕ) →
+  eqb (k - 1) t ≡ false → eqb k t ≡ false →
+  R (p (k - 1)) (p k) → R (moved p t (k - 1)) (moved p t k)
+pair R p t k a b h =
+  subst (R (moved p t (k - 1))) (sym (other p t k b))
+    (subst (λ v. R v (p k)) (sym (other p t (k - 1) a)) h)
+
+replace : (R : Wire → Wire → Type 0) (p : Pads) (t k : ℕ) →
+  let v = p (k - 1) in let w = p k in
+  0 < t → (k ≡ t → R v (release w)) → (k ≡ t + 1 → R (release v) w) →
+  (eqb k (t + 1) ≡ false → R v w) → R (moved p t (k - 1)) (moved p t k)
+replace R p t k pos first second rest =
+  let split : (k ≡ t) ⊎ (k ≡ t + 1) ⊎ ((k < t) ⊎ (t + 1 < k)) = omega in
+  elim split [
+    inl start ↦
+      let x = ap (moved p t) start ∙ here p t ∙ ap (λ i. release (p i)) (sym start) in
+      subst (R (moved p t (k - 1))) (sym x)
+        (subst (λ v. R v (release (p k))) (sym (other p t (k - 1) (grind only (pos,start))))
+          (first start))
+  | inr (inl ending) ↦
+      let eq : k - 1 ≡ t = omega only ending in
+      let x = ap (moved p t) eq ∙ here p t ∙ ap (λ i. release (p i)) (sym eq) in
+      subst (R (moved p t (k - 1))) (sym (other p t k (grind only ending)))
+        (subst (λ v. R v (p k)) (sym x) (second ending))
+  | inr (inr away) ↦ pair R p t k (grind only (away,pos)) (grind only away)
+      (rest (grind only away)) ]
+
+pub recircuit : (p : Pads) (t : ℕ) → 0 < t → recognized p (t + 1) ≡ true →
+  Crossing p t → Silicon (moved p t) t
+recircuit p t positive signal law k =
+  let gate : (p t 943 && not (p t 710) && not (p (t + 1) 943) && p (t + 1) 854) ≡ true =
+    ap (λ u. p u 943 && not (p u 710) && not (p (t + 1) 943) && p (t + 1) 854) omega ∙ signal in
+  let v = p (k - 1) in let w = p k in
+  let on : k ≡ t → w 943 ≡ true = λ eq. ap (λ i. p i 943) eq ∙ grind_qf only gate in
+  let off : k ≡ t → w 710 ≡ false = λ eq. ap (λ i. p i 710) eq ∙ grind_qf only gate in
+  let sample : k ≡ t + 1 → w 854 ≡ true = λ eq. ap (λ i. p i 854) eq ∙ grind_qf only gate in
+  (λ lo. let h = (law k).0 lo in
+    replace (Before k) p t k positive
+      (λ eq. prior k v w h (on eq) (off eq)) (λ eq. next k v w h (sample eq)) (λ _. h),
+   λ early j start lo hi.
+     let bit = eqb k (t + 1) in let h = (law k).1 early j start lo hi in
+     let full = λ (quiet : bit ≡ false). standard bit j v w quiet h in
+     replace (Step j) p t k positive
+       (λ eq. earlier j v w (full (grind only eq)) (on eq) (off eq))
+       (λ eq. later bit j v w (omega only (lo,eq)) h (sample eq)) full,
+   λ later. pair (Chip switches) p t k (grind only later) (grind only later) ((law k).2 later),
+   λ later. pair (Priority switches bus) p t k (grind only later) (grind only later) ((law k).3 later))

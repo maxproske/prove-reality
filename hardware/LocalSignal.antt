@@ -1,0 +1,321 @@
+-- Test scalar samples against the levels on the cable. Nothing here
+-- reads the controller, the lane, the program or an expected digit.
+from RattleGenerated.Prelude use
+  ℕ, None, Some, true, false, cond, eqb, leb, ltb, refl,
+  inl, inr, ◌⊎◌, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire, asNat
+from Rattle.dragster.crate.proofs.Composite use Signal, sync, mix, mask, score, Visible, Pulses, separate
+from Rattle.dragster.crate.proofs.Filter use Bounds, fir, output, tolerance
+from Rattle.dragster.crate.proofs.Carrier use Band, tolerance as level-band
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream, lines, edge, first, seek, unique
+from Rattle.dragster.crate.proofs.Sync use sink
+from Rattle.dragster.crate.proofs.Acquisition use
+  frame, sample, ready, emitted, accepted, lock, Dot, locate, inspect, Blank
+from Rattle.dragster.crate.proofs.Calibration use adapt, different, display
+from Rattle.dragster.crate.proofs.ReceiverEvent use Clear
+from Rattle.dragster.crate.proofs.Scan use readout
+
+abbrev pub Interval : ℕ → ℕ → ℕ → Type 0
+Interval x p z = (fir 125 2 0 x p ≤ z) × (z ≤ fir 127 2 6 x p)
+
+abbrev gain : ℕ → ℕ → ℕ → ℕ
+gain x p z = cond (leb z (fir 125 2 6 x p)) 125 127
+
+abbrev noise : ℕ → ℕ → ℕ → ℕ
+noise x p z =
+  let d = z + 3 - fir (gain x p z) 2 3 x p in
+  cond (leb d 6) d 6
+
+pub interval : (x p g n : ℕ) → 125 ≤ g → g ≤ 127 → n ≤ 6 →
+  Interval x p (fir g 2 n x p)
+interval x p g n lo hi small =
+  let cases : (g ≡ 125) ⊎ ((g ≡ 126) ⊎ (g ≡ 127)) = omega only (lo,hi) in
+  let goal = λ (k : ℕ). Interval x p (fir k 2 n x p) in
+  elim cases [
+    inl a ↦ subst goal (sym a) (omega,omega only small)
+  | inr rest ↦ elim rest [
+      inl b ↦ subst goal (sym b) (omega,omega only small)
+    | inr c ↦ subst goal (sym c) (omega,omega only small) ] ]
+
+-- Consecutive rounding levels at the two extreme gains differ by
+-- at most three counts. Their two seven-count intervals overlap.
+pub fits : (x p z : ℕ) → x ≤ 168 → Interval x p z →
+  fir (gain x p z) 2 (noise x p z) x p ≡ z
+fits x p z small seen =
+  let goal = λ (g : ℕ).
+    let d = z + 3 - fir g 2 3 x p in
+    fir g 2 (cond (leb d 6) d 6) x p ≡ z in
+  let cases : (z ≤ fir 125 2 6 x p) ⊎ (fir 125 2 6 x p < z) = omega in
+  elim cases [
+    inl l ↦
+      let eq : gain x p z ≡ 125 = grind only l in
+      subst goal (sym eq) (grind only (l,seen.0))
+  | inr h ↦
+      let eq : gain x p z ≡ 127 = grind only h in
+      subst goal (sym eq) (grind only (h,small,seen.1)) ]
+
+abbrev pub gains : (ℕ → Wire) → Stream → Stream
+gains b a i = gain (mix (b i)) (mix (b (i - 1))) (a i)
+
+abbrev pub errors : (ℕ → Wire) → Stream → Stream
+errors b a i = noise (mix (b i)) (mix (b (i - 1))) (a i)
+
+abbrev pub fitted : (ℕ → Wire) → Stream → Stream
+fitted b a = output (λ k. mix (b k)) (gains b a) (errors b a)
+
+pub limits : (b : ℕ → Wire) (a : Stream) → Bounds (gains b a) (errors b a)
+limits b a i = (grind_qf,grind_qf,grind)
+
+pub peak : (w : Wire) → mix w ≤ 168
+peak w = grind
+
+clock : (b : ℕ → Wire) (g n : Stream) → Bounds g n → (i : ℕ) →
+  sync (output (λ k. mix (b k)) g n i) ≡ sink (b i)
+clock b g n h i =
+  let old : mix (b (i - 1)) ≤ 255 = omega only (peak (b (i - 1))) in
+  separate (b i) (output (λ k. mix (b k)) g n i)
+    (tolerance (g i) (n i) (mix (b i)) (mix (b (i - 1))) (h i).0 (h i).1 (h i).2 (peak (b i)) old)
+
+abbrev pub Tap : (ℕ → Wire) → Stream → ℕ → Type 0
+Tap b a i = Interval (mix (b i)) (mix (b (i - 1))) (a i)
+
+-- A calibration curve gives the lower end of each ADC level, with
+-- a common spread on that row. No absolute gain or pedestal is fixed.
+-- The receiver needs twelve counts of contrast even at the nearest
+-- ends of the two ranges. A reversal of polarity also works.
+abbrev pub Curve : Type 0
+Curve = ℕ → Stream × ℕ
+
+abbrev pub Response : Stream → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+Response f e x y u v =
+  (e ≤ 11) × (f x ≤ u) × (u ≤ f x + e) × (f y ≤ v) × (v ≤ f y + e) ×
+  ((x ≡ y) ⊎
+    (((x + 24 ≤ y) ⊎ (y + 24 ≤ x)) ×
+     ((f x + e + 12 ≤ f y) ⊎ (f y + e + 12 ≤ f x))))
+
+abbrev pub Pair : (ℕ → Wire) → Stream → Curve → ℕ → ℕ → ℕ → Type 0
+Pair b a c row i j =
+  let x = mix (b i) in let y = mix (b j) in
+  (Tap b a i × Tap b a j) ⊎
+    ((84 ≤ x) × (84 ≤ y) × (52 ≤ mix (b (i - 1))) × (52 ≤ mix (b (j - 1))) ×
+     Response (c row).0 (c row).1 x y (a i) (a j))
+
+-- The four signature taps of Scan.readout. The display tests the
+-- separate decimal point on all 8 by 8 samples, and takes one
+-- reference sample from the left border on each row.
+abbrev pub Hit : (ℕ → Wire) → Stream → Curve → ℕ → ℕ → ℕ → ℕ → Type 0
+Hit b a c s k y i = Pair b a c y (s + 456 * y + (k + 2 * i + 3)) (s + 456 * y + 173)
+
+abbrev pub Digit : (ℕ → Wire) → Stream → Curve → ℕ → ℕ → Type 0
+Digit b a c s k =
+  let hit = Hit b a c s k in hit 1 2 × hit 6 2 × hit 4 3 × hit 1 5
+
+abbrev pub Match : (ℕ → Wire) → Stream → ℕ → Type 0
+Match b a s =
+  ((y t : ℕ) → y < 8 → t < 456 →
+    let i = s + 456 * y + t - 1 in sync (a i) ≡ sink (b i)) ×
+  (c : Curve) ×
+  ((y i : ℕ) → y < 8 → i < 8 → Hit b a c s 202 y i) ×
+  Digit b a c s 170 × Digit b a c s 186 × Digit b a c s 218 × Digit b a c s 234
+
+-- On a calibrated signal even the last ADC sample in the picture
+-- has no effect on the pulses or on any of the tested levels.
+pub direct : (b : ℕ → Wire) (g n a : Stream) → Bounds g n → (s : ℕ) →
+  ((i : ℕ) → i + 1 < s + 3648 → a i ≡ output (λ k. mix (b k)) g n i) → Match b a s
+direct b g n a bounds s same =
+  let c : Curve = λ _. (λ x. x - 6,11) in
+  let tap : (i : ℕ) → i + 1 < s + 3648 → Tap b a i = λ i small.
+    subst (Interval (mix (b i)) (mix (b (i - 1)))) (sym (same i small))
+      (interval (mix (b i)) (mix (b (i - 1))) (g i) (n i) (bounds i).0 (bounds i).1 (bounds i).2) in
+  let hit : (k y i : ℕ) → k ≤ 234 → y < 8 → i < 8 → Hit b a c s k y i = λ k y i h r l.
+    inl (tap (s + 456 * y + (k + 2 * i + 3)) (omega only (h,r,l)),
+         tap (s + 456 * y + 173) (omega only r)) in
+  let digit : (k : ℕ) → k ≤ 234 → Digit b a c s k = λ k h.
+    (hit k 1 2 h omega omega,hit k 6 2 h omega omega,
+     hit k 4 3 h omega omega,hit k 1 5 h omega omega) in
+  (λ y t row small.
+     let i = s + 456 * y + t - 1 in
+     ap sync (same i (omega only (row,small))) ∙ clock b g n bounds i,
+   c,λ y i r l. hit 202 y i omega r l,
+   digit 170 omega,digit 186 omega,digit 218 omega,digit 234 omega)
+
+pub compatible : (b : ℕ → Wire) (g n : Stream) → Bounds g n → (s : ℕ) →
+  Match b (output (λ k. mix (b k)) g n) s
+compatible b g n limits s =
+  direct b g n (output (λ k. mix (b k)) g n) limits s (λ i h. refl)
+
+sync-adapt : (a : Stream) (k : ℕ) → sync (adapt a k) ≡ sync (a (k - 1))
+sync-adapt a k = grind
+
+sync-same : (b : ℕ → Wire) (a : Stream) (s : ℕ) → Match b a s →
+  (y t : ℕ) → y < 8 → t < 456 →
+  sync (lines (adapt a) s y t) ≡ sync (lines (adapt (fitted b a)) s y t)
+sync-same b a s h y t row col =
+  let n = s + 456 * y + t in
+  sync-adapt a n ∙ h.0 y t row col ∙
+    sym (clock b (gains b a) (errors b a) (limits b a) (n - 1)) ∙ sym (sync-adapt (fitted b a) n)
+
+-- Only the preceding sync pulse contributes to the reference tap.
+-- This remains true at the first possible receiver output, s = 0.
+shift : (a : Stream) (n : ℕ) → edge a (n - 1) ≡ edge (adapt a) n
+shift a n = grind_qf only (sync-adapt a n,sync-adapt a (n - 1))
+
+pub sensor : (a : Stream) (s k y i : ℕ) → Pulses (lines (adapt a) s) →
+  170 ≤ k → k ≤ 234 → y < 8 → i < 8 →
+  mask (frame (adapt a) (s + 3648)) k y i ≡
+    asNat (different (lines a s y (k + 2 * i + 3)) (lines a s y 173))
+sensor a s k y i pulses left right row col =
+  let t = k + 2 * i + 3 in let n = s + 456 * y + t in
+  let low : 173 ≤ t = omega only left in
+  let high : t ≤ 251 = omega only (right,col) in
+  let edge-at : (j : ℕ) → j ≤ t - 44 → edge a (n - 1 - j) ≡ eqb (t - j) 44 = λ j small.
+    ap (edge a) (let p : n - 1 - j ≡ s + 456 * y + (t - j) - 1 = omega only small in p) ∙
+      shift a (s + 456 * y + (t - j)) ∙
+      unique (adapt a) s pulses y (t - j) row (omega only high) in
+  let age = seek (λ j. edge a (n - 1 - j)) 0 208 in
+  let count : age ≡ t - 44 =
+    first (λ j. edge a (n - 1 - j)) 0 208 (t - 44) omega (omega only high)
+      (λ j lo hi. edge-at j (omega only hi) ∙ grind only hi)
+      (edge-at (t - 44) omega ∙ grind only low) in
+  let border : n - (age - 129) ≡ s + 456 * y + 173 = omega only (count,low) in
+  let porch : sync (a (n - 1)) ≡ false =
+    sym (sync-adapt a n) ∙ pulses y t row (omega only high) ∙ (grind only low) in
+  let gate : ltb (adapt a n) 108 ≡ different (a n) (a (n - (age - 129))) = grind only porch in
+  ap (λ x. asNat (ltb x 108)) (sample (adapt a) s y t row (omega only high)) ∙
+    ap asNat gate ∙ ap (λ j. asNat (different (a n) (a j))) border
+
+abbrev Same : Signal → Signal → Type 0
+Same u v =
+  let digit = λ (k : ℕ). readout (mask u k) ≡ readout (mask v k) in
+  ((y i : ℕ) → y < 8 → i < 8 → mask u 202 y i ≡ mask v 202 y i) ×
+  digit 170 × digit 186 × digit 218 × digit 234
+
+copy : (b : ℕ → Wire) (a : Stream) (i : ℕ) → Tap b a i → fitted b a i ≡ a i
+copy b a i h = fits (mix (b i)) (mix (b (i - 1))) (a i) (peak (b i)) h
+
+-- Match both the sign-independent decision and the FIR shadow.
+pub range-agreement : (f : Stream) (e x y u v p q : ℕ) →
+  Response f e x y u v → Band x p → Band y q → different u v ≡ different p q
+range-agreement f e x y u v p q h left right =
+  elim h.5 [
+    inl equal ↦
+      let low : different u v ≡ false =
+        grind only (h.0,h.1,h.2,h.3,h.4,ap f equal) in
+      low ∙ sym (grind only (left.0,left.1,right.0,right.1,equal))
+  | inr separate ↦
+      let high : different u v ≡ true = grind only (h.1,h.2,h.3,h.4,separate.1) in
+      high ∙ sym (grind only (left.0,left.1,right.0,right.1,separate.0)) ]
+
+active : (b : ℕ → Wire) (a : Stream) (i : ℕ) → 84 ≤ mix (b i) → 52 ≤ mix (b (i - 1)) →
+  Band (mix (b i)) (fitted b a i)
+active b a i lo prev =
+  let h = limits b a i in
+  level-band (gains b a i) (errors b a i) (mix (b i)) (mix (b (i - 1)))
+    h.0 h.1 h.2 lo (peak (b i)) prev (peak (b (i - 1)))
+
+agreement : (b : ℕ → Wire) (a : Stream) (c : Curve) (y i j : ℕ) → Pair b a c y i j →
+  different (a i) (a j) ≡ different (fitted b a i) (fitted b a j)
+agreement b a c y i j h =
+  elim h [
+    inl exact ↦
+      ap (λ x. different x (a j)) (sym (copy b a i exact.0)) ∙
+      ap (different (fitted b a i)) (sym (copy b a j exact.1))
+  | inr pair ↦
+      range-agreement (c y).0 (c y).1 (mix (b i)) (mix (b j)) (a i) (a j)
+        (fitted b a i) (fitted b a j) pair.4
+        (active b a i pair.0 pair.2) (active b a j pair.1 pair.3) ]
+
+compare : (b : ℕ → Wire) (a : Stream) (s : ℕ) → Match b a s →
+  Pulses (lines (adapt a) s) → Pulses (lines (adapt (fitted b a)) s) →
+  Same (frame (adapt a) (s + 3648)) (frame (adapt (fitted b a)) (s + 3648))
+compare b a s h p r =
+  let f = fitted b a in
+  let u = frame (adapt a) (s + 3648) in let v = frame (adapt f) (s + 3648) in
+  let bit : (k y i : ℕ) → 170 ≤ k → k ≤ 234 → y < 8 → i < 8 →
+        Hit b a h.1 s k y i → mask u k y i ≡ mask v k y i =
+        λ k y i lo hi row col hit.
+    let cell = s + 456 * y + (k + 2 * i + 3) in let back = s + 456 * y + 173 in
+    sensor a s k y i p lo hi row col ∙
+      ap asNat (agreement b a h.1 y cell back hit) ∙
+      sym (sensor f s k y i r lo hi row col) in
+  let digit : (k : ℕ) → 170 ≤ k → k ≤ 234 → Digit b a h.1 s k → readout (mask u k) ≡ readout (mask v k) =
+        λ k lo hi taps.
+    grind_qf only (bit k 1 2 lo hi omega omega taps.0,bit k 6 2 lo hi omega omega taps.1,
+      bit k 4 3 lo hi omega omega taps.2,bit k 1 5 lo hi omega omega taps.3) in
+  (λ y i row col. bit 202 y i omega omega row col (h.2 y i row col),
+   digit 170 omega omega h.3,digit 186 omega omega h.4,digit 218 omega omega h.5,digit 234 omega omega h.6)
+
+blank : (u v : Signal) → Same u v → Blank v → Blank u
+blank u v h paper = (h.1 ∙ paper.0,h.2 ∙ paper.1,h.3 ∙ paper.2,h.4 ∙ paper.3)
+
+transport : (a f : Stream) (q s v : ℕ) → q ≡ s + 3648 →
+  let w = frame (adapt a) q in Dot w → Visible w → v ≡ score w →
+  Pulses (lines (adapt f) s) →
+  Same (frame (adapt a) (s + 3648)) (frame (adapt f) (s + 3648)) → display f q ≡ Some v
+transport a f q s v eq marker lit value r logic =
+  let u = frame (adapt a) (s + 3648) in let w = frame (adapt f) (s + 3648) in
+  let dot = subst Dot (ap (frame (adapt a)) eq) marker in
+  let point : Dot w = λ y i row col. sym (logic.0 y i row col) ∙ dot y i row col in
+  let live = subst Visible (ap (frame (adapt a)) eq) lit in
+  let visible : Visible w = λ paper. live (blank u w logic paper) in
+  let equal : score u ≡ score w = grind_qf only (logic.1,logic.2,logic.3,logic.4) in
+  let actual = value ∙ ap score (ap (frame (adapt a)) eq) ∙ equal in
+  ap (display f) eq ∙ (locate (adapt f) s (lock (adapt f) s r) visible point).1 ∙ ap Some (sym actual)
+
+pub emit : (b : ℕ → Wire) (a : Stream) (q v : ℕ) →
+  Match b a (q - 3648) → display a q ≡ Some v → display (fitted b a) q ≡ Some v
+emit b a q v h seen =
+  let f = fitted b a in
+  let read = emitted (adapt a) q v seen in
+  let s = read.0 in let eq = read.1 in
+  let same = subst (Match b a) (let j : q - 3648 ≡ s = omega only eq in j) h in
+  let r : Pulses (lines (adapt f) s) = λ y t row col.
+    sym (sync-same b a s same y t row col) ∙ read.2 y t row col in
+  transport a f q s v eq read.3 read.4 read.5 r (compare b a s same read.2 r)
+
+-- Sync detection has a one-sample lag. Every amplitude comparison
+-- is earlier in its line, so even the last sample can be arbitrary.
+pub unread : (a f : Stream) (q v : ℕ) →
+  ((i : ℕ) → i + 1 < q → f i ≡ a i) → display a q ≡ Some v → display f q ≡ Some v
+unread a f q v same seen =
+  let read = emitted (adapt a) q v seen in let s = read.0 in let eq = read.1 in
+  let r : Pulses (lines (adapt f) s) = λ y t row col.
+    let n = s + 456 * y + t in
+    sync-adapt f n ∙ ap sync (same (n - 1) (omega only (eq,row,col))) ∙
+      sym (sync-adapt a n) ∙ read.2 y t row col in
+  let u = frame (adapt a) (s + 3648) in let w = frame (adapt f) (s + 3648) in
+  let bit : (k y i : ℕ) → 170 ≤ k → k ≤ 234 → y < 8 → i < 8 →
+        mask u k y i ≡ mask w k y i = λ k y i lo hi row col.
+    let cell = s + 456 * y + (k + 2 * i + 3) in let back = s + 456 * y + 173 in
+    sensor a s k y i read.2 lo hi row col ∙
+      ap (λ x. asNat (different x (a back))) (sym (same cell (omega only (eq,hi,row,col)))) ∙
+      ap (λ x. asNat (different (f cell) x)) (sym (same back (omega only (eq,row)))) ∙
+      sym (sensor f s k y i r lo hi row col) in
+  let digit : (k : ℕ) → 170 ≤ k → k ≤ 234 → readout (mask u k) ≡ readout (mask w k) = λ k lo hi.
+    grind_qf only (bit k 1 2 lo hi omega omega,bit k 6 2 lo hi omega omega,
+      bit k 4 3 lo hi omega omega,bit k 1 5 lo hi omega omega) in
+  transport a f q s v eq read.3 read.4 read.5 r
+    (λ y i row col. bit 202 y i omega omega row col,
+     digit 170 omega omega,digit 186 omega omega,digit 218 omega omega,digit 234 omega omega)
+
+-- The full comparison with other reloads can also assert that a
+-- displaced earlier lane was blank. Preserve that assertion on the
+-- measured stream whenever this particular earlier window was used.
+pub earlier : (b : ℕ → Wire) (a : Stream) (s : ℕ) →
+  Match b a s →
+  let z = adapt (fitted b a) in let event = s + 3648 in
+  ready z event ≡ true → Blank (frame z event) → Clear (frame z event) →
+  let x = frame (adapt a) event in
+  Blank x × (display a event ≡ None) × Clear x
+earlier b a s h synced blanked clear =
+  let f = fitted b a in let event = s + 3648 in
+  let r = accepted (adapt f) s synced in
+  let p : Pulses (lines (adapt a) s) = λ y t row col. sync-same b a s h y t row col ∙ r y t row col in
+  let same = compare b a s h p r in
+  let paper = blank (frame (adapt a) event) (frame (adapt f) event) same blanked in
+  let off : display a event ≡ None =
+    elim (inspect (adapt a) event) [
+      inl dark ↦ dark.1
+    | inr lit ↦ absurd (lit paper) ] in
+  (paper,off,λ y row. same.0 y 3 row omega ∙ clear y row)

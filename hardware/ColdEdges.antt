@@ -10,9 +10,8 @@ from Rattle.dragster.crate.proofs.Processor use Pads
 from Rattle.dragster.crate.proofs.ClockRun use Cable
 from Rattle.dragster.crate.proofs.ClockPad use phi2
 from Rattle.dragster.crate.proofs.StartupPad use driver
-from Rattle.dragster.crate.proofs.CpuConduction use Chip as Step
-from Rattle.dragster.crate.proofs.CpuSilicon use switches
-from Rattle.dragster.crate.proofs.CpuHold use pins, Power, Asserted
+from Rattle.dragster.crate.proofs.FirstPower use First
+from Rattle.dragster.crate.proofs.CpuHold use prefix as reset-pins
 from Rattle.dragster.crate.proofs.ResetHold use primed
 from Rattle.dragster.crate.proofs.ColdPins use
   Read, Edge, Bus, Quiet, write3, necessary, sufficient, started
@@ -25,10 +24,10 @@ from Rattle.dragster.crate.proofs.FreeClock use origin
 from Rattle.dragster.crate.proofs.Pick use either
 
 abbrev pub Powered : Pads → Type 0
-Powered p = (i : ℕ) → Step switches (p (i - 1)) (p i)
+Powered = First
 
 abbrev pub Reset : Pads → ℕ → ℕ → Type 0
-Reset p k extra = (j : ℕ) → 0 < j → j ≤ 27 + k + 6 * extra → p j 159 ≡ false
+Reset p k extra = (j : ℕ) → 0 < j → j ≤ 10 + k + 6 * extra → p j 159 ≡ false
 
 abbrev pub Fall : Pads → ℕ → Type 0
 Fall p a = (p a 421 ≡ true) × (p (a + 1) 421 ≡ false)
@@ -48,17 +47,14 @@ rise p (suc i) j le low high =
       let old = rise p i j step low on in
       (old.0,old.1,omega only old.2,old.3,old.4) ]
 
--- Prefix from CpuHold works for every integral number of reset
--- clocks. Rounding the origin down leaves at least 22 extra samples.
+-- Inspect the asserted pin only through the last possible read.
+-- Its bus and comparator effect can follow two samples later.
 pub reading : (b p : Pads) (k extra : ℕ) → Cable b p → Powered p → Reset p k extra →
   (i : ℕ) → i + 2 ≤ k + 12 → p i 421 ≡ true → Previous p i →
   Off p i × (p i 1156 ≡ true)
 reading b p k extra w power reset i hi on past =
-  let m = k / 6 in let n = 27 + 6 * m in
-  let s : Power p m = λ j _.
-    subst (λ t. Step switches (p t) (p (j + 1))) omega (power (j + 1)) in
-  let r : Asserted p m = λ j lo le. reset j lo (omega only le) in
-  let prefix = pins b p m w s r in
+  let n = k + 10 in
+  let prefix = reset-pins b p n w power (λ j lo le. reset j lo (omega only le)) in
   let a = past.0 in let c = past.1 in
   let gap : a + 1 < c = grind only (past.3,past.5.1,past.6.0) in
   let last = rise p i (c + 1) (omega only past.4) past.6.1 on in
@@ -92,7 +88,7 @@ now b p extra h osc w read power reset start =
       inl safe ↦ safe
     | inr late ↦
         let req = reading b p (origin b) extra w power reset i hi e.0 late in
-        grind_qf only (read i req.0 e.0,req.1) ])
+        grind_qf only (read i req.0 e.0 e.1,req.1) ])
 
 abbrev pub cut : Pads → ℕ → Pads
 cut p k i = p (k + i)
@@ -123,7 +119,7 @@ after b p k extra h osc w read power even past reset =
     let req = reading b p (k + t) extra w power reset
       (k + i) (omega only hi) e.0 previous in
     let rw : q (i + 1) 646 ≡ true =
-      ap (λ j. b j 646) omega ∙ read (k + i) req.0 e.0 ∙ req.1 in
+      ap (λ j. b j 646) omega ∙ read (k + i) req.0 e.0 (ap (λ j. p j 421) omega ∙ e.1) ∙ req.1 in
     grind_qf only rw in
   sufficient q (cut p k) (t + 12) (suffix b k h) (oscillator b k even osc) (cable b p k w) safe
 

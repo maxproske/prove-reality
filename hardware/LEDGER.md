@@ -9,30 +9,32 @@ number removed, with no estimate of time to completion.
 
 | # | Open argument | What is still assumed |
 | ---: | --- | --- |
-| 1 | [Oscillator](TiaClock.antt) | CLK0 alternates from the first low sample. |
-| 2 | [Wiring](BoardNet.antt) | Board leads, pin levels, chip selects, clock and bus timing, including SO low. |
-| 3 | [Pulse](Broadcast.antt) | External reset stays low long enough for acquisition and rises once at `earliest-reset tv + delay`. Sample zero is free. |
-| 4 | [EnginePower](../unified/lemmas/EngineUnified.antt) | CPU rails, switch settling, charge retention, guarded feedback and priority of the heavy bus lines. |
-| 5 | [Installed](MemoryBoard.antt) | Cartridge responses and the write, storage and read behavior of 128 RAM rows. Reads before each first write are free. |
-| 6 | [TiaChip](../tools/terminals.py) | TIA switch and storage behavior on the raw sequence, including video generation. |
-| 7 | [Bounds](Filter.antt) | The receiver model uses gain 125 through 127 and noise at most 6 at each sample. |
+| 1 | [Oscillator](TiaClock.antt) | CLK0 alternates, low at sample 1. Sample zero is free. |
+| 2 | [Wiring](BoardNet.antt) | Board leads, strobed bus transfers, clock, RDY and strap timing. SO stays at either fixed level once awake. |
+| 3 | [Pulse](ColdRun.antt) | Starting at sample 1, RES is low until acquisition plus the requested delay and high from then on. |
+| 4 | [Power](ReleaseClock.antt) | CPU switch settling and charge rules. [Reset](EnginePower.antt) uses a subset of the holds. The running chip also needs heavy bus priority. |
+| 5 | [MemoryPins](MemoryBoard.antt) | Accepted cartridge read bits from effective release plus 42. After all 128 RAM rows have been written, each accepted read returns the last strobed write to its row. |
+| 6 | [TiaChip](../tools/terminals.py) | The TIA obeys the generated switch, storage and tie rules on each raw sample. |
+| 7 | [Bounds](Filter.antt) | The indexed frame theorem uses FIR gain 125 through 127 and noise at most 6. The arbitrary ADC theorem needs local calibration to identify a reading. |
 
-### Order of attack, 2026-12-28 09:09 UTC
+### Order of attack, 2026-12-28 10:32 UTC
 
-Ranked by prospective net families per hour. No measured positive
-rate is available for any of these seven. Start with the cheapest
-test of independence in each case. Count a partial weakening as zero.
-Re-rank after every removal.
+Ranked by prospective net families per hour. For all seven the measured
+rate of complete removals since the CPU integration is zero. The order
+uses the cost of the next check and the number of dependent families.
+Re-rank after each removal. A weakening within one family scores zero.
 
 | Rank | Test | Families at stake | Current obstacle |
 | ---: | --- | ---: | --- |
-| 1 | Isolate the receiver samples needed by each displayed finish | 1 | A calibrated decoding margin still has to follow from a physical receiver. |
-| 2 | Derive stray pin levels, restrict bus contacts to observable strobes and check the reset and clock conventions | 3 | The external drives and propagation delays do not come from either die. |
-| 3 | Derive cartridge and RAM responses from device circuits | 1 | The CPU and TIA netlists omit the RIOT bit cells and cartridge output drivers. |
-| 4 | Validate the CPU and TIA laws against independent transistor dynamics over all histories | 2 | A sample pair can be unsettled. The sampling and feedback rules need justification. |
+| 1 | Resolve controller data at PHI2 fall, including two paths capturing different levels | 2 | Node 1690 and keepers for 529 and 1690 fail in a driven INPT4 simulation. Earlier samples can show the opposite bit. |
+| 2 | Check both oscillator phases and the earliest acquisition limit | 2 | A shift must preserve the same physical reset, video taps, and cartridge strobes. Repeated samples can defeat clock alternation alone. |
+| 3 | Derive the remaining contacts from memory and board circuits | 2 | Neither die includes the 6532 RAM cells or the cartridge output stage. |
+| 4 | Derive local decoder tolerances from receiver behavior | 1 | Synchronized samples alone allow a different digit. |
+| 5 | Discharge the residual CPU and TIA switch rules over all chip histories | 2 | Logical sampling and keeper rules still need a faithful electrical model. |
 
-Check joint consistency in parallel. A concrete history can expose a
-bad law but cannot discharge a universal hardware premise.
+Check joint consistency alongside those tests. A concrete history
+can disprove an overstrong rule or show simultaneous satisfiability.
+It cannot discharge a universal hardware premise.
 
 ### Where the other arguments went
 
@@ -54,15 +56,60 @@ the three is an argument to the cold theorem. Opcode coverage uses
 the program proof to exclude undocumented instructions. The check
 does not select the opcodes by replaying a race.
 
-The three removals depend on **stronger physical coverage**. The CPU
-rule now names 1,319 storage sites and 1,526 guarded keeper clauses,
-up from 178 and 854. It includes both rails and 32 heavy bus lines.
-The priority rule applies after the initial sample. Contact 25
-sets SO low. Hardware correspondence for these conditions is open.
-Rejecting a false switch model matters even when its checker passes.
+The running CPU still uses 1,319 storage sites and 1,526 guarded
+keeper clauses, up from 178 and 854. VCC follows from the switch
+graph. VSS comes from board wiring. The full switch law starts 36
+samples after effective reset release. The 32 heavy lines acquire
+priority from sample 103 after that release. Hardware correspondence
+is open. A successful checker cannot justify a false switching rule.
+
 The identity of the dump, netlist extraction, physical interpretation
 of pins and samples, receiver model, checker toolchain, executable
 input and verdict reporting remain trusted.
+
+### Reset, memory and receiver at the public theorem
+
+[Broadcast](Broadcast.antt) exposes the indexed `FrameFor true` theorem
+and `cold-readings`. [ColdRun](ColdRun.antt) retains the ordinary
+startup proof. [ReleaseLatch](ReleaseLatch.antt) verifies the five
+affected nodes against the switch table. If RES arrives immediately
+before PHI2 closes, [ReleaseHistory](ReleaseHistory.antt) selects the
+earlier acquisition by the sampled latch. [OneClock](OneClock.antt)
+covers the minimum delay even when that moves both vector reads one
+cycle earlier. It uses the real first line at phase 45. The value 75
+is a residue in the startup phase table and introduces no CPU cycles.
+
+[ReleaseScreen](ReleaseScreen.antt) quantifies over each receiver
+stream and each qualified lane. The local match and row marker
+identify a decoded display. A completed, non-disqualified record in
+that lane determines the time and the bound of 557 hundredths.
+[CableRead](CableRead.antt) proves inclusion of the bounded receiver.
+[CableNoise](CableNoise.antt) tests the need for calibration with a
+synthetic signal. Its display is no evidence of a legitimate race.
+
+The controller timing limit is real in the digital model. At sample
+3,089,608 a falling INPT4 trigger can reach the CPU after PH0 changes
+and before 943 closes. The adjacent snapshots satisfy the contact
+checks but violate a storage rule and two keepers. A one-layer
+difference between the two input paths can even split their captures.
+The simulated ordering has no measured time in nanoseconds. This
+blocks any claim that the switch premise covers all controllers.
+
+The 29 paired reset tests differed only in 159, 312, 854, 975 and 995
+at the preceding sample. Twenty used the minimum allowed delay.
+The timing check independently decoded both vector reads and the
+first opcode in 76 runs. All 38 reset mutations and all 14 public
+interface mutations were rejected. The restored native run checked
+602 modules with an empty cache.
+
+On 2026-12-28 the integrated stock build took 704.023 seconds and
+the original cartridge returned `screen: proved` in 515 seconds. A
+clean export of the index reproduced the 628 checked inputs with
+manifest SHA-256
+`f1964156f3cb8064e989fd6119bcbc105c3ac1d942c9a82c702d4eabc143570e`.
+The CPU checker and certificate were byte-identical to the successful
+run below. The last build reused that result. The previous staged
+reset build also ran the complete CPU checker and accepted all paths.
 
 ### Acceptance of the CPU proof
 

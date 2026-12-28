@@ -1,0 +1,106 @@
+-- Resolve the reset race without moving the clock, the beam, the
+-- cartridge or any controller sample. The edge and every subsequent
+-- CPU sample agree exactly with the original history.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, false, cond, eqb, leb, not, refl, [], inl, inr,
+  ◌≡◌, ◌∷◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌, ◌||◌, ◌&&◌, ◌⊎◌
+from native.List use get_or
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.EnginePower use Silicon
+from Rattle.dragster.crate.proofs.BoardNet use Lead, absent, transfer, traces, Wiring, awake
+from Rattle.dragster.crate.proofs.MemoryBoard use Contacts, db
+from Rattle.dragster.crate.proofs.ReleaseClock use
+  Power, Crossing, Drive, effective, recognized, moved, other, shifted, recircuit
+
+abbrev Every : (Lead → Type 0) → List Lead → Type 0
+Every P [] = true ≡ true
+Every P (j ∷ xs) = P j × Every P xs
+
+lookup : (P : Lead → Type 0) (xs : List Lead) → P absent → Every P xs →
+  (i : ℕ) → P (get_or xs i absent)
+lookup P [] fallback ok zero = fallback
+lookup P [] fallback ok (suc i) = fallback
+lookup P (a ∷ xs) fallback ok zero = ok.0
+lookup P (a ∷ xs) fallback ok (suc i) = lookup P xs fallback ok.1 i
+
+-- A first high on the evaluating side does not sample these straps.
+-- At the following physical fall, both traces sample them together.
+pub connected : (b p : Pads) (t : ℕ) → 1 < t → Drive p (t + 1) → recognized p (t + 1) ≡ true →
+  Wiring b p → Wiring b (moved p t)
+connected b p t pos line signal original i n =
+  let u = moved p t in let high = shifted p t line in
+  let from : (j : ℕ) → 0 < j → u j 159 ≡ true → t ≤ j =
+    λ j lo on. grind only (high j lo,on) in
+  let same : (j : ℕ) → t < j → p j 159 ≡ true =
+    λ j after. line j (omega only after) ∙ grind only after in
+  let gate : (p t 943 && not (p t 710) && not (p (t + 1) 943) && p (t + 1) 854) ≡ true =
+    ap (λ j. p j 943 && not (p j 710) && not (p (t + 1) 943) && p (t + 1) 854) omega ∙ signal in
+  let not-yet : u (t - 1) 159 ≡ false = high (t - 1) (omega only pos) ∙ (grind only pos) in
+  let first : awake u t ≡ false = grind_qf only (not-yet,gate) in
+  let next : awake p (t + 1) ≡ true = grind_qf only gate in
+  let enough : 0 < i → awake u i ≡ true → u i 159 ≡ true →
+      (awake p i ≡ true) × (p i 159 ≡ true) = λ lo old on.
+    let bound = from i lo on in
+    let split : (i ≡ t) ⊎ (i ≡ t + 1) ⊎ (t + 1 < i) = omega only bound in
+    elim split [
+      inl here ↦ absurd (grind only (here,old,first))
+    | inr (inl hit) ↦ (ap (awake p) hit ∙ next,same i (omega only hit))
+    | inr (inr late) ↦ (grind_qf only (same (i - 1) (omega only late)),same i (omega only late)) ] in
+  let P = λ (r : Lead). transfer b p i r → transfer b u i r in
+  let rules : Every P traces =
+    ((λ h. h),
+    ((λ h lo old on. h lo (enough lo old on).0 (enough lo old on).1),
+    ((λ h lo old on. h lo (enough lo old on).0 (enough lo old on).1),
+    ((λ h. h),    ((λ h. h),
+    ((λ h. h),    ((λ h. h),    ((λ h. h),    ((λ h. h),
+    ((λ h. h),    ((λ h. h),    ((λ h. h),    ((λ h. h),
+    ((λ h. h),    ((λ h. h),    ((λ h. h),    ((λ h. h),
+    ((λ h. h),    ((λ h. h),    ((λ h. h),    ((λ h. h),
+    ((λ h. h),    ((λ h. h),    ((λ h. h),    ((λ h. h),
+    ((λ h k lo old on _.
+      let both = enough lo old on in
+      let le : t < i = grind only (line i lo,both.1) in
+      h k lo both.0 both.1 (same (i + k) (omega only le))),
+    refl)))))))))))))))))))))))))) in
+  lookup P traces (λ h. h) rules n (original i n)
+
+-- Strobe selection and all address and direction contacts are
+-- unchanged at every raw sample, including before recognition.
+pub memory : (rom : List ℕ) (p : Pads) (t : ℕ) → Contacts rom p (t + 42) →
+  Contacts rom (moved p t) (t + 42)
+memory rom p t old =
+  let same : (i j : ℕ) → t + 42 ≤ i → moved p t i (db j) ≡ p i (db j) =
+    λ i j le. ap (λ w. w (db j)) (other p t i (grind only le)) in
+  (λ i a j le small bit active hit addr.
+     same i j le ∙ old.0 i a j le small bit active hit addr,
+   λ i a j small bit active hit full k le before set gap.
+     same i j (omega only (le,before)) ∙ old.1 i a j small bit active hit full k le before set gap ∙
+     sym (same k j le))
+
+abbrev pub Resolved : List ℕ → Pads → Pads → ℕ → Type 0
+Resolved rom b p t =
+  (v : Pads) × Wiring b v × Drive v t × Silicon v t × Contacts rom v (t + 42) ×
+  ((i : ℕ) → t < i → v i ≡ p i)
+
+pub resolve : (rom : List ℕ) (b p : Pads) (r : ℕ) → 2 < r → Wiring b p → Drive p r →
+  Power p r → Contacts rom p (effective p r + 42) → Resolved rom b p (effective p r)
+resolve rom b p r pos lines drive chip contacts =
+  let t = r - 1 in
+  let split : (recognized p r ≡ true) ⊎ (recognized p r ≡ false) = grind_qf in
+  elim split [
+    inl early ↦
+      let start : effective p r ≡ t = ap (λ v. cond v t r) early in
+      let line = subst (Drive p) (omega only pos) drive in
+      let clock = ap (recognized p) (omega only pos) ∙ early in
+      let mounted = subst (λ i. Contacts rom p (i + 42)) start contacts in
+      subst (Resolved rom b p) (sym start)
+        (moved p t,connected b p t (omega only pos) line clock lines,shifted p t line,
+         recircuit p t (omega only pos) clock (chip.1 early),memory rom p t mounted,
+         λ i le. other p t i (grind only le))
+  | inr normal ↦
+      let start : effective p r ≡ r = ap (λ v. cond v t r) normal in
+      subst (Resolved rom b p) (sym start)
+        (p,lines,drive,chip.0 normal,subst (λ i. Contacts rom p (i + 42)) start contacts,λ _ _. refl) ]

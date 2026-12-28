@@ -4,7 +4,7 @@
 from Prim.Native.Nat use zero, suc
 from RattleGenerated.Prelude use
   Bool, List, true, false, cond, eqb, not, refl, [], ℕ, ◌∷◌, inl, inr, ◌⊎◌,
-  ◌+◌, ◌*◌, ◌%◌, ◌/◌, ◌≡◌, ◌≤◌, ◌<◌, ◌&&◌
+  ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌≡◌, ◌≤◌, ◌<◌, ◌&&◌, ◌||◌
 from native.List use get_or
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.dragster.crate.proofs.Tia use Wire
@@ -18,7 +18,7 @@ from Rattle.dragster.crate.proofs.ClockRun use Cable
 from Rattle.dragster.crate.proofs.FreeClock use Clock, wave
 from Rattle.dragster.crate.proofs.Pick use either
 
-abbrev db : ℕ → ℕ
+abbrev pub db : ℕ → ℕ
 db j = get_or [ 1005, 82, 945, 650, 1393, 175, 1591, 1349 ] j 0
 
 abbrev bit : ℕ → ℕ → Bool
@@ -197,3 +197,154 @@ socket rom b c m start clk wire h cover t after rw ready =
      let byte : pad-byte v ≡ memory c m t (cell v) =
        driven ∙ recover b c q m clk wire h.1 t (cell v) small k (omega only (row.1,after)) set in
      subst (DataPins v) byte (packed v))
+
+-- Raw pin version. Observe only accepted PHI2 falls and the most
+-- recent addressed bit write. Neither the contents of unobserved
+-- cells nor a storage trace at every half clock are given.
+abbrev Filled : Pads → ℕ → ℕ → Type 0
+Filled c first i = (a : ℕ) → a < 128 →
+  (k : ℕ) × (first ≤ k) × (k < i) × (write c k a ≡ true)
+
+abbrev Gap : Pads → ℕ → ℕ → ℕ → Type 0
+Gap c a k i = (u : ℕ) → k < u → u < i → write c u a ≡ false
+
+abbrev pub Contacts : List ℕ → Pads → ℕ → Type 0
+Contacts rom c first =
+  ((i a j : ℕ) → first ≤ i → a < 2048 → j < 8 → Receive c i →
+    c i 1237 ≡ true → offset (c i) ≡ a → c i (db j) ≡ bit (get_or rom a 0) j) ×
+  ((i a j : ℕ) → a < 128 → j < 8 → Receive c i → select (c i) a ≡ true →
+    Filled c first i → (k : ℕ) → first ≤ k → k < i →
+    write c k a ≡ true → Gap c a k i → c i (db j) ≡ c k (db j))
+
+-- For any storage trace satisfying the former device relation,
+-- no intervening write means that the submitted bit is still there.
+retained : (c : Pads) (q : Cells) → Storage c q → (a j k i : ℕ) →
+  a < 128 → j < 8 → k < i → write c k a ≡ true → Gap c a k i → q i a j ≡ c k (db j)
+retained c q h a j k zero small bit lt set gap = absurd (omega only lt)
+retained c q h a j k (suc i) small bit lt set gap =
+  let update = ap (λ t. q t a j) omega ∙ h i a j small bit in
+  let split : (k ≡ i) ⊎ (k < i) = omega only lt in
+  update ∙ elim split [
+    inl now ↦
+      let hit = ap (λ t. write c t a) (sym now) ∙ set in
+      ap (λ b. cond b (c i (db j)) (q i a j)) hit ∙ ap (λ t. c t (db j)) (sym now)
+  | inr past ↦
+      ap (λ b. cond b (c i (db j)) (q i a j)) (gap i past omega) ∙
+      retained c q h a j k i small bit past set (λ u lo hi. gap u lo (omega only hi)) ]
+
+pub from-installed : (rom : List ℕ) (c : Pads) (first : ℕ) →
+  Installed rom c → Contacts rom c first
+from-installed rom c first old =
+  (λ i a j _. old.3 i a j,
+   λ i a j small lo active line filled k after lt set gap.
+    old.2 i a j small lo active line k lt set ∙ retained c old.0 old.1 a j k i small lo lt set gap)
+
+-- Rebase only the observations. Keep every write between the last
+-- relevant strobe and the read, including writes while RDY is low.
+pub shift : (rom : List ℕ) (c : Pads) (k first next : ℕ) →
+  first ≤ k + next → Contacts rom c first → Contacts rom (λ i. c (k + i)) next
+shift rom c k first next le old =
+  let p = λ (i : ℕ). c (k + i) in
+  let edge : (i : ℕ) → falling p i ≡ falling c (k + i) =
+    λ i. ap (λ t. c (k + i) 421 && not (c t 421)) omega in
+  let take : (i : ℕ) → Receive p i → Receive c (k + i) =
+    λ i e. (sym (edge i) ∙ e.0,e.1,e.2) in
+  let hit : (i a : ℕ) → write p i a ≡ write c (k + i) a =
+    λ i a. ap (λ b. b && not (p i 1156) && select (p i) a) (edge i) in
+  let filled : (i : ℕ) → Filled p next i → Filled c first (k + i) = λ i rows a small.
+    let h = rows a small in
+    (k + h.0,omega only (le,h.1),omega only h.2,sym (hit h.0 a) ∙ h.3) in
+  (λ i a j after small lo active.
+     old.0 (k + i) a j (omega only (after,le)) small lo (take i active),
+   λ i a j small lo active line rows t after lt set gap.
+     old.1 (k + i) a j small lo (take i active) line (filled i rows)
+       (k + t) (omega only (after,le)) (omega only lt) (sym (hit t a) ∙ set)
+       (λ u lower upper. ap (λ n. write c n a) (omega only lower) ∙ sym (hit (u - k) a) ∙
+         gap (u - k) (omega only lower) (omega only (lower,upper))))
+
+-- Last write exists constructively in the finite observed prefix.
+latest : (c : Pads) (a k i : ℕ) → k < i → write c k a ≡ true →
+  (t : ℕ) × (k ≤ t) × (t < i) × (write c t a ≡ true) × Gap c a t i
+latest c a k zero lt set = absurd (omega only lt)
+latest c a k (suc i) lt set =
+  elim (either (write c i a)) [
+    inl now ↦ (i,omega only lt,omega,now,λ u lo hi. absurd (omega only (lo,hi)))
+  | inr off ↦
+      let past : k < i = grind only (lt,set,off) in
+      let old = latest c a k i past set in
+      (old.0,old.1,omega only old.2,old.3,λ u lo hi.
+         let split : (u ≡ i) ⊎ (u < i) = omega only hi in
+         elim split [ inl here ↦ ap (λ t. write c t a) here ∙ off
+                    | inr before ↦ old.4 u lo before ]) ]
+
+-- A proof-local reconstruction. The seed at zero has no physical
+-- meaning and is overwritten on every used row.
+abbrev bits : Pads → Cells
+bits c zero a j = false
+bits c (suc i) a j = cond (write c i a) (c i (db j)) (bits c i a j)
+
+stores : (c : Pads) → Storage c (bits c)
+stores c i a j small lo =
+  let next : i + 1 ≡ suc i = omega in ap (λ t. bits c t a j) next
+
+pub cartridge : (rom : List ℕ) (b c : Pads) → Clock b → Cable b c → Contacts rom c 9 → Card rom c
+cartridge rom b c clk wire h t rw ready high =
+  let i = slot t in let v = c i in
+  let act : Receive c i = ((edges b c clk wire t).0,rw,ready) in
+  let lo : offset v < 2048 = omega only (address v).2 in
+  spread v (get_or rom (offset v) 0) (λ j lt. h.0 i (offset v) j omega lo lt act high refl)
+
+pub responses : (rom : List ℕ) (b c : Pads) (m : Ram) (start : ℕ) →
+  Clock b → Cable b c → Contacts rom c 9 → Covered c start → Since rom c m start
+responses rom b c m start clk wire h cover t after rw ready =
+  let i = slot t in let v = c i in
+  let act : Receive c i = ((edges b c clk wire t).0,rw,ready) in
+  let rows : Filled c 9 i = λ a small.
+    let row = cover a small in let k = row.0 in
+    let set : write c (slot k) a ≡ true =
+      grind_qf only ((edges b c clk wire k).0,row.2,row.3) in
+    (slot k,omega,omega only (row.1,after),set) in
+  let a = cell v in let small : a < 128 = omega only (address v).1 in
+  let row = rows a small in
+  let recent = latest c a row.0 i row.2 row.3 in
+  let store = cover a small in
+  let set : write c (slot store.0) a ≡ true =
+    grind_qf only ((edges b c clk wire store.0).0,store.2,store.3) in
+  (cartridge rom b c clk wire h t rw ready,
+   λ hit.
+     let line : select v a ≡ true = grind_qf only hit in
+     let driven = together (λ j. v (db j)) (bits c i a)
+       (λ j lt.
+         h.1 i a j small lt act line rows recent.0 (omega only (row.1,recent.1))
+           recent.2 recent.3 recent.4 ∙
+         sym (retained c (bits c) (stores c) a j recent.0 i small lt recent.2 recent.3 recent.4)) in
+     let byte : pad-byte v ≡ memory c m t a =
+       driven ∙ recover b c (bits c) m clk wire (stores c) t a small store.0
+          (omega only (store.1,after)) set in
+     subst (DataPins v) byte (packed v))
+
+-- Strictness of the memory interface alone. At fall 100 the pins
+-- write zero to row zero. At fall 102 they read back one. Row one
+-- is never written. The former memory relation rejects these pins
+-- even though all data reads before complete coverage are unused.
+abbrev partial : Pads
+partial i n =
+  eqb n 1493 ||
+  (eqb n 421 && (eqb i 100 || eqb i 102)) ||
+  ((eqb n 89 || eqb n 1156 || eqb n 1005) && eqb i 102)
+
+pub strict : (rom : List ℕ) (first : ℕ) →
+  (c : Pads) × Contacts rom c first × (Installed rom c → ⊥)
+strict rom first =
+  (partial,
+    (λ i a j after small lo good hi. absurd (grind_qf only hi),
+     λ i a j small lo good line filled.
+       let one = filled 1 omega in
+       let absent : write partial one.0 1 ≡ false = grind_qf in
+       absurd (grind_qf only (one.3,absent))),
+    λ old.
+      let bit : partial 102 (db 0) ≡ old.0 102 0 0 =
+        old.2 102 0 0 omega omega (refl,refl,refl) refl 100 omega refl in
+      let held = retained partial old.0 old.1 0 0 100 102 omega omega omega refl
+        (λ u lo hi. let same : u ≡ 101 = omega only (lo,hi) in ap (λ t. write partial t 0) same) in
+      let clash : true ≡ false = bit ∙ held in absurd (grind_qf only clash))

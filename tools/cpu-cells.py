@@ -596,14 +596,17 @@ from Rattle.dragster.crate.proofs.Ready use pad-byte
 from Rattle.dragster.crate.proofs.CpuConduction use high, low, shut, isolated
 from Rattle.dragster.crate.proofs.CpuSilicon use switches, Circuit
 
-abbrev pub Timing : (ℕ → Wire) → Type 0
-Timing c = (i : ℕ) →
+abbrev pub Cycle : (ℕ → Wire) → ℕ → Type 0
+Cycle c i =
 """]
     pair = []
     for offset in range(3, 9):
         for n in (943, 710):
             pair.append(f"(c (6 * i + {offset}) {n} ≡ {bitstr(seed(offset)[n])})")
     chunks.append("  " + " ×\n  ".join(pair))
+    chunks.append("""
+abbrev pub Timing : (ℕ → Wire) → Type 0
+Timing c = (i : ℕ) → Cycle c i""")
     initial = ["Timing c"]
     inputs = {}
     for t in facts:
@@ -635,6 +638,7 @@ def signal_terms(inputs, entries, values, requests, boundary, circuit="Circuit",
         ty = f"{public}{label} : (c : ℕ → Wire) → {circuit} c → {boundary} c → c {t} {n} ≡ {bitstr(values[t][n])}"
         net = f"switches (c {t-1}) (c {t}) {n}"
         rule = f"(h {t-1})" if continuous else f"(h {t-1} refl)"
+        reset_step = circuit == "ResetCircuit"
         if why[0] == "seed":
             if n in (943, 710) and (t, n) not in inputs:
                 i, q = divmod(t - 3, 6)
@@ -647,10 +651,15 @@ def signal_terms(inputs, entries, values, requests, boundary, circuit="Circuit",
             prev = product(ref(t - 1, x) for x, k in old)
             after = product(ref(t, g) for g in off)
             field = ".1" * j + ".0"
-            expr = f"({rule}.1 {n}){field} {ref(t-1, n)} {prev} {after}"
+            latch = f"{rule}.2 {n} refl" if reset_step else f"{rule}.1 {n}"
+            expr = f"({latch}){field} {ref(t-1, n)} {prev} {after}"
         elif why[0] == "isolated":
-            expr = f"isolated {net} {rule} refl refl refl refl ({closed(t, n, [])}) ∙ {ref(t-1, n)}"
+            held = f"{rule}.1 {n} refl" if reset_step else f"isolated {net} {rule}"
+            expr = f"{held} refl refl refl refl ({closed(t, n, [])}) ∙ {ref(t-1, n)}"
         else:
+            if reset_step:
+                net = f"switches (c {t}) (c {t}) {n}"
+                rule += ".0"
             path = why[1]
             via = "(" + series(m for g, m in path) + ")"
             proof = walk(t, n, path)
@@ -1086,6 +1095,7 @@ prologue = cpu_entry.prepare(Path(__file__).resolve().parents[1], fields, mentio
 write("CpuEntry", cpu_entry.render(prologue, fields, mentioned, IR, pads, A, X, ref, prove, signal_terms) + loop_start)
 write("CpuVectorHead", cpu_vector.readout(pre, ref, signal_terms))
 write("CpuVector", cpu_vector.render(loading, buffers, adj, ref, prove, signal_terms))
+write("CpuAperture", cpu_reset.aperture(reset, series))
 write("CpuReset", cpu_reset.render(reset, ref, prove, signal_terms))
 
 cpu_read.make(adj, pull, store, ks, series, product, both, bitstr, write)

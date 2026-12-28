@@ -1,0 +1,74 @@
+-- The first eleven sampled reads rule out both aliases of RSYNC
+-- throughout the shortened reset sequence. At 81 and 82 the clocks
+-- already mask the decoder, regardless of the following access.
+from RattleGenerated.Prelude use
+  ℕ, false, not, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌≤◌, ◌<◌, ◌⊎◌, inl, inr
+from std.Path use ap, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.GatedClock use
+  Cold, Laws, Delay, cold, window, prefix, reference, clock, high-idle, clocked-idle
+from Rattle.dragster.crate.proofs.FreeClock use skip, origin, found, Clock
+from Rattle.dragster.crate.proofs.ClockPad use phi2
+from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.StartupPad use driver
+from Rattle.dragster.crate.proofs.ResetBoard use Board
+from Rattle.dragster.crate.proofs.Coupling use slot, reset
+
+abbrev pub Reads : (ℕ → Wire) → Type 0
+Reads p = (j : ℕ) → j < 11 → p (15 + 6 * j) 402 ≡ false
+
+cycles : (b c : ℕ → Wire) → Clock b → Cable b c → Board b c →
+  ((j : ℕ) → j < 11 → c (6 * j + 3) 402 ≡ false) →
+  (i : ℕ) → 3 ≤ i → i ≤ 70 → b i 826 ≡ false
+cycles b c clk line board reading i lo hi =
+  let n = (i - 3) / 6 in let k = 6 * n in let r = i - k in
+  let ok : (3 ≤ r) × (r ≤ 8) × (i ≡ k + r) = omega only lo in
+  let u = slot b c n clk line board.0 board.1 in
+  let off : 5 ≤ r → reset (c (k + 3)) ≡ false = λ used.
+    let lt : n < 11 = omega only (hi,used,ok.2) in
+    let read = driver (c (k + 3)) (line (k + 3)).0.0 ∙ ap not (reading n lt) in
+    grind_qf only read in
+  let cases : (r ≡ 3) ⊎ ((r ≡ 4) ⊎ ((r ≡ 5) ⊎ ((r ≡ 6) ⊎ ((r ≡ 7) ⊎ (r ≡ 8))))) =
+    omega only (ok.0,ok.1) in
+  let at = λ (m : ℕ) (eq : r ≡ m). ap (λ t. b t 826) (ok.2 ∙ ap (λ x. k + x) eq) in
+  elim cases [
+    inl a ↦ at 3 a ∙ u.0
+  | inr y ↦ elim y [
+      inl a ↦ at 4 a ∙ u.1
+    | inr y ↦ elim y [
+        inl a ↦ at 5 a ∙ u.2 ∙ off (omega only a)
+      | inr y ↦ elim y [
+          inl a ↦ at 6 a ∙ u.3 ∙ off (omega only a)
+        | inr y ↦ elim y [
+            inl a ↦ at 7 a ∙ u.4
+          | inr a ↦ at 8 a ∙ u.5 ] ] ] ] ]
+
+pub idle : (b p : ℕ → Wire) →
+  let s = λ (i : ℕ). b (origin b + i) in
+  Cold b → Laws b → Cable s p → Board (skip s 2) (skip p 2) →
+  s 12 826 ≡ false → Reads p → (i : ℕ) → 11 ≤ i → i ≤ 82 → s i 826 ≡ false
+idle b p before gates cable board gap reading i lo hi =
+  let s = λ (j : ℕ). b (origin b + j) in
+  let law = window b gates in
+  let delay : Delay s = λ j. (cable j).2 ∙ (phi2 (p j) (cable j).0).0 ∙ (cable j).1 in
+  let start = cold b before gates in
+  let hit = (found b start.0).1 in
+  let seed = (reference s law start.1 hit).1 in
+  let high = (prefix s law delay start.1 hit seed).4 in
+  let a = skip s 2 in let c = skip p 2 in
+  let line : Cable a c = λ j. let z = cable (12 + j) in
+    (z.0,z.1,ap (λ k. s k 124) omega ∙ z.2) in
+  let later = cycles a c (clock s law delay seed) line board
+    (λ j lt. ap (λ k. p k 402) omega ∙ reading j lt) in
+  let cases : (i ≡ 11) ⊎ ((i ≡ 12) ⊎ ((i ≡ 13) ⊎ ((i ≡ 14) ⊎ (15 ≤ i)))) =
+    omega only lo in
+  elim cases [
+    inl eq ↦ ap (λ k. s k 826) eq ∙ before (origin b + 11) omega omega
+  | inr q ↦ elim q [
+      inl eq ↦ ap (λ k. s k 826) eq ∙ gap
+    | inr q ↦ elim q [
+        inl eq ↦ ap (λ k. s k 826) eq ∙ high-idle s law 13 omega high
+      | inr q ↦ elim q [
+          inl eq ↦ ap (λ k. s k 826) eq ∙ clocked-idle s law delay 14 omega omega high
+        | inr up ↦ ap (λ k. s k 826) (omega only up) ∙ later (i - 12)
+            (omega only up) (omega only hi) ] ] ] ]
