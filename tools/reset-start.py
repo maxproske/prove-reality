@@ -1457,6 +1457,7 @@ def residual(title, ws, drop):
     terms = text.split(") ×\n  (")
     laws = [term for term in terms if term not in drop]
     assert len(laws) == len(terms) - len(drop)
+    laws = list(dict.fromkeys(laws))
     for term in laws:
         for n in re.findall(r"\bd(\d+)", term):
             devices(int(n))

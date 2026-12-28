@@ -1,26 +1,27 @@
 # Dragster proof ledger
 
-## Premises left after ENABL
+## Premises left after deriving store contacts
 
-**39 open hardware and reception families** in [cold-television](Broadcast.antt)
+**38 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
-and both decoders. The 35 outer proof arguments break down as follows.
+and both decoders. The 34 outer proof arguments break down as follows.
 
 | Outer arguments | Count | Names in declaration order |
 | --- | ---: | --- |
 | Checked on the original cartridge | 7 | `Bound`, `Lift`, `Fastest 167`, `Stages × Kernel`, `Font`, `Program`, `Hardware` |
 | Clock and reset | 7 | `Cold`, `Laws`, `Cable`, `Warm`, `ResetWires`, `Networks`, `VectorLaws` |
-| Startup through the clearing loop | 10 | `First`, `EntryCells`, initial `Idle`, `WaitCircuit`, `ReturnScan`, `StoreContacts`, `IndexedCells`, `IndexHold`, `ZeroCells`, `LoopWires` |
+| Startup through the clearing loop | 9 | `First`, `EntryCells`, initial `Idle`, `WaitCircuit`, `ReturnTiming`, `IndexedCells`, `IndexHold`, `ZeroCells`, `LoopWires` |
 | Running bus and CPU | 7 | `ReadCircuit`, `Responses`, `ReadyCable`, `HeldCircuit`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
 | Beam and receiver | 4 | `Gates`, `Wires`, `Video`, `Bounds` |
 
-The remaining **28 outer** inputs need justification. The choice of
+The remaining **27 outer** inputs need justification. The choice of
 `R` is data. Its three proof obligations count separately. The additional
 **11 nested** families in `Screen` are `Players`, `PositionCircuit`,
 `ColourCells`, `MissileBanks`, `FieldCells`, `FieldCircuit`, `Mixer`,
 `BallWires`, `BallSeed`, `ColourCircuit` and `BallCell`. The last is used
-only for the decimal point. The net reduction from 19c28ce is two
-families, replacing `Carry`, `FirstBall` and `StoredBall` with `BallCell`.
+only for the decimal point. The net reduction from 19c28ce is three.
+`Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
+`StoreContacts` is now derived. `ReturnTiming` still counts once.
 
 The conditions `k ≤ n`, `pc k ≡ TOP`, `pc n ≡ 0xF226` select a frame.
 `clean` and `over` qualify the lane. An arbitrary legitimate observed
@@ -31,7 +32,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 01:10 UTC
+### Order of attack, 2026-12-28 01:20 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -39,8 +40,8 @@ switch law. A replay or a change of grouping earns zero.
 
 | Work | Potential net reduction | Estimate per hour |
 | --- | ---: | ---: |
-| Derive StoreContacts from board feedback and decoder gates | 1 | 3–5 |
-| Derive duplicate reset, clock or bus inputs | 1–3 | 1–2 |
+| Derive reset and wait conditions from earlier clocks | 1–2 | 0.5–1.5 |
+| Derive TIA register banks from a common switch rule | 2 or more | 0.5–1 |
 | Derive independent circuit records from one chip law | 2 or more | 0.5–1 |
 | Recover the ball state from launch | 1 | 0.2–0.5 |
 | Close the running CPU relation and its startup seed | 3 | below 0.2 |
@@ -717,3 +718,22 @@ VDEL, serializer drive and local electrical laws remain conditional.
   generated and source inputs matched the stock workspace, manifest
   SHA-256 `6b643b206ccad4056ab581f6c8560f4bc1397747464bfe0aad6b73a17fe9aaf9`.
   Executable SHA-256 `8a7d6f147a089479b7a97d14de0f6a53b8ba01585642c7012b9f6f2bb6c316d6`.
+
+### Deriving the contacts for every clear-loop store
+
+* `board-edge` derives each TIA latch transition after sample 3 from
+  the board clock, cable, decoder, pad retention and RDY feedback.
+  `store-window` takes the address bit on writes and RDY at the actual
+  pin sample. Every intervening latch step is still required and proved.
+  `store-contacts` transports these facts to all 256 iterations.
+* The return window obtains its five clear equations from `Stable`.
+  The remaining `ReturnTiming` premise is weaker than `ReturnScan`.
+  The reset generator also reconstructs the repeated 357–728 contact
+  from its first occurrence. Neither earns an extra family.
+* Six mutations broke the expected proof step, covering the pin,
+  address, latch edge, retry phase, decoder and retention indices.
+  Restoring the source passed. A fresh stock build took 433 s and
+  the original cartridge gave `screen: proved` in 514 s. Manifest
+  SHA-256 `c05f7e6b8119624e5ba1a3af44f07105fea527fafecad82cd6cf620ff71ade57`
+  covers the 248 source and generated files. The executable hash
+  was unchanged from the ENABL check.
