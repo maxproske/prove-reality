@@ -20,7 +20,7 @@ from Rattle.dragster.crate.proofs.Coupling use slot as reset-slot, quiet as no-s
 from Rattle.dragster.crate.proofs.Pads use phase as pad-phase
 from Rattle.dragster.crate.proofs.Retention use low as pad-retain
 from Rattle.dragster.crate.proofs.Wsync use wsync, Feedback as ReadyCable, pulses as wait-pulses
-from Rattle.dragster.crate.proofs.SocketBus use samples, Socket as Responses, memory
+from Rattle.dragster.crate.proofs.SocketBus use samples, Socket as Responses, memory, Ram
 from Rattle.dragster.crate.proofs.FetchWait use connect as service
 from Rattle.dragster.crate.proofs.Erase use Clear as ClearRam, equal as cleared
 from Rattle.dragster.crate.proofs.Untimed use cut as reached-state
@@ -46,7 +46,11 @@ from Rattle.dragster.crate.proofs.ChipPad use
   Tracks as PinTracks, window as pin-tracks, attempt as pin-attempt, drive as pin-drive
 from Rattle.dragster.crate.proofs.StartupPad use ReadStep, step as read-clock
 from Rattle.dragster.crate.proofs.ResetStart use FirstCycle, first-cycle, fetch-cycle, cold as reset-t5
-from Rattle.dragster.crate.proofs.CpuSilicon use VectorCircuit
+from Rattle.dragster.crate.proofs.ResetStart use vector-read, vector-seeds
+from Rattle.dragster.crate.proofs.CpuSilicon use VectorCircuit, BootCircuit
+from Rattle.dragster.crate.proofs.CpuVectorClock use vector as vector-window, running as running-socket
+from Rattle.dragster.crate.proofs.CpuVectorHead use reads as vector-directions
+from Rattle.dragster.crate.proofs.CpuVector use load as vector-switches
 from Rattle.dragster.crate.proofs.CpuFirstClock use start as vector-start, running as running-switches
 from Rattle.dragster.crate.proofs.CpuFirst use first as first-switches
 from Rattle.dragster.crate.proofs.CpuEntry use Seen as EntryReport, first as entry-report
@@ -409,6 +413,10 @@ connect rom cpu h =
 abbrev pub prior : (ℕ → Wire) → ℕ → Wire
 prior raw i = raw (3 * i)
 
+-- The first socket request is the low vector byte, nine samples later.
+abbrev pub socket-origin : (ℕ → Wire) → ℕ → Wire
+socket-origin raw i = raw (51 + i)
+
 abbrev pub vector-phase : (ℕ → Wire) → ℕ → Wire
 vector-phase raw t = raw (54 + t)
 
@@ -663,11 +671,21 @@ ResetWires s r =
   Direction (r 45) (r 48) ×
   Direction (r 51) (r 54)
 
-pub released : (rom : List ℕ) (s r : ℕ → Wire) → Clock s → Link s r → ResetWires s r →
-  s 3 1482 ≡ false → r 0 402 ≡ false → VectorLaws rom (startup (vector-phase r)) →
-  Switches (prior r) (prefix r) × Phases (prior r) (prefix r) →
-  Released (prefix r) × (r 72 89 ≡ true) × (s 75 1482 ≡ false)
-released rom s r clk wire h idle first vectors laws =
+-- Establish the first ten slots before either reset-vector read.
+abbrev ResetReady : (ℕ → Wire) → (ℕ → Wire) → Type 0
+ResetReady s r =
+  let q = prefix r in
+  ((q 0 89 ≡ true) × (q 2 89 ≡ true) × (q 3 89 ≡ true) × (q 5 89 ≡ true) ×
+   (q 7 89 ≡ true) × (q 9 89 ≡ true) × (q 11 89 ≡ true) × (q 13 89 ≡ true) ×
+   (q 15 89 ≡ true) × (q 17 89 ≡ true)) × (s 63 1482 ≡ false) ×
+  ((r 6 402 ≡ false) × (r 12 402 ≡ false) × (r 18 402 ≡ false) ×
+   (r 24 402 ≡ false) × (r 30 402 ≡ false) × (r 36 402 ≡ false) ×
+   (r 42 402 ≡ false) × (r 48 402 ≡ false) × (r 54 402 ≡ false))
+
+ready-ten : (s r : ℕ → Wire) → Clock s → Link s r → ResetWires s r →
+  s 3 1482 ≡ false → r 0 402 ≡ false →
+  Switches (prior r) (prefix r) × Phases (prior r) (prefix r) → ResetReady s r
+ready-ten s r clk wire h idle first laws =
   let p = prior r in let q = prefix r in
   let cycle = six s r 12 in
   let t0 = cycle 0 omega clk wire (h.0 0 omega) idle first in
@@ -689,11 +707,34 @@ released rom s r clk wire h idle first vectors laws =
   let t8 = cycle 8 omega clk wire (h.0 8 omega) t7.0 d8 in
   let d9 = h.9.1 ∙ read9 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 t6.2 h.9.0 in
   let t9 = cycle 9 omega clk wire (h.0 9 omega) t8.0 d9 in
-  let d10 = vectors.0.6 ∙ read10 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 t6.2 t7.2 (λ _. vectors.0.2.0) in
-  let t10 = cycle 10 omega clk wire (h.0 10 omega) t9.0 d10 in
-  let d11 = vectors.1.6 ∙ read11 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 t6.2 t7.2 t8.2 (λ _. vectors.1.2.0) in
-  let t11 = cycle 11 omega clk wire (h.0 11 omega) t10.0 d11 in
-  ((t1.2,t2.1,t2.2,t3.2,t4.2,t5.2,t6.2,t7.2,t8.2,t9.2,t10.2),t11.2,t11.0)
+  ((t1.2,t2.1,t2.2,t3.2,t4.2,t5.2,t6.2,t7.2,t8.2,t9.2),t9.0,
+   (d1,d2,d3,d4,d5,d6,d7,d8,d9))
+
+last-reads : (rom : List ℕ) (s r : ℕ → Wire) → ResetReady s r →
+  VectorLaws rom (startup (vector-phase r)) →
+  Switches (prior r) (prefix r) × Phases (prior r) (prefix r) →
+  (r 60 402 ≡ false) × (r 66 402 ≡ false)
+last-reads rom s r ten vectors laws =
+  let p = prior r in let q = prefix r in let a = ten.0 in
+  (vectors.0.6 ∙ read10 p q laws a.0 a.2 a.3 a.4 a.5 a.6 a.7 (λ _. vectors.0.2.0),
+   vectors.1.6 ∙ read11 p q laws a.0 a.2 a.3 a.4 a.5 a.6 a.7 a.8 (λ _. vectors.1.2.0))
+
+finish-ready : (s r : ℕ → Wire) → Clock s → Link s r → ResetWires s r → ResetReady s r →
+  (r 60 402 ≡ false) × (r 66 402 ≡ false) →
+  Released (prefix r) × (r 72 89 ≡ true) × (s 75 1482 ≡ false)
+finish-ready s r clk wire h ten rw =
+  let a = ten.0 in let cycle = six s r 12 in
+  let t10 = cycle 10 omega clk wire (h.0 10 omega) ten.1 rw.0 in
+  let t11 = cycle 11 omega clk wire (h.0 11 omega) t10.0 rw.1 in
+  ((a.0,a.1,a.2,a.3,a.4,a.5,a.6,a.7,a.8,a.9,t10.2),t11.2,t11.0)
+
+pub released : (rom : List ℕ) (s r : ℕ → Wire) → Clock s → Link s r → ResetWires s r →
+  s 3 1482 ≡ false → r 0 402 ≡ false → VectorLaws rom (startup (vector-phase r)) →
+  Switches (prior r) (prefix r) × Phases (prior r) (prefix r) →
+  Released (prefix r) × (r 72 89 ≡ true) × (s 75 1482 ≡ false)
+released rom s r clk wire h idle first vectors laws =
+  let ten = ready-ten s r clk wire h idle first laws in
+  finish-ready s r clk wire h ten (last-reads rom s r ten vectors laws)
 
 -- Every reset and vector cycle is a physical read. Keep the R/W
 -- cell of each cycle which released uses only for the WSYNC latch.
@@ -702,55 +743,32 @@ reset-read : (rom : List ℕ) (s r : ℕ → Wire) → Clock s → Link s r → 
   Switches (prior r) (prefix r) × Phases (prior r) (prefix r) →
   (num : ℕ) → num < 12 → r (6 * num) 402 ≡ false
 reset-read rom s r clk wire h idle first vectors laws num lt =
-  let p = prior r in let q = prefix r in
-  let cycle = six s r 12 in
-  let t0 = cycle 0 omega clk wire (h.0 0 omega) idle first in
-  let d1 = h.1.1 ∙ read1 p q laws h.1.0 in
-  let t1 = cycle 1 omega clk wire (h.0 1 omega) t0.0 d1 in
-  let d2 = h.2.1 ∙ read2 p q laws h.2.0 in
-  let t2 = cycle 2 omega clk wire (h.0 2 omega) t1.0 d2 in
-  let d3 = h.3.1 ∙ read3 p q laws h.3.0 in
-  let t3 = cycle 3 omega clk wire (h.0 3 omega) t2.0 d3 in
-  let d4 = h.4.1 ∙ read4 p q laws h.4.0 in
-  let t4 = cycle 4 omega clk wire (h.0 4 omega) t3.0 d4 in
-  let d5 = h.5.1 ∙ read5 p q laws t1.2 t2.2 h.5.0 in
-  let t5 = cycle 5 omega clk wire (h.0 5 omega) t4.0 d5 in
-  let d6 = h.6.1 ∙ read6 p q laws t1.2 t2.2 t3.2 h.6.0 in
-  let t6 = cycle 6 omega clk wire (h.0 6 omega) t5.0 d6 in
-  let d7 = h.7.1 ∙ read7 p q laws t1.2 t2.2 t3.2 t4.2 h.7.0 in
-  let t7 = cycle 7 omega clk wire (h.0 7 omega) t6.0 d7 in
-  let d8 = h.8.1 ∙ read8 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 h.8.0 in
-  let t8 = cycle 8 omega clk wire (h.0 8 omega) t7.0 d8 in
-  let d9 = h.9.1 ∙ read9 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 t6.2 h.9.0 in
-  let t9 = cycle 9 omega clk wire (h.0 9 omega) t8.0 d9 in
-  let d10 = vectors.0.6 ∙ read10 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 t6.2 t7.2 (λ _. vectors.0.2.0) in
-  let t10 = cycle 10 omega clk wire (h.0 10 omega) t9.0 d10 in
-  let d11 = vectors.1.6 ∙ read11 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 t6.2 t7.2 t8.2 (λ _. vectors.1.2.0) in
-  let t11 = cycle 11 omega clk wire (h.0 11 omega) t10.0 d11 in
+  let ten = ready-ten s r clk wire h idle first laws in
+  let rw = last-reads rom s r ten vectors laws in
   let e : (num ≡ 0) ⊎ ((num ≡ 1) ⊎ ((num ≡ 2) ⊎ ((num ≡ 3) ⊎ ((num ≡ 4) ⊎ ((num ≡ 5) ⊎ ((num ≡ 6) ⊎ ((num ≡ 7) ⊎ ((num ≡ 8) ⊎ ((num ≡ 9) ⊎ ((num ≡ 10) ⊎ (num ≡ 11))))))))))) = omega only lt in
   elim e [
     inl e ↦ ap (λ j. r j 402) (omega only e) ∙ first
   | inr e ↦ elim e [
-      inl e ↦ ap (λ j. r j 402) (omega only e) ∙ d1
+      inl e ↦ ap (λ j. r j 402) (omega only e) ∙ ten.2.0
     | inr e ↦ elim e [
-        inl e ↦ ap (λ j. r j 402) (omega only e) ∙ d2
+        inl e ↦ ap (λ j. r j 402) (omega only e) ∙ ten.2.1
       | inr e ↦ elim e [
-          inl e ↦ ap (λ j. r j 402) (omega only e) ∙ d3
+          inl e ↦ ap (λ j. r j 402) (omega only e) ∙ ten.2.2
         | inr e ↦ elim e [
-            inl e ↦ ap (λ j. r j 402) (omega only e) ∙ d4
+            inl e ↦ ap (λ j. r j 402) (omega only e) ∙ ten.2.3
           | inr e ↦ elim e [
-              inl e ↦ ap (λ j. r j 402) (omega only e) ∙ d5
+              inl e ↦ ap (λ j. r j 402) (omega only e) ∙ ten.2.4
             | inr e ↦ elim e [
-                inl e ↦ ap (λ j. r j 402) (omega only e) ∙ d6
+                inl e ↦ ap (λ j. r j 402) (omega only e) ∙ ten.2.5
               | inr e ↦ elim e [
-                  inl e ↦ ap (λ j. r j 402) (omega only e) ∙ d7
+                  inl e ↦ ap (λ j. r j 402) (omega only e) ∙ ten.2.6
                 | inr e ↦ elim e [
-                    inl e ↦ ap (λ j. r j 402) (omega only e) ∙ d8
+                    inl e ↦ ap (λ j. r j 402) (omega only e) ∙ ten.2.7
                   | inr e ↦ elim e [
-                      inl e ↦ ap (λ j. r j 402) (omega only e) ∙ d9
+                      inl e ↦ ap (λ j. r j 402) (omega only e) ∙ ten.2.8
                     | inr e ↦ elim e [
-                        inl e ↦ ap (λ j. r j 402) (omega only e) ∙ d10
-                      | inr e ↦ ap (λ j. r j 402) (omega only e) ∙ d11 ] ] ] ] ] ] ] ] ] ] ]
+                        inl e ↦ ap (λ j. r j 402) (omega only e) ∙ rw.0
+                      | inr e ↦ ap (λ j. r j 402) (omega only e) ∙ rw.1 ] ] ] ] ] ] ] ] ] ] ]
 
 pub drive : (source raw : ℕ → Wire) → Clock source → Link source raw →
   Phases (prior raw) (prefix raw)
@@ -3069,6 +3087,22 @@ vector-link b v m h =
   let f : w ≡ (λ i. c (3 + i)) = fun_ext (λ i. ap v omega) in
   subst (Cable (skip s 10)) f (subst (λ z. Cable z w) e l)
 
+socket-link : (b v : ℕ → Wire) (m : ℕ) → Cable b v →
+  let n = suc (suc m) in let s = skip (window b b) n in
+  let c = socket-origin (skip (cpu-window b v) n) in
+  Cable (skip s 9) c
+socket-link b v m h =
+  let n = suc (suc m) in let s = skip (window b b) n in
+  let c = socket-origin (skip (cpu-window b v) n) in
+  let k = start-index b + 6 * n + 54 in
+  let u = λ (i : ℕ). b (k + i) in
+  let w = λ (i : ℕ). v (k + i) in
+  let l : Cable u w = λ i.
+    ((h (k + i)).0,(h (k + i)).1,ap (λ j. b j 124) omega ∙ (h (k + i)).2) in
+  let e : u ≡ skip s 9 = fun_ext (λ i. ap b omega) in
+  let f : w ≡ c = fun_ext (λ i. ap v omega) in
+  subst (Cable (skip s 9)) f (subst (λ z. Cable z w) e l)
+
 pub first-pulse : (b : ℕ → Wire) → Cold b → Laws b →
   (start-index b + 10 ≤ 512) × (window b b 10 1849 ≡ true) × Seed (window b b)
 first-pulse b before gates =
@@ -5123,6 +5157,40 @@ read-reset tia chip m before edges common trace =
     drive 8 51 omega omega omega))
 
 
+-- The early reset prefix fixes both R/W directions before the board
+-- returns RDY. The resulting vector loads use the same physical socket
+-- as every later accepted or retried read.
+pub load-vectors : (rom : List ℕ) (m : Ram) (tia chip : ℕ → Wire) (extra : ℕ) →
+  let s = window tia tia in let r = cpu-window tia chip in
+  let source = skip s (suc (suc extra)) in let raw = skip r (suc (suc extra)) in
+  let v = vector-phase raw in let c = socket-origin raw in
+  vector rom ≡ 0xF000 → Cold tia → Laws tia → Cable tia chip → Warm s (window tia chip) extra →
+  ResetWires source raw → Networks (prior raw) (prefix raw) →
+  BootCircuit c → Responses rom c m →
+  VectorLaws rom (startup v) × VectorCircuit v × Responses rom (running v) m
+load-vectors rom m tia chip extra value before edges common warm reset networks boot sock =
+  let s = window tia tia in let r = cpu-window tia chip in
+  let source = skip s (suc (suc extra)) in let raw = skip r (suc (suc extra)) in
+  let v = vector-phase raw in let c = socket-origin raw in
+  let pair = common-clock tia chip extra common in
+  let setup = settle tia chip extra before edges pair.0 warm in
+  let clk = setup.0 in let wire = setup.1 in
+  let p = prior raw in let q = prefix raw in
+  let switches : Switches p q = (networks,setup.4) in
+  let phases = drive source raw clk wire in
+  let ten = ready-ten source raw clk wire reset setup.2 setup.3 (switches,phases) in
+  let a = ten.0 in
+  let old = vector-read p q (switches,phases) a.0 a.2 a.3 a.4 a.5 a.6 a.7 a.8 in
+  let link = socket-link tia chip extra common in
+  let timing = cpu-timing (skip source 9) c (shifted source 9 clk) link in
+  let rw = vector-directions c boot (timing,old.0,old.1,old.2,a.8,a.9) in
+  let ready = finish-ready source raw clk wire reset ten rw in
+  let held : Start p q = (switches,phases,ready.0) in
+  let gates = vector-switches rom m (skip source 9) c boot link timing (vector-seeds p q held)
+    (a.8,a.9,ready.0.10,ready.1) value sock in
+  (gates.0,vector-window c v (λ i. ap raw omega) boot,
+   running-socket rom c (running v) m (λ i. ap raw omega) sock gates.1 gates.2)
+
 pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
   (initial : Machine) (chip tia : ℕ → Wire) (extra : ℕ) (gain noise : Stream) →
@@ -5133,11 +5201,10 @@ pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 16
   let d = cold-state initial extra beam in let c = registers (cpu 5) in
   let row = (extra + 46) / 76 in let phase = (extra + 46) % 76 in
   ColdStart tia → Laws tia → Cable tia chip → ResetTrace s (window tia chip) extra →
-  Networks (prior raw) (prefix raw) → VectorLaws rom (startup vector-cpu) →
-  VectorCircuit vector-cpu →
+  Networks (prior raw) (prefix raw) → BootCircuit (socket-origin raw) →
   LoopWires rom (run Machine (bus rom keys) 4 c d).0 beam cpu w →
   let b = bus rom keys in let after = run Machine b 1028 c d in
-  ReadCircuit cpu → Responses rom cpu d.ram →
+  ReadCircuit cpu → Responses rom (socket-origin raw) d.ram →
   HeldCircuit cpu → (R : HeldData) → HeldRetain cpu 9 R → HeldActive cpu 9 R →
   R after.0 after.1.beam.now →
   PadSwitches beam → Harness beam cpu → Bounds gain noise →
@@ -5145,8 +5212,8 @@ pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 16
   k ≤ n → pc k ≡ TOP → pc n ≡ 0xF226 →
   Frame rom keys c d vector-cpu beam gain noise n
 cold-television rom bound lift fastest checks font program hw initial chip tia extra gain noise
-    cold edges common power networks laws circuit devices
-    silicon sock cell R save execute seed io tracks limits k n le top end =
+    cold edges common power networks boot devices
+    silicon socket cell R save execute seed io tracks limits k n le top end =
   let before : Cold tia = λ i lo hi. cold i lo (omega only hi) in
   let gap = cold (start-index tia + 12) omega omega in
   let s = window tia tia in let beam = later (skip s (suc (suc extra))) in
@@ -5159,6 +5226,9 @@ cold-television rom bound lift fastest checks font program hw initial chip tia e
   let gates = input-ports beam io in let video = sync-driver beam io in
   let startup = read-reset tia chip extra before edges common power in
   let warm = startup.0 in let reset = startup.1 in
+  let lifted = load-vectors rom d.ram tia chip extra hw.1.5.0 before edges common warm
+    reset networks boot socket in
+  let laws = lifted.0 in let circuit = lifted.1 in let sock = lifted.2 in
   let early = early-pins rom initial tia chip extra bound hw.1.5.0 hw.1.5.1 before edges common warm
     reset networks laws circuit devices silicon sock cell ready gates wires in
   let groups = initial-quiet rom tia chip extra before edges common warm reset networks laws

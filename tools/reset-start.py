@@ -497,6 +497,13 @@ def emit_reads():
         for key in roots:
             exports[key] = None
 
+    # These three levels are already upstream of the last two direction
+    # proofs. Export them before either vector read needs RDY.
+    early = [name(15, 1132), name(15, 1452), name(17, 1131)]
+    assert all(key in owner for key in early)
+    for key in early:
+        exports[key] = None
+
     imports = []
     for j, chunk in enumerate(parts):
         before = {d for key in chunk for d in deps(key) if owner[d] < j}
@@ -551,6 +558,15 @@ def emit_reads():
   let drive : v 402 ≡ not (v 710 && ((v 1131 || v 248) || v 926)) = gate {on} in
   grind_qf only (drive,{on},{control})""")
 
+    inputs = sorted({j for i, _, pins, _ in reads for j in pins})
+    assert all(ready_samples[j] <= 15 for j in inputs)
+    header("pub vector-read")
+    params(inputs)
+    print("  " + " × ".join(map(result, early)))
+    print(f"vector-read prior cpu h{args(inputs)} =")
+    print("\n".join(calls))
+    print("  (" + ", ".join(exports[k] for k in early) + ")")
+
 
 def finish(target):
     print("\nabbrev pub Networks : (ℕ → Wire) → (ℕ → Wire) → Type 0\nNetworks prior cpu =")
@@ -586,7 +602,15 @@ Start prior cpu = Switches prior cpu × Phases prior cpu × Released cpu""")
     )
     checkpoint()
     emit_reads()
-    for row in [(15, 943), *target]:
+    # Precharge and interrupt gates already derived by the reset
+    # pipeline. No additional Network equation is introduced here.
+    marks = [(i, n) for i, nodes in [
+        (15, [644, 666, 671, 698, 792, 964, 1360, 1395, 1528, 1606]),
+        (16, [854]),
+        (17, [328, 337, 964, 1112, 1328, 1329, 1384, 1576, 1626]),
+        (19, [1329, 1626]),
+    ] for n in nodes]
+    for row in [(15, 943), *target, *marks]:
         use(*row)
     proof.append(
         "  let cleared : ir w15 ≡ 0 = grind_qf only ("
@@ -635,21 +659,24 @@ Start prior cpu = Switches prior cpu × Phases prior cpu × Released cpu""")
         print("\n".join(batch))
         print("  (" + ", ".join(name(*row) for row in shared) + ")")
         calls.append(f"  let stage{j} = phase{j} prior cpu h{args} in")
-    print(
-        "\npub cold : (prior cpu : ℕ → Wire) → Start prior cpu → T5 cpu\ncold prior cpu h ="
-    )
+    print("\nabbrev pub VectorMarks : (ℕ → Wire) → Type 0\nVectorMarks cpu =")
+    print("  " + " ×\n  ".join(map(result, marks)))
+    print("\npub vector-seeds : (prior cpu : ℕ → Wire) → Start prior cpu → T5 cpu × VectorMarks cpu")
+    print("vector-seeds prior cpu h =")
     bindings()
     print("\n".join(calls))
     imports(len(batches))
     print("\n".join(proof))
     print(
-        "  (e15x943, cleared, "
+        "  ((e15x943, cleared, "
         + ", ".join(
             f"{use(i, n)} ∙ sym {use(i - 1, n)}" if n == 1132 and i > 15 else use(i, n)
             for i, n in target
         )
-        + ")"
+        + "),\n   (" + ", ".join(use(*row) for row in marks) + "))"
     )
+    print("\npub cold : (prior cpu : ℕ → Wire) → Start prior cpu → T5 cpu")
+    print("cold prior cpu h = (vector-seeds prior cpu h).0")
 
 
 # Launch T2 from SYNC. Each following pair transfers the preceding
@@ -1461,7 +1488,7 @@ def residual(title, ws, drop):
     for term in laws:
         for n in re.findall(r"\bd(\d+)", term):
             devices(int(n))
-    print(f"\nabbrev Remaining{title} : " + "Wire → " * len(ws) + "Type 0")
+    print(f"\nabbrev pub Remaining{title} : " + "Wire → " * len(ws) + "Type 0")
     print(f"Remaining{title} {args} =\n  (" + ") ×\n  (".join(laws) + ")")
     return (
         "("
@@ -1508,7 +1535,7 @@ sel += [
 ]
 sel += [gate("p", n)[0] for n in [43, 1247, 818, 1043, 21, 228, 414, 48]]
 print(
-    "\nabbrev RemainingSelect : Wire → Wire → Type 0\nRemainingSelect s p =\n  ("
+    "\nabbrev pub RemainingSelect : Wire → Wire → Type 0\nRemainingSelect s p =\n  ("
     + ") ×\n  (".join(sel)
     + ")"
 )
