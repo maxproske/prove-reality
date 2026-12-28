@@ -401,6 +401,37 @@ from-low s o odd laws i =
   sample s laws (o / 2 + i) (o + 2 * i) (o + (2 * i + 1)) (o + (2 * i + 2))
     (omega only odd) (omega only odd) (omega only odd)
 
+-- RSYNC needs PH0 low, the buffered CLK2 low and the write latch.
+-- These hold at every sample from the switch equations alone.
+net-at : (s : ℕ → Wire) → Laws s → (j : ℕ) → 1 ≤ j → Net (s j)
+net-at s laws j pos =
+  let split : (j % 2 ≡ 1) ⊎ (j % 2 ≡ 0) = omega in
+  elim split [
+    inl odd ↦ (sample s laws (j / 2) j (j + 1) (j + 2)
+      (omega only odd) (omega only odd) (omega only odd)).before.net
+  | inr even ↦ (sample s laws (j / 2 - 1) (j - 1) j (j + 1)
+      (omega only (even,pos)) (omega only (even,pos)) (omega only (even,pos))).top ]
+
+pub high-idle : (s : ℕ → Wire) → Laws s → (j : ℕ) → 1 ≤ j → s j 1123 ≡ true → s j 826 ≡ false
+high-idle s laws j pos hi =
+  choose (s j 826) (λ on. grind_qf only ((rs (s j) (net-at s laws j pos) on).0,hi)) (λ e. e)
+
+pub unwritten : (s : ℕ → Wire) → Laws s → (j : ℕ) → 1 ≤ j → s j 947 ≡ true → s j 826 ≡ false
+unwritten s laws j pos read =
+  let d : s j 826 ≡ not (s j 947 || s j 2304 || s j 1817 || s j 2659 || s j 2099 ||
+    s j 1917 || s j 1123 || s j 465 || s j 2454) = (net-at s laws j pos).rs in
+  grind_qf only (d,read)
+
+pub clocked-idle : (s : ℕ → Wire) → Laws s → Delay s → (j : ℕ) → 2 ≤ j → j % 2 ≡ 0 →
+  s (j - 1) 1123 ≡ true → s j 826 ≡ false
+clocked-idle s laws wire j lo even hi =
+  let g = sample s laws (j / 2 - 1) (j - 1) j (j + 1)
+    (omega only (even,lo)) (omega only (even,lo)) (omega only (even,lo)) in
+  let a : s j 2648 ≡ not (s j 124) = g.clock.0 in
+  let b : s j 1817 ≡ not (s j 2648) = g.clock.1 in
+  let pin : s j 124 ≡ s (j - 1) 1123 = ap (λ t. s t 124) (omega only lo) ∙ wire (j - 1) in
+  choose (s j 826) (λ on. grind_qf only ((rs (s j) g.top on).1,a,b,pin,hi)) (λ e. e)
+
 delay : (b : ℕ → Wire) (o : ℕ) → Delay b → Delay (cut b o)
 delay b o wire i = ap (λ j. b j 124) omega ∙ wire (o + i)
 

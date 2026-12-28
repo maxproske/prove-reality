@@ -1,30 +1,31 @@
 # Dragster proof ledger
 
-## Premises left after deriving the display mixer
+## Premises left after deriving the initial horizontal reset interval
 
-**33 open hardware and reception families** in [cold-television](Broadcast.antt)
+**32 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
-and both decoders. The 33 outer proof arguments break down as follows.
+and both decoders. The 32 outer proof arguments break down as follows.
 
 | Outer arguments | Count | Names in declaration order |
 | --- | ---: | --- |
 | Checked on the original cartridge | 7 | `Bound`, `Lift`, `Fastest 167`, `Stages × Kernel`, `Font`, `Program`, `Hardware` |
-| Clock and reset | 7 | `Cold`, `Laws`, `Cable`, `Warm`, `ResetWires`, `Networks`, `VectorLaws` |
-| Startup through the clearing loop | 8 | `First`, `EntryCells`, initial `Idle`, `WaitTiming`, `IndexedCells`, `IndexHold`, `ZeroCells`, `LoopWires` |
+| Clock and reset | 7 | `ColdStart`, `Laws`, `Cable`, `Warm`, `ResetWires`, `Networks`, `VectorLaws` |
+| Startup through the clearing loop | 7 | `First`, `EntryCells`, `WaitTiming`, `IndexedCells`, `IndexHold`, `ZeroCells`, `LoopWires` |
 | Running bus and CPU | 7 | `ReadCircuit`, `Responses`, `ReadyCable`, `HeldCircuit`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
 | Beam and receiver | 4 | `Gates`, `Wires`, `Video`, `Bounds` |
 
-The remaining **26 outer** inputs need justification. The choice of
+The remaining **25 outer** inputs need justification. The choice of
 `R` is data. Its three proof obligations count separately. The additional
 **7 nested** families in `Screen` are `Players`, `PositionCircuit`,
 `RegisterSwitches`,
 `BallWires`, `BallSeed`, `ColourCircuit` and `BallCell`. The last is used
-only for the decimal point. The net reduction from 19c28ce is eight.
+only for the decimal point. The net reduction from 19c28ce is nine.
 `Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
 `StoreContacts` is now derived. One rule on the register switches
 replaces `ColourCells`, `MissileBanks`, `FieldCells`, `FieldCircuit` and `Mixer`.
-The second wait follows from the previous pins. The first wait still
-requires inactive RSYNC and some samples of node 406.
+The second wait follows from the previous pins. The entry bus cycles
+now give the initial idle interval. The first wait still requires
+inactive RSYNC and some samples of node 406.
 
 The conditions `k ≤ n`, `pc k ≡ TOP`, `pc n ≡ 0xF226` select a frame.
 `clean` and `over` qualify the lane. An arbitrary legitimate observed
@@ -35,7 +36,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 02:21 UTC
+### Order of attack, 2026-12-28 02:25 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -43,8 +44,8 @@ switch law. A replay or a change of grouping earns zero.
 
 | Work | Potential net reduction | Estimate per hour |
 | --- | ---: | ---: |
-| Derive the initial idle interval from the entry pins | 1 | 3–5 |
-| Derive the first wait for all reset phases | 1 | 2–4 |
+| Derive the first wait for all reset phases | 1 | 3–5 |
+| Derive the ball reset, divider and relays from the TIA switches | 1 | 2–4 |
 | Derive independent circuit records from one chip law | 2 or more | 0.5–1 |
 | Recover the ball state from launch | 1 | 0.2–0.5 |
 | Close the running CPU relation and its startup seed | 3 | below 0.2 |
@@ -820,3 +821,20 @@ VDEL, serializer drive and local electrical laws remain conditional.
   345 s and the original cartridge returned `screen: proved` in 474 s.
   The 249 regenerated inputs matched SHA-256
   `0b099d0bf6ff3cc678042bd656a2a2988c3b1198996faa1ba706f7b97f095062`.
+
+### Initial horizontal reset interval
+
+* The proof now carries the address bit on both dummy reads through
+  the entry and derives the pins for cycles 1 through 34. Only the
+  first two stores are used. No result about the first WSYNC stall
+  is needed. The quiet interval covers every initial phase and every
+  full line before the first wait, with no upper bound on reset delay.
+* `ColdStart` extends the inactive RSYNC prefix by one sample, through
+  `start-index + 12`. The old premises imply this extra sample for
+  every history by `cold-start`, using the first full line when one
+  exists and the first partial line otherwise. It remains an input.
+* Eleven mutations failed, including omitted reads, shifted pins,
+  longer intervals and errors in the reverse implication. Stock Rattle
+  passed in 399 s and the real cartridge returned `screen: proved` in
+  443 s. All 249 regenerated inputs matched SHA-256
+  `ffa0766ba6d3bf6ea5d8059343b4d644bba4efbd21505dc8e807b87e0515c61c`.

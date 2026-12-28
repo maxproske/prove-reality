@@ -101,7 +101,8 @@ from Rattle.dragster.crate.proofs.GatedClock use
   Cold, cold as acquire-clock, window as window-gates, Laws, Delay, Group, Seed,
   reference, first as first-reset, prefix as reset-prefix,
   clear as reset-clear, clock as reset-clock, shifted as shift-gates,
-  reset-window, Quiet as NoRsync, origin as restart, Idle, Gate, FromLow, from-low, groups as scan-groups, converge
+  reset-window, Quiet as NoRsync, origin as restart, Idle, Gate, FromLow, from-low, groups as scan-groups, converge,
+  high-idle, unwritten, clocked-idle
 from Rattle.dragster.crate.proofs.StripSelect use Reads as StripReads, Writes as StripWrites, writes as strip-writes, reads as strip-reads, combine, connect as strip-pins, enter as enter-strip, samples as selected
 from Rattle.dragster.crate.proofs.StripBoard use Gaps
 from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty
@@ -512,6 +513,29 @@ six s r limit n lt clk wire h old low =
 
 -- p and s now have the same time origin, including the earlier CPU
 -- sample at 1. The subsequent reset window keeps its original index.
+-- The same capture chain without the WSYNC latch. A read at the
+-- high sample keeps the write latch clear on both samples at which
+-- the RSYNC decoder is not masked by a clock.
+six-reads : (s r : ℕ → Wire) (limit n : ℕ) → n < limit → Clock s → Span s r limit →
+  let k = 6 * n in Six s r k → r k 402 ≡ false →
+  (s (k + 5) 947 ≡ true) × (s (k + 6) 947 ≡ true)
+six-reads s r limit n lt clk wire h low =
+  let k = 6 * n in
+  let a = s (k + 3) in let b = s (k + 4) in let c = s (k + 5) in let d = s (k + 6) in
+  let w = wave s n clk in
+  let link : (i j : ℕ) → i ≤ 6 * limit → 3 + i ≡ j → r i 1171 ≡ s j 1123 =
+    λ i j le eq. wire i le ∙ ap (λ x. s x 1123) eq in
+  let t0 = enable a b (r k) h.0 ∙ link k (k + 3) (omega only lt) omega ∙ w.0 in
+  let t1 = enable b c (r (k + 1)) h.1 ∙ link (k + 1) (k + 4) (omega only lt) omega ∙ w.1 in
+  let t2 = enable c d (r (k + 2)) h.2 ∙ link (k + 2) (k + 5) (omega only lt) omega ∙ w.2 in
+  let read = h.7 ∙ read-pin (r k) h.6 low in
+  let cap = no-write a b h.0.0.0 (λ off. grind_qf only (t0,off)) (λ _. read) in
+  let x = no-write b c h.1.0.0 (λ _. cap.0) (λ on. grind_qf only (t1,on)) in
+  let y = no-write c d h.2.0.0 (λ _. x.0) (λ on. grind_qf only (t2,on)) in
+  let p : c 1563 ≡ not (c 1813) = h.1.0.0.4 in let q : c 947 ≡ not (c 1563) = h.1.0.0.5 in
+  let u : d 1563 ≡ not (d 1813) = h.2.0.0.4 in let v : d 947 ≡ not (d 1563) = h.2.0.0.5 in
+  (grind_qf only (x.0,p,q),grind_qf only (y.0,u,v))
+
 abbrev reset-cpu : (ℕ → Wire) → ℕ → Wire
 reset-cpu p i = p (3 + i)
 
@@ -621,6 +645,63 @@ released rom s r clk wire h idle first vectors laws =
   let d11 = vectors.1.6 ∙ read11 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 t6.2 t7.2 t8.2 (λ _. vectors.1.2.0) in
   let t11 = cycle 11 omega clk wire (h.0 11 omega) t10.0 d11 in
   ((t1.2,t2.1,t2.2,t3.2,t4.2,t5.2,t6.2,t7.2,t8.2,t9.2,t10.2),t11.2,t11.0)
+
+-- Every reset and vector cycle is a physical read. Keep the R/W
+-- cell of each cycle which released uses only for the WSYNC latch.
+reset-read : (rom : List ℕ) (s r : ℕ → Wire) → Clock s → Link s r → ResetWires s r →
+  s 3 1482 ≡ false → r 0 402 ≡ false → VectorLaws rom (startup (vector-phase r)) →
+  Switches (prior r) (prefix r) × Phases (prior r) (prefix r) →
+  (num : ℕ) → num < 12 → r (6 * num) 402 ≡ false
+reset-read rom s r clk wire h idle first vectors laws num lt =
+  let p = prior r in let q = prefix r in
+  let cycle = six s r 12 in
+  let t0 = cycle 0 omega clk wire (h.0 0 omega) idle first in
+  let d1 = h.1.1 ∙ read1 p q laws h.1.0 in
+  let t1 = cycle 1 omega clk wire (h.0 1 omega) t0.0 d1 in
+  let d2 = h.2.1 ∙ read2 p q laws h.2.0 in
+  let t2 = cycle 2 omega clk wire (h.0 2 omega) t1.0 d2 in
+  let d3 = h.3.1 ∙ read3 p q laws h.3.0 in
+  let t3 = cycle 3 omega clk wire (h.0 3 omega) t2.0 d3 in
+  let d4 = h.4.1 ∙ read4 p q laws h.4.0 in
+  let t4 = cycle 4 omega clk wire (h.0 4 omega) t3.0 d4 in
+  let d5 = h.5.1 ∙ read5 p q laws t1.2 t2.2 h.5.0 in
+  let t5 = cycle 5 omega clk wire (h.0 5 omega) t4.0 d5 in
+  let d6 = h.6.1 ∙ read6 p q laws t1.2 t2.2 t3.2 h.6.0 in
+  let t6 = cycle 6 omega clk wire (h.0 6 omega) t5.0 d6 in
+  let d7 = h.7.1 ∙ read7 p q laws t1.2 t2.2 t3.2 t4.2 h.7.0 in
+  let t7 = cycle 7 omega clk wire (h.0 7 omega) t6.0 d7 in
+  let d8 = h.8.1 ∙ read8 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 h.8.0 in
+  let t8 = cycle 8 omega clk wire (h.0 8 omega) t7.0 d8 in
+  let d9 = h.9.1 ∙ read9 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 t6.2 h.9.0 in
+  let t9 = cycle 9 omega clk wire (h.0 9 omega) t8.0 d9 in
+  let d10 = vectors.0.6 ∙ read10 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 t6.2 t7.2 (λ _. vectors.0.2.0) in
+  let t10 = cycle 10 omega clk wire (h.0 10 omega) t9.0 d10 in
+  let d11 = vectors.1.6 ∙ read11 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 t6.2 t7.2 t8.2 (λ _. vectors.1.2.0) in
+  let t11 = cycle 11 omega clk wire (h.0 11 omega) t10.0 d11 in
+  let e : (num ≡ 0) ⊎ ((num ≡ 1) ⊎ ((num ≡ 2) ⊎ ((num ≡ 3) ⊎ ((num ≡ 4) ⊎ ((num ≡ 5) ⊎ ((num ≡ 6) ⊎ ((num ≡ 7) ⊎ ((num ≡ 8) ⊎ ((num ≡ 9) ⊎ ((num ≡ 10) ⊎ (num ≡ 11))))))))))) = omega only lt in
+  elim e [
+    inl e ↦ ap (λ j. r j 402) (omega only e) ∙ first
+  | inr e ↦ elim e [
+      inl e ↦ ap (λ j. r j 402) (omega only e) ∙ d1
+    | inr e ↦ elim e [
+        inl e ↦ ap (λ j. r j 402) (omega only e) ∙ d2
+      | inr e ↦ elim e [
+          inl e ↦ ap (λ j. r j 402) (omega only e) ∙ d3
+        | inr e ↦ elim e [
+            inl e ↦ ap (λ j. r j 402) (omega only e) ∙ d4
+          | inr e ↦ elim e [
+              inl e ↦ ap (λ j. r j 402) (omega only e) ∙ d5
+            | inr e ↦ elim e [
+                inl e ↦ ap (λ j. r j 402) (omega only e) ∙ d6
+              | inr e ↦ elim e [
+                  inl e ↦ ap (λ j. r j 402) (omega only e) ∙ d7
+                | inr e ↦ elim e [
+                    inl e ↦ ap (λ j. r j 402) (omega only e) ∙ d8
+                  | inr e ↦ elim e [
+                      inl e ↦ ap (λ j. r j 402) (omega only e) ∙ d9
+                    | inr e ↦ elim e [
+                        inl e ↦ ap (λ j. r j 402) (omega only e) ∙ d10
+                      | inr e ↦ ap (λ j. r j 402) (omega only e) ∙ d11 ] ] ] ] ] ] ] ] ] ] ]
 
 pub drive : (source raw : ℕ → Wire) → Clock source → Link source raw →
   Phases (prior raw) (prefix raw)
@@ -2550,6 +2631,7 @@ Third rom keys c d beam cpu =
   (pads u ≡ two.0.pc % 8192) × (u 1156 ≡ true) × (u 539 ≡ true) ×
   (q 879 ≡ true) × (ir q ≡ pad-byte u) × (ir q ≡ b.value two.1 two.0.pc) ×
   (ir q ≡ get_or rom (two.0.pc % 2048) 0 % 256) ×
+  (cpu 15 402 ≡ false) × (v 402 ≡ false) ×
   (get_or rom (two.0.pc % 2048) 0 % 256 ≡ 0xA2 →
    let a = cpu 39 in let w = cpu 41 in
    Resume v z u → ImmediatePath v z u q a w →
@@ -2628,6 +2710,7 @@ again rom keys c d prior beam cpu clk cable read phi rd path full addr selected 
   let t = first idle (grind_qf only (a,b,e,read)) in
   let gate : q 402 ≡ not (q 710 && ((q 1131 || q 248) || q 926)) = dir.0 phi in
   let low : s 402 ≡ false = dir.1 ∙ grind_qf only (gate,phi,rd) in
+  let dummy-low = low in
   let v = second t.0 low in
   let high = cable 21 in let fall = cable 23 in let phases = wave beam 3 clk in
   let f = path x y laws (high.0.0,high.0.1,high.1 ∙ phases.0)
@@ -2705,7 +2788,7 @@ again rom keys c d prior beam cpu clk cable read phi rd path full addr selected 
               let loaded = byte ∙ sym value in
               let opcode = byte ∙ ap (λ n. get_or rom n 0 % 256) page in
               let rw = read-pin u driver off in
-              (pins,rw,g.3,g.4,g.5,loaded,opcode,
+              (pins,rw,g.3,g.4,g.5,loaded,opcode,dummy-low,low,
                λ code resume path.
                  let a = cpu 39 in let w = cpu 41 in
                  let high = cable 39 in let fall = cable 41 in let phase = wave beam 6 clk in
@@ -2986,6 +3069,84 @@ release-slot b v m before laws cable warm gates =
    λ j lo hi.
      let at = held (j - start-index b) (omega only lo) (omega only hi) in
      (ap (λ i. v i 402) (omega only lo) ∙ at.0,ap (λ i. v i 1036) (omega only lo) ∙ at.1))
+
+-- RSYNC stays idle from the second sample after the reference group
+-- through the held reset and all twelve reset and vector cycles. PH0
+-- or CLK2 masks four samples of each cycle. On the other two the write
+-- latch holds the read captured from the CPU's R/W cell. Neither the
+-- reset length nor any RSYNC waveform is assumed.
+pub reset-idle : (rom : List ℕ) (b v : ℕ → Wire) (m : ℕ) →
+  let s = window b b in let p = window b v in
+  let source = skip s (suc (suc m)) in let raw = skip (cpu-window b v) (suc (suc m)) in
+  Cold b → Laws b → Cable s p → Warm s p m →
+  ResetWires source raw → Networks (prior raw) (prefix raw) →
+  VectorLaws rom (startup (vector-phase raw)) →
+  (i : ℕ) → 13 ≤ i → i ≤ 88 + 6 * m → s i 826 ≡ false
+reset-idle rom b v m before laws cable h reset networks vectors i lo hi =
+  let s = window b b in let p = window b v in let r = cpu-window b v in
+  let source = skip s (suc (suc m)) in let raw = skip r (suc (suc m)) in
+  let delay = delayed s p cable in
+  let gates = window-gates b laws in
+  let start = acquire-clock b before laws in
+  let seed = (first-pulse b before laws).2 in
+  let init = primed s p m gates delay start.1 (found b start.0).1 seed cable h in
+  let pins = reset-prefix s gates delay start.1 (found b start.0).1 seed in
+  let clk = reset-clock s gates delay seed in
+  let u = skip s 2 in
+  let wire : Span u (skip r 2) (m + 12) =
+    λ j le. (cable (3 + (6 * 2 + j))).1 ∙ ap (λ t. s t 1123) omega in
+  let setup = settle b v m before laws cable h in
+  let switches : Switches (prior raw) (prefix raw) = (networks,setup.4) in
+  let phases = drive source raw setup.0 setup.1 in
+  let split : (i ≤ 14) ⊎ (15 ≤ i) = omega in
+  elim split [
+    inl early ↦
+      let c : (i ≡ 13) ⊎ (i ≡ 14) = omega only (lo,early) in
+      elim c [
+        inl e ↦ ap (λ t. s t 826) e ∙ high-idle s gates 13 omega pins.4
+      | inr e ↦ ap (λ t. s t 826) e ∙ clocked-idle s gates delay 14 omega omega pins.4 ]
+  | inr late ↦
+      let n = (i - 15) / 6 in let k = 6 * n in let x = i - 15 - k in
+      let ok : (x ≤ 5) × (i ≡ 15 + k + x) = omega only late in
+      let w = wave u n clk in
+      let rd : 2 ≤ x → (s (6 * 2 + (k + 5)) 947 ≡ true) × (s (6 * 2 + (k + 6)) 947 ≡ true) = λ pin.
+        let which : (n < m) ⊎ (m ≤ n) = omega in
+        elim which [
+          inl held ↦
+            six-reads u (skip r 2) (m + 12) n (omega only held) clk wire (h.2 n held)
+              (init.1 (3 + (6 * 2 + 6 * n)) omega (omega only held)).0
+        | inr seq ↦
+            let num = n - m in
+            let lt : num < 12 = omega only (seq,hi,ok.1,pin) in
+            let sr = six-reads source raw 12 num lt setup.0 setup.1 (reset.0 num lt)
+              (reset-read rom source raw setup.0 setup.1 reset setup.2 setup.3 vectors
+                (switches,phases) num lt) in
+            (ap (λ t. s t 947) (omega only seq) ∙ sr.0,ap (λ t. s t 947) (omega only seq) ∙ sr.1) ] in
+      let y : (x ≡ 0) ⊎ ((x ≡ 1) ⊎ ((x ≡ 2) ⊎ ((x ≡ 3) ⊎ ((x ≡ 4) ⊎ (x ≡ 5))))) = omega only ok.0 in
+      elim y [
+        inl a ↦
+          let e : i ≡ 6 * 2 + (k + 3) = omega only (ok.1,a) in
+          ap (λ t. s t 826) e ∙ high-idle s gates (6 * 2 + (k + 3)) omega w.0
+      | inr z ↦ elim z [
+          inl a ↦
+            let e : i ≡ 6 * 2 + (k + 4) = omega only (ok.1,a) in
+            let up : s (6 * 2 + (k + 4) - 1) 1123 ≡ true = ap (λ t. s t 1123) omega ∙ w.0 in
+            ap (λ t. s t 826) e ∙ clocked-idle s gates delay (6 * 2 + (k + 4)) omega omega up
+        | inr z ↦ elim z [
+            inl a ↦
+              let e : i ≡ 6 * 2 + (k + 5) = omega only (ok.1,a) in
+              ap (λ t. s t 826) e ∙ unwritten s gates (6 * 2 + (k + 5)) omega (rd (omega only a)).0
+          | inr z ↦ elim z [
+              inl a ↦
+                let e : i ≡ 6 * 2 + (k + 6) = omega only (ok.1,a) in
+                ap (λ t. s t 826) e ∙ unwritten s gates (6 * 2 + (k + 6)) omega (rd (omega only a)).1
+            | inr z ↦ elim z [
+                inl a ↦
+                  let e : i ≡ 6 * 2 + (k + 7) = omega only (ok.1,a) in
+                  ap (λ t. s t 826) e ∙ high-idle s gates (6 * 2 + (k + 7)) omega w.4
+              | inr a ↦
+                  let e : i ≡ 6 * 2 + (k + 8) = omega only (ok.1,a) in
+                  ap (λ t. s t 826) e ∙ high-idle s gates (6 * 2 + (k + 8)) omega w.5 ] ] ] ] ] ]
 
 -- The first reference pulse seeds the horizontal counter eleven
 -- samples after the origin selected by FreeClock.found.
@@ -3368,6 +3529,62 @@ frame-quiet beam cpu w i clk cable gates wires lo hi absent t lo-t hi-t =
         frame-sample cpu w i (6 * (n - e) + 3) ∙ ap cpu (omega only a) in
       sym (ap request-reset at) ∙ absent (n - e) (omega only a) (omega only (a,b)))
     (6 * e + t) (omega only lo-t) (omega only hi-t)
+
+-- CPU cycle n of the running window has its PH0 high sample at 6n + 3.
+-- Cycle 34 is the $02 store. No earlier cycle may request RSYNC.
+abbrev pub EarlyPins : (ℕ → Wire) → Type 0
+EarlyPins cpu = (n : ℕ) → 1 ≤ n → n ≤ 34 → request-reset (pin cpu n) ≡ false
+
+-- Every sample from the seed of the first initial line through the
+-- whole cycle of the first WSYNC store. Sample 11 is the last one of
+-- Cold. Sample 12 is the one latched sample whose capture precedes
+-- the first cycle with a write gate law. The reset proof covers 13 to
+-- 88 + 6 * extra, and the board slots cover the running cycles.
+pub initial-idle : (rom : List ℕ) (tia chip : ℕ → Wire) (extra : ℕ) →
+  let s = window tia tia in let r = cpu-window tia chip in
+  let source = skip s (suc (suc extra)) in let raw = skip r (suc (suc extra)) in
+  let beam = later source in let cpu = running (vector-phase raw) in
+  Cold tia → Laws tia → Cable tia chip → Warm s (window tia chip) extra →
+  ResetWires source raw → Networks (prior raw) (prefix raw) →
+  VectorLaws rom (startup (vector-phase raw)) →
+  Gates beam → Wires beam cpu → s 12 826 ≡ false → EarlyPins cpu →
+  (i : ℕ) → 11 ≤ i → i ≤ 292 + 6 * extra → s i 826 ≡ false
+initial-idle rom tia chip extra before edges common warm reset networks laws gates wires gap early i lo hi =
+  let s = window tia tia in let r = cpu-window tia chip in
+  let source = skip s (suc (suc extra)) in let raw = skip r (suc (suc extra)) in
+  let beam = later source in let cpu = running (vector-phase raw) in
+  let pair = common-clock tia chip extra common in
+  let start = settle tia chip extra before edges pair.0 warm in
+  let clk = run-clock source start.0 in
+  let split : (i ≡ 11) ⊎ ((i ≡ 12) ⊎ (13 ≤ i)) = omega only lo in
+  elim split [
+    inl e ↦ ap (λ t. s t 826) e ∙ before (start-index tia + 11) omega omega
+  | inr x ↦ elim x [
+      inl e ↦ ap (λ t. s t 826) e ∙ gap
+    | inr rest ↦
+        let part : (i ≤ 88 + 6 * extra) ⊎ (88 + 6 * extra < i) = omega in
+        elim part [
+          inl head ↦
+            reset-idle rom tia chip extra before edges pair.0 warm reset networks laws i rest head
+        | inr tail ↦
+            let t = i - (78 + 6 * extra) in
+            let e : i ≡ 6 * suc (suc extra) + (66 + t) = omega only tail in
+            ap (λ j. s j 826) e ∙
+              slot-idle beam cpu clk pair.1 gates wires 1 34 early t (omega only tail) (omega only (tail,hi)) ] ] ]
+
+-- The initial family of cold-television, with no RSYNC waveform.
+pub initial-quiet : (rom : List ℕ) (tia chip : ℕ → Wire) (extra : ℕ) →
+  let s = window tia tia in let r = cpu-window tia chip in
+  let source = skip s (suc (suc extra)) in let raw = skip r (suc (suc extra)) in
+  let beam = later source in let cpu = running (vector-phase raw) in
+  Cold tia → Laws tia → Cable tia chip → Warm s (window tia chip) extra →
+  ResetWires source raw → Networks (prior raw) (prefix raw) →
+  VectorLaws rom (startup (vector-phase raw)) →
+  Gates beam → Wires beam cpu → s 12 826 ≡ false → EarlyPins cpu →
+  (j : ℕ) → j < (extra + 46) / 76 → Idle (initial-line s j) 456
+initial-quiet rom tia chip extra before edges common warm reset networks laws gates wires gap early j lt i le =
+  initial-idle rom tia chip extra before edges common warm reset networks laws gates wires gap early
+    (11 + 456 * j + i) omega (omega only (lt,le))
 
 -- No store from $04 to $42 selects RSYNC, and every other cycle reads.
 return-body : (cpu : ℕ → Wire) → ReturnTrail cpu →
@@ -4052,7 +4269,10 @@ pub bridge-entry : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
   Prologue rom → c.pc ≡ 0xF000 → Mask rom keys c d old cpu beam → beam 9 1482 ≡ false →
   EntryCells rom old cpu → PinTracks cpu → ReadClocks beam cpu → get_or rom 6 0 % 256 ≡ 0x95 →
   let first = run Machine (bus rom keys) 4 c d in StoreCycle rom keys first.0 first.1 beam cpu × PinEntry cpu ×
-  HeldReturn (cpu 51) (cpu 53)
+  HeldReturn (cpu 51) (cpu 53) ×
+  ((cpu 21 1156 ≡ true) × (cpu 33 1156 ≡ true) × (cpu 39 1156 ≡ true) ×
+   (cpu 45 1156 ≡ true) × (cpu 51 1156 ≡ true) × (cpu 57 1156 ≡ true) ×
+   (cpu 15 402 ≡ false) × (cpu 27 402 ≡ false))
 bridge-entry rom keys c d old beam cpu code pc first clear h net clock sta =
   let op = nested rom keys c d code pc sta in
   let flag = h.0 in let fetch2 = h.1 in let dec = h.2 in let fetch3 = h.3 in
@@ -4066,7 +4286,7 @@ bridge-entry rom keys c d old beam cpu code pc first clear h net clock sta =
   let ldx = next (pins 3).0 (clock 3) (clock 4) fetch3.0 fetch3.1 fetch3.2
     (pins 4).0 (pins 4).1 fetch3.3 fetch3.4 in
   let g = dummy-cells rom (cpu 33) (cpu 35) (cpu 39) index.3 (pins 5) in
-  let copy = (ldx.7 op.2 index.0 index.1).4 index.2 g in
+  let copy = (ldx.9 op.2 index.0 index.1).4 index.2 g in
   let fourth = (copy.4 (clock 5) (clock 6)).4 index.4 index.5 index.6 in
   let lda = fourth fetch4.0 fetch4.1 fetch4.2 (pins 6).0 (pins 6).1 fetch4.3 fetch4.4 in
   let k = dummy-cells rom (cpu 45) (cpu 47) (cpu 51) acc.3 (pins 7) in
@@ -4074,10 +4294,10 @@ bridge-entry rom keys c d old beam cpu code pc first clear h net clock sta =
   let fifth = ((store.3.2 acc.4 acc.5).4 (clock 7) (clock 8)).4 acc.6 in
   let step5 = fifth fetch5.0 fetch5.1 fetch5.2 (pins 8).0 (pins 8).1 fetch5.3 fetch5.4 in
   let signals : PinEntry cpu =
-    (ldx.6 ∙ op.2,(ldx.7 op.2 index.0 index.1).0,lda.3,lda.6 ∙ op.3,(lda.8 op.3 acc.0 acc.1).0,
+    (ldx.6 ∙ op.2,(ldx.9 op.2 index.0 index.1).0,lda.3,lda.6 ∙ op.3,(lda.8 op.3 acc.0 acc.1).0,
      step5.3,step5.6 ∙ op.4) in
   (subst (λ (t : Cpu × Machine). StoreCycle rom keys t.0 t.1 beam cpu) (λ k. (op.5 k,op.6 k)) (step5.8 op.4),
-   signals,step5.9)
+   signals,step5.9,(cld.4,ldx.1,copy.1,lda.1,store.1,step5.1,ldx.7,ldx.8))
 
 -- The first low sample lies at CPU phase (extra + 12) % 76 on the
 -- line seeded by FreeClock, under the very same groups as first-alignment.
@@ -4156,7 +4376,7 @@ from-cold rom keys initial tia chip extra bound vector-value bytes before edges 
   let net = pin-tracks beam cpu cpu 0 board.0 board.1 silicon (λ j. ap cpu omega) in
   let entry = bridge-entry rom keys c d (startup v 3) beam cpu bytes start.4 (start.5 first) start.2 h net clock in
   bridge rom keys c d tia chip extra bytes start.4 start.3 before edges common warm
-    transfer groups circuit ret quiet entry path hold z silicon clock paths
+    transfer groups circuit ret quiet (λ sta. let e = entry sta in (e.0,e.1,e.2)) path hold z silicon clock paths
 
 -- The final three instructions are TXS, INX and the untaken BNE.
 -- Their direction cones were outside the old wait proof, since no
@@ -4334,6 +4554,237 @@ loop-wires rom c beam cpu w board silicon devices i lt =
   (wire-reader rom (clear-index c i) (clear-frame beam w i) p (w i) local.0 local.1 net h.0,
    h.1,h.2,h.3,h.4,h.5)
 
+-- The clearing walk cut before the first WSYNC wait. A state keeps the
+-- resumed stack as a function of the wait, so the last step can stop at
+-- the store pins without any timing for that store.
+abbrev EarlyState : Cpu → (ℕ → Wire) → (ℕ → Wire) → (ℕ → ℕ) → ℕ → Type 0
+EarlyState c beam cpu waits i =
+  let b = clear-frame beam waits i in let p = clear-frame cpu waits i in
+  let x = clear-index c i in
+  Clock b × Cable b p × (x.x ≡ i) × (x.a ≡ 0) × (x.pc ≡ c.pc) ×
+  (pads (p 75) ≡ i) × (pad-byte (p 75) ≡ 0) × (p 75 1156 ≡ false) ×
+  (WaitInputs (WaitPort b p) b p (waits i) → ResumedStack x p (waits i))
+
+abbrev EarlyTiming : (ℕ → Wire) → (ℕ → Wire) → (ℕ → ℕ) → (ℕ → Type 0) → Type 0
+EarlyTiming beam cpu waits K =
+  (i : ℕ) → i < 2 →
+  let b = clear-frame beam waits i in let p = clear-frame cpu waits i in
+  K i → Prior b i → StorePins p i → WaitInputs (WaitPort b p) b p (waits i)
+
+early-walk : (rom : List ℕ) (c : Cpu) (beam cpu : ℕ → Wire) (waits : ℕ → ℕ) →
+  LoopPaths rom c beam cpu waits → (K : ℕ → Type 0) → EarlyTiming beam cpu waits K →
+  DummyReady beam cpu waits K → Progress rom c beam cpu waits K → K 0 → Launch cpu →
+  EarlyState c beam cpu waits 0 → Prior beam 0 → (i : ℕ) → i ≤ 2 →
+  EarlyState c beam cpu waits i × Prior (clear-frame beam waits i) i × K i ×
+  Launch (clear-frame cpu waits i)
+early-walk rom c beam cpu waits paths K timing ready step seed first start initial zero le = (start,initial,seed,first)
+early-walk rom c beam cpu waits paths K timing ready step seed first start initial (suc i) le =
+  let small : i < 256 = omega only le in
+  let lt : suc i < 256 = omega only le in
+  let prior = early-walk rom c beam cpu waits paths K timing ready step seed first start initial i (omega only le) in
+  let x = clear-index c i in let m = waits i in
+  let b = clear-frame beam waits i in let p = clear-frame cpu waits i in
+  let past = timing i (omega only le) prior.2 prior.1 (prior.0.5,prior.0.7) in
+  let state : ClearState c beam cpu waits i =
+    (prior.0.0,prior.0.1,prior.0.2,prior.0.3,prior.0.4,prior.0.5,prior.0.6,prior.0.7,prior.0.8 past) in
+  let seq = clear-branch rom c beam cpu waits paths i small state in
+  let y : (x.x + 1) % 256 ≡ suc i = omega only (state.2,lt) in
+  let taken : eqb ((x.x + 1) % 256) 0 ≡ false = ap (λ n. eqb n 0) y ∙ grind_qf in
+  let path = (paths i small).5 (omega only lt) in
+  let back = seq.3 path.0 taken in
+  let reset = (released-pad (WaitPort b p) b p m past 3 omega).0 in
+  let carry : b (6 * m + (66 + 15)) 1482 ≡ false = ap (λ t. b t 1482) omega ∙ reset in
+  let shift = λ (j : ℕ). 6 * m + (66 + j) in
+  let link : Cable (later (skip b m)) (later (skip p m)) = λ j.
+    ((state.1 (shift j)).0,(state.1 (shift j)).1,ap (λ k. b k 124) omega ∙ (state.1 (shift j)).2) in
+  let clk = run-clock (skip b m) (shifted b m state.0) in
+  let history = step i lt prior.2 prior.3 state past carry in
+  let rd = ready i lt history clk link carry in
+  let store = (back.2 path.1).1 (path.2,rd) in
+  let addr = store.0.2 ∙ y in
+  let launch : Launch (clear-frame cpu waits (suc i)) =
+    ((back.2 path.1).0.2,path.2.5,inr (seq.2 ∙ taken,back.3,path.1.10),rd) in
+  ((clk,link,y,state.3,state.4,addr,store.0.3 ∙ state.3,store.0.4,
+    λ delay. store.1 (waits (suc i)) ((paths (suc i) lt).0 delay launch)),carry,history,launch)
+
+-- Cycles 1 to 34 of the running window from the CPU alone: ten entry
+-- reads, the dummy read and store of $00, and two further iterations
+-- up to the address pins of the $02 store. Stores $00 and $01 are not
+-- WSYNC, so their waits are zero by the board. No RSYNC waveform, no
+-- initial line and no wait for the $02 store is used.
+pub early-pins : (rom : List ℕ) (initial : Machine) (tia chip : ℕ → Wire) (extra : ℕ) →
+  let s = window tia tia in let r = cpu-window tia chip in
+  let source = skip s (suc (suc extra)) in let raw = skip r (suc (suc extra)) in
+  let beam = later source in let vector-cpu = vector-phase raw in
+  let cpu = running vector-cpu in let w = startup-waits extra in let keys = samples cpu in
+  let d = cold-state initial extra beam in let c = registers (cpu 5) in
+  Bound rom → vector rom ≡ 0xF000 → Prologue rom →
+  Cold tia → Laws tia → Cable tia chip → Warm s (window tia chip) extra →
+  ResetWires source raw → Networks (prior raw) (prefix raw) → VectorLaws rom (startup vector-cpu) →
+  First rom (startup vector-cpu) → EntryCells rom (startup vector-cpu 3) cpu →
+  IndexedCells rom cpu → IndexHold cpu → ZeroCells (cpu 63) (cpu 65) (cpu 69) (cpu 71) (cpu 75) →
+  LoopWires rom (run Machine (bus rom keys) 4 c d).0 beam cpu w →
+  ReadCircuit cpu → ((i : ℕ) → ReadyCable beam cpu i) →
+  Gates beam → Wires beam cpu →
+  EarlyPins cpu
+early-pins rom initial tia chip extra bound vector-value bytes before edges common warm
+    reset networks laws first h storage hold zeros devices silicon ready gates wires n lo hi =
+  let s = window tia tia in let r = cpu-window tia chip in
+  let source = skip s (suc (suc extra)) in let raw = skip r (suc (suc extra)) in
+  let beam = later source in let v = vector-phase raw in let cpu = running v in
+  let w = startup-waits extra in let keys = samples cpu in
+  let d = cold-state initial extra beam in let c = registers (cpu 5) in
+  let pair = common-clock tia chip extra common in let cable = pair.1 in
+  let setup = settle tia chip extra before edges pair.0 warm in
+  let clk = setup.0 in let wire = setup.1 in
+  let switches : Switches (prior raw) (prefix raw) = (networks,setup.4) in
+  let phases = drive source raw clk wire in
+  let release = released rom source raw clk wire reset setup.2 setup.3 laws (switches,phases) in
+  let held : Start (prior raw) (prefix raw) = (switches,phases,release.0) in
+  let tail = vectors rom source raw clk wire laws in
+  let pc0 = boot rom (startup v) (connect rom (startup v) (from-pins rom raw held tail)) ∙ vector-value in
+  let pad = cable 11 in
+  let fall : FallingClock (cpu 11) = (pad.0.0,pad.0.1,pad.1 ∙ (wave source 12 clk).2) in
+  let tick = run-clock source clk in
+  let fr = first-read rom keys d raw beam tick cable bound held tail fall release.1 first in
+  let board : Board beam cpu = (tick,cable,connected beam cpu cable gates wires) in
+  let clock = read-clock beam cpu board.0 board.1 gates wires ready in
+  let c4 = (run Machine (bus rom keys) 4 c d).0 in
+  let paths = loop-wires rom c4 beam cpu w board silicon devices in
+  let quiet = store-contacts beam cpu extra board gates wires ready in
+  let net = pin-tracks beam cpu cpu 0 board.0 board.1 silicon (λ j. ap cpu omega) in
+  let stage = pin-stage cpu net in
+  let ready0 = entry-state rom keys c d bytes pc0 in
+  let row = paths 0 omega in let again0 = row.5 omega in
+  let byte = λ (p : ℕ). get_or rom (p % 2048) 0 % 256 in
+  let sta = sym (ap byte ready0.0) ∙ again0.1.17 in
+  let operand = sym (ap (λ a. byte (ahead a 1)) ready0.0) ∙ again0.2.3 in
+  let er = bridge-entry rom keys c d (startup v 3) beam cpu bytes pc0 fr.5 release.2 h net clock sta in
+  let low2 = er.3.6 in let low4 = er.3.7 in
+  let cells = indexed-cells rom cpu net er.1 storage zeros in
+  let z = cells.1 in
+  let at = entry-pins cpu net er.1 in
+  let indexed : IndexedPath rom cpu = (cells.0,at.0,at.1) in
+  let store = er.0 indexed (clock 9) (clock 10) in
+  let head = store.10 hold in
+  let target = (head.3 z).0 in
+  let slot = (head.3 z).3 in
+  let addr : pads (cpu 63) ≡ 0x1007 = store.0 ∙ ap (λ n. ahead n 1 % 8192) ready0.0 in
+  let page : pads (cpu 63) % 2048 ≡ 7 = ap (λ n. n % 2048) addr in
+  let arg = cartridge rom (cpu 63) indexed.0.8.4 (omega only addr) ∙
+    ap (λ n. get_or rom n 0 % 256) page ∙ operand in
+  let dest : pads (cpu 75) ≡ 0 = target.4 ∙ omega only (arg,ready0.1) in
+  let launch : Launch cpu = (store.11,indexed.0.15,inl store.2,store.3) in
+  let K = Intervals beam cpu w in
+  let timing : EarlyTiming beam cpu w K = λ i lt history _ pins.
+    let u = clear-frame beam w i in let q = clear-frame cpu w i in
+    let local = loop-board beam cpu w board i in
+    let miss : eqb i 2 ≡ false = grind only lt in
+    let other : eqb i 66 ≡ false = grind only lt in
+    let idle = ordinary-wait u q i (omega only lt) miss other local.0 local.1 local.2 pins
+      (history.1,(quiet i (omega only lt)).1 miss other) in
+    let zero : w i ≡ 0 = grind_qf only (miss,other) in
+    subst (WindowWait u q) (sym zero) idle.0 in
+  let first0 : DirectionSlots cpu 0 = λ k a b.
+    subst (λ t. PinRead (cpu t)) {x = 69} (omega only (a,b)) slot in
+  let seed : K 0 = during beam cpu 0 board.0 board.1 clock (quiet 0 omega).0 first0 store.4 in
+  let step = progression rom c4 beam cpu extra board silicon clock quiet paths in
+  let rdy : DummyReady beam cpu w K = λ j le history _ _ _. history.2 10 omega omega in
+  let start : EarlyState c4 beam cpu w 0 =
+    (board.0,board.1,ready0.1,ready0.2,refl,dest,store.8 ∙ ready0.2,store.7,
+     λ delay. head.2 (w 0) ((paths 0 omega).0 delay launch)) in
+  let walk = early-walk rom c4 beam cpu w paths K timing rdy step seed launch start store.4 in
+  let one = walk 1 omega in let two = walk 2 omega in
+  let entry : (k : ℕ) → 1 ≤ k → k ≤ 11 → cpu (6 * k + 3) 1156 ≡ true = λ k a b.
+    let e : (k ≡ 1) ⊎ ((k ≡ 2) ⊎ ((k ≡ 3) ⊎ ((k ≡ 4) ⊎ ((k ≡ 5) ⊎ ((k ≡ 6) ⊎ ((k ≡ 7) ⊎ ((k ≡ 8) ⊎ ((k ≡ 9) ⊎ ((k ≡ 10) ⊎ (k ≡ 11)))))))))) = omega only (a,b) in
+    elim e [
+      inl e ↦ subst (λ t. cpu t 1156 ≡ true) {x = 9} (omega only e) (fr.1)
+    | inr e ↦ elim e [
+        inl e ↦ subst (λ t. cpu t 1156 ≡ true) {x = 15} (omega only e) (read-pin (cpu 15) (stage 1).1 low2)
+      | inr e ↦ elim e [
+          inl e ↦ subst (λ t. cpu t 1156 ≡ true) {x = 21} (omega only e) (er.3.0)
+        | inr e ↦ elim e [
+            inl e ↦ subst (λ t. cpu t 1156 ≡ true) {x = 27} (omega only e) (read-pin (cpu 27) (stage 3).1 low4)
+          | inr e ↦ elim e [
+              inl e ↦ subst (λ t. cpu t 1156 ≡ true) {x = 33} (omega only e) (er.3.1)
+            | inr e ↦ elim e [
+                inl e ↦ subst (λ t. cpu t 1156 ≡ true) {x = 39} (omega only e) (er.3.2)
+              | inr e ↦ elim e [
+                  inl e ↦ subst (λ t. cpu t 1156 ≡ true) {x = 45} (omega only e) (er.3.3)
+                | inr e ↦ elim e [
+                    inl e ↦ subst (λ t. cpu t 1156 ≡ true) {x = 51} (omega only e) (er.3.4)
+                  | inr e ↦ elim e [
+                      inl e ↦ subst (λ t. cpu t 1156 ≡ true) {x = 57} (omega only e) (er.3.5)
+                    | inr e ↦ elim e [
+                        inl e ↦ subst (λ t. cpu t 1156 ≡ true) {x = 63} (omega only e) (store.1)
+                      | inr e ↦ subst (λ t. cpu t 1156 ≡ true) {x = 69} (omega only e) (slot.1) ] ] ] ] ] ] ] ] ] ] in
+  let e1 : elapsed w 1 ≡ 11 = refl in
+  let e2 : elapsed w 2 ≡ 22 = refl in
+  let part : (n ≤ 11) ⊎ ((n ≡ 12) ⊎ (((13 ≤ n) × (n ≤ 22)) ⊎ ((n ≡ 23) ⊎ (((24 ≤ n) × (n ≤ 33)) ⊎ (n ≡ 34))))) =
+    omega only (lo,hi) in
+  elim part [
+    inl a ↦ grind_qf only (entry n lo a)
+  | inr x ↦ elim x [
+      inl a ↦
+        let at : 6 * n + 3 ≡ 75 = omega only a in
+        let pins : pads (pin cpu n) ≡ 0 = ap (λ t. pads (cpu t)) at ∙ dest in
+        grind only pins
+    | inr x ↦ elim x [
+        inl a ↦
+          let k = n - 11 in
+          let read = (one.2.0 k (omega only a) (omega only a)).1 in
+          let same : pin cpu n ≡ clear-frame cpu w 1 (6 * k + 3) =
+            (let at : 6 * n + 3 ≡ 6 * elapsed w 1 + (6 * k + 3) = omega only (a,e1) in ap cpu at) ∙ sym (frame-sample cpu w 1 (6 * k + 3)) in
+          let high : pin cpu n 1156 ≡ true = ap (λ t. t 1156) same ∙ read in
+          grind_qf only high
+      | inr x ↦ elim x [
+          inl a ↦
+            let same : pin cpu n ≡ clear-frame cpu w 1 75 =
+              (let at : 6 * n + 3 ≡ 6 * elapsed w 1 + 75 = omega only (a,e1) in ap cpu at) ∙ sym (frame-sample cpu w 1 75) in
+            let pins : pads (pin cpu n) ≡ 1 = ap pads same ∙ one.0.5 in
+            grind only pins
+        | inr x ↦ elim x [
+            inl a ↦
+              let k = n - 22 in
+              let read = (two.2.0 k (omega only a) (omega only a)).1 in
+              let same : pin cpu n ≡ clear-frame cpu w 2 (6 * k + 3) =
+                (let at : 6 * n + 3 ≡ 6 * elapsed w 2 + (6 * k + 3) = omega only (a,e2) in ap cpu at) ∙ sym (frame-sample cpu w 2 (6 * k + 3)) in
+              let high : pin cpu n 1156 ≡ true = ap (λ t. t 1156) same ∙ read in
+              grind_qf only high
+          | inr a ↦
+              let same : pin cpu n ≡ clear-frame cpu w 2 75 =
+                (let at : 6 * n + 3 ≡ 6 * elapsed w 2 + 75 = omega only (a,e2) in ap cpu at) ∙ sym (frame-sample cpu w 2 75) in
+              let pins : pads (pin cpu n) ≡ 2 = ap pads same ∙ two.0.5 in
+              grind only pins ] ] ] ] ]
+
+-- The previous clock input ended at the first low sample of its
+-- reference group. The next sample used to be supplied by the line
+-- hypotheses. It is the only extra sample needed before warm reset.
+abbrev pub ColdStart : (ℕ → Wire) → Type 0
+ColdStart b = (i : ℕ) → 3 ≤ i → i ≤ start-index b + 12 → b i 826 ≡ false
+
+first-pair : (b row : ℕ → Wire) (phase : ℕ) → WaitTiming b row phase → row 1 826 ≡ false
+first-pair b row zero h = h.0 1 omega
+first-pair b row (suc n) h = h.0 1 omega
+
+-- On every history the previous premises provide this start, including
+-- when the first store is in the reference line.
+pub cold-start : (tia b : ℕ → Wire) (row phase : ℕ) →
+  let s = window tia tia in
+  Cold tia → ((j : ℕ) → j < row → Idle (initial-line s j) 456) →
+  WaitTiming b (initial-line s row) phase → ColdStart tia
+cold-start tia b row phase early lines timing i lo hi =
+  let s = window tia tia in
+  let slot : s 12 826 ≡ false =
+    let part : (row ≡ 0) ⊎ (0 < row) = omega in
+    elim part [
+      inl at ↦ ap (λ t. s t 826) (omega only at) ∙ first-pair b (initial-line s row) phase timing
+    | inr pos ↦ lines 0 pos 1 omega ] in
+  let cut : (i ≤ start-index tia + 11) ⊎ (i ≡ start-index tia + 12) = omega only hi in
+  elim cut [
+    inl lt ↦ early i lo lt
+  | inr eq ↦ ap (λ t. tia t 826) eq ∙ slot ]
+
 -- The first unproved instruction refinement is now at the first
 -- opcode after clearing. The reset paths also cover every physical
 -- clock from the last RSYNC up to that cut.
@@ -4346,10 +4797,9 @@ pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 16
   let cpu = running vector-cpu in let w = startup-waits extra in let keys = samples cpu in
   let d = cold-state initial extra beam in let c = registers (cpu 5) in
   let row = (extra + 46) / 76 in let phase = (extra + 46) % 76 in
-  Cold tia → Laws tia → Cable tia chip → Warm s (window tia chip) extra →
+  ColdStart tia → Laws tia → Cable tia chip → Warm s (window tia chip) extra →
   ResetWires source raw → Networks (prior raw) (prefix raw) → VectorLaws rom (startup vector-cpu) →
   First rom (startup vector-cpu) → EntryCells rom (startup vector-cpu 3) cpu →
-  ((j : ℕ) → j < row → Idle (initial-line s j) 456) →
   WaitTiming (skip beam 22) (initial-line s row) phase →
   IndexedCells rom cpu → IndexHold cpu → ZeroCells (cpu 63) (cpu 65) (cpu 69) (cpu 71) (cpu 75) →
   LoopWires rom (run Machine (bus rom keys) 4 c d).0 beam cpu w →
@@ -4362,14 +4812,20 @@ pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 16
   k ≤ n → pc k ≡ TOP → pc n ≡ 0xF226 →
   Frame rom keys c d vector-cpu beam gain noise n
 cold-television rom bound lift fastest checks font program hw initial chip tia extra gain noise
-    before edges common warm reset networks laws first h groups circuit path hold z devices
+    cold edges common warm reset networks laws first h circuit path hold z devices
     silicon sock ready cell R save execute seed gates wires video limits k n le top end =
+  let before : Cold tia = λ i lo hi. cold i lo (omega only hi) in
+  let gap = cold (start-index tia + 12) omega omega in
   let s = window tia tia in let beam = later (skip s (suc (suc extra))) in
   let cpu = running (vector-phase (skip (cpu-window tia chip) (suc (suc extra)))) in
   let c = registers (cpu 5) in let d = cold-state initial extra beam in
   let keys = samples cpu in
   let b = bus rom keys in let cut = run Machine b 1028 c d in
   let w = startup-waits extra in
+  let early = early-pins rom initial tia chip extra bound hw.1.5.0 hw.1.5.1 before edges common warm
+    reset networks laws first h path hold z devices silicon ready gates wires in
+  let groups = initial-quiet rom tia chip extra before edges common warm reset networks laws
+    gates wires gap early in
   transmit rom bound lift fastest checks font program hw keys d chip tia extra gain noise
     before edges common warm reset networks laws (λ pc valid board.
       let row = (extra + 46) / 76 in let phase = (extra + 46) % 76 in
