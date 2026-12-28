@@ -30,7 +30,7 @@ Pass u v =
   (v 662 ≡ cond (v 693) (v 215) (u 662))
 
 abbrev pub Circuit : Pads → Type 0
-Circuit b = ((t : ℕ) → Mux (b t)) × ((t : ℕ) → Pass (b t) (b (t + 1)))
+Circuit b = ((t : ℕ) → 0 < t → Mux (b t)) × ((t : ℕ) → 0 < t → Pass (b t) (b (t + 1)))
 
 quiet : (v : Wire) → Mux v → Zero v → v 1009 ≡ true
 quiet v p z =
@@ -89,9 +89,9 @@ tail s y w row =
 
 -- A capacitor may be driven more than once during this interval.
 -- It suffices that every enabled sample presents the same value.
-track : (w : Pads) (gate src dst lo hi : ℕ) (value : Bool) → 0 < lo →
+track : (w : Pads) (gate src dst lo hi : ℕ) (value : Bool) → 1 < lo →
   w lo gate ≡ true →
-  ((t : ℕ) → w (suc t) dst ≡ cond (w (suc t) gate) (w (suc t) src) (w t dst)) →
+  ((t : ℕ) → 0 < t → w (suc t) dst ≡ cond (w (suc t) gate) (w (suc t) src) (w t dst)) →
   ((t : ℕ) → lo ≤ t → t ≤ hi → w t gate ≡ true → w t src ≡ value) →
   (t : ℕ) → lo ≤ t → t ≤ hi → w t dst ≡ value
 track w gate src dst lo hi value start on step enable zero early late = absurd (omega only (start,early))
@@ -99,7 +99,7 @@ track w gate src dst lo hi value start on step enable (suc t) early late =
   let old : w (suc t) gate ≡ false → w t dst ≡ value = λ shut.
     track w gate src dst lo hi value start on step enable t
       (grind only (early,shut,on)) (omega only late) in
-  grind_qf only (old,step t,enable (suc t) early late)
+  grind_qf only (old,step t (omega only (early,start)),enable (suc t) early late)
 
 abbrev pub Charged : Pads → Type 0
 Charged w =
@@ -111,14 +111,14 @@ pub levels : (s : Setup) (y : ℕ) (w : Pads) → Row s y w → Circuit w →
 levels s y w row net zeroes =
   let f = tail s y w row in
   let start = clocks s y w row 20 omega omega in
-  let step : (t : ℕ) → Pass (w t) (w (suc t)) = λ t.
-    subst (λ i. Pass (w t) (w i)) omega (net.1 t) in
-  let a = track w 2057 1009 549 161 245 true omega start.0 (λ t. (step t).0)
-    (λ t lo hi on. quiet (w t) (net.0 t) (zeroes t (grind only (f.0 t,hi,on)))) in
-  let b = track w 693 215 662 165 248 false omega start.1 (λ t. (step t).1)
+  let step : (t : ℕ) → 0 < t → Pass (w t) (w (suc t)) = λ t pos.
+    subst (λ i. Pass (w t) (w i)) omega (net.1 t pos) in
+  let a = track w 2057 1009 549 161 245 true omega start.0 (λ t pos. (step t pos).0)
+    (λ t lo hi on. quiet (w t) (net.0 t (omega only lo)) (zeroes t (grind only (f.0 t,hi,on)))) in
+  let b = track w 693 215 662 165 248 false omega start.1 (λ t pos. (step t pos).1)
     (λ t lo hi on.
       let driven = a t (omega only lo) (grind only (f.1 t,hi,on)) in
-      grind_qf only ((net.0 t).7,driven)) in
+      grind_qf only ((net.0 t (omega only lo)).7,driven)) in
   (a,b)
 
 pub strip : (b : Pads) (o : ℕ) (s : Setup) →
@@ -128,15 +128,15 @@ strip b o s rows saved circuit =
   (saved,λ y k row lo hi.
     let w = slice b o y in let base = 6 * o + 456 * y in
     let net : Circuit w =
-      (λ j. circuit.0 (base + j),λ j.
-       subst (λ n. Pass (w j) (b n)) omega (circuit.1 (base + j))) in
+      (λ j pos. circuit.0 (base + j) (omega only pos),λ j pos.
+       subst (λ n. Pass (w j) (b n)) omega (circuit.1 (base + j) (omega only pos))) in
     let zeroes : (t : ℕ) → t ≤ 241 → Zero (w t) = λ t le.
       subst (λ n. Zero (b n)) omega (stored (slice b o 0) saved (456 * y + t) (omega only (row,le))) in
     let hold = levels s y w (rows y row) net zeroes in
     let g = (k - 5) / 8 in let i = 8 * g + 1 in let j = 8 * g + 5 in
     let left : 20 ≤ g = omega only lo in let right : g ≤ 30 = omega only hi in
     let clk = clocks s y w (rows y row) g left right in
-    let mux = net.0 i in
+    let mux = net.0 i (omega only left) in
     let a = hold.0 i (omega only left) (omega only right) in
     let m = hold.0 j (omega only left) (omega only right) in
     let z = hold.1 j (omega only left) (omega only right) in
