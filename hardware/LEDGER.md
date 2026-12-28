@@ -1,8 +1,8 @@
 # Dragster proof ledger
 
-## Premises left after deriving both wait windows
+## Premises left after deriving three TIA register banks
 
-**38 open hardware and reception families** in [cold-television](Broadcast.antt)
+**36 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
 and both decoders. The 34 outer proof arguments break down as follows.
 
@@ -16,12 +16,13 @@ and both decoders. The 34 outer proof arguments break down as follows.
 
 The remaining **27 outer** inputs need justification. The choice of
 `R` is data. Its three proof obligations count separately. The additional
-**11 nested** families in `Screen` are `Players`, `PositionCircuit`,
-`ColourCells`, `MissileBanks`, `FieldCells`, `FieldCircuit`, `Mixer`,
+**9 nested** families in `Screen` are `Players`, `PositionCircuit`,
+`RegisterSwitches`, `FieldCircuit`, `Mixer`,
 `BallWires`, `BallSeed`, `ColourCircuit` and `BallCell`. The last is used
-only for the decimal point. The net reduction from 19c28ce is three.
+only for the decimal point. The net reduction from 19c28ce is five.
 `Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
-`StoreContacts` is now derived. `WaitTiming` and `ReturnTiming` each
+`StoreContacts` is now derived. One rule on the register switches
+replaces `ColourCells`, `MissileBanks` and `FieldCells`. `WaitTiming` and `ReturnTiming` each
 still count once for inactive RSYNC and the remaining node 406 samples.
 
 The conditions `k ≤ n`, `pc k ≡ TOP`, `pc n ≡ 0xF226` select a frame.
@@ -33,7 +34,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 01:20 UTC
+### Order of attack, 2026-12-28 01:49 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -41,8 +42,9 @@ switch law. A replay or a change of grouping earns zero.
 
 | Work | Potential net reduction | Estimate per hour |
 | --- | ---: | ---: |
-| Derive reset and wait conditions from earlier clocks | 1–2 | 0.5–1.5 |
-| Derive TIA register banks from a common switch rule | 2 or more | 0.5–1 |
+| Prove the entire second wait from the earlier pins | 1 | 3–6 |
+| Derive the playfield column circuit from the switch rule | 1 | 2–4 |
+| Derive the initial idle interval and first wait | 1–2 | 0.5–1 |
 | Derive independent circuit records from one chip law | 2 or more | 0.5–1 |
 | Recover the ball state from launch | 1 | 0.2–0.5 |
 | Close the running CPU relation and its startup seed | 3 | below 0.2 |
@@ -751,3 +753,25 @@ VDEL, serializer drive and local electrical laws remain conditional.
   build took 408 s and the original cartridge passed `screen` in 454 s.
   The 248 generated and source inputs matched manifest SHA-256
   `1b79e0cdf84852eb80d4c324f0ea6101898f61eca80b30a58dbc437e6a563908`.
+
+### Colour, playfield and missile registers
+
+* [The register generator](../tools/registers.py) finds each feedback
+  contact, the bus pass device, inverter pair, hold gate and decoder
+  at the pinned TIA outputs. The one switch rule ranges over the 120
+  observed nodes of 34 cells. Colour, missile and playfield storage
+  follow from discharge paths on these channels. The preceding inverter
+  controls the feedback discharge. No stored data bit or address pulse
+  is an input. This removes the storage equation on the first transition.
+* A separate native comparison proved the previous three contracts imply
+  the new rule on every wire history, including sample zero. The reverse
+  comparison module checked 127 declarations. The in-tree proofs now
+  need only transfers after sample one. ENABL is still separate so the
+  numeral result does not depend on the decimal point.
+* All 104 matching switch patterns passed a diagnostic on 420,654 boot
+  and 248,192 late transitions. Every selected bank saw a write. Eleven
+  mutations of inputs, gate, phase, scope or clock failed and the clean
+  form checked again. Stock Rattle passed all six targets in 363 s.
+  The original cartridge returned `screen: proved` in 465 s. All 249
+  inputs matched the regenerated manifest SHA-256
+  `fb2ce8ff14fe38f00bc2f381d84182e593dce76b8def6c20f1b6ab4609d00722`.
