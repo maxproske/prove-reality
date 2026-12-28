@@ -4,6 +4,6 @@ Though mathematically impossible through software, you still have to trust the h
 
 > Why? Who wants this? To what end?
 
-I'll get back to you on that, Tibo just reset my weekly Codex limit. I have since escalated into an attempt to prove much of reality do you have to mathematically prove to settle a disputed video game record. Account for every manufacturing tolerance, temperature variation, supply voltage and oscillator deviation, and even a stray cosmic ray flipping a bit from 0 to 1.
+I'll get back to you on that, my Claude Code weekly limit just reset. I have since escalated into an attempt to prove much of reality do you have to mathematically prove to settle a disputed video game record. Account for every manufacturing tolerance, temperature variation, supply voltage and oscillator deviation, and even a stray cosmic ray flipping a bit from 0 to 1.
 
 Help me ask some genuinely unhinged mathematical questions.
