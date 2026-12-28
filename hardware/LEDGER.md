@@ -1,10 +1,10 @@
 # Dragster proof ledger
 
-## Premises left after deriving the ball reset, divider and relays
+## Premises left after deriving the input pads and sync circuits
 
-**30 open hardware and reception families** in [cold-television](Broadcast.antt)
+**29 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
-and both decoders. The 31 outer proof arguments break down as follows.
+and both decoders. The 30 outer proof arguments break down as follows.
 
 | Outer arguments | Count | Names in declaration order |
 | --- | ---: | --- |
@@ -12,17 +12,17 @@ and both decoders. The 31 outer proof arguments break down as follows.
 | Clock and reset | 7 | `ColdStart`, `Laws`, `Cable`, `Warm`, `ResetWires`, `Networks`, `VectorLaws` |
 | Startup through the clearing loop | 6 | `First`, `EntryCells`, `IndexedCells`, `IndexHold`, `ZeroCells`, `LoopWires` |
 | Running bus and CPU | 7 | `ReadCircuit`, `Responses`, `ReadyCable`, `HeldCircuit`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
-| Beam and receiver | 4 | `Gates`, `Wires`, `Video`, `Bounds` |
+| Beam and receiver | 3 | `PadSwitches`, `Wires`, `Bounds` |
 
-The remaining **24 outer** inputs need justification. The choice of
+The remaining **23 outer** inputs need justification. The choice of
 `R` is data. Its three proof obligations count separately. The additional
 **6 nested** families in `Screen` are `Players`, `PositionCircuit`,
 `RegisterSwitches`, `BallSeed`, `ColourCircuit` and `BallCell`. The last is used
-only for the decimal point. The net reduction from 19c28ce is eleven.
+only for the decimal point. The net reduction from 19c28ce is twelve.
 `Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
 `StoreContacts` is now derived. One rule on the register switches
 replaces `ColourCells`, `MissileBanks`, `FieldCells`, `FieldCircuit`, `Mixer`
-and `BallWires`.
+and `BallWires`. The pad switch rule derives `Gates` and `Video`.
 The entry bus cycles and previous read pins give the initial quiet
 interval and both waits, including the boundary where a strobe is
 masked at the first low sample.
@@ -36,7 +36,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 02:38 UTC
+### Order of attack, 2026-12-28 02:46 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -44,8 +44,8 @@ switch law. A replay or a change of grouping earns zero.
 
 | Work | Potential net reduction | Estimate per hour |
 | --- | ---: | ---: |
-| Derive input pads and sync from their channel paths | 1 | 3–5 |
-| Recover ready feedback and remove unused chip-select observations | 1 | 2–3 |
+| Recover ready feedback and remove unused chip-select observations | 1 | 3–5 |
+| Derive the reset and release contacts on one time axis | 1 | 2–3 |
 | Derive independent circuit records from one chip law | 2 or more | 0.5–1 |
 | Recover the ball state from launch | 1 | 0.2–0.5 |
 | Close the running CPU relation and its startup seed | 3 | below 0.2 |
@@ -860,7 +860,7 @@ VDEL, serializer drive and local electrical laws remain conditional.
 * The switch lookup now includes 337 terminals. This adds the local
   reset and motion paths, a driver pair, the gated divider and both
   banks of the serial counter. A native check of the converse derives
-  every entry from the previous 272-terminal rule and `BallWires`.
+  every entry from the previous 272-terminal rule and `BallWires`. The pad switch rule derives `Gates` and `Video`.
   The phase seed and the decimal-point enable remain separate.
 * Across boot and race the 50 discharge equations, one positive rail,
   15 pass contacts and five guarded feedback paths agreed. Forcing
@@ -870,3 +870,21 @@ VDEL, serializer drive and local electrical laws remain conditional.
   in 319 s. The original cartridge returned `screen: proved` in 443 s.
   The 249 regenerated inputs matched SHA-256
   `1a80081ac42044c1e6ab5bd55383c28226ab9d2bed1d363bcf61dab1afd11710`.
+
+### Input pads and sync circuits
+
+* The topology in `tools/ports.py` follows incident transistors to a
+  rail, data bus or storage terminal. It checks the drivers on both
+  rails and uses previous inverter levels while the input is closed.
+  The longest path to ground has four devices. The 141 outputs give
+  both the pad circuit and the horizontal and vertical sync circuits.
+  An uncached native implication check also recovered the lookup from
+  the former two inputs.
+* There were no differences on 59,312,341 boot and 34,995,199 race
+  observations. Delaying the storage gates produced 9,240 and 5,440
+  differences respectively. Fifteen proof mutations failed. Removing
+  the phase mask at 2509 was equivalent because 801 is inactive during
+  that phase and was excluded from the fifteen. Stock Rattle passed
+  in 331 s. The original cartridge returned `screen: proved` in 439 s.
+  The 250 regenerated inputs matched SHA-256
+  `de9e15486542bd96a2a638f1b7740ea638a345fffd6d4f55ca45a0811ad46480`.
