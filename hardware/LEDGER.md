@@ -1,6 +1,6 @@
 # Dragster proof ledger
 
-## Premises left after deriving store contacts
+## Premises left after deriving both wait windows
 
 **38 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
@@ -10,7 +10,7 @@ and both decoders. The 34 outer proof arguments break down as follows.
 | --- | ---: | --- |
 | Checked on the original cartridge | 7 | `Bound`, `Lift`, `Fastest 167`, `Stages × Kernel`, `Font`, `Program`, `Hardware` |
 | Clock and reset | 7 | `Cold`, `Laws`, `Cable`, `Warm`, `ResetWires`, `Networks`, `VectorLaws` |
-| Startup through the clearing loop | 9 | `First`, `EntryCells`, initial `Idle`, `WaitCircuit`, `ReturnTiming`, `IndexedCells`, `IndexHold`, `ZeroCells`, `LoopWires` |
+| Startup through the clearing loop | 9 | `First`, `EntryCells`, initial `Idle`, `WaitTiming`, `ReturnTiming`, `IndexedCells`, `IndexHold`, `ZeroCells`, `LoopWires` |
 | Running bus and CPU | 7 | `ReadCircuit`, `Responses`, `ReadyCable`, `HeldCircuit`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
 | Beam and receiver | 4 | `Gates`, `Wires`, `Video`, `Bounds` |
 
@@ -21,7 +21,8 @@ The remaining **27 outer** inputs need justification. The choice of
 `BallWires`, `BallSeed`, `ColourCircuit` and `BallCell`. The last is used
 only for the decimal point. The net reduction from 19c28ce is three.
 `Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
-`StoreContacts` is now derived. `ReturnTiming` still counts once.
+`StoreContacts` is now derived. `WaitTiming` and `ReturnTiming` each
+still count once for inactive RSYNC and the remaining node 406 samples.
 
 The conditions `k ≤ n`, `pc k ≡ TOP`, `pc n ≡ 0xF226` select a frame.
 `clean` and `over` qualify the lane. An arbitrary legitimate observed
@@ -66,7 +67,7 @@ still required of the chip histories.
 | Cartridge | [screen](../src/scope.rt) checks the length, program, font, `Bound`, `Lift`, `Fastest 167`, stages, kernel and `Hardware`. Its inputs are the very same bytes in the machine bus, vector and glyphs. Identity of the dump against [the recorded digest](../PROOF.md) is external. |
 | Start of clocks | [GatedClock](GatedClock.antt) takes adjacent switch and retention laws and alternating CLK0. [Cable](ClockRun.antt) connects the chip clocks. `Warm` takes reset pin and cell laws, WSYNC and held-cycle wiring. The frame still requires inactive RSYNC over the initial reference interval and normalized RES release. |
 | Reset to vector | `ResetWires` supplies reset cycles and bus direction. [Networks and VectorLaws](../tools/reset-start.py) require the settled switch, precharge, retention and bus laws on the prefix, including cartridge responses. They give a reset PC and byte registers. The `First → ... Mask` result is a separate conditional branch. It does not imply the later CPU trace. |
-| Processor and board | [Processor](Processor.antt) derives `CpuOutput`. The general entry point takes a live fetch and device relation. On the cold route [FetchWait](FetchWait.antt) derives the wait function, `Instruction` and device relation. [HeldFetch.core](HeldFetch.antt) derives `FetchCycle.Core` from its timing circuit. `Retain` and `Active` for one chosen data relation, and that relation at count 1,028, are still premises. The startup inputs include `EntryCells`, `IndexedCells`, `ZeroCells`, `StoreContacts`, `LoopWires` and the [direction circuit](BranchPad.antt). [Coupling](Coupling.antt) derives `Transfer` from circuit, pad and retention laws. |
+| Processor and board | [Processor](Processor.antt) derives `CpuOutput`. The general entry point takes a live fetch and device relation. On the cold route [FetchWait](FetchWait.antt) derives the wait function, `Instruction` and device relation. [HeldFetch.core](HeldFetch.antt) derives `FetchCycle.Core` from its timing circuit. `Retain` and `Active` for one chosen data relation, and that relation at count 1,028, are still premises. The startup inputs include `EntryCells`, `IndexedCells`, `ZeroCells`, `LoopWires` and the [direction circuit](BranchPad.antt). [Coupling](Coupling.antt) derives `Transfer` from circuit, pad and retention laws. |
 | Horizontal timing | [Sweep](Sweep.antt) excludes physical RSYNC after the second pulse by covering every intervening clock. [GatedClock](GatedClock.antt) supplies local resets, finite scan groups and both timing traces. The finite startup scans still require inactive RSYNC. |
 | Device state | [Release](Release.antt) derives the cold device simulation. [SocketBus](SocketBus.antt) takes data pins for selected ROM and RAM reads with RDY high. Every other return value, including INTIM, can vary arbitrarily. [Continuous.timed](Continuous.antt) keeps the deterministic timer instance. |
 | Frame and lane | A TOP and a later draw endpoint select the latest TOP and first subsequent endpoint. Each lane uses that TOP's RAM. `clean` and `over` are the qualification tests. A visible score alone cannot establish those tests. Need to relate any qualifying observation to its actual frame and lane. |
@@ -737,3 +738,16 @@ VDEL, serializer drive and local electrical laws remain conditional.
   SHA-256 `c05f7e6b8119624e5ba1a3af44f07105fea527fafecad82cd6cf620ff71ade57`
   covers the 248 source and generated files. The executable hash
   was unchanged from the ENABL check.
+
+* Both startup waits now get the latch transitions and clear gates
+  from the board. RDY is used only at the sampled pin in each six,
+  while the TIA still steps through all six. The adjacent high-clock
+  samples of 1899 agree by the horizontal clock and decoder proof.
+  The two timing inputs retain `Idle` and the sense of 406 on the low
+  samples of the clear and, for phase one, the final high sample.
+  No net family removed here. Mutations to the clock pair, ready index,
+  preceding edge, two clear phases and board edge all failed in their
+  respective derivations. The restored proof checked. A separate stock
+  build took 408 s and the original cartridge passed `screen` in 454 s.
+  The 248 generated and source inputs matched manifest SHA-256
+  `1b79e0cdf84852eb80d4c324f0ea6101898f61eca80b30a58dbc437e6a563908`.
