@@ -19,6 +19,7 @@ modules+=(BallCarry BallCompare BallHmbl BallLows BallWave BallBus BallAny BallE
 modules+=(BallRaster BallLoad BallScans BallPrior BallWarm BallSeed)
 modules+=(CpuConduction CpuSilicon CpuStages CpuBoundary CpuIndex CpuZero CpuStoreClock CpuStore CpuCursor CpuFirstClock CpuFirst CpuEntry CpuVectorClock CpuVectorHead CpuVector CpuReset CpuHold ResetBoard CpuRead)
 modules+=(FrameCuts FrameSteps FramePins TimerWrites ReceiverEvent FrameRam StripRank StripPins StripLive)
+modules+=(TiaNetwork)
 for module in "${modules[@]}"; do
     if [[ -e proofs/$module.antt ]] || grep -qx "pub mod $module" proofs/Lib.antt; then
         echo "Use a clean checkout. Found $module" >&2
@@ -36,8 +37,9 @@ uv run --no-project python tools/cpu-ready.py "$1" >"$temp/Ready.antt"
 uv run --no-project python tools/cpu-cells.py "$1" --output "$temp"
 uv run --no-project python tools/tia-timing.py "$2" >"$temp/Tia.antt"
 uv run --no-project python tools/graphics.py "$2" >"$temp/Graphics.antt"
-uv run --no-project python tools/registers.py "$2" >"$temp/RegisterNet.antt"
-uv run --no-project python tools/ports.py "$2" >"$temp/PadNet.antt"
+uv run --no-project python tools/terminals.py "$2" >"$temp/TiaNetwork.antt"
+uv run --no-project python tools/terminals.py "$2" registers >"$temp/RegisterNet.antt"
+uv run --no-project python tools/terminals.py "$2" ports >"$temp/PadNet.antt"
 uv run --no-project python tools/pads.py "$2" >"$temp/Pads.antt"
 for module in "${modules[@]}"; do
     if [[ ! -f "$temp/$module.antt" ]]; then

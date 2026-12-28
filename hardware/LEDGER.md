@@ -1,8 +1,8 @@
 # Dragster proof ledger
 
-## Premises left after deriving the held fetch circuit
+## Premises left after deriving both TIA contact networks
 
-**16 open hardware and reception families** in [cold-television](Broadcast.antt)
+**15 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
 and both decoders. The 22 outer proof arguments break down as follows.
 
@@ -12,13 +12,13 @@ and both decoders. The 22 outer proof arguments break down as follows.
 | Clock and reset | 5 | `ColdStart`, `Laws`, `Cable`, `Asserted`, `Release` |
 | CPU switches and clearing loop | 2 | `Conduction`, `LoopWires` |
 | Running bus and CPU | 5 | `Responses`, `Enabled`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
-| Beam and receiver | 3 | `PadSwitches`, `Harness`, `Bounds` |
+| Beam and receiver | 3 | `TiaChip`, `Harness`, `Bounds` |
 
 The remaining **15 outer** inputs need justification. The choice of
-`R` is data. Its three proof obligations count separately. The **one nested** family in `Screen`
-is `RegisterSwitches`, with colour and decimal-point probes selected
-only for the corresponding branches. The net reduction from 19c28ce
-is 25 of 41 (61.0%).
+`R` is data. Its three proof obligations count separately. There are
+**no additional nested hardware families** for the two screens. `FrameFor true` supplies the register
+probes for every combination of colour and decimal-point selection.
+The net reduction from 19c28ce is 26 of 41 (63.4%).
 The board laws now derive the reset contacts of the old `ResetTrace`.
 `Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
 `StoreContacts` is now derived. One rule on the register switches
@@ -45,7 +45,10 @@ The read proof uses a guarded keeper
 on node 1373 only when advancing or fetching. The same switch network
 supplies the instruction decoder, interrupt and reset circuitry and
 the eight data lanes. `Enabled` counts the three external inputs at
-the high sample of each running CPU clock.
+the high sample of each running CPU clock. A single TIA network
+on the trace from the first complete clock now proves both
+`PadSwitches` and `RegisterSwitches`, including the shift to the
+beam epoch after any number of reset clocks.
 
 The conditions `k ≤ n`, `pc k ≡ TOP`, `pc n ≡ 0xF226` select a frame.
 The stronger `cold-receiver` result needs no PC or instruction index.
@@ -55,8 +58,9 @@ at each reload. Only a qualifying lane supplies the strip result.
 The stronger `cold-decoded` result computes the strip setup from
 the physical writes. It classifies an arbitrary calibrated number
 relative to every qualifying strip. If the detector matches, the
-selected lane has finished without disqualification and the register
-switches hold, the reading is its recorded time and is at least 557.
+selected lane has finished without disqualification and the counted
+hardware and reception laws hold, its time is at least 557 and agrees
+with the reading.
 Off-strip numbers are not automatically finishes. The older decoder
 also uses `Active`, the calibrated decoder does not. Both visible branches
 derive `Recorded`. The calibrated blank branch excludes it. The legacy
@@ -66,7 +70,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 07:10 UTC
+### Order of attack, 2026-12-28 07:19 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -74,11 +78,11 @@ switch law. A replay or a change of grouping earns zero.
 
 | Work | Potential net reduction | Estimate per hour |
 | --- | ---: | ---: |
-| Derive register and pad laws from one TIA netlist | 1 | 0.7–1.2 |
-| Supply the reset and running input pins from board wiring | 1–2 | 0.3–0.4 |
+| Derive the active input pins from the board and a reset waveform | 1–3 | 0.8–1.5 |
+| Prove the reset bus cannot strobe RSYNC before acquisition | 1 | 0.2–0.5 |
 | Derive the clearing loop including stalled stores | 1 | 0.2–0.3 |
 | Close the running CPU relation and its startup seed | 3 | below 0.2 |
-| Derive clock-pad internals from the full CPU netlist | 0 | 0 |
+| Derive both internal clocks at raw samples from the two switch laws | 0 | 0 |
 
 In parallel, falsify the switch law on boot, race and arbitrary stalls
 and check for a joint history. Neither is a substitute for a proof.
@@ -1300,3 +1304,28 @@ VDEL, serializer drive and local electrical laws remain conditional.
   Stock Rattle passed in 350 s and the original cartridge returned
   `screen: proved` in 489 s. All 301 regenerated inputs matched SHA-256
   `259a96bdd4a45c383066a8b6d65f947d1badd95062e8f64437999307faf02e77`.
+
+### A common TIA switch law for pads and display
+
+* [TiaNetwork](../tools/terminals.py) reads all 4,535 switches in the
+  pinned 2,660-node netlist. It enumerates conducting routes and
+  charge storage for 298 single-gate plates, 171 feedback loops and
+  121 pairs. The level and retention rules remain physical premises.
+  They do not select a score, lane, CPU instruction or setup.
+* [Broadcast](Broadcast.antt) uses the initial part of one trace for
+  the pads. Its suffix supplies all the register probes for both
+  lanes. The proof shows that the first sample of a suffix satisfies
+  the static law with no fictitious prior state. The two-lane frame,
+  row and calibrated decoder conclusions use those probes directly.
+  Earlier local results keep their conditional interfaces.
+* The independent trace audit passed all 61,745,188 beam samples and
+  the transition from sample 653 to 654. Unconditional single-gate
+  retention would fail 102,117 times and unguarded pair retention
+  4,468 times. Applying the proposed pair law before acquisition
+  fails at sample 8 on 431, 695, 1446 and 1641. The proof starts
+  this law at acquisition plus 12 and still needs the earlier
+  divider and reset assumptions. All nine netlist and eighteen
+  integration mutations were rejected and the originals passed.
+  Stock Rattle passed in 431 s and the original cartridge returned
+  `screen: proved` in 482 s. All 302 regenerated inputs matched SHA-256
+  `2f0af9f03c154625f91ddc01347afd661c37dc6690ca99ac08dd192dc7d6412d`.

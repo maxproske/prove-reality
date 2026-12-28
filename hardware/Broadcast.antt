@@ -31,7 +31,9 @@ from Rattle.dragster.crate.proofs.TimerWrites use
   every as every-reload, next as next-reload
 from Rattle.dragster.crate.proofs.VerticalSync use times as completion-times
 from Rattle.dragster.crate.proofs.Transmitter use Video, scans, horizontal, vertical
-from Rattle.dragster.crate.proofs.PadNet use Switches as PadSwitches, Harness
+from Rattle.dragster.crate.proofs.PadNet use Harness, from-chip as pads-from-chip
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip as TiaChip, suffix as tia-suffix
+from Rattle.dragster.crate.proofs.RegisterNet use from-chip as registers-from-chip
 from Rattle.dragster.crate.proofs.ResetBoard use Board as ResetBoard, wired as board-lines, later as running-lines
 from Rattle.dragster.crate.proofs.VerticalSync use model as clear-window
 from Rattle.dragster.crate.proofs.VerticalMargins use margins as sides
@@ -218,11 +220,17 @@ CalibratedAt signal event a =
    (score picture ≡ time a / 100) × Shape picture × Located (adapt signal) event ×
    (display signal event ≡ Some (time a / 100)))
 
+-- The local lemmas expose exactly the probes they consume. After
+-- connection to one TIA trace the result is returned directly.
+abbrev pub Probes : Bool → Type 0 → Type 0 → Type 0
+Probes false P X = P → X
+Probes true P X = X
+
 -- Use the physical alternatives throughout. All inputs and outputs
 -- refer to this race, the selected lane and one unbroken scalar stream.
-abbrev pub Screen : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ) →
+abbrev pub ScreenFor : Bool → (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ) →
   Lane rom keys c d j n x → (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → Type 0
-Screen rom keys c d j n x lane beam cpu gain noise =
+ScreenFor full rom keys c d j n x lane beam cpu gain noise =
   let h = lane.0 in
   let b = bus rom keys in
   let s = run Machine b j c d in
@@ -244,8 +252,9 @@ Screen rom keys c d j n x lane beam cpu gain noise =
   ((Active flip mask-byte → Lit shade) × (Lit shade → Active flip mask-byte)) ×
   StripWrites cpu o hist × StripReads cpu o hist ×
   Reception setup w signal (6 * o) × (now < 6 * (run Machine b (j + n) c d).1.beam.now) ×
-  ((decimal calibrated : Bool) → RegisterSwitches beam (epoch rom keys c d) first lines decimal calibrated →
-  ((calibrated ≡ true →
+  ((decimal calibrated : Bool) →
+    Probes full (RegisterSwitches beam (epoch rom keys c d) first lines decimal calibrated)
+  (((calibrated ≡ true →
     let event = 6 * o + 1 + 3648 in
     Report rom a signal (6 * o) × Gaps (pad w 4) (pad w 5) hist ×
     (event < 6 * (run Machine b (j + n) c d).1.beam.now) ×
@@ -264,9 +273,13 @@ Screen rom keys c d j n x lane beam cpu gain noise =
   Glyph rom (tens_index a.high) (mask z 170) × Glyph rom (a.high % 16) (mask z 186) ×
   Glyph rom (a.mid / 16) (mask z 218) × Glyph rom (a.mid % 16) (mask z 234) ×
   ((y k : ℕ) → y < 8 → k ≤ 461 → 6 * o + 456 * y + k < 6 * (run Machine b (j + n) c d).1.beam.now) ×
-  (decimal ≡ true → Shape z × Located signal now × (displayed signal now ≡ Some (time a / 100))))))))) ×
+  (decimal ≡ true → Shape z × Located signal now × (displayed signal now ≡ Some (time a / 100)))))))))) ×
   (setup-at cpu o ≡ first) ×
   Values (λ _ k. shade 238 k) flip mask-byte
+
+abbrev pub Screen : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ) →
+  Lane rom keys c d j n x → (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → Type 0
+Screen = ScreenFor false
 
 pub screen : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ)
   (lane : Lane rom keys c d j n x) (beam cpu : ℕ → Wire) (gain noise : Stream) →
@@ -4125,8 +4138,8 @@ startup-loop rom keys c d tia chip extra before edges common warm transfer group
   (answer.0,attempts b p (w i) state.0 state.1 state.7 answer.1,answer.3.0.2,answer.3.0,late.0,late.3)
 
 -- One frame and two lanes on the original bus, with a shared television.
-abbrev pub Frame : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → ℕ → Type 0
-Frame rom keys c d cpu beam gain noise n =
+abbrev pub FrameFor : Bool → List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → ℕ → Type 0
+FrameFor full rom keys c d cpu beam gain noise n =
   let b = bus rom keys in
   let pc = λ (i : ℕ). (run Machine b i c d).0.pc in
   (c.pc ≡ vector rom) × Wired c ×
@@ -4141,8 +4154,38 @@ Frame rom keys c d cpu beam gain noise n =
   (let s = run Machine b j c d in
    ((run Machine b m c d).1 ≡ (run Machine b (m - j) s.0 s.1).1) ×
    (left : Lane rom keys c d j (m - j) 0) × (right : Lane rom keys c d j (m - j) 1) ×
-   Screen rom keys c d j (m - j) 0 left beam (running cpu) gain noise ×
-   Screen rom keys c d j (m - j) 1 right beam (running cpu) gain noise)
+   ScreenFor full rom keys c d j (m - j) 0 left beam (running cpu) gain noise ×
+   ScreenFor full rom keys c d j (m - j) 1 right beam (running cpu) gain noise)
+
+abbrev pub Frame : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → ℕ → Type 0
+Frame = FrameFor false
+
+-- All four combinations of decimal-point and palette evidence are
+-- available on the same TIA history. Neither lane chooses a netlist.
+from-chip-screen : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ)
+  (lane : Lane rom keys c d j n x) (beam cpu : ℕ → Wire) (gain noise : Stream) →
+  TiaChip beam → Screen rom keys c d j n x lane beam cpu gain noise →
+  ScreenFor true rom keys c d j n x lane beam cpu gain noise
+from-chip-screen rom keys c d j n x lane beam cpu gain noise chip h clean over =
+  let b = bus rom keys in let s = run Machine b j c d in
+  let first = release (run Machine b (lane.0.0.0.0 + 227) s.0 s.1).1.beam in
+  let o = release (run Machine b (lane.0.0.3 clean over).0 s.0 s.1).1.beam in
+  let row = h clean over in
+  (row.0,row.1,row.2,row.3,row.4,row.5,row.6,
+   λ dot tuned. row.7 dot tuned
+     (registers-from-chip beam chip (epoch rom keys c d) first (distance first o) dot tuned),
+   row.8,row.9)
+
+pub from-chip-frame : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (cpu beam : ℕ → Wire) (gain noise : Stream) (n : ℕ) →
+  TiaChip beam → Frame rom keys c d cpu beam gain noise n →
+  FrameFor true rom keys c d cpu beam gain noise n
+from-chip-frame rom keys c d cpu beam gain noise n chip h =
+  let j = h.4 in let m = h.5 in let both = h.12 in
+  (h.0,h.1,h.2,h.3,j,m,h.6,h.7,h.8,h.9,h.10,h.11,
+   (both.0,both.1,both.2,
+    from-chip-screen rom keys c d j (m - j) 0 both.1 beam (running cpu) gain noise chip both.3,
+    from-chip-screen rom keys c d j (m - j) 1 both.2 beam (running cpu) gain noise chip both.4))
 
 abbrev pub TimedFinish : ℕ → Car → Type 0
 TimedFinish v a = Recorded a × (0 < a.off) × (v ≡ time a / 100) × (557 ≤ v)
@@ -4334,9 +4377,9 @@ PaletteAt cpu initial setup = Lit (λ _ k. memory cpu initial (setup + 28) k % 2
 -- No instruction coordinates are needed for the observation. The
 -- lane byte is sampled at WSYNC, and its car is read at the next
 -- timer write. Both streams and all three RAM images share one CPU.
-abbrev pub StripRead : (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → (ℕ → ℕ) →
+abbrev pub StripReadFor : Bool → (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → (ℕ → ℕ) →
   ℕ → ℕ → ℕ → ℕ → Type 0
-StripRead beam cpu gain noise initial e t x o =
+StripReadFor full beam cpu gain noise initial e t x o =
   let f = car (memory cpu initial t) x in
   let signal = output (λ k. mix (beam k)) gain noise in
   let now = 6 * o + 3648 in let event = 6 * o + 1 + 3648 in
@@ -4347,19 +4390,38 @@ StripRead beam cpu gain noise initial e t x o =
    let lines = distance setup o in
    (Nearby (adapt signal) event q → display signal q ≡ Some v →
      (q ≡ event) × (6 * setup ≤ q) × FirstAfter cpu q t ×
-       (RegisterSwitches beam e setup lines false true → TimedFinish v f)) ×
+       Probes full (RegisterSwitches beam e setup lines false true) (TimedFinish v f)) ×
    (Nearby signal now q → displayed signal q ≡ Some v →
      (q ≡ now) × (6 * setup ≤ q) × FirstAfter cpu q t ×
-       (RegisterSwitches beam e setup lines false false →
-         PaletteAt cpu initial setup → TimedFinish v f))) ×
-  (RegisterSwitches beam e setup (distance setup o) true true →
-    CalibratedStrip signal cpu setup t o f)
+       Probes full (RegisterSwitches beam e setup lines false false)
+         (PaletteAt cpu initial setup → TimedFinish v f))) ×
+  Probes full (RegisterSwitches beam e setup (distance setup o) true true)
+    (CalibratedStrip signal cpu setup t o f)
+
+abbrev pub StripRead : (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → (ℕ → ℕ) →
+  ℕ → ℕ → ℕ → ℕ → Type 0
+StripRead = StripReadFor false
+
+from-chip-strip : (beam cpu : ℕ → Wire) (gain noise : Stream) (initial : ℕ → ℕ) (e t x o : ℕ) →
+  TiaChip beam → StripRead beam cpu gain noise initial e t x o →
+  StripReadFor true beam cpu gain noise initial e t x o
+from-chip-strip beam cpu gain noise initial e t x o h strip =
+  let setup = setup-at cpu o in
+  let rules = registers-from-chip beam h e setup (distance setup o) in
+  (strip.0,strip.1,strip.2,λ q v.
+    (λ near hit. let a = (strip.3 q v).0 near hit in (a.0,a.1,a.2,a.3 (rules false true)),
+     λ near hit. let a = (strip.3 q v).1 near hit in (a.0,a.1,a.2,a.3 (rules false false))),
+   strip.4 (rules true true))
+
+abbrev pub ObservedLaneFor : Bool → (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → (ℕ → ℕ) →
+  ℕ → ℕ → ℕ → ℕ → Type 0
+ObservedLaneFor full beam cpu gain noise initial e t o x =
+  let f = car (memory cpu initial t) x in
+  f.out ≡ 0 → 0x61 ≤ f.far → StripReadFor full beam cpu gain noise initial e t x o
 
 abbrev pub ObservedLane : (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → (ℕ → ℕ) →
   ℕ → ℕ → ℕ → ℕ → Type 0
-ObservedLane beam cpu gain noise initial e t o x =
-  let f = car (memory cpu initial t) x in
-  f.out ≡ 0 → 0x61 ≤ f.far → StripRead beam cpu gain noise initial e t x o
+ObservedLane = ObservedLaneFor false
 
 receive-strip : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
   (beam cpu : ℕ → Wire) (gain noise : Stream) →
@@ -4411,20 +4473,26 @@ receive-strip rom keys c d beam cpu gain noise bound reset valid code j m t u w 
          (sent.0,omega only (sent.0,rows.0,read.4),sent.2,sent.3),pulse.3)) in
   subst (StripRead beam cpu gain noise d.ram e t x) same show
 
-abbrev pub Observation : (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → (ℕ → ℕ) → ℕ → Type 0
-Observation beam cpu gain noise initial e =
+abbrev pub ObservationFor : Bool → (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → (ℕ → ℕ) → ℕ → Type 0
+ObservationFor full beam cpu gain noise initial e =
   (u w t : ℕ) → RowMarker cpu u w → FirstAfter cpu (6 * u) t →
   let x = memory cpu initial u 42 % 256 in
-  (u < e) ⊎ ((x < 2) × ObservedLane beam cpu gain noise initial e t (u + w) x)
+  (u < e) ⊎ ((x < 2) × ObservedLaneFor full beam cpu gain noise initial e t (u + w) x)
+
+abbrev pub Observation : (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → (ℕ → ℕ) → ℕ → Type 0
+Observation = ObservationFor false
 
 -- From a row signature alone, the first following timer reload exists.
 -- It supplies the RAM sample for the finish and the reading.
-abbrev pub ReceptionAtRow : (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → (ℕ → ℕ) → ℕ → Type 0
-ReceptionAtRow beam cpu gain noise initial e =
+abbrev pub ReceptionAtRowFor : Bool → (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → (ℕ → ℕ) → ℕ → Type 0
+ReceptionAtRowFor full beam cpu gain noise initial e =
   (u w : ℕ) → RowMarker cpu u w →
   let x = memory cpu initial u 42 % 256 in
   (u < e) ⊎ ((t : ℕ) × FirstAfter cpu (6 * u) t ×
-    (x < 2) × ObservedLane beam cpu gain noise initial e t (u + w) x)
+    (x < 2) × ObservedLaneFor full beam cpu gain noise initial e t (u + w) x)
+
+abbrev pub ReceptionAtRow : (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → (ℕ → ℕ) → ℕ → Type 0
+ReceptionAtRow = ReceptionAtRowFor false
 
 abbrev pub Airing : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → Type 0
 Airing rom keys c d cpu beam gain noise =
@@ -5869,6 +5937,17 @@ running-law p m law i =
   let j = 3 + (6 * suc (suc m) + (54 + (i + 9))) in
   subst (Chip all-transistors (p j)) (ap p omega) (law j)
 
+-- Pad contacts start at the first complete clock after acquisition.
+-- The displayed beam is a suffix with 66 more half-clocks and any
+-- number of complete reset clocks. The switch law is never restarted.
+running-tia : (s : ℕ → Wire) (m : ℕ) → TiaChip (skip s 2) →
+  TiaChip (later (skip s (suc (suc m))))
+running-tia s m h =
+  let k = 6 * m + 66 in
+  let shift : (λ i. skip s 2 (k + i)) ≡ later (skip s (suc (suc m))) =
+    fun_ext (λ i. ap s omega) in
+  subst TiaChip shift (tia-suffix (skip s 2) k h)
+
 cold-catalogue : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
   (initial : Machine) (chip tia : ℕ → Wire) (extra : ℕ) (gain noise : Stream) →
@@ -5885,7 +5964,7 @@ cold-catalogue : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   Responses rom (socket-origin raw) d.ram →
   Enabled cpu → (R : HeldData) → HeldRetain cpu 9 R → HeldActive cpu 9 R →
   R after.0 after.1.beam.now →
-  PadSwitches (skip s 2) → Harness (skip s 2) (skip (window tia chip) 2) → Bounds gain noise →
+  TiaChip (skip s 2) → Harness (skip s 2) (skip (window tia chip) 2) → Bounds gain noise →
   Catalogue rom keys c d vector-cpu beam gain noise ×
   (epoch rom keys c d ≡ elapsed w 67 + 13) × Clearing cpu w
 cold-catalogue rom bound lift fastest checks font program hw initial chip tia extra gain noise
@@ -5899,7 +5978,7 @@ cold-catalogue rom bound lift fastest checks font program hw initial chip tia ex
   let keys = samples cpu in
   let b = bus rom keys in let cut = run Machine b 1028 c d in
   let w = startup-waits extra in
-  let base = board-lines (skip s 2) (skip (window tia chip) 2) io tracks in
+  let base = board-lines (skip s 2) (skip (window tia chip) 2) (pads-from-chip (skip s 2) io) tracks in
   let board = running-board s (window tia chip) extra base in
   let gates = board.0 in let wires = board.1 in let ready = board.2 in let video = board.3 in
   let chip-law : Power (window tia chip) extra = λ i _. conduction i in
@@ -6036,28 +6115,50 @@ release-order cpu u w v k a b eq =
 
 -- One physical row determines exactly one first reload and one lane.
 -- Conversely each qualifying lane at any reload has exactly one row.
-abbrev pub EachRow : (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → (ℕ → ℕ) → ℕ → Type 0
-EachRow beam cpu gain noise initial e =
+abbrev pub EachRowFor : Bool → (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → (ℕ → ℕ) → ℕ → Type 0
+EachRowFor full beam cpu gain noise initial e =
   (u w : ℕ) → RowMarker cpu u w →
   let x = memory cpu initial u 42 % 256 in
   (t : ℕ) × FirstAfter cpu (6 * u) t ×
   ((s : ℕ) → FirstAfter cpu (6 * u) s → s ≡ t) ×
-  (x < 2) × ObservedLane beam cpu gain noise initial e t (u + w) x
+  (x < 2) × ObservedLaneFor full beam cpu gain noise initial e t (u + w) x
 
-abbrev pub EachLane : (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → (ℕ → ℕ) → ℕ → ℕ → ℕ → Type 0
-EachLane beam cpu gain noise initial e t x =
+abbrev pub EachRow : (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → (ℕ → ℕ) → ℕ → Type 0
+EachRow = EachRowFor false
+
+abbrev pub EachLaneFor : Bool → (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → (ℕ → ℕ) → ℕ → ℕ → ℕ → Type 0
+EachLaneFor full beam cpu gain noise initial e t x =
   let f = car (memory cpu initial t) x in
   f.out ≡ 0 → 0x61 ≤ f.far →
   (u : ℕ) × (w : ℕ) × RowMarker cpu u w × FirstAfter cpu (6 * u) t ×
   (memory cpu initial u 42 % 256 ≡ x) ×
   ((v k : ℕ) → RowMarker cpu v k → FirstAfter cpu (6 * v) t →
     memory cpu initial v 42 % 256 ≡ x → (v ≡ u) × (k ≡ w)) ×
-  StripRead beam cpu gain noise initial e t x (u + w)
+  StripReadFor full beam cpu gain noise initial e t x (u + w)
+
+abbrev pub EachLane : (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → (ℕ → ℕ) → ℕ → ℕ → ℕ → Type 0
+EachLane = EachLaneFor false
+
+abbrev pub ReceiverFor : Bool → (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → (ℕ → ℕ) → ℕ → Type 0
+ReceiverFor full beam cpu gain noise initial e =
+  EachRowFor full beam cpu gain noise initial e ×
+  ((t x : ℕ) → reload (pin cpu t) ≡ true → x < 2 → EachLaneFor full beam cpu gain noise initial e t x)
 
 abbrev pub Receiver : (ℕ → Wire) → (ℕ → Wire) → Stream → Stream → (ℕ → ℕ) → ℕ → Type 0
-Receiver beam cpu gain noise initial e =
-  EachRow beam cpu gain noise initial e ×
-  ((t x : ℕ) → reload (pin cpu t) ≡ true → x < 2 → EachLane beam cpu gain noise initial e t x)
+Receiver = ReceiverFor false
+
+pub from-chip-receiver : (beam cpu : ℕ → Wire) (gain noise : Stream) (initial : ℕ → ℕ) (e : ℕ) →
+  TiaChip beam → Receiver beam cpu gain noise initial e →
+  ReceiverFor true beam cpu gain noise initial e
+from-chip-receiver beam cpu gain noise initial e h rows =
+  let fill = from-chip-strip beam cpu gain noise initial e in
+  (λ u w marker.
+     let row = rows.0 u w marker in
+     (row.0,row.1,row.2,row.3,λ clean over.
+       fill row.0 (memory cpu initial u 42 % 256) (u + w) h (row.4 clean over)),
+   λ t x hit side clean over.
+     let lane = rows.1 t x hit side clean over in
+     (lane.0,lane.1,lane.2,lane.3,lane.4,lane.5,fill t x (lane.0 + lane.1) h lane.6))
 
 each-row : (beam cpu : ℕ → Wire) (gain noise : Stream) (initial : ℕ → ℕ) (e : ℕ) →
   ((u w : ℕ) → RowMarker cpu u w → e ≤ u) →
@@ -6118,14 +6219,17 @@ pub cold-requests : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 
   Responses rom (socket-origin raw) d.ram →
   Enabled cpu → (R : HeldData) → HeldRetain cpu 9 R → HeldActive cpu 9 R →
   R after.0 after.1.beam.now →
-  PadSwitches (skip s 2) → Harness (skip s 2) (skip (window tia chip) 2) → Bounds gain noise →
-  Airing rom keys c d vector-cpu beam gain noise
+  TiaChip (skip s 2) → Harness (skip s 2) (skip (window tia chip) 2) → Bounds gain noise →
+  Airing rom keys c d vector-cpu beam gain noise ×
+  ((e f l : ℕ) (dot tuned : Bool) → RegisterSwitches beam e f l dot tuned)
 cold-requests rom bound lift fastest checks font program hw initial chip tia extra gain noise
     cold edges common asserted high conduction devices
     socket enabled R save execute seed io tracks limits =
-  (cold-catalogue rom bound lift fastest checks font program hw initial chip tia extra gain noise
+  ((cold-catalogue rom bound lift fastest checks font program hw initial chip tia extra gain noise
     cold edges common asserted high conduction devices
-    socket enabled R save execute seed io tracks limits).0.0
+    socket enabled R save execute seed io tracks limits).0.0,
+   registers-from-chip (later (skip (window tia tia) (suc (suc extra))))
+     (running-tia (window tia tia) extra io))
 
 -- The last horizontal reset is at the 67th clear after the first.
 -- Its next CPU slot is the physical origin for both receiver paths.
@@ -6145,8 +6249,8 @@ pub cold-observations : (rom : List ℕ) → Bound rom → Lift rom → Fastest 
   Responses rom (socket-origin raw) d.ram →
   Enabled cpu → (R : HeldData) → HeldRetain cpu 9 R → HeldActive cpu 9 R →
   R after.0 after.1.beam.now →
-  PadSwitches (skip s 2) → Harness (skip s 2) (skip (window tia chip) 2) → Bounds gain noise →
-  Observation beam cpu gain noise d.ram (elapsed w 67 + 13)
+  TiaChip (skip s 2) → Harness (skip s 2) (skip (window tia chip) 2) → Bounds gain noise →
+  ObservationFor true beam cpu gain noise d.ram (elapsed w 67 + 13)
 cold-observations rom bound lift fastest checks font program hw initial chip tia extra gain noise
     cold edges common asserted high conduction devices
     socket enabled R save execute seed io tracks limits =
@@ -6155,7 +6259,14 @@ cold-observations rom bound lift fastest checks font program hw initial chip tia
   let h = cold-catalogue rom bound lift fastest checks font program hw initial chip tia extra gain noise
     cold edges common asserted high conduction devices
     socket enabled R save execute seed io tracks limits in
-  subst (Observation beam cpu gain noise initial.ram) h.1 h.0.0.9
+  let e = elapsed (startup-waits extra) 67 + 13 in
+  let old = subst (Observation beam cpu gain noise initial.ram) h.1 h.0.0.9 in
+  let physical = running-tia (window tia tia) extra io in
+  λ u w t marker next. elim (old u w t marker next) [
+    inl early ↦ inl early
+  | inr row ↦ inr (row.0,λ clean over.
+      from-chip-strip beam cpu gain noise initial.ram e t (memory cpu initial.ram u 42 % 256)
+        (u + w) physical (row.1 clean over)) ]
 
 -- The timer sample and lane number are outputs. The row marker
 -- is measured independently of the decoder and of those outputs.
@@ -6175,8 +6286,8 @@ pub cold-rows : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   Responses rom (socket-origin raw) d.ram →
   Enabled cpu → (R : HeldData) → HeldRetain cpu 9 R → HeldActive cpu 9 R →
   R after.0 after.1.beam.now →
-  PadSwitches (skip s 2) → Harness (skip s 2) (skip (window tia chip) 2) → Bounds gain noise →
-  ReceptionAtRow beam cpu gain noise d.ram (elapsed w 67 + 13)
+  TiaChip (skip s 2) → Harness (skip s 2) (skip (window tia chip) 2) → Bounds gain noise →
+  ReceptionAtRowFor true beam cpu gain noise d.ram (elapsed w 67 + 13)
 cold-rows rom bound lift fastest checks font program hw initial chip tia extra gain noise
     cold edges common asserted high conduction devices
     socket enabled R save execute seed io tracks limits =
@@ -6185,7 +6296,14 @@ cold-rows rom bound lift fastest checks font program hw initial chip tia extra g
   let h = cold-catalogue rom bound lift fastest checks font program hw initial chip tia extra gain noise
     cold edges common asserted high conduction devices
     socket enabled R save execute seed io tracks limits in
-  subst (ReceptionAtRow beam cpu gain noise initial.ram) h.1 h.0.0.10
+  let e = elapsed (startup-waits extra) 67 + 13 in
+  let old = subst (ReceptionAtRow beam cpu gain noise initial.ram) h.1 h.0.0.10 in
+  let physical = running-tia (window tia tia) extra io in
+  λ u w marker. elim (old u w marker) [
+    inl early ↦ inl early
+  | inr row ↦ inr (row.0,row.1,row.2,λ clean over.
+      from-chip-strip beam cpu gain noise initial.ram e row.0 (memory cpu initial.ram u 42 % 256)
+        (u + w) physical (row.3 clean over)) ]
 
 -- Both directions use physical markers alone. Every marker gives a
 -- reload and a lane. Qualification is checked at that reload, and
@@ -6206,8 +6324,8 @@ pub cold-receiver : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 
   Responses rom (socket-origin raw) d.ram →
   Enabled cpu → (R : HeldData) → HeldRetain cpu 9 R → HeldActive cpu 9 R →
   R after.0 after.1.beam.now →
-  PadSwitches (skip s 2) → Harness (skip s 2) (skip (window tia chip) 2) → Bounds gain noise →
-  Receiver beam cpu gain noise d.ram (elapsed w 67 + 13) × ColdWindows cpu w
+  TiaChip (skip s 2) → Harness (skip s 2) (skip (window tia chip) 2) → Bounds gain noise →
+  ReceiverFor true beam cpu gain noise d.ram (elapsed w 67 + 13) × ColdWindows cpu w
 cold-receiver rom bound lift fastest checks font program hw initial chip tia extra gain noise
     cold edges common asserted high conduction devices
     socket enabled R save execute seed io tracks limits =
@@ -6226,7 +6344,8 @@ cold-receiver rom bound lift fastest checks font program hw initial chip tia ext
     (rows,λ t x hit small. elim (h.0.0.6 t hit) [
       inl early ↦ absurd (omega only (pre.2 t hit,early,h.1))
     | inr found ↦ each-lane rom keys c d beam v gain noise t late rows found x small ]) in
-  (subst (Receiver beam cpu gain noise d.ram) h.1 live,pre)
+  let full = from-chip-receiver beam cpu gain noise d.ram e (running-tia (window tia tia) extra io) live in
+  (subst (ReceiverFor true beam cpu gain noise d.ram) h.1 full,pre)
 
 -- The three dark rows of a displayed decimal point are 5, 6 and 7.
 -- Its candidate centre sample must fall in the lane's scanlines.
@@ -6247,7 +6366,7 @@ pub cold-finish : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 �
   Responses rom (socket-origin raw) d.ram →
   Enabled cpu → (R : HeldData) → HeldRetain cpu 9 R → HeldActive cpu 9 R →
   R after.0 after.1.beam.now →
-  PadSwitches (skip s 2) → Harness (skip s 2) (skip (window tia chip) 2) → Bounds gain noise →
+  TiaChip (skip s 2) → Harness (skip s 2) (skip (window tia chip) 2) → Bounds gain noise →
   let signal = output (λ k. mix (beam k)) gain noise in
   let e = elapsed w 67 + 13 in
   (u k q v y : ℕ) → RowMarker cpu u k → display signal q ≡ Some v →
@@ -6259,8 +6378,7 @@ pub cold-finish : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 �
    f.out ≡ 0 → 0x61 ≤ f.far →
    let setup = setup-at cpu o in
    (e ≤ setup) × (setup + 231 ≤ o) × (o ≡ setup + 76 * suc (distance setup o)) ×
-   (RegisterSwitches beam e setup (distance setup o) true true →
-    (q ≡ start + 3648) × FirstAfter cpu q t ×
+   ((q ≡ start + 3648) × FirstAfter cpu q t ×
     Recorded f × (0 < f.off) × (v ≡ time f / 100) × (557 ≤ v)))
 cold-finish rom bound lift fastest checks font program hw initial chip tia extra gain noise
     cold edges common asserted high conduction devices
@@ -6271,8 +6389,8 @@ cold-finish rom bound lift fastest checks font program hw initial chip tia extra
   let row = h.0.0 u k marker in
   (row.0,row.1,row.3,λ clean over.
     let strip = row.4 clean over in
-    (strip.0,strip.1,strip.2,λ switches.
-      let result = (strip.4 switches).2 q v (y,low,top,lo,hi) seen in
+    (strip.0,strip.1,strip.2,
+      let result = strip.4.2 q v (y,low,top,lo,hi) seen in
       (result.0,result.2,result.3.0,result.3.1,result.3.2,result.3.3)))
 
 -- Start with an arbitrary calibrated output. Its clock and the pin
@@ -6297,7 +6415,7 @@ pub cold-decoded : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 �
   Responses rom (socket-origin raw) d.ram →
   Enabled cpu → (R : HeldData) → HeldRetain cpu 9 R → HeldActive cpu 9 R →
   R after.0 after.1.beam.now →
-  PadSwitches (skip s 2) → Harness (skip s 2) (skip (window tia chip) 2) → Bounds gain noise →
+  TiaChip (skip s 2) → Harness (skip s 2) (skip (window tia chip) 2) → Bounds gain noise →
   let signal = output (λ k. mix (beam k)) gain noise in
   let e = elapsed w 67 + 13 in
   (q v : ℕ) → display signal q ≡ Some v →
@@ -6307,8 +6425,7 @@ pub cold-decoded : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 �
    (let f = car (memory cpu d.ram t) x in
     f.out ≡ 0 → 0x61 ≤ f.far →
     let setup = setup-at cpu o in (e ≤ setup) × (setup + 231 ≤ o) × (o ≡ setup + 76 * suc (distance setup o)) ×
-    (RegisterSwitches beam e setup (distance setup o) true true →
-     (detector cpu q ≡ true) × (source-write cpu q ≡ u) × (source-wait cpu q ≡ k)))) ×
+    ((detector cpu q ≡ true) × (source-write cpu q ≡ u) × (source-wait cpu q ≡ k)))) ×
   ((detector cpu q ≡ false) ⊎
    (let u = source-write cpu q in let o = source-slot q in let x = memory cpu d.ram u 42 % 256 in
     (detector cpu q ≡ true) × RowMarker cpu u (source-wait cpu q) ×
@@ -6316,8 +6433,7 @@ pub cold-decoded : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 �
     (let f = car (memory cpu d.ram t) x in
      f.out ≡ 0 → 0x61 ≤ f.far →
      let setup = setup-at cpu o in (e ≤ setup) × (setup + 231 ≤ o) × (o ≡ setup + 76 * suc (distance setup o)) ×
-     (RegisterSwitches beam e setup (distance setup o) true true →
-      (q ≡ 6 * o + 1 + 3648) × FirstAfter cpu q t ×
+     ((q ≡ 6 * o + 1 + 3648) × FirstAfter cpu q t ×
       Recorded f × (0 < f.off) × (v ≡ time f / 100) × (557 ≤ v))))) ×
   ((t x : ℕ) → reload (pin cpu t) ≡ true → x < 2 →
    let f = car (memory cpu d.ram t) x in
@@ -6327,7 +6443,6 @@ pub cold-decoded : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 �
    ((w j : ℕ) → RowMarker cpu w j → FirstAfter cpu (6 * w) t →
      memory cpu d.ram w 42 % 256 ≡ x → (w ≡ u) × (j ≡ k)) ×
    (let o = u + k in let setup = setup-at cpu o in
-    RegisterSwitches beam e setup (distance setup o) true true →
     Relative signal cpu t o q v f))
 cold-decoded rom bound lift fastest checks font program hw initial chip tia extra gain noise
     cold edges common asserted high conduction devices
@@ -6347,7 +6462,7 @@ cold-decoded rom bound lift fastest checks font program hw initial chip tia extr
      let row = read u k q v hit.0 marker seen hit.1 hit.2 hit.3 hit.4 in
      (row.0,row.1,row.2,λ clean over.
        let h = row.3 clean over in
-       (h.0,h.1,h.2,λ gates. detect-complete cpu q u k marker (h.3 gates).0)),
+       (h.0,h.1,h.2,detect-complete cpu q u k marker h.3.0)),
    elim which [
      inl miss ↦ inl miss
    | inr hit ↦
@@ -6357,17 +6472,15 @@ cold-decoded rom bound lift fastest checks font program hw initial chip tia extr
        inr (hit,found.0,row.0,row.1,row.2,λ clean over.
          let h = row.3 clean over in
          let same = found.1 in
-         (grind_qf only (h.0,same),grind_qf only (h.1,same),grind_qf only (h.2,same),λ gates.
-           let result = h.3 (subst (λ o. RegisterSwitches
-             (later (skip (window tia tia) (suc (suc extra)))) (elapsed (startup-waits extra) 67 + 13)
-             (setup-at cpu o) (distance (setup-at cpu o) o) true true) (sym same) gates) in
+         (grind_qf only (h.0,same),grind_qf only (h.1,same),grind_qf only (h.2,same),
+           let result = h.3 in
            (omega only (result.0,same),result.1,result.2,result.3,result.4,result.5))) ],
    λ t x written small clean over.
      let lane = receiver.0.1 t x written small clean over in
      let o = lane.0 + lane.1 in
-     (lane.0,lane.1,lane.2,lane.3,lane.4,lane.5,λ gates.
+     (lane.0,lane.1,lane.2,lane.3,lane.4,lane.5,
        classify-reading signal cpu (setup-at cpu o) t o (car (memory cpu d.ram t) x)
-         (lane.6.4 gates) q v seen))
+         lane.6.4 q v seen))
 
 -- Retain the original indexed theorem as a projection.
 pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
@@ -6386,13 +6499,18 @@ pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 16
   Responses rom (socket-origin raw) d.ram →
   Enabled cpu → (R : HeldData) → HeldRetain cpu 9 R → HeldActive cpu 9 R →
   R after.0 after.1.beam.now →
-  PadSwitches (skip s 2) → Harness (skip s 2) (skip (window tia chip) 2) → Bounds gain noise →
+  TiaChip (skip s 2) → Harness (skip s 2) (skip (window tia chip) 2) → Bounds gain noise →
   (k n : ℕ) → let pc = λ (i : ℕ). (run Machine b i c d).0.pc in
   k ≤ n → pc k ≡ TOP → pc n ≡ 0xF226 →
-  Frame rom keys c d vector-cpu beam gain noise n
+  FrameFor true rom keys c d vector-cpu beam gain noise n
 cold-television rom bound lift fastest checks font program hw initial chip tia extra gain noise
     cold edges common asserted high conduction devices
     socket enabled R save execute seed io tracks limits k n le top end =
-  (cold-catalogue rom bound lift fastest checks font program hw initial chip tia extra gain noise
+  let beam = later (skip (window tia tia) (suc (suc extra))) in
+  let v = vector-phase (skip (cpu-window tia chip) (suc (suc extra))) in
+  let cpu = running v in
+  let report = (cold-catalogue rom bound lift fastest checks font program hw initial chip tia extra gain noise
     cold edges common asserted high conduction devices
-    socket enabled R save execute seed io tracks limits).0.1 k n le top end
+    socket enabled R save execute seed io tracks limits).0.1 k n le top end in
+  from-chip-frame rom (samples cpu) (registers (cpu 5)) (cold-state initial extra beam) v beam gain noise n
+    (running-tia (window tia tia) extra io) report
