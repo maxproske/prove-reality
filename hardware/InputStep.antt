@@ -1,0 +1,155 @@
+-- Compose the local results for arbitrary back-to-back reads. The
+-- classification uses only the raw samples. No corrected clock or
+-- inductively assumed program counter is used to choose the windows.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, cond, leb, refl, inl, inr, ◌≡◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.physical.specs.Lemmas.CpuConduction use Chip
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.InputPins use Same
+from Rattle.dragster.crate.proofs.InputBank use capture, align, skew, channel
+from Rattle.dragster.crate.proofs.InputCone use same
+from Rattle.dragster.crate.proofs.InputGate use fixed
+from Rattle.dragster.crate.proofs.InputCell use Open
+from Rattle.dragster.crate.proofs.InputKeeper use entering, through, continuing, unchanged
+from Rattle.dragster.crate.proofs.InputPhase use
+  late, mark, normal, agree, phase, begins, clear, set, source, initial as early
+from Rattle.dragster.crate.proofs.InputShift use Edge, Result, any, before, close, reopen
+
+abbrev pub Law : Bool → Wire → Wire → Type 0
+Law flip v w = (flip ≡ false → Chip switches v w) × (flip ≡ true → Edge v w)
+
+pub weaken : (b : Bool) (v w : Wire) → Chip switches v w → Law b v w
+weaken b v w h = (λ _. h,λ _. any v w h)
+
+abbrev pub sampled : Pads → ℕ → Pads
+sampled p r i = cond (late p r i) (capture (p i) (p (i + 1))) (normal p r i)
+
+quiet : (p : Pads) (r i : ℕ) → late p r i ≡ false → sampled p r i ≡ normal p r i
+quiet p r i h = ap (λ b. cond b (capture (p i) (p (i + 1))) (normal p r i)) h
+
+shifted : (p : Pads) (r i : ℕ) → late p r i ≡ true →
+  sampled p r i ≡ capture (p i) (p (i + 1))
+shifted p r i h = ap (λ b. cond b (capture (p i) (p (i + 1))) (normal p r i)) h
+
+pub initial : (p : Pads) (r i : ℕ) → i < r + 103 → sampled p r i ≡ p i
+initial p r i small =
+  let off : leb (r + 103) i ≡ false = grind only small in
+  quiet p r i (grind_qf only off) ∙ early p r i (omega only small)
+
+pub stable : (p : Pads) (r : ℕ) →
+  ((i : ℕ) → r + 103 ≤ i → Chip switches (p i) (p (i + 1))) →
+  (i : ℕ) → sampled p r i ≡ p i
+stable p r law i =
+  let no-shift : (j : ℕ) → late p r j ≡ false = λ j.
+    let cases : (late p r j ≡ true) ⊎ (late p r j ≡ false) = grind_qf in
+    elim cases [
+      inl bit ↦
+        let ok : leb (r + 103) j ≡ true = grind_qf only bit in
+        let kept = unchanged (p j) (p (j + 1)) (law j (grind only ok))
+          (grind_qf only bit) (grind_qf only bit) in
+        absurd (grind_qf only (bit,kept))
+    | inr idle ↦ idle ] in
+  let no-mark : mark p r i ≡ false =
+    grind_qf only (no-shift (i - 1),no-shift (i - 2),no-shift (i - 3)) in
+  quiet p r i (no-shift i) ∙ clear p r i no-mark
+
+pub preserve : (p : Pads) (r : ℕ) → Same p (sampled p r)
+preserve p r =
+  (λ i n away.
+    let cases : (late p r i ≡ true) ⊎ (late p r i ≡ false) = grind_qf in
+    elim cases [
+      inl edge ↦ ap (λ t. t n) (shifted p r i edge) ∙ same (p i) (p (i + 1)) n away
+    | inr idle ↦ ap (λ t. t n) (quiet p r i idle) ∙
+        agree p r i n (grind_qf only away) ],
+   λ i n keep free.
+     let off : late p r i ≡ false = grind_qf only keep in
+     ap (λ t. t n) (quiet p r i off) ∙ agree p r i n (grind_qf only free))
+
+move : (v w a b x y : Wire) → a ≡ x → b ≡ y → Result v w x y → Result v w a b
+move v w a b x y h k r =
+  subst (λ m. Result v w m b) (sym h) (subst (Result v w x) (sym k) r)
+
+-- Stop just before a possible new high-phase correction. The raw
+-- instruction latch may still be masked on the destination sample.
+transition : (p : Pads) (r i : ℕ) →
+  let v = p i in let w = p (i + 1) in
+  Law (late p r i) v w → Result v w (sampled p r i) (normal p r (i + 1))
+transition p r i law =
+  let v = p i in let w = p (i + 1) in let j = i + 1 in
+  let a = sampled p r i in let b = normal p r j in
+  let which : (late p r i ≡ true) ⊎ (late p r i ≡ false) = grind_qf in
+  let old : (mark p r i ≡ true) ⊎ (mark p r i ≡ false) = grind_qf in
+  let now : (mark p r j ≡ true) ⊎ (mark p r j ≡ false) = grind_qf in
+  elim which [
+    inl edit ↦
+      let x = capture v w in let off : w 943 ≡ false = grind_qf only edit in
+      elim now [
+        inl hit ↦
+          move v w a b x (align w) (shifted p r i edit) (set p r j hit)
+            (close v w x (align w) (same v w) (inr ((phase p r j hit).1,refl))
+              off (law.1 edit) (entering v w))
+      | inr direct ↦
+          let consistent : skew w ≡ false =
+            let both : (skew w ≡ false) ⊎ (skew w ≡ true) = grind_qf in
+            elim both [
+              inl ok ↦ ok
+            | inr bad ↦ let yes-bit = begins p r i (grind_qf only (edit,bad)) in
+                absurd (grind_qf only (yes-bit,direct)) ] in
+          move v w a b x w (shifted p r i edit) (clear p r j direct)
+            (close v w x w (same v w) (inl refl) off (law.1 edit) (through v w consistent)) ]
+  | inr idle ↦
+    let raw = law.0 idle in
+    elim old [
+      inl prev ↦
+        let ctrl = phase p r i prev in let x = align v in
+        let first = quiet p r i idle ∙ set p r i prev in
+        let same-v = fixed v x (λ n away. ap (λ f. cond f (v (channel n)) (v n)) away) in
+        elim now [
+          inl next ↦
+            let mask = (phase p r j next).1 in
+            let off : w 943 ≡ false = grind_qf only mask in
+            move v w a b x (align w) first (set p r j next)
+              (close v w x (align w) same-v (inr (mask,refl)) off (any v w raw)
+                (continuing v w raw (grind_qf only ctrl.1) off))
+        | inr stop ↦
+            let hi : w 943 ≡ true = grind_qf only (ctrl.2,stop) in
+            move v w a b x w first (clear p r j stop) (reopen v w x same-v hi raw) ]
+    | inr past ↦
+       elim now [
+         inl hit ↦ let conflict = source p r i past hit in absurd (grind_qf only (conflict,idle))
+       | inr out ↦ move v w a b v w (quiet p r i idle ∙ clear p r i past)
+           (clear p r j out) (raw,λ rule. rule) ] ] ]
+
+sample : (p : Pads) (r i : ℕ) →
+  let v = p i in let w = p (i + 1) in
+  Law (late p r i) v w → Result v w (sampled p r i) (sampled p r (i + 1))
+sample p r i law =
+  let v = p i in let j = i + 1 in let w = p j in let z = p (j + 1) in
+  let a = sampled p r i in let b = sampled p r j in
+  let left = transition p r i law in
+  let which : (late p r j ≡ true) ⊎ (late p r j ≡ false) = grind_qf in
+  elim which [
+    inl next ↦
+      let ctrl : Open w = grind_qf only next in
+      let old : mark p r j ≡ false =
+        let which : (mark p r j ≡ true) ⊎ (mark p r j ≡ false) = grind_qf in
+        elim which [
+          inl hit ↦ let bad = (phase p r j hit).1 in absurd (grind_qf only (ctrl.0,bad))
+        | inr diff ↦ diff ] in
+      let known = move v w a w a (normal p r j) refl (sym (clear p r j old)) left in
+      let shifted-w = before a w z known.0 ctrl in
+      move v w a b a (capture w z) refl (shifted p r j next)
+        (shifted-w.0,λ rule. shifted-w.1 (known.1 rule))
+  | inr no-edit ↦ move v w a b a (normal p r j) refl (quiet p r j no-edit) left ]
+
+pub step : (p : Pads) (r k : ℕ) → 0 < k →
+  Law (late p r (k - 1)) (p (k - 1)) (p k) →
+  Result (p (k - 1)) (p k) (sampled p r (k - 1)) (sampled p r k)
+step p r k pos =
+  let i = k - 1 in
+  let eq : i + 1 ≡ k = omega only pos in
+  subst (λ j. Law (late p r i) (p i) (p j) →
+     Result (p i) (p j) (sampled p r i) (sampled p r j)) eq (sample p r i)

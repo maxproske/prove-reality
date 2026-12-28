@@ -1,0 +1,122 @@
+-- Transfer both the calibrated finish and raw ADC statements.
+-- Move the detector and the previous strip check back to the original
+-- CPU pads, keeping the same lane records and every observed event.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  ℕ, true, false, inl, inr, ◌⊎◌, ◌≡◌, ◌+◌, ◌*◌, ◌%◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.types use frame-Car as Car
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Continuous use Machine
+from Rattle.dragster.crate.proofs.SocketBus use Ram, memory
+from Rattle.dragster.crate.proofs.StartupMatch use initial as cold-state
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.ColdRun use running, TimedFinish, Relative
+from Rattle.dragster.crate.proofs.ReleaseHistory use start, Result, index, waits, screen-at, vector-at
+from Rattle.dragster.crate.proofs.ReleaseScreen use Readings, FinishAt
+from Rattle.dragster.crate.proofs.StripPins use
+  source-write, source-wait, detector, detected, complete
+from Rattle.dragster.crate.proofs.CableRead use Previous
+from Rattle.dragster.crate.proofs.InputPins use Same
+from Rattle.dragster.crate.proofs.InputBoard use recognized-at, suffix
+from Rattle.dragster.crate.proofs.BoardNet use cut
+from Rattle.dragster.crate.proofs.InputObservations use
+  Visible, reverse, observed, marker, load, timer, ram-at, setup
+
+choice : (p q : Pads) → Visible p q → (m : Ram) (u : ℕ) →
+  memory p m u 42 % 256 ≡ memory q m u 42 % 256
+choice p q h m u = ap (λ a. a 42 % 256) (ram-at p q h m u)
+
+state : (p q : Pads) → Visible p q → (m : Ram) (t x : ℕ) →
+  car (memory p m t) x ≡ car (memory q m t) x
+state p q h m t x = ap (λ a. car a x) (ram-at p q h m t)
+
+relative : (signal : Stream) (p q : Pads) → Visible p q →
+  (t o z v : ℕ) (f : Car) → Relative signal p t o z v f → Relative signal q t o z v f
+relative signal p q h t o z v f result =
+  elim result [
+    inl earlier ↦ inl earlier
+  | inr rest ↦ inr (elim rest [
+      inl later ↦ inl later
+    | inr near ↦ inr (elim near [
+        inl event ↦ inl (event.0,timer p q h z t event.1,event.2)
+      | inr blank ↦ inr blank ]) ]) ]
+
+pub finish : (initial : Machine) (tv : Pads) (signal : Stream) (n extra : ℕ) (before after : Pads) →
+  Visible (running before) (running after) → FinishAt initial tv signal n extra before →
+  FinishAt initial tv signal n extra after
+finish initial tv signal n extra before after h old u k q v y raw match seen low top lo hi =
+  let p = running before in let w = running after in
+  let d = cold-state initial extra (screen-at tv n) in
+  let mark = marker w p (reverse p w h) u k raw in
+  let row = old u k q v y mark match seen low top lo hi in
+  let t = row.0 in let x = memory p d.ram u 42 % 256 in
+  let lane = choice p w h d.ram u in
+  let eq = state p w h d.ram t x ∙ ap (car (memory w d.ram t)) lane in
+  (t,timer p w h (6 * u) t row.1,omega only (lane,row.2),λ clean over.
+    let strip = row.3 (ap (λ f. f.out) eq ∙ clean) (grind only (eq,over)) in
+    let same = setup p w h (u + k) in let read = strip.3 in
+    let final = subst (TimedFinish v) eq (read.2,read.3,read.4,read.5) in
+    (omega only (strip.0,same),omega only (strip.1,same),grind_qf only (strip.2,same),
+     (read.0,timer p w h q t read.1,final.0,final.1,final.2,final.3)))
+
+pub transfer : (initial : Machine) (tv : Pads) (signal : Stream) (n extra : ℕ) (before after : Pads) →
+  Visible (running before) (running after) → Readings initial tv signal n extra before →
+  Readings initial tv signal n extra after
+transfer initial tv signal n extra before after h old =
+  let p = running before in let cpu = running after in let back = reverse p cpu h in
+  let beam = screen-at tv n in let d = cold-state initial extra beam in
+  let read = finish initial tv signal n extra before after h old.0 in
+  (read,λ q v match previous seen.
+    let which : (detector cpu q ≡ false) ⊎ (detector cpu q ≡ true) = grind_qf in
+    let history : Previous beam p signal q =
+      λ u k rows mark. previous u k rows (marker p cpu h u k mark) in
+    let physical = (old.1 q v match history seen).2 in
+    (λ u k mark hit.
+       let row = read u k q v hit.0 mark match seen hit.1 hit.2 hit.3 hit.4 in
+       (row.0,row.1,row.2,λ clean over.
+         let lane = row.3 clean over in
+         (lane.0,lane.1,lane.2,complete cpu q u k mark lane.3.0)),
+     elim which [
+       inl miss ↦ inl miss
+     | inr hit ↦
+         let u = source-write cpu q in let k = source-wait cpu q in
+         let found = detected cpu q hit in
+         let row = read u k q v 5 found.0 match seen omega omega
+           (omega only found.1) (omega only found.1) in
+         inr (hit,found.0,row.0,row.1,row.2,λ clean over.
+           let lane = row.3 clean over in let same = found.1 in
+           (grind_qf only (lane.0,same),grind_qf only (lane.1,same),grind_qf only (lane.2,same),
+             let result = lane.3 in
+             (omega only (result.0,same),result.1,result.2,result.3,result.4,result.5))) ],
+     λ t x reloaded small clean over.
+       let eq = state p cpu h d.ram t x in
+       let row = physical t x (load p cpu h t ∙ reloaded) small
+         (ap (λ f. f.out) eq ∙ clean) (grind only (eq,over)) in
+       let u = row.0 in let k = row.1 in
+       let result = relative signal p cpu h t (u + k) q v (car (memory p d.ram t) x) row.6 in
+       (u,k,marker p cpu h u k row.2,timer p cpu h (6 * u) t row.3,
+        sym (choice p cpu h d.ram u) ∙ row.4,
+        λ a j mark first selected.
+          row.5 a j (marker cpu p back a j mark) (timer cpu p back (6 * a) t first)
+            (choice p cpu h d.ram a ∙ selected),
+        subst (Relative signal cpu t (u + k) q v) eq result)))
+
+pub restore : (initial : Machine) (tv p q : Pads) (delay : ℕ) (signal : Stream) →
+  Same p q → Result tv q (start tv q delay) (Readings initial tv signal) →
+  Result tv p (start tv p delay) (Readings initial tv signal)
+restore initial tv p q delay signal h old =
+  let t = start tv p delay in let n = index tv t in
+  let aligned = subst (λ z. Result tv q z (Readings initial tv signal))
+    (recognized-at tv p q delay h) old in
+  let a = vector-at tv p n in let b = vector-at tv q n in
+  transfer initial tv signal n (waits tv t) b a
+    (reverse (running a) (running b) (observed tv p q n h)) aligned
+
+pub restore-at : (initial : Machine) (tv p q : Pads) (k delay : ℕ) (signal : Stream) →
+  let b = cut tv k in let u = cut p k in let v = cut q k in
+  Same p q → Result b v (start b v delay) (Readings initial b signal) →
+  Result b u (start b u delay) (Readings initial b signal)
+restore-at initial tv p q k delay signal h =
+  restore initial (cut tv k) (cut p k) (cut q k) delay signal (suffix p q k h)

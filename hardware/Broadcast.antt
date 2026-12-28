@@ -2,7 +2,7 @@
 -- state at 854 determines which high the CPU recognized. The displayed
 -- digits and race state use those same physical CPU and TIA histories.
 from RattleGenerated.Prelude use
-  ℕ, List, true, ◌≡◌, ◌+◌, ◌≤◌
+  ℕ, List, true, ◌≡◌, ◌+◌, ◌-◌, ◌≤◌
 from Rattle.cpu.specs.Step use run
 from Rattle.dragster.specs.Bound use Bound, Lift, TOP
 from Rattle.dragster.specs.Rules use Fastest
@@ -10,19 +10,26 @@ from Rattle.dragster.specs.Scope use Hardware, Kernel, Stages
 from Rattle.dragster.specs.Video use Font, Program
 from Rattle.dragster.crate.proofs.Continuous use Machine, bus
 from Rattle.dragster.crate.proofs.Processor use Pads
-from Rattle.dragster.crate.proofs.BoardNet use Wiring
+from std.Path use subst, sym
+from Rattle.dragster.crate.proofs.BoardNet use Wiring, cut
 from Rattle.dragster.crate.proofs.MemoryBoard use Contacts as MemoryPins
-from Rattle.dragster.crate.proofs.ReleaseClock use Power
-from Rattle.dragster.crate.proofs.ReleaseHistory use
-  start as recognized-at, index, waits, vector-at, screen-at, Result
-from Rattle.dragster.crate.proofs.ReleaseScreen use Readings, physical
-from Rattle.dragster.crate.proofs.OneClock use catalogue as all-frames, readings
+from Rattle.dragster.crate.proofs.ReleaseClock use effective
+from Rattle.dragster.crate.proofs.ReleaseHistory use start, index, waits, vector-at, screen-at, Result
+from Rattle.dragster.crate.proofs.ReleaseScreen use Readings
+from Rattle.dragster.crate.proofs.OscillatorPhase use Alternates, phase, threshold
+from Rattle.dragster.crate.proofs.OscillatorAlignment use television as frames, readings
+from Rattle.dragster.crate.proofs.InputPower use Acquisition as CpuChip, power
+from Rattle.dragster.crate.proofs.InputStep use sampled, preserve
+from Rattle.dragster.crate.proofs.InputBoard use wiring, pulse, memory as memory-pins, timing,
+  recognized-at, suffix, state
+from Rattle.dragster.crate.proofs.InputObservations use aligned
+from Rattle.dragster.crate.proofs.InputReadings use restore-at
+from Rattle.dragster.crate.proofs.InputStrips use restore
 from Rattle.dragster.crate.proofs.StartupMatch use initial as cold-state
 from Rattle.dragster.crate.proofs.SocketBus use samples
 from Rattle.dragster.crate.proofs.ReceiverLock use Stream
 from Rattle.dragster.crate.proofs.Filter use Bounds
 from Rattle.dragster.crate.proofs.TiaNetwork use Chip as TiaChip
-from Rattle.dragster.crate.proofs.TiaClock use Oscillator
 from Rattle.driver.specs use Certified
 
 -- Keep the earlier interface available for proofs at ordinary release.
@@ -57,37 +64,65 @@ pub from Rattle.dragster.crate.proofs.ColdRun use
   from-chip-receiver, each-row, each-lane, cold-requests, cold-observations, cold-rows,
   cold-receiver, cold-finish, cold-decoded, cold-television as regular-television
 
--- The complete indexed frame statement, including both lane records.
+pub from Rattle.dragster.crate.proofs.ResetFrame use
+  cold-television as direct-television, cold-readings as direct-readings
+
+-- Allow either initial oscillator level and input changes during
+-- the closing phase of a peripheral read. Keep every cartridge and
+-- RAM bit. Both screen proofs also use the original CPU contacts.
 pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
   (initial : Machine) (die tv : Pads) (delay : ℕ) (gain noise : Stream) →
-  let res-at = earliest-reset tv + delay in let t = recognized-at tv die delay in
-  let offset = index tv t in let extra = waits tv t in
-  let v = vector-at tv die offset in let beam = screen-at tv offset in
-  let cpu = running v in let keys = samples cpu in
-  let d = cold-state initial extra beam in let c = registers (cpu 5) in
-  Oscillator tv → Wiring tv die → Pulse die res-at → Power die res-at →
-  MemoryPins rom die (t + 42) → Certified → TiaChip tv → Bounds gain noise →
-  (k n : ℕ) → let pc = λ (i : ℕ). (run Machine (bus rom keys) i c d).0.pc in
-  k ≤ n → pc k ≡ TOP → pc n ≡ 0xF226 →
-  FrameFor true rom keys c d v beam gain noise n
+  let r = threshold tv + delay in let q = sampled die r in
+  let k = phase tv in let b = cut tv k in let p = cut die k in let a = cut q k in
+  let t = start b a delay in let slot = index b t in
+  let v = vector-at b a slot in let beam = screen-at b slot in
+  let cpu = running v in let keys = samples cpu in let raw = running (vector-at b p slot) in
+  let d = cold-state initial (waits b t) beam in let c = registers (cpu 5) in
+  Alternates tv → Wiring tv die → Pulse die r → CpuChip die r →
+  MemoryPins rom die (effective die r + 42) → Certified → TiaChip tv → Bounds gain noise →
+  (i n : ℕ) → let pc = λ (j : ℕ). (run Machine (bus rom keys) j c d).0.pc in
+  i ≤ n → pc i ≡ TOP → pc n ≡ 0xF226 →
+  (frame : FrameFor true rom keys c d v beam gain noise n) ×
+  (let j = frame.4 in let span = frame.5 - j in let lanes = frame.12 in
+   (t ≡ start b p delay) × (c ≡ registers (raw 5)) ×
+   ScreenFor true rom keys c d j span 0 lanes.1 beam raw gain noise ×
+   ScreenFor true rom keys c d j span 1 lanes.2 beam raw gain noise)
 cold-television rom bound lift fastest checks font program hw initial die tv delay gain noise
-    tick tracks pulse powered socket checked io limits k n le top end =
-  let t = recognized-at tv die delay in let offset = index tv t in
-  let v = vector-at tv die offset in let beam = screen-at tv offset in
-  let cpu = running v in
-  let report = all-frames rom bound lift fastest checks font program hw initial die tv delay gain noise
-    tick tracks pulse powered socket checked io limits in
-  from-chip-frame rom (samples cpu) (registers (cpu 5)) (cold-state initial (waits tv t) beam)
-    v beam gain noise n (physical tv offset io) (report.0.1 k n le top end)
+    tick tracks line silicon socket checked io limits i n le top end =
+  let r = threshold tv + delay in let q = sampled die r in
+  let same = preserve die r in
+  let k = phase tv in let b = cut tv k in let p = cut die k in let a = cut q k in
+  let common = suffix die q k same in
+  let t = start b a delay in let slot = index b t in
+  let v = vector-at b a slot in let beam = screen-at b slot in
+  let cpu = running v in let keys = samples cpu in let raw = running (vector-at b p slot) in
+  let d = cold-state initial (waits b t) beam in let c = registers (cpu 5) in
+  let card = subst (λ x. MemoryPins rom q (x + 42)) (sym (timing die q r same))
+    (memory-pins rom die q (effective die r + 42) same socket) in
+  let f = frames rom bound lift fastest checks font program hw initial q tv delay gain noise
+    tick (wiring tv die q same tracks) (pulse die q r same line) (power die r silicon)
+    card checked io limits i n le top end in
+  let j = f.4 in let span = f.5 - j in let lanes = f.12 in
+  (f,(recognized-at b p a delay common,state raw cpu (aligned b p a slot common) 5,
+    restore true rom keys c d j span 0 lanes.1 beam b p a slot gain noise common lanes.3,
+    restore true rom keys c d j span 1 lanes.2 beam b p a slot gain noise common lanes.4))
 
--- The raw ADC statement uses local calibration at the relevant taps.
--- Readings includes both marker directions and each completed lane.
+-- No auxiliary CPU history occurs in the observer's statement.
 pub cold-readings : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
   (initial : Machine) (die tv : Pads) (delay : ℕ) (signal : Stream) →
-  let res-at = earliest-reset tv + delay in let t = recognized-at tv die delay in
-  Oscillator tv → Wiring tv die → Pulse die res-at → Power die res-at →
-  MemoryPins rom die (t + 42) → Certified → TiaChip tv →
-  Result tv die t (Readings initial tv signal)
-cold-readings = readings
+  let k = phase tv in let b = cut tv k in let p = cut die k in
+  let r = threshold tv + delay in let t = start b p delay in
+  Alternates tv → Wiring tv die → Pulse die r → CpuChip die r →
+  MemoryPins rom die (effective die r + 42) → Certified → TiaChip tv →
+  Result b p t (Readings initial b signal)
+cold-readings rom bound lift fastest checks font program hw initial die tv delay signal
+    tick tracks line silicon socket checked io =
+  let r = threshold tv + delay in let q = sampled die r in
+  let same = preserve die r in
+  let card = subst (λ x. MemoryPins rom q (x + 42)) (sym (timing die q r same))
+    (memory-pins rom die q (effective die r + 42) same socket) in
+  restore-at initial tv die q (phase tv) delay signal same
+    (readings rom bound lift fastest checks font program hw initial q tv delay signal
+      tick (wiring tv die q same tracks) (pulse die q r same line) (power die r silicon) card checked io)

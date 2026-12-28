@@ -1,0 +1,90 @@
+-- ScreenFor retains the original TIA, every scalar probe and the
+-- same lane witness while transporting the strip contacts to the
+-- physically observed CPU. This works at either lane index.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, None, Some, [], ◌∷◌, ◌+◌, ◌≡◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.Readout use Lane
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.Observe use History, schedule, Observed, tap, empty
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.StripSelect use Reads, Writes
+from Rattle.dragster.crate.proofs.ColdRun use ScreenFor, running
+from Rattle.dragster.crate.proofs.ReleaseHistory use start, index, screen-at, vector-at
+from Rattle.dragster.crate.proofs.SocketBus use Ram, memory
+from Rattle.dragster.crate.proofs.StripPins use setup-at, detector, source-write, source-wait
+from Rattle.dragster.crate.proofs.LocalSignal use fitted, gains, errors, Match, Tap
+from Rattle.dragster.crate.proofs.Calibration use display
+from Rattle.dragster.crate.proofs.InputPins use Same
+from Rattle.dragster.crate.proofs.InputBoard use recognized-at
+from Rattle.dragster.crate.proofs.InputObservations use Visible, reverse, observed, ram-at, source, setup
+
+pub reads : (p q : Pads) → Visible p q → (o : ℕ) (xs : History) → Reads p o xs → Reads q o xs
+reads p q h o [] rd = rd
+reads p q h o (None ∷ xs) rd =
+  (reads p q h o xs rd.0,sym (h (o + (schedule 0 xs).tick + 1)).0 ∙ rd.1)
+reads p q h o (Some (a,v) ∷ xs) rd =
+  (reads p q h o xs rd.0,λ j lo hi. sym (h (o + j + 1)).0 ∙ rd.1 j lo hi)
+
+pub writes : (p q : Pads) → Visible p q → (o : ℕ) (xs : History) → Writes p o xs → Writes q o xs
+writes p q h o [] wr = wr
+writes p q h o (None ∷ xs) wr = writes p q h o xs wr
+writes p q h o (Some (a,v) ∷ xs) wr =
+  let ok = h (o + (schedule 0 xs).tick + 1) in
+  (writes p q h o xs wr.0,
+   (sym ok.2 ∙ wr.1.0,sym (ok.3 wr.1.2) ∙ wr.1.1,sym ok.0 ∙ wr.1.2))
+
+pub transfer : (full : Bool) (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ)
+  (lane : Lane rom keys c d j n x) (beam p q : Pads) (gain noise : Stream) →
+  Visible p q → ScreenFor full rom keys c d j n x lane beam p gain noise →
+  ScreenFor full rom keys c d j n x lane beam q gain noise
+transfer full rom keys c d j n x lane beam p q gain noise h old clean over =
+  let a = old clean over in let b = bus rom keys in let s = run Machine b j c d in
+  let entry = run Machine b (lane.0.0.3 clean over).0 s.0 s.1 in
+  let o = release entry.1.beam in
+  let hist = (run (Observed Machine) (tap Machine b) 151 entry.0 (empty entry.1)).1.history in
+  (a.0,a.1,a.2,writes p q h o hist a.3,reads p q h o hist a.4,
+   a.5,a.6,a.7,sym (setup p q h o) ∙ a.8,a.9)
+
+pub restore : (full : Bool) (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ)
+  (lane : Lane rom keys c d j n x) (beam tv p q : Pads) (slot : ℕ) (gain noise : Stream) →
+  let raw = running (vector-at tv p slot) in
+  let cpu = running (vector-at tv q slot) in
+  Same p q → ScreenFor full rom keys c d j n x lane beam cpu gain noise →
+  ScreenFor full rom keys c d j n x lane beam raw gain noise
+restore full rom keys c d j n x lane beam tv p q slot gain noise h =
+  let raw = running (vector-at tv p slot) in let cpu = running (vector-at tv q slot) in
+  transfer full rom keys c d j n x lane beam cpu raw gain noise
+    (reverse raw cpu (observed tv p q slot h))
+
+pub taps : (tv p q : Pads) (delay : ℕ) (signal : Stream) → Same p q →
+  let raw = screen-at tv (index tv (start tv p delay)) in
+  let beam = screen-at tv (index tv (start tv q delay)) in
+  (beam ≡ raw) × (gains beam signal ≡ gains raw signal) ×
+  (errors beam signal ≡ errors raw signal) × (fitted beam signal ≡ fitted raw signal) ×
+  ((i : ℕ) → (beam i ≡ raw i) ×
+   (display (fitted beam signal) i ≡ display (fitted raw signal) i) ×
+   (Tap beam signal i → Tap raw signal i) × (Tap raw signal i → Tap beam signal i) ×
+   (Match beam signal i → Match raw signal i) × (Match raw signal i → Match beam signal i))
+taps tv p q delay signal h =
+  let eq = ap (screen-at tv) (ap (index tv) (recognized-at tv p q delay h)) in
+  let adc = ap (λ b. fitted b signal) eq in
+  (eq,ap (λ b. gains b signal) eq,ap (λ b. errors b signal) eq,adc,
+   λ i. (ap (λ b. b i) eq,ap (λ s. display s i) adc,
+         subst (λ b. Tap b signal i) eq,subst (λ b. Tap b signal i) (sym eq),
+         subst (λ b. Match b signal i) eq,subst (λ b. Match b signal i) (sym eq)))
+
+pub strips : (tv p q : Pads) (n : ℕ) (m : Ram) → Same p q →
+  let raw = running (vector-at tv p n) in let cpu = running (vector-at tv q n) in
+  (i : ℕ) → (memory cpu m i ≡ memory raw m i) ×
+  (setup-at cpu i ≡ setup-at raw i) × (source-write cpu i ≡ source-write raw i) ×
+  (source-wait cpu i ≡ source-wait raw i) × (detector cpu i ≡ detector raw i)
+strips tv p q n m h i =
+  let raw = running (vector-at tv p n) in let cpu = running (vector-at tv q n) in
+  let ok = reverse raw cpu (observed tv p q n h) in
+  let trace = source cpu raw ok i in
+  (ram-at cpu raw ok m i,setup cpu raw ok i,trace.0,trace.1,trace.2)

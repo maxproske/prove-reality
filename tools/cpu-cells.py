@@ -22,6 +22,7 @@ import cpu_entry
 import cpu_loop
 import cpu_vector
 import cpu_reset
+import cpu_inputs
 import cpu_vectors
 from visual_channels import index
 
@@ -1095,6 +1096,9 @@ prologue = cpu_entry.prepare(Path(__file__).resolve().parents[1], fields, mentio
 write("CpuEntry", cpu_entry.render(prologue, fields, mentioned, IR, pads, A, X, ref, prove, signal_terms) + loop_start)
 write("CpuVectorHead", cpu_vector.readout(pre, ref, signal_terms))
 write("CpuVector", cpu_vector.render(loading, buffers, adj, ref, prove, signal_terms))
+input_paths = cpu_inputs.paths(adj, names)
+write("InputBank", cpu_inputs.bank(input_paths))
+write("InputCharge", cpu_inputs.charging(input_paths))
 write("CpuAperture", cpu_reset.aperture(reset, series))
 write("CpuReset", cpu_reset.render(reset, ref, prove, signal_terms))
 

@@ -1,0 +1,152 @@
+-- The oscillator starts at either level. Neither terminal level is
+-- specified at the initial snapshot. The origin below is selected by
+-- the first observed oscillator level, independently of CPU behavior.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, false, cond, eqb, not, inl, inr,
+  ◌≡◌, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌≤◌, ◌<◌, ◌⊎◌
+from std.Path use ap, subst, sym, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.TiaClock use Oscillator
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip as TiaChip, suffix as tia-suffix
+from Rattle.dragster.crate.proofs.BoardNet use Wiring, cut, suffix as board-suffix
+from Rattle.dragster.crate.proofs.MemoryBoard use Contacts, shift as memory-suffix
+from Rattle.dragster.crate.proofs.ColdRun use earliest-reset, Pulse
+from Rattle.dragster.crate.proofs.ReleaseClock use Power, recognized, effective
+from Rattle.dragster.crate.proofs.FirstPower use Before, Charge
+from Rattle.dragster.crate.proofs.ReleaseLatch use Slice
+from Rattle.dragster.crate.proofs.ResetSteps use Step
+from Rattle.dragster.crate.proofs.CpuConduction use Chip
+from Rattle.unified.specs.Lemmas.EngineUnion use switches, bus
+from Rattle.unified.specs.Lemmas.EngineUnified use Priority
+
+abbrev pub Alternates : Pads → Type 0
+Alternates b = (i : ℕ) → 1 ≤ i → b (i + 1) 2461 ≡ not (b i 2461)
+
+abbrev pub phase : Pads → ℕ
+phase b = cond (b 1 2461) 1 0
+
+abbrev pub threshold : Pads → ℕ
+threshold b = phase b + earliest-reset (cut b (phase b))
+
+pub past : (b : Pads) → Oscillator b → Alternates b
+past b old i lo =
+  let j = (i - 1) / 2 in
+  let split : (i ≡ 1 + 2 * j) ⊎ (i ≡ 2 + 2 * j) = omega only lo in
+  elim split [
+    inl low ↦
+      let next : i + 1 ≡ 2 + 2 * j = omega only low in
+      grind_qf only (low,next,(old j).0,(old j).1)
+  | inr high ↦
+      let next : i + 1 ≡ 1 + 2 * suc j = omega only high in
+      grind_qf only (high,next,(old j).1,(old (suc j)).0) ]
+
+pub unchanged : (b : Pads) → Oscillator b → phase b ≡ 0
+unchanged b old = ap (λ c. cond c 1 0) (old 0).0
+
+pub same : (p : Pads) (k : ℕ) → k ≡ 0 → cut p k ≡ p
+same p k eq = fun_ext (λ i. ap p (omega only eq))
+
+pub included : (b : Pads) → Oscillator b →
+  Alternates b × (phase b ≡ 0) × (threshold b ≡ earliest-reset b)
+included b old =
+  let eq = unchanged b old in let start = ap earliest-reset (same b (phase b) eq) in
+  (past b old,eq,omega only (eq,start))
+
+low : (b : Pads) → Alternates b → (i : ℕ) → b (phase b + (1 + 2 * i)) 2461 ≡ false
+low b h zero =
+  let split : (b 1 2461 ≡ true) ⊎ (b 1 2461 ≡ false) = grind_qf in
+  elim split [
+    inl high ↦
+      let eq : phase b + (1 + 2 * 0) ≡ 2 = grind only high in
+      ap (λ t. b t 2461) eq ∙ (h 1 omega ∙ ap not high)
+  | inr off ↦ ap (λ t. b t 2461) (grind only off) ∙ off ]
+low b h (suc i) =
+  let j = phase b + (1 + 2 * i) in
+  let up = h j omega ∙ ap not (low b h i) in
+  ap (λ t. b t 2461) omega ∙ (h (j + 1) omega ∙ ap not up)
+
+pub clock : (b : Pads) → Alternates b → Oscillator (cut b (phase b))
+clock b h i =
+  let j = phase b + (1 + 2 * i) in let on = low b h i in
+  (on,ap (λ t. b t 2461) omega ∙ (h j omega ∙ ap not on))
+
+-- Preserve the masks, including the crossing test on node 854,
+-- by translating both sample numbers in every comparison.
+abbrev Mask : (Bool → ℕ → Wire → Wire → Type 0) → Pads → ℕ → Type 0
+Mask law die t = (k : ℕ) →
+  let v = die (k - 1) in let w = die k in
+  (k < t + 36 → Before k v w) ×
+  (k < t + 36 → (j : ℕ) → 3 ≤ j → t + j ≤ k + 21 → k + 16 ≤ t + j →
+    law (eqb k (t + 1)) j v w) ×
+  (t + 36 ≤ k → Chip switches v w) ×
+  (t + 103 ≤ k → Priority switches bus v w)
+
+mask : (law : Bool → ℕ → Wire → Wire → Type 0) (p : Pads) (k t : ℕ) →
+  19 ≤ t → Mask law p (k + t) → Mask law (cut p k) t
+mask law p k t pos h i =
+  let old = h (k + i) in let v = p (k + i - 1) in let w = p (k + i) in
+  let carry : (M : Wire → Wire → Type 0) → 0 < i → M v w → M (cut p k (i - 1)) w =
+    λ M lo. subst (λ a. M (p a) w) (omega only lo) in
+  (λ early. let boot = old.0 (omega only early) in
+     (boot.0,λ lo off. carry Charge (omega only lo) (boot.1 (omega only lo) off)),
+   λ early j start lo hi.
+     let eq : eqb (k + i) (k + t + 1) ≡ eqb i (t + 1) = grind in
+     carry (law (eqb i (t + 1)) j) (omega only (start,lo,pos))
+       (subst (λ b. law b j v w) eq
+          (old.1 (omega only early) j start (omega only lo) (omega only hi))),
+   λ late. carry (Chip switches) (omega only late) (old.2 (omega only late)),
+   λ late. carry (Priority switches bus) (omega only late) (old.3 (omega only late)))
+
+pub recognition : (p : Pads) (k r : ℕ) → 0 < r →
+  recognized (cut p k) r ≡ recognized p (k + r)
+recognition p k r pos =
+  let prior : p (k + (r - 1)) ≡ p (k + r - 1) = ap p (omega only pos) in
+  grind_qf only prior
+
+pub timing : (p : Pads) (k r : ℕ) → 0 < r →
+  k + effective (cut p k) r ≡ effective p (k + r)
+timing p k r pos = grind only (pos,recognition p k r pos)
+
+pub power : (p : Pads) (k r : ℕ) → 20 ≤ r → Power p (k + r) → Power (cut p k) r
+power p k r pos h =
+  let old = sym (recognition p k r (omega only pos)) in
+  (λ ordinary. mask (λ _. Step) p k r (omega only pos) (h.0 (old ∙ ordinary)),
+   λ race. mask Slice p k (r - 1) (omega only pos)
+     (subst (Mask Slice p) (omega only pos) (h.1 (old ∙ race))))
+
+pub pulse : (p : Pads) (k r : ℕ) → Pulse p (k + r) → Pulse (cut p k) r
+pulse p k r h i pos = h (k + i) (omega only pos) ∙ grind
+
+pub joint : (rom : List ℕ) (b p : Pads) (delay : ℕ) →
+  let r = threshold b + delay in let k = phase b in
+  let u = cut b k in let v = cut p k in let s = earliest-reset u + delay in
+  Alternates b → Wiring b p → Pulse p r → Power p r →
+  Contacts rom p (effective p r + 42) → TiaChip b →
+  Oscillator u × Wiring u v × Pulse v s × Power v s ×
+  Contacts rom v (effective v s + 42) × TiaChip u ×
+  (k + s ≡ r) × (k + effective v s ≡ effective p r)
+joint rom b p delay tick tracks line silicon memory net =
+  let k = phase b in let u = cut b k in let v = cut p k in
+  let r = threshold b + delay in let s = earliest-reset u + delay in
+  let eq : k + s ≡ r = omega in
+  let time : k + effective v s ≡ effective p r = timing p k s omega ∙ ap (effective p) eq in
+  (clock b tick,board-suffix b p k tracks,
+   pulse p k s (subst (Pulse p) (sym eq) line),
+   power p k s omega (subst (Power p) (sym eq) silicon),
+   memory-suffix rom p k (effective p r + 42) (effective v s + 42) (omega only time) memory,
+   tia-suffix b k net,eq,time)
+
+pub original : (rom : List ℕ) (b p : Pads) (delay : ℕ) →
+  let r = earliest-reset b + delay in let s = threshold b + delay in
+  Oscillator b → Wiring b p → Pulse p r → Power p r →
+  Contacts rom p (effective p r + 42) → TiaChip b →
+  Alternates b × Wiring b p × Pulse p s × Power p s ×
+  Contacts rom p (effective p s + 42) × TiaChip b × (s ≡ r) ×
+  (cut b (phase b) ≡ b) × (cut p (phase b) ≡ p)
+original rom b p delay tick tracks line silicon memory net =
+  let h = included b tick in let eq = ap (λ t. t + delay) h.2 in
+  (h.0,tracks,subst (Pulse p) (sym eq) line,subst (Power p) (sym eq) silicon,
+   subst (λ t. Contacts rom p (effective p t + 42)) (sym eq) memory,net,eq,
+   same b (phase b) h.1,same p (phase b) h.1)

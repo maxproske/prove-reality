@@ -1,0 +1,161 @@
+-- The six-bit state furthest from a horizontal clear is impossible
+-- one group after a normal phase. This excludes the one endpoint
+-- that would otherwise lengthen the high-first reset requirement.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, true, false, refl, inl, inr,
+  ◌≡◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Tia use
+  Wire, Phase, Six, Certificate, count, shift, zero-six, until-clear, color, four
+from Rattle.dragster.crate.proofs.TiaClock use Oscillator, laws
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip, suffix
+from Rattle.dragster.crate.proofs.BoardNet use Wiring, cut, suffix as board-suffix
+from Rattle.dragster.crate.proofs.GatedClock use Gate, force-top, piece, line-certificate
+from Rattle.dragster.crate.proofs.ColdRun use earliest-reset, Pulse
+from Rattle.dragster.crate.proofs.ColdOrigin use quiet, begin, power as front
+from Rattle.dragster.crate.proofs.ColdEdges use oscillator
+from Rattle.dragster.crate.proofs.ColdPins use Quiet
+from Rattle.dragster.crate.proofs.FreeClock use origin, latest, parity
+from Rattle.dragster.crate.proofs.ReleaseClock use Power, recognized
+from Rattle.dragster.crate.proofs.FirstPower use First, before
+from Rattle.dragster.crate.proofs.EnginePower use first
+from Rattle.unified.specs.Lemmas.EngineUnion use extra
+from Rattle.unified.specs.Lemmas.EngineUnified use shrink
+from Rattle.dragster.crate.proofs.CpuSilicon use switches
+from Rattle.dragster.crate.proofs.EarlyInputs use linked
+from Rattle.dragster.crate.proofs.OscillatorPhase use phase, threshold, Alternates, clock
+
+abbrev distance : Six → ℕ
+distance x = (until-clear x).0
+
+unique : (x : Six) (i j : ℕ) → Certificate x i → Certificate x j → i ≡ j
+unique x zero zero a b = refl
+unique x zero (suc j) a b = absurd (grind_qf only (a.0,b.0))
+unique x (suc i) zero a b = absurd (grind_qf only (a.0,b.0))
+unique x (suc i) (suc j) a b = ap suc (unique (shift x) i j a.1 b.1)
+
+short : (x : Six) (i : ℕ) → Certificate x i → i ≤ 62 → distance (shift x) ≤ 61
+short x zero cert le =
+  let reset = ap distance cert.1 in
+  let start = unique zero-six (distance zero-six) 56 (until-clear zero-six).2 line-certificate in omega only (reset,start)
+short x (suc i) cert le =
+  let one = unique (shift x) (distance (shift x)) i (until-clear (shift x)).2 cert.1 in
+  omega only (one,le)
+
+pub shifted : (x : Six) → distance (shift x) ≤ 61
+shifted x = short x (distance x) (until-clear x).2 (until-clear x).1
+
+final : (b : Pads) → origin b ≡ 502 →
+  (b 3 56 ≡ false) × (b 3 398 ≡ true) × (distance (count (b 9)) ≡ 62)
+final b hit =
+  let a = (until-clear (count (b 3))).1 in let c = (until-clear (count (b 5))).1 in
+  let d = (until-clear (count (b 7))).1 in let e = (until-clear (count (b 9))).1 in
+  grind only (a,c,d,e,hit)
+
+previous : (u h v : Wire) → Gate u h v → v 826 ≡ false → v 56 ≡ false → v 398 ≡ true →
+  (u 826 ≡ false) × (h 826 ≡ false) × Phase u
+previous u h v g quiet lo hi =
+  let old : h 56 ≡ false = sym (g.fall quiet).0 ∙ lo in
+  let left : u 826 ≡ true → h 56 ≡ true = λ on. (force-top u h v g (inl on)).0 in
+  let right : h 826 ≡ true → h 56 ≡ true = λ on. (force-top u h v g (inr on)).0 in
+  let a : u 826 ≡ false = grind_qf only (left,old) in
+  let d : h 826 ≡ false = grind_qf only (right,old) in
+  let x = g.rise d in let y = g.fall quiet in
+  let step = color u h v
+    ((g.before.net.div,g.before.pin,a),g.top.div,g.pin,d,x.0,x.1,y.0,y.1,
+     (g.after.net.div,g.after.pin,quiet)) in
+  (a,d,(grind_qf only (step.1,hi),sym step.0 ∙ lo))
+
+-- If a quiet reacquisition began at 16 and needed 502 samples,
+-- the word observed at 25 would already be the successor of the
+-- one at 17. An RSYNC at 17 or 18 would force node 56 high at 19.
+impossible : (b : Pads) → Chip b → Oscillator b →
+  Quiet (cut b 16) (origin (cut b 16) + 12) → origin (cut b 16) ≡ 502 → ⊥
+impossible b h tick held hit =
+  let end = final (cut b 16) hit in
+  let earlier = previous (b 17) (b 18) (b 19) (laws b h tick 8)
+    (held 3 omega omega) end.0 end.1 in
+  let s = cut b 14 in
+  let idle : (i : ℕ) → 3 ≤ i → i ≤ 11 → s i 826 ≡ false = λ i lo hi.
+    let split : (i ≡ 3) ⊎ (i ≡ 4) ⊎ (5 ≤ i) = omega only lo in
+    elim split [
+      inl a ↦ ap (λ k. s k 826) a ∙ earlier.0
+    | inr (inl d) ↦ ap (λ k. s k 826) d ∙ earlier.1
+    | inr (inr late) ↦ ap (λ k. b k 826) (omega only late) ∙
+        held (i - 2) (omega only late) (omega only hi) ] in
+  let gates = laws s (suffix b 14 h) (oscillator b 14 omega tick) in
+  let row = piece s gates idle earlier.2 in
+  let result = four (b 17) (b 18) (b 19) (b 20) (b 21) (b 22) (b 23) (b 24) (b 25) row earlier.2 in
+  let limit = shifted (count (b 17)) in
+  let transfer = ap distance result.1 in
+  let max : distance (count (b 25)) ≡ 62 = end.2 in
+  omega only (max,limit,transfer)
+
+pub ceiling : (b : Pads) → Chip b → Oscillator b →
+  Quiet (cut b (begin b)) (origin (cut b (begin b)) + 12) → earliest-reset b ≤ 544
+ceiling b h tick held =
+  let s = cut b (begin b) in
+  let split : (begin b ≡ 0) ⊎ (begin b ≡ 16) = grind_qf in
+  elim split [
+    inl now ↦ omega only (now,latest s)
+  | inr wait ↦
+      let Q = λ (k : ℕ). Quiet (cut b k) (origin (cut b k) + 12) in
+      let deny = impossible b h tick (subst Q wait held) in
+      let left : (origin (cut b 16) ≤ 500) ⊎ (origin (cut b 16) ≡ 502) =
+        omega only (latest (cut b 16),parity (cut b 16)) in
+      elim left [
+        inl early ↦ omega only (early,wait,ap (λ k. origin (cut b k)) wait)
+      | inr bad ↦ absurd (deny bad) ] ]
+
+-- The clock prefix requires the settled reset contacts only, even
+-- in the coincident reset case. No assumption about CPU reads occurs.
+active : (p : Pads) (r : ℕ) → Power p r → First p
+active p r h =
+  let split : (recognized p r ≡ false) ⊎ (recognized p r ≡ true) = grind_qf in
+  elim split [
+    inl ordinary ↦ first p r (h.0 ordinary)
+  | inr race ↦ λ k.
+    let pair = h.1 race k in
+    let mode : (k < r - 1 + 36) ⊎ (r - 1 + 36 ≤ k) = omega in
+    elim mode [
+      inl early ↦ pair.0 early
+    | inr late ↦ before k (p (k - 1)) (p k)
+        (shrink switches extra (p (k - 1)) (p k) (pair.2 late)) ] ]
+
+length : (b : Pads) → phase b ≤ 1
+length b = grind_qf
+
+pub sharp : (b p : Pads) (r : ℕ) → Alternates b → Wiring b p → Pulse p r →
+  Power p r → Chip b → 530 ≤ r → threshold b ≤ 545
+sharp b p r tick tracks line power chip long =
+  let k = phase b in let u = cut b k in let v = cut p k in
+  let net = suffix b k chip in let osc = clock b tick in
+  let board = board-suffix b p k tracks in let drive = front p k (active p r power) in
+  let cable = linked u v net board drive in
+  let le : begin u ≤ 16 = grind_qf in
+  let max = latest (cut u (begin u)) in
+  let held = quiet u v 0 net osc cable board drive (λ i lo hi.
+    line (k + i) (omega only lo) ∙ (grind only (hi,le,max,long,length b))) in
+  omega only (length b,ceiling u net osc held)
+
+-- A low at raw 544 suffices in either orientation. The original
+-- low through 545 therefore remains more than sufficient.
+pub duration : (b p : Pads) (r : ℕ) → Alternates b → Wiring b p → Pulse p r →
+  Power p r → Chip b → p 544 159 ≡ false → threshold b ≤ r
+duration b p r tick tracks line power chip low =
+  let long : 545 ≤ r = grind only (line 544 omega,low) in
+  omega only (sharp b p r tick tracks line power chip (omega only long),long)
+
+-- The numerical upper bound applies to every admitted delay too.
+-- For short resets the release index is already below 530.
+pub limit : (b p : Pads) (delay : ℕ) →
+  let r = threshold b + delay in
+  Alternates b → Wiring b p → Pulse p r → Power p r → Chip b → threshold b ≤ 545
+limit b p delay tick tracks line power chip =
+  let r = threshold b + delay in
+  let split : (r < 530) ⊎ (530 ≤ r) = omega in
+  elim split [
+    inl early ↦ omega only early
+  | inr late ↦ sharp b p r tick tracks line power chip late ]

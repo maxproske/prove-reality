@@ -1,0 +1,144 @@
+-- At a read from an external input, the voltage at a data pad can
+-- differ from what the CPU captured. Use the same voltages on all
+-- actual writes, cartridge reads and RAM reads. No clock condition.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, false, cond, not, refl, [], inl, inr,
+  ◌≡◌, ◌∷◌, ◌+◌, ◌⊎◌, ◌&&◌, ◌||◌
+from native.List use get_or
+from std.Path use ap, subst, sym, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.BoardNet use Lead, absent, transfer, traces, Wiring, cut, Fall
+from Rattle.dragster.crate.proofs.ReleaseClock use recognized, effective
+from Rattle.dragster.crate.proofs.ReleaseHistory use start
+from Rattle.dragster.crate.proofs.ColdRun use Pulse, earliest-reset, registers
+from Rattle.dragster.crate.proofs.MemoryBoard use Contacts, db
+from Rattle.dragster.crate.proofs.Ready use pads, pad-byte
+from Rattle.dragster.crate.proofs.InputPins use edited, internal, Fixed, Same
+
+pub suffix : (p q : Pads) (k : ℕ) → Same p q → Same (cut p k) (cut q k)
+suffix p q k h = (λ i. h.0 (k + i),λ i. h.1 (k + i))
+
+abbrev canonical : Pads → Pads → Pads
+canonical p q i n = cond (edited n) (q i n) (p i n)
+
+equal : (p q : Pads) → Same p q → canonical p q ≡ q
+equal p q h = fun_ext (λ i. fun_ext (λ n.
+  let split : (edited n ≡ true) ⊎ (edited n ≡ false) = grind_qf in
+  elim split [
+    inl self ↦ ap (λ a. cond a (q i n) (p i n)) self
+  | inr rest ↦ ap (λ a. cond a (q i n) (p i n)) rest ∙ sym (h.0 i n rest) ]))
+
+pub reverse : (p q : Pads) → Same p q → Same q p
+reverse p q h =
+  let keep : (i : ℕ) → Fixed q i → Fixed p i =
+    subst (λ z. (i : ℕ) → Fixed z i → Fixed p i) (equal p q h) (λ i on. on) in
+  (λ i n off. sym (h.0 i n off),λ i n on off. sym (h.1 i n (keep i on) off))
+
+pub pulse : (p q : Pads) (r : ℕ) → Same p q → Pulse p r → Pulse q r
+pulse p q r h line i lo = h.0 i 159 refl ∙ line i lo
+
+pub recognize : (p q : Pads) (r : ℕ) → Same p q → recognized q r ≡ recognized p r
+recognize p q r h = ap (λ v. recognized v r) (sym (equal p q h))
+
+pub timing : (p q : Pads) (r : ℕ) → Same p q → effective q r ≡ effective p r
+timing p q r h = ap (λ v. effective v r) (sym (equal p q h))
+
+pub recognized-at : (tv p q : Pads) (delay : ℕ) → Same p q → start tv q delay ≡ start tv p delay
+recognized-at tv p q delay = timing p q (earliest-reset tv + delay)
+
+pub clock : (p q : Pads) → Same p q → (i : ℕ) →
+  (q i 1171 ≡ p i 1171) × (q i 421 ≡ p i 421) ×
+  (q i 943 ≡ p i 943) × (q i 710 ≡ p i 710) ×
+  (q i 89 ≡ p i 89) × (q i 1156 ≡ p i 1156)
+clock p q h i =
+  (h.0 i 1171 refl,h.0 i 421 refl,h.0 i 943 refl,h.0 i 710 refl,h.0 i 89 refl,h.0 i 1156 refl)
+
+pub address : (p q : Pads) → Same p q → (i : ℕ) → pads (q i) ≡ pads (p i)
+address p q h i = ap (λ v. pads (v i)) (sym (equal p q h))
+
+pub state : (p q : Pads) → Same p q → (i : ℕ) → registers (q i) ≡ registers (p i)
+state p q h i = ap (λ v. registers (v i)) (sym (equal p q h))
+
+pub value : (p q : Pads) → Same p q → (i : ℕ) → Fixed p i → pad-byte (q i) ≡ pad-byte (p i)
+value p q h i on =
+  let keep = h.1 i in
+  grind_qf only (keep 1005 on refl,keep 82 on refl,keep 945 on refl,keep 650 on refl,
+                 keep 1393 on refl,keep 175 on refl,keep 1591 on refl,keep 1349 on refl)
+
+abbrev Every : (Lead → Type 0) → List Lead → Type 0
+Every P [] = true ≡ true
+Every P (j ∷ xs) = P j × Every P xs
+
+lookup : (P : Lead → Type 0) (xs : List Lead) → P absent → Every P xs →
+  (i : ℕ) → P (get_or xs i absent)
+lookup P [] fallback ok zero = fallback
+lookup P [] fallback ok (suc i) = fallback
+lookup P (a ∷ xs) fallback ok zero = ok.0
+lookup P (a ∷ xs) fallback ok (suc i) = lookup P xs fallback ok.1 i
+
+abbrev write : Wire → Bool
+write v = not (v 646 || v 1174 || v 1093) && v 955 && not (v 21)
+
+pub wiring : (b p q : Pads) → Same p q → Wiring b p → Wiring b q
+wiring b p q h old =
+  let v = canonical p q in
+  let stable : Wiring b v = λ i n.
+    let P = λ (l : Lead). transfer b p i l → transfer b v i l in
+    let store : Fall p i → write (b (i + 1)) ≡ true → Fixed p i = λ e w.
+      inl (grind_qf only (old i 16 e,w)) in
+    let rules : Every P traces =
+      ((λ x. x),((λ x. x),((λ x. x),
+      ((λ x. x),((λ x. x),((λ x. x),
+      ((λ x. x),((λ x. x),
+      ((λ x. x),((λ x. x),((λ x. x),((λ x. x),((λ x. x),((λ x. x),
+      ((λ x. x),((λ x. x),((λ x. x),
+      ((λ x e w. x e w ∙ sym (h.1 i 1005 (store e w) refl)),
+      ((λ x e w. x e w ∙ sym (h.1 i 82 (store e w) refl)),
+      ((λ x e w. x e w ∙ sym (h.1 i 945 (store e w) refl)),
+      ((λ x e w. x e w ∙ sym (h.1 i 650 (store e w) refl)),
+      ((λ x e w. x e w ∙ sym (h.1 i 1393 (store e w) refl)),
+      ((λ x e w. x e w ∙ sym (h.1 i 175 (store e w) refl)),
+      ((λ x e w. x e w ∙ sym (h.1 i 1591 (store e w) refl)),
+      ((λ x e w. x e w ∙ sym (h.1 i 1349 (store e w) refl)),
+      ((λ x. x),refl)))))))))))))))))))))))))) in
+    lookup P traces (λ x. x) rules n (old i n) in
+  subst (Wiring b) (equal p q h) stable
+
+data-pin : (j : ℕ) → internal (db j) ≡ false
+data-pin zero = refl
+data-pin (suc (zero)) = refl
+data-pin (suc (suc (zero))) = refl
+data-pin (suc (suc (suc (zero)))) = refl
+data-pin (suc (suc (suc (suc (zero))))) = refl
+data-pin (suc (suc (suc (suc (suc (zero)))))) = refl
+data-pin (suc (suc (suc (suc (suc (suc (zero))))))) = refl
+data-pin (suc (suc (suc (suc (suc (suc (suc (zero)))))))) = refl
+data-pin (suc (suc (suc (suc (suc (suc (suc (suc (j))))))))) = refl
+
+pub memory : (rom : List ℕ) (p q : Pads) (first : ℕ) →
+  Same p q → Contacts rom p first → Contacts rom q first
+memory rom p q first h old =
+  let v = canonical p q in
+  let bit : (i j : ℕ) → Fixed p i → v i (db j) ≡ p i (db j) = λ i j on.
+    ap (λ c. c i (db j)) (equal p q h) ∙ h.1 i (db j) on (data-pin j) in
+  let stable : Contacts rom v first =
+    (λ i a j lo small range on card addr.
+       bit i j (inr (inl card)) ∙ old.0 i a j lo small range on card addr,
+     λ i a j small range on select full t le lt set gap.
+       let active : Fixed p i =
+         inr (inr (grind_qf only select,grind_qf only select)) in
+       let written : Fixed p t = inl (grind_qf only set) in
+       bit i j active ∙ old.1 i a j small range on select full t le lt set gap ∙
+         sym (bit t j written))
+  in subst (λ c. Contacts rom c first) (equal p q h) stable
+
+pub contacts : (rom : List ℕ) (tv p q : Pads) (delay : ℕ) →
+  let r = earliest-reset tv + delay in
+  Same p q → Wiring tv p → Pulse p r → Contacts rom p (start tv p delay + 42) →
+  Wiring tv q × Pulse q r × Contacts rom q (start tv q delay + 42)
+contacts rom tv p q delay h tracks line socket =
+  (wiring tv p q h tracks,pulse p q (earliest-reset tv + delay) h line,
+   subst (λ t. Contacts rom q (t + 42)) (sym (recognized-at tv p q delay h))
+     (memory rom p q (start tv p delay + 42) h socket))

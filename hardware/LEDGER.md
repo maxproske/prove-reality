@@ -9,28 +9,25 @@ number removed, with no estimate of time to completion.
 
 | # | Open argument | What is still assumed |
 | ---: | --- | --- |
-| 1 | [Oscillator](TiaClock.antt) | CLK0 alternates, low at sample 1. Sample zero is free. |
+| 1 | [Alternates](OscillatorPhase.antt) | CLK0 alternates from sample 1. Both first levels and either value of sample zero are allowed. |
 | 2 | [Wiring](BoardNet.antt) | Board leads, strobed bus transfers, clock, RDY and strap timing. SO stays at either fixed level once awake. |
-| 3 | [Pulse](ColdRun.antt) | Starting at sample 1, RES is low until acquisition plus the requested delay and high from then on. |
-| 4 | [Power](ReleaseClock.antt) | CPU switch settling and charge rules. [Reset](EnginePower.antt) uses a subset of the holds. The running chip also needs heavy bus priority. |
+| 3 | [Pulse](ColdRun.antt) | From sample 1, RES is low until the phase-adjusted threshold plus an arbitrary delay, then high. |
+| 4 | [CpuChip](InputPower.antt) | CPU settling, stored charge, keeper and bus priority rules, including release timing and separate input captures. |
 | 5 | [MemoryPins](MemoryBoard.antt) | Accepted cartridge read bits from effective release plus 42. After all 128 RAM rows have been written, each accepted read returns the last strobed write to its row. |
 | 6 | [TiaChip](../tools/terminals.py) | The TIA obeys the generated switch, storage and tie rules on each raw sample. |
 | 7 | [Bounds](Filter.antt) | The indexed frame theorem uses FIR gain 125 through 127 and noise at most 6. The arbitrary ADC theorem needs local calibration to identify a reading. |
 
-### Order of attack, 2026-12-28 10:32 UTC
+### Order of attack, 2026-12-28 11:05 UTC
 
-Ranked by prospective net families per hour. For all seven the measured
-rate of complete removals since the CPU integration is zero. The order
-uses the cost of the next check and the number of dependent families.
-Re-rank after each removal. A weakening within one family scores zero.
+Rank by expected net removals per hour, with the previous hour's
+measured rate at zero. A strictly wider input domain alone earns no
+reduction.
 
 | Rank | Test | Families at stake | Current obstacle |
 | ---: | --- | ---: | --- |
-| 1 | Resolve controller data at PHI2 fall, including two paths capturing different levels | 2 | Node 1690 and keepers for 529 and 1690 fail in a driven INPT4 simulation. Earlier samples can show the opposite bit. |
-| 2 | Check both oscillator phases and the earliest acquisition limit | 2 | A shift must preserve the same physical reset, video taps, and cartridge strobes. Repeated samples can defeat clock alternation alone. |
-| 3 | Derive the remaining contacts from memory and board circuits | 2 | Neither die includes the 6532 RAM cells or the cartridge output stage. |
-| 4 | Derive local decoder tolerances from receiver behavior | 1 | Synchronized samples alone allow a different digit. |
-| 5 | Discharge the residual CPU and TIA switch rules over all chip histories | 2 | Logical sampling and keeper rules still need a faithful electrical model. |
+| 1 | Construct the board connections and byte stores and prove exact coverage | 4 | All raw histories must survive, even through arbitrary stalls, startup and unobserved contacts. Verify the timing of the construction. |
+| 2 | Derive the decoder margins from the actual mixer and taps | 1 | A synchronized but uncalibrated signal can show 5.51. |
+| 3 | Justify the switch rules at both dies | 2 | Settling after arbitrary input transitions and internal precharge timing have no measured bounds. |
 
 Check joint consistency alongside those tests. A concrete history
 can disprove an overstrong rule or show simultaneous satisfiability.
@@ -87,13 +84,49 @@ that lane determines the time and the bound of 557 hundredths.
 [CableNoise](CableNoise.antt) tests the need for calibration with a
 synthetic signal. Its display is no evidence of a legitimate race.
 
-The controller timing limit is real in the digital model. At sample
-3,089,608 a falling INPT4 trigger can reach the CPU after PH0 changes
-and before 943 closes. The adjacent snapshots satisfy the contact
-checks but violate a storage rule and two keepers. A one-layer
-difference between the two input paths can even split their captures.
-The simulated ordering has no measured time in nanoseconds. This
-blocks any claim that the switch premise covers all controllers.
+### Timing of the controller and clock
+
+At sample 3,089,608 a simulated INPT4 transition at PHI2 fall
+defeated two keepers and the retention rule at node 1690. The two
+input paths can also capture different values. The new theorem
+allows either internal bit on each path during an accepted peripheral
+read. It checks the phase, output drivers and masking in [InputPhase](InputPhase.antt).
+Only the 16 local input latches have a different rule, only at a
+qualifying closing edge. A split requires the decode path to stay
+masked until the next opening. Priority and the other switch rules
+are unchanged. No change is made to writes or to cartridge or RAM reads.
+
+[InputStep](InputStep.antt) uses the captured data bits to construct
+an ordinary CPU history. [InputBoard](InputBoard.antt) proves equality
+of its read addresses and observable states with the original. Both
+screen conclusions also hold on the original contacts, with the
+same frame and the same two race records. [InputLimit](InputLimit.antt)
+includes every previous input without changing its history. It proves
+that sample 545 suffices for the acquisition threshold on either
+clock orientation. This upper bound does not prescribe the actual
+release time.
+
+The controller tests covered 3,182 RIOT port cases, 2,400 TIA cases,
+1,366 timer contexts and 510 simultaneous changes. All 7,458 passed
+the revised test. Six longer changes covered 25,468 stalled edges.
+Of 2,880 cold-start trials, 2,460 met the simulation checks, including
+1,230 with SO high. The other 420 are excluded from those counts.
+These are finite timing experiments. They do not establish which
+internal delays the physical chip permits. In particular, a different
+order of internal switching can allow precharge before the pass
+gate shuts. The circuit premise still needs physical justification.
+
+The 61 type-correct negative controls were rejected, including a
+wrong data source for each of the eight input channels. A clean
+native run admitted 153,363 declarations in 623 modules. On
+2026-12-28 the stock build took 655.619 seconds and the original
+cartridge returned `screen: proved` in 495 seconds. A clean export
+of the index reproduced all 649 checked inputs, manifest SHA-256
+`958ca6e5961760a157fca8a586b872e5f1d7d90950e809d90e196aba0037024f`.
+The CPU checker and complete certificate were byte-identical to
+the accepted pair and reused that result.
+
+### Earlier reset acceptance
 
 The 29 paired reset tests differed only in 159, 312, 854, 975 and 995
 at the preceding sample. Twenty used the minimum allowed delay.
