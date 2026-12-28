@@ -1,0 +1,527 @@
+-- Recover the two preceding copy groups from the actual player
+-- divider and polynomial counter. Times are absolute half-clocks.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, [], cond, not, true, false, refl, ltb, eqb, inl, inr,
+  ◌∷◌, ◌&&◌, ◌||◌, ◌⊎◌, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌≤◌, ◌<◌
+from std.Path use ap, sym, subst, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use
+  Wire, Net, high, node2217, node581, node1781, node39, node13, node1384, node69, node2523,
+  node1613, node2563, node1266, node1581, Divider0, Divider1, reduceDivider0, reduceDivider1,
+  Decode0, Decode1, reduceDecode0, reduceDecode1, reduceLaunch0, reduceLaunch1,
+  reduceEnable0, reduceEnable1, reduceKeep0, reduceKeep1
+from Rattle.dragster.crate.proofs.Divider use
+  Pair, Running as Counting, state0 as pair0, state1 as pair1, turn, decode, four as cycle,
+  reset0, reset1, resp0, resp1, rise0, rise1, decode0, decode1
+from Rattle.dragster.crate.proofs.Positioning use
+  Setup, Row, Bits, Mode0, Mode1, scan, sample, Stream0, Stream1, state0, state1,
+  Running, run0, run1, decodes
+from Rattle.dragster.crate.proofs.PlayerSerial use
+  Feedback, Rows, Dark, Spacing, phases, Players, Network0, Network1, Rate0, Rate1,
+  Size0, Size1, hop0, hop1, Modes, Four, four as render
+from Rattle.dragster.crate.proofs.PlayerStrip use Continuous
+from Rattle.dragster.crate.proofs.Readout use origin as setup
+from Rattle.dragster.crate.proofs.PlayerConfig use Sizes, decode0 as size0, decode1 as size1
+from Rattle.dragster.crate.proofs.Continuous use slice
+from Rattle.dragster.crate.proofs.Pick use either
+
+-- Each floating destination has only one incident transistor. When
+-- connected use the discharge paths of that same network. When open
+-- the input of the next inverter keeps its own previous charge.
+abbrev active : Wire → ℕ → Net → Bool
+active v n [] = false
+active v n (e ∷ es) =
+  (v e.0 && (eqb n e.1 || eqb n e.2)) || active v n es
+
+abbrev pub Stored : Wire → Wire → ℕ → Net → Type 0
+Stored u v n net = v n ≡ cond (active v n net) (high v net 9999 n) (u n)
+
+-- 4378 and 3537 are the two P0 transfers. 4447 and 4528 are P1.
+-- The two feedback pairs on each side suffice for the extra edge
+-- just beyond the final P1 polynomial sample.
+abbrev pub Stage : Wire → Wire → Type 0
+Stage u v =
+  Stored u v 1125 node2217 × Stored u v 2498 node581 ×
+  Stored u v 2432 node1781 × Stored u v 2249 node39 ×
+  Feedback u v 69 node69 2523 node2523 × Feedback u v 13 node13 1384 node1384 ×
+  Feedback u v 1266 node1266 1581 node1581 × Feedback u v 1613 node1613 2563 node2563
+
+abbrev pub Switches : (ℕ → Wire) → Type 0
+Switches b =
+  ((t : ℕ) → Divider0 (b t) × Divider1 (b t)) ×
+  ((t : ℕ) → Stage (b t) (b (t + 1)))
+
+abbrev Chain : Wire → Wire → ℕ → ℕ → ℕ → ℕ → Type 0
+Chain u v g h a z =
+  (v g ≡ false → v a ≡ u a) ×
+  (v h ≡ true → v z ≡ not (v a)) × (v h ≡ false → v z ≡ u z)
+
+chain0 : (u v : Wire) → Stage u v → Chain u v 868 1480 1125 2498
+chain0 u v h = (λ off. grind_qf only (off,h.0),λ on. grind_qf only (on,h.1),
+  λ off. grind_qf only (off,h.1))
+
+chain1 : (u v : Wire) → Stage u v → Chain u v 739 1243 2432 2249
+chain1 u v h = (λ off. grind_qf only (off,h.2),λ on. grind_qf only (on,h.3),
+  λ off. grind_qf only (off,h.3))
+
+load0 : (u v : Wire) → Stage u v → Decode0 v → v 868 ≡ true → v 1125 ≡ v 2217
+load0 u v h dec on = grind_qf only (h.0,(reduceDecode0 v dec).12,on)
+
+load1 : (u v : Wire) → Stage u v → Decode1 v → v 739 ≡ true → v 2432 ≡ v 1781
+load1 u v h dec on = grind_qf only (h.2,(reduceDecode1 v dec).12,on)
+
+-- Even an intervening RESP cannot enable the second phase on these
+-- two samples. It forces both divider outputs high.
+extra0 : (u v w : Wire) → Divider0 u → Divider0 v → Divider0 w → Stage u v → Stage v w →
+  u 685 ≡ true → u 90 ≡ false → v 90 ≡ true → w 90 ≡ false →
+  (v 1480 ≡ false) × (w 1480 ≡ false)
+extra0 u v w a d f p q one low up down =
+  let x = reduceDivider0 u a in let y = reduceDivider0 v d in let z = reduceDivider0 w f in
+  let master : u 69 ≡ true = grind_qf only (one,low,x.2,x.3,x.4,x.5,x.6,x.7) in
+  let next : v 13 ≡ true = elim (either (v 1307)) [
+    inl reset ↦ grind_qf only (reset,y.0,y.1,y.3)
+  | inr free ↦
+      let hold = p.4 (grind_qf only (free,up,y.5)) in
+      grind_qf only (master,hold,x.3,y.0,y.1,y.3,y.4,up) ] in
+  let same : w 13 ≡ true = elim (either (w 1307)) [
+    inl reset ↦ grind_qf only (reset,z.0,z.1,z.3)
+  | inr free ↦
+      let hold = q.5 (grind_qf only (free,down)) in
+      grind_qf only (next,hold,down,y.0) ] in
+  (grind_qf only (next,y.13),grind_qf only (same,z.13))
+
+extra1 : (u v w : Wire) → Divider1 u → Divider1 v → Divider1 w → Stage u v → Stage v w →
+  u 1028 ≡ true → u 1219 ≡ false → v 1219 ≡ true → w 1219 ≡ false →
+  (v 1243 ≡ false) × (w 1243 ≡ false)
+extra1 u v w a d f p q one low up down =
+  let x = reduceDivider1 u a in let y = reduceDivider1 v d in let z = reduceDivider1 w f in
+  let master : u 1266 ≡ true = grind_qf only (one,low,x.2,x.3,x.4,x.5,x.6,x.7) in
+  let next : v 1613 ≡ true = elim (either (v 1335)) [
+    inl reset ↦ grind_qf only (reset,y.0,y.1,y.3)
+  | inr free ↦
+      let hold = p.6 (grind_qf only (free,up,y.5)) in
+      grind_qf only (master,hold,x.3,y.0,y.1,y.3,y.4,up) ] in
+  let same : w 1613 ≡ true = elim (either (w 1335)) [
+    inl reset ↦ grind_qf only (reset,z.0,z.1,z.3)
+  | inr free ↦
+      let hold = q.7 (grind_qf only (free,down)) in
+      grind_qf only (next,hold,down,y.0) ] in
+  (grind_qf only (next,y.13),grind_qf only (same,z.13))
+
+abbrev Pattern : (ℕ → Wire) → ℕ → ℕ → Type 0
+Pattern w g h =
+  (w 0 g ≡ true) × (w 1 g ≡ false) × (w 2 g ≡ false) × (w 3 g ≡ false) × (w 4 g ≡ false) ×
+  (w 4 h ≡ true) × (w 5 h ≡ false) × (w 6 h ≡ false) × (w 7 h ≡ false) × (w 8 h ≡ false) ×
+  (w 8 g ≡ true)
+
+transfer : (w : ℕ → Wire) (g h a z : ℕ) →
+  ((i : ℕ) → Chain (w i) (w (i + 1)) g h a z) → Pattern w g h →
+  (w 4 z ≡ not (w 0 a)) × (w 6 z ≡ not (w 0 a))
+transfer w g h a z stages phase =
+  let saved = (stages 3).0 phase.4 ∙ (stages 2).0 phase.3 ∙ (stages 1).0 phase.2 ∙
+    (stages 0).0 phase.1 in
+  let first = (stages 3).1 phase.5 ∙ ap not saved in
+  (first,(stages 5).2 phase.7 ∙ (stages 4).2 phase.6 ∙ first)
+
+-- The second latch holds the inverted bit for four following lows.
+copy : (w : ℕ → Wire) (g h a z : ℕ) →
+  ((i : ℕ) → Chain (w i) (w (i + 1)) g h a z) → Pattern w g h →
+  (w 9 h ≡ false) × (w 10 h ≡ false) →
+  (i : ℕ) → i < 4 → w (4 + 2 * i) z ≡ not (w 0 a)
+copy w g h a z stages phase extra i small =
+  let loaded = transfer w g h a z stages phase in
+  let first = loaded.0 in let second = loaded.1 in
+  let third = (stages 7).2 phase.9 ∙ (stages 6).2 phase.8 ∙ second in
+  let fourth = (stages 9).2 extra.1 ∙ (stages 8).2 extra.0 ∙ third in
+  grind only (small,first,second,third,fourth)
+
+abbrev Track : (ℕ → Wire) → (ℕ → Wire) → ℕ → ℕ → ℕ → Type 0
+Track lo hi end g h =
+  let limit = 4 * suc end in
+  (q : ℕ → Pair) × Counting q limit ×
+  ((j : ℕ) → j ≤ limit → (lo j g,lo j h) ≡ decode (q j)) ×
+  ((j : ℕ) → j < limit → (hi j g,hi j h) ≡ decode (q (suc j)))
+
+track0 : (p v : Wire) (lo hi : ℕ → Wire) (end : ℕ) → Stream0 p v lo hi end →
+  Track lo hi end 868 1480
+track0 p v lo hi end s =
+  let r = s.0 in let q = λ (i : ℕ). pair0 (lo i) in
+  let pin = resp0 p v r.0.0 r.0.1 r.0.2 r.1 in
+  (q,(r.8 ∙ reset0 v r.7 pin,λ i lt.
+      let t = s.2 i lt in t.2 ∙ rise0 (lo i) (hi i) t.0),
+   λ i le. decode0 (lo i) (s.1 i le),
+   λ i lt. let t = s.2 i lt in decode0 (hi i) t.0.1 ∙ ap decode (sym t.2))
+
+track1 : (p v : Wire) (lo hi : ℕ → Wire) (end : ℕ) → Stream1 p v lo hi end →
+  Track lo hi end 739 1243
+track1 p v lo hi end s =
+  let r = s.0 in let q = λ (i : ℕ). pair1 (lo i) in
+  let pin = resp1 p v r.0.0 r.0.1 r.0.2 r.1 in
+  (q,(r.8 ∙ reset1 v r.7 pin,λ i lt.
+      let t = s.2 i lt in t.2 ∙ rise1 (lo i) (hi i) t.0),
+   λ i le. decode1 (lo i) (s.1 i le),
+   λ i lt. let t = s.2 i lt in decode1 (hi i) t.0.1 ∙ ap decode (sym t.2))
+
+abbrev Arc : (ℕ → Wire) → (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
+Arc w lo hi i =
+  let t = 4 * suc i in
+  ((j : ℕ) → j ≤ 4 → w (2 * j) ≡ lo (t + j)) ×
+  ((j : ℕ) → j < 4 → w (2 * j + 1) ≡ hi (t + j))
+
+pattern : (w lo hi : ℕ → Wire) (g h end i : ℕ) → i < end → Track lo hi end g h →
+  Arc w lo hi i → Pattern w g h
+pattern w lo hi g h end i short track arc =
+  let limit = 4 * suc end in let n = 4 * suc i in let q = track.0 in
+  let plus : (j : ℕ) → n + (j + 1) ≡ suc (n + j) = λ _. omega in
+  let step = λ (j : ℕ) (lt : j < 4).
+    ap q (plus j) ∙ track.1.1 (n + j) (omega only (short,lt)) in
+  let a : q (n + 0) ≡ (true,true) = ap q omega ∙ cycle q limit track.1 (suc i) (omega only short) in
+  let d = step 0 omega ∙ ap turn a in let f = step 1 omega ∙ ap turn d in
+  let k = step 2 omega ∙ ap turn f in let m = step 3 omega ∙ ap turn k in
+  let both : Wire → Pair = λ v. (v g,v h) in
+  let low = λ (j : ℕ) (le : j ≤ 4).
+    ap both (arc.0 j le) ∙ track.2 (n + j) (omega only (short,le)) in
+  let up = λ (j : ℕ) (lt : j < 4).
+    ap both (arc.1 j lt) ∙ track.3 (n + j) (omega only (short,lt)) ∙
+      ap (λ x. decode (q x)) (sym (plus j)) in
+  let left = λ (x : Pair). x.0 in let right = λ (x : Pair). x.1 in
+  (ap left (low 0 omega ∙ ap decode a),ap left (up 0 omega ∙ ap decode d),
+   ap left (low 1 omega ∙ ap decode d),ap left (up 1 omega ∙ ap decode f),
+   ap left (low 2 omega ∙ ap decode f),ap right (low 2 omega ∙ ap decode f),
+   ap right (up 2 omega ∙ ap decode k),ap right (low 3 omega ∙ ap decode k),
+   ap right (up 3 omega ∙ ap decode m),ap right (low 4 omega ∙ ap decode m),
+   ap left (low 4 omega ∙ ap decode m))
+
+-- These are the streams in Positioning.Row. Their internal names in
+-- Positioning are private. Stream0 and Stream1 check the indexing by
+-- definitional equality when we apply them to the two row fields.
+abbrev regular : ℕ → ℕ → ℕ
+regular line j = 456 * (line + j / 160) + 141 + 2 * (j % 160)
+
+abbrev stamp : ℕ → ℕ → ℕ → ℕ
+stamp first extra i =
+  let cut = 160 * (3 - first) - 16 in
+  cond (ltb i cut) (regular first (i + 16))
+    (cond (ltb i (cut + extra)) (1408 + 8 * (i - cut))
+       (regular 3 (i - cut - extra + 8)))
+
+abbrev lo : Setup → ℕ → ℕ → ℕ → Wire
+lo s first extra i = s.beam (stamp first extra (i + 2) - 1)
+
+abbrev hi : Setup → ℕ → ℕ → ℕ → Wire
+hi s first extra i = s.beam (stamp first extra (i + 2))
+
+abbrev origin : ℕ → ℕ → ℕ → ℕ
+origin o y x = 6 * o + 456 * y + (2 * x - 6)
+
+abbrev start : (ℕ → Wire) → ℕ → ℕ → Wire
+start b t j = b (t + j)
+
+arc : (b : ℕ → Wire) (o : ℕ) (s : Setup) (y n x first extra i : ℕ) →
+  let cut = 160 * (3 - first) - 16 in
+  2 ≤ n → 8 ≤ 160 * (n - 2) + (x - 73) → 77 ≤ x → x ≤ 125 →
+  4 * suc i + 10 ≡ cut + extra + 160 * (n - 2) + (x - 73) →
+  slice b o y ≡ scan s (suc n) →
+  Arc (start b (origin o y x)) (lo s first extra) (hi s first extra) i
+arc b o s y n x first extra i large room left right index row =
+  let cut = 160 * (3 - first) - 16 in
+  let k = 4 * suc i in let t = 2 * x - 6 in
+  let w = start b (origin o y x) in
+  let place : (j : ℕ) → w j ≡ s.beam (456 * suc n + (t + j)) =
+    λ j. ap b omega ∙ ap (λ f. f (t + j)) row in
+  let high : (j : ℕ) → j ≤ 4 →
+      stamp first extra (k + j + 2) ≡ 456 * suc n + (t + (2 * j + 1)) = λ j le.
+    let z = k + j + 2 in
+    let pos : cut + extra ≤ z = omega only (index,room) in
+    let offset : z - cut - extra + 8 ≡ 160 * (n - 2) + (x - 73 + j) =
+      omega only (index,pos) in
+    let small : x - 73 + j < 160 = omega only (right,le) in
+    grind only (pos,offset,small,large,left) in
+  (λ j le. place (2 * j) ∙ ap s.beam (omega only (high j le)),
+   λ j lt. place (2 * j + 1) ∙ ap s.beam (sym (high j (omega only lt))))
+
+local : (b : ℕ → Wire) (t : ℕ) → Switches b →
+  let w = start b t in
+  ((i : ℕ) → Stage (w i) (w (i + 1))) × (0 < t → Stage (b (t - 1)) (w 0))
+local b t h =
+  (λ i. subst (Stage (b (t + i))) (ap b omega) (h.1 (t + i)),
+   λ pos. subst (Stage (b (t - 1))) (ap b (omega only pos)) (h.1 (t - 1)))
+
+ticks : (b : ℕ → Wire) (o : ℕ) (s : Setup) (y x : ℕ) →
+  Row s y (slice b o y) → 77 ≤ x → x ≤ 121 →
+  let w = start b (origin o y x) in
+  (w 8 90 ≡ false) × (w 9 90 ≡ true) × (w 10 90 ≡ false) ×
+  (w 8 1219 ≡ false) × (w 9 1219 ≡ true) × (w 10 1219 ≡ false)
+ticks b o s y x row left right =
+  let a = phases s y (slice b o y) row (x + 1) (omega only left) (omega only right) in
+  let d = phases s y (slice b o y) row (x + 2) (omega only left) (omega only right) in
+  (ap (λ t. b t 90) (omega only left) ∙ a.0,ap (λ t. b t 90) (omega only left) ∙ a.1,
+   ap (λ t. b t 90) (omega only left) ∙ d.0,ap (λ t. b t 1219) (omega only left) ∙ a.2,
+   ap (λ t. b t 1219) (omega only left) ∙ a.3,ap (λ t. b t 1219) (omega only left) ∙ d.2)
+
+-- The following predicates are the two private decodes used by
+-- Positioning.decodes. Neither is a statement about an output bit.
+abbrev terminal : Bits → Bool
+terminal q = not q.0 && q.1 && q.2 && not q.3 && q.4 && q.5
+
+abbrev fire0 : Bits → Bool
+fire0 q = terminal q || (q.0 && q.1 && q.2 && not q.3 && q.4 && q.5)
+  || (not q.0 && q.1 && q.2 && q.3 && q.4 && not q.5)
+
+abbrev fire1 : Bits → Bool
+fire1 q = terminal q || (not q.0 && not q.1 && q.2 && q.3 && q.4 && not q.5)
+
+request0 : (u v : Wire) → Stage u v → Decode0 v → Mode0 v → v 868 ≡ true →
+  not (v 1125) ≡ fire0 (state0 v)
+request0 u v stage dec mode gate =
+  let load = load0 u v stage dec gate in let d = reduceDecode0 v dec in let m = size0 v mode in
+  grind_qf only (load,m.0,m.1,m.2,m.3,d.0,d.1,d.2,d.3,d.4,d.5,d.6,d.7,d.8,d.9,d.10,d.11,d.12)
+
+request1 : (u v : Wire) → Stage u v → Decode1 v → Mode1 v → v 739 ≡ true →
+  not (v 2432) ≡ fire1 (state1 v)
+request1 u v stage dec mode gate =
+  let load = load1 u v stage dec gate in let d = reduceDecode1 v dec in let m = size1 v mode in
+  grind_qf only (load,m.0,m.1,m.2,m.3,d.0,d.1,d.2,d.3,d.4,d.5,d.6,d.7,d.8,d.9,d.10,d.11,d.12)
+
+pub group0 : (b : ℕ → Wire) (o : ℕ) (s : Setup) (y x : ℕ) → Switches b →
+  Sizes b o → Row s y (slice b o y) → y < 8 → 77 ≤ x → x ≤ 121 → x % 4 ≡ 1 →
+  (j : ℕ) → j < 4 → slice b o y (2 * (x - 1 + j)) 2498 ≡ (eqb x 85 || eqb x 117)
+group0 b o s y x switches sizes row small left right align j lt =
+  let n = s.n + y in let end = 40 * suc n + 15 in
+  let i = (160 * n + x + 75) / 4 - 1 in
+  let l = lo s 0 14 in let h = hi s 0 14 in let t = origin o y x in let w = start b t in
+  let p = scan s 0 172 in let v = scan s 0 175 in
+  let large : 3 ≤ n = omega only row.8 in
+  let short : i < end = omega only right in
+  let times = arc b o s y n x 0 14 i (omega only large) (omega only large) left (omega only right)
+    (omega only (align,large,left)) row.10 in
+  let phase = pattern w l h 868 1480 end i short (track0 p v l h end row.1) times in
+  let index : 4 * suc i + 0 ≡ 4 * suc i = omega in
+  let when : w 0 ≡ sample l i = times.0 0 omega ∙ ap l index in
+  let dec = subst Decode0 (sym when) (row.1.3 i short).0.0 in
+  let mode = (sizes (t + 0) (omega only left,omega only (small,right))).0 in
+  let path = local b t switches in
+  let load = request0 (b (t - 1)) (w 0) (path.1 (omega only left)) dec mode phase.0 in
+  let q = λ (z : ℕ). state0 (sample l z) in
+  let actual = (decodes q end (run0 p v l h end row.1) i (omega only short)).0 in
+  let target : fire0 (q i) ≡ (eqb x 85 || eqb x 117) = grind only (actual,align,left,right) in
+  let clk = ticks b o s y x row left right in
+  let div = λ (z : ℕ). (switches.0 (t + z)).0 in
+  let up : w 8 685 ≡ true = grind only (phase.10,decode0 (w 8) (div 8)) in
+  let extra = extra0 (w 8) (w 9) (w 10) (div 8) (div 9) (div 10) (path.0 8) (path.0 9)
+    up clk.0 clk.1 clk.2 in
+  let copy-out = copy w 868 1480 1125 2498
+    (λ z. chain0 (w z) (w (z + 1)) (path.0 z)) phase extra j lt in
+  ap (λ z. b z 2498) (omega only left) ∙ copy-out ∙ load ∙ ap (λ x. fire0 (state0 x)) when ∙ target
+
+pub group1 : (b : ℕ → Wire) (o : ℕ) (s : Setup) (y x : ℕ) → Switches b →
+  Sizes b o → Row s y (slice b o y) → y < 8 → 77 ≤ x → x ≤ 121 → x % 4 ≡ 1 →
+  (j : ℕ) → j < 4 → slice b o y (2 * (x - 1 + j)) 2249 ≡ (eqb x 93 || eqb x 109)
+group1 b o s y x switches sizes row small left right align j lt =
+  let n = s.n + y in let m = n - 2 in let end = 40 * suc m + 7 in
+  let i = (160 * m + x + 67) / 4 - 1 in
+  let l = lo s 2 6 in let h = hi s 2 6 in let t = origin o y x in let w = start b t in
+  let p = scan s 2 172 in let v = scan s 2 175 in
+  let large : 3 ≤ n = omega only row.8 in
+  let short : i < end = omega only right in
+  let times = arc b o s y n x 2 6 i (omega only large) (omega only large) left (omega only right)
+    (omega only (align,large,left)) row.10 in
+  let phase = pattern w l h 739 1243 end i short (track1 p v l h end row.2) times in
+  let index : 4 * suc i + 0 ≡ 4 * suc i = omega in
+  let when : w 0 ≡ sample l i = times.0 0 omega ∙ ap l index in
+  let dec = subst Decode1 (sym when) (row.2.3 i short).0.0 in
+  let mode = (sizes (t + 0) (omega only left,omega only (small,right))).1 in
+  let path = local b t switches in
+  let load = request1 (b (t - 1)) (w 0) (path.1 (omega only left)) dec mode phase.0 in
+  let q = λ (z : ℕ). state1 (sample l z) in
+  let actual = (decodes q end (run1 p v l h end row.2) i (omega only short)).1 in
+  let target : fire1 (q i) ≡ (eqb x 93 || eqb x 109) = grind only (actual,align,left,right) in
+  let clk = ticks b o s y x row left (omega only right) in
+  let div = λ (z : ℕ). (switches.0 (t + z)).1 in
+  let up : w 8 1028 ≡ true = grind only (phase.10,decode1 (w 8) (div 8)) in
+  let extra = extra1 (w 8) (w 9) (w 10) (div 8) (div 9) (div 10) (path.0 8) (path.0 9)
+    up clk.3 clk.4 clk.5 in
+  let copy-out = copy w 739 1243 2432 2249
+    (λ z. chain1 (w z) (w (z + 1)) (path.0 z)) phase extra j lt in
+  ap (λ z. b z 2249) (omega only left) ∙ copy-out ∙ load ∙ ap (λ x. fire1 (state1 x)) when ∙ target
+
+abbrev Block : (ℕ → ℕ → Wire) → ℕ → ℕ → Type 0
+Block w x node =
+  (y i : ℕ) → y < 8 → i < 4 → w y (2 * (x - 1 + i)) node ≡ false
+
+pair : (w : ℕ → ℕ → Wire) (x node : ℕ) → 9 ≤ x →
+  Block w (x - 8) node → Block w (x - 4) node → Dark w x node
+pair w x node left first second y i row small =
+  let cases : (i < 4) ⊎ (4 ≤ i) = omega in
+  elim cases [
+    inl early ↦ ap (λ t. w y t node) (omega only left) ∙ first y i row early
+  | inr late ↦ ap (λ t. w y t node) (omega only (left,late)) ∙ second y (i - 4) row (omega only small) ]
+
+pub spacing : (b : ℕ → Wire) (o : ℕ) (s : Setup) →
+  Switches b → Sizes b o → Rows s (slice b o) → Spacing (slice b o)
+spacing b o s switches sizes rows =
+  let w = slice b o in
+  (pair w 85 2498 omega
+    (λ y i row. group0 b o s y 77 switches sizes (rows y row) row omega omega refl i)
+    (λ y i row. group0 b o s y 81 switches sizes (rows y row) row omega omega refl i),
+   pair w 93 2249 omega
+    (λ y i row. group1 b o s y 85 switches sizes (rows y row) row omega omega refl i)
+    (λ y i row. group1 b o s y 89 switches sizes (rows y row) row omega omega refl i),
+   pair w 109 2249 omega
+    (λ y i row. group1 b o s y 101 switches sizes (rows y row) row omega omega refl i)
+    (λ y i row. group1 b o s y 105 switches sizes (rows y row) row omega omega refl i),
+   pair w 117 2498 omega
+    (λ y i row. group0 b o s y 109 switches sizes (rows y row) row omega omega refl i)
+    (λ y i row. group0 b o s y 113 switches sizes (rows y row) row omega omega refl i))
+
+-- Both copy decoders agree at count 39 only on the primary decode.
+-- Thus the previous line launches each player regardless of the
+-- size registers before entry into the score kernel.
+primary : (q : ℕ → Bits) (end i : ℕ) → Running q end → i ≤ end →
+  i % 40 ≡ 39 → terminal (q i) ≡ true
+primary q end i run bound align =
+  let fired = decodes q end run i bound in
+  let a : fire0 (q i) ≡ true = grind only (fired.0,align) in
+  let d : fire1 (q i) ≡ true = grind only (fired.1,align) in
+  grind_qf only (a,d)
+
+-- Phase two itself clears the width latch. This avoids using any
+-- assumed state of the serializer or its width on the previous line.
+normal0 : (u v : Wire) → Size0 u → Size0 v → Rate0 u v →
+  u 1480 ≡ true → u 90 ≡ false → v 90 ≡ true → v 2539 ≡ false
+normal0 u v a d h phase low up =
+  let on : u 866 ≡ false = grind_qf only (phase,low,a.1,a.3,a.5) in
+  let prior = h.1 (grind_qf only (up,d.3)) in
+  grind_qf only (on,prior,up,d.4,d.8)
+
+normal1 : (u v : Wire) → Size1 u → Size1 v → Rate1 u v →
+  u 1243 ≡ true → u 1219 ≡ false → v 1219 ≡ true → v 2309 ≡ false
+normal1 u v a d h phase low up =
+  let on : u 1763 ≡ false = grind_qf only (phase,low,a.1,a.3,a.5) in
+  let prior = h.1 (grind_qf only (up,d.3)) in
+  grind_qf only (on,prior,up,d.4,d.8)
+
+activate0 : (b : ℕ → Wire) (t : ℕ) → Network0 b 0 →
+  let w = start b t in
+  w 4 1480 ≡ true → w 6 2498 ≡ true →
+  w 4 90 ≡ false → w 5 90 ≡ true → w 6 90 ≡ false → w 7 90 ≡ true → w 7 394 ≡ false
+activate0 b t net phase fire low up down high =
+  let w = start b t in
+  let first = net (t + 4) omega in
+  let rate = normal0 (w 4) (w 5) first.1 (net (t + 5) omega).1
+    (subst (Rate0 (w 4)) (ap b omega) first.3) phase low up in
+  let next = hop0 b 0 (t + 5) (t + 6) net omega omega in
+  let last = hop0 b 0 (t + 6) (t + 7) net omega omega in
+  let l = reduceLaunch0 (w 6) next.1.1 in let r = reduceLaunch0 (w 7) last.1.1 in
+  let now : w 6 1126 ≡ true =
+    grind_qf only (fire,down,rate,next.3 down,l.1,l.2,l.3,l.4,l.5,l.6) in
+  let hold = last.2.4 (grind_qf only (high,r.2)) (grind_qf only (high,r.4)) in
+  grind_qf only (now,hold,high,r.2,r.4,r.5,r.6,
+    reduceEnable0 (w 7) last.1.2,(reduceKeep0 (w 7) last.1.3).0)
+
+activate1 : (b : ℕ → Wire) (t : ℕ) → Network1 b 0 →
+  let w = start b t in
+  w 4 1243 ≡ true → w 6 2249 ≡ true →
+  w 4 1219 ≡ false → w 5 1219 ≡ true → w 6 1219 ≡ false → w 7 1219 ≡ true → w 7 1895 ≡ false
+activate1 b t net phase fire low up down high =
+  let w = start b t in
+  let first = net (t + 4) omega in
+  let rate = normal1 (w 4) (w 5) first.1 (net (t + 5) omega).1
+    (subst (Rate1 (w 4)) (ap b omega) first.3) phase low up in
+  let next = hop1 b 0 (t + 5) (t + 6) net omega omega in
+  let last = hop1 b 0 (t + 6) (t + 7) net omega omega in
+  let l = reduceLaunch1 (w 6) next.1.1 in let r = reduceLaunch1 (w 7) last.1.1 in
+  let now : w 6 1250 ≡ true =
+    grind_qf only (fire,down,rate,next.3 down,l.1,l.2,l.3,l.4,l.5,l.6) in
+  let hold = last.2.4 (grind_qf only (high,r.2)) (grind_qf only (high,r.4)) in
+  grind_qf only (now,hold,high,r.2,r.4,r.5,r.6,
+    reduceEnable1 (w 7) last.1.2,(reduceKeep1 (w 7) last.1.3).0)
+
+pub prior0 : (b : ℕ → Wire) (first lines o : ℕ) →
+  Switches b → Network0 b 0 → Row (setup b first lines) 0 (slice b o 0) →
+  let k = 6 * (first + 76 * lines) + 171 in
+  (b k 90 ≡ true) × (b k 394 ≡ false)
+prior0 b first lines o switches net row =
+  let s = setup b first lines in let prev = first + 76 * lines in
+  let n = lines - 1 in let i = 40 * n + 39 in let end = 40 * suc (lines + 0) + 15 in
+  let l = lo s 0 14 in let h = hi s 0 14 in let t = origin prev 0 85 in let w = start b t in
+  let p = scan s 0 172 in let v = scan s 0 175 in
+  let large : 3 ≤ lines = row.8 in let short : i < end = omega only large in
+  let earlier : slice b prev 0 ≡ scan s (suc n) = fun_ext (λ j. ap b (omega only large)) in
+  let times = arc b prev s 0 n 85 0 14 i (omega only large) omega omega omega
+    (omega only large) earlier in
+  let phase = pattern w l h 868 1480 end i short (track0 p v l h end row.1) times in
+  let index : 4 * suc i + 0 ≡ 4 * suc i = omega in
+  let when : w 0 ≡ sample l i = times.0 0 omega ∙ ap l index in
+  let dec = subst Decode0 (sym when) (row.1.3 i short).0.0 in
+  let path = local b t switches in
+  let q = λ (z : ℕ). state0 (sample l z) in
+  let term = ap (λ a. terminal (state0 a)) when ∙
+    primary q end i (run0 p v l h end row.1) (omega only short) omega in
+  let d = reduceDecode0 (w 0) dec in
+  let master : w 0 1125 ≡ false = load0 (b (t - 1)) (w 0) (path.1 omega) dec phase.0 ∙
+    (grind_qf only (term,d.0,d.1,d.2,d.3,d.4,d.5,d.6,d.12)) in
+  let done = (transfer w 868 1480 1125 2498
+    (λ z. chain0 (w z) (w (z + 1)) (path.0 z)) phase).1 ∙ ap not master in
+  let e = 4 * suc i in
+  let a = (row.1.2 (e + 2) (omega only short)).0 in
+  let z = (row.1.2 (e + 3) (omega only short)).0 in
+  let pin = λ (v : Wire). v 90 in
+  let up = ap pin (times.1 3 omega) ∙ z.3 in
+  let live = activate0 b t net phase.5 done (ap pin (times.0 2 omega) ∙ a.2)
+    (ap pin (times.1 2 omega) ∙ a.3) (ap pin (times.0 3 omega) ∙ z.2) up in
+  (ap (λ j. b j 90) omega ∙ up, ap (λ j. b j 394) omega ∙ live)
+
+pub prior1 : (b : ℕ → Wire) (first lines o : ℕ) →
+  Switches b → Network1 b 0 → Row (setup b first lines) 0 (slice b o 0) →
+  let k = 6 * (first + 76 * lines) + 187 in
+  (b k 1219 ≡ true) × (b k 1895 ≡ false)
+prior1 b first lines o switches net row =
+  let s = setup b first lines in let prev = first + 76 * lines in
+  let n = lines - 1 in let i = 40 * (n - 2) + 39 in let end = 40 * suc (lines + 0 - 2) + 7 in
+  let l = lo s 2 6 in let h = hi s 2 6 in let t = origin prev 0 93 in let w = start b t in
+  let p = scan s 2 172 in let v = scan s 2 175 in
+  let large : 3 ≤ lines = row.8 in let short : i < end = omega only large in
+  let earlier : slice b prev 0 ≡ scan s (suc n) = fun_ext (λ j. ap b (omega only large)) in
+  let times = arc b prev s 0 n 93 2 6 i (omega only large) omega omega omega
+    (omega only large) earlier in
+  let phase = pattern w l h 739 1243 end i short (track1 p v l h end row.2) times in
+  let index : 4 * suc i + 0 ≡ 4 * suc i = omega in
+  let when : w 0 ≡ sample l i = times.0 0 omega ∙ ap l index in
+  let dec = subst Decode1 (sym when) (row.2.3 i short).0.0 in
+  let path = local b t switches in
+  let q = λ (z : ℕ). state1 (sample l z) in
+  let term = ap (λ a. terminal (state1 a)) when ∙
+    primary q end i (run1 p v l h end row.2) (omega only short) omega in
+  let d = reduceDecode1 (w 0) dec in
+  let master : w 0 2432 ≡ false = load1 (b (t - 1)) (w 0) (path.1 omega) dec phase.0 ∙
+    (grind_qf only (term,d.0,d.1,d.2,d.3,d.4,d.5,d.6,d.12)) in
+  let done = (transfer w 739 1243 2432 2249
+    (λ z. chain1 (w z) (w (z + 1)) (path.0 z)) phase).1 ∙ ap not master in
+  let e = 4 * suc i in
+  let a = (row.2.2 (e + 2) (omega only short)).0 in
+  let z = (row.2.2 (e + 3) (omega only short)).0 in
+  let pin = λ (v : Wire). v 1219 in
+  let up = ap pin (times.1 3 omega) ∙ z.3 in
+  let live = activate1 b t net phase.5 done (ap pin (times.0 2 omega) ∙ a.2)
+    (ap pin (times.1 2 omega) ∙ a.3) (ap pin (times.0 3 omega) ∙ z.2) up in
+  (ap (λ j. b j 1219) omega ∙ up, ap (λ j. b j 1895) omega ∙ live)
+
+pub players : (b : ℕ → Wire) (first lines o : ℕ) →
+  Switches b → Network0 b 0 → Network1 b 0 → o ≡ first + 76 * suc lines →
+  Row (setup b first lines) 0 (slice b o 0) → Players b o
+players b first lines o switches a d gap row =
+  let u = prior0 b first lines o switches a row in
+  let v = prior1 b first lines o switches d row in
+  let k = 6 * (first + 76 * lines) in
+  ((k + 171,omega only gap,(λ t le. a t omega,u.0,u.1)),
+   (k + 187,omega only gap,(λ t le. d t omega,v.0,v.1)))
+
+pub four : (b cpu : ℕ → Wire) (first lines o : ℕ) →
+  let s = setup b first lines in let w = slice b o in
+  Continuous b cpu o → Switches b → Network0 b 0 → Network1 b 0 →
+  o ≡ first + 76 * suc lines → Rows s w → Sizes b o → Modes w → Four w
+four b cpu first lines o storage switches a d gap rows sizes modes =
+  let s = setup b first lines in
+  let live = players b first lines o switches a d gap (rows 0 omega) in
+  render b cpu o s storage live rows modes (spacing b o s switches sizes rows)

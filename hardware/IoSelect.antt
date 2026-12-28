@@ -13,7 +13,7 @@ from Rattle.dragster.crate.proofs.Ready use pads, pad-byte
 from Rattle.dragster.crate.proofs.Fetch use Socket, Coupled
 from Rattle.dragster.crate.proofs.Timer use idle, tick
 from Rattle.dragster.crate.proofs.StripTime use release
-from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, device
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, timed, device
 
 abbrev pub riot : Wire → Bool
 riot v = not (v 1237) && v 1493
@@ -85,7 +85,8 @@ response rom keys d v =
   let b = d.beam in
   cond (v 1237) (get_or rom (offset v) 0 % 256)
     (cond (ram v) (d.ram (cell v) % 256)
-      (cond (intim v) (idle d.timer (stall b)).0 (keys (release b) (pads v)) % 256))
+      (cond (intim v) (keys.counter (release b) (pads v) (idle d.timer (stall b)).0)
+        (keys.external (release b) (pads v)) % 256))
 
 pub value : (rom : List ℕ) (keys : Inputs) (d : Machine) (v : Wire) →
   (device rom keys).value d (pads v) ≡ response rom keys d v
@@ -93,7 +94,8 @@ value rom keys d v =
   let a = address v in
   let h = chips v in
   let b = d.beam in
-  let other = λ (x : Bool). cond x (idle d.timer (stall b)).0 (keys (release b) (pads v)) % 256 in
+  let other = λ (x : Bool). cond x (keys.counter (release b) (pads v) (idle d.timer (stall b)).0)
+        (keys.external (release b) (pads v)) % 256 in
   let mem = λ (x : ℕ) (y z : Bool). cond y (d.ram x % 256) (other z) in
   let cart = λ (x : ℕ) (y : Bool) (z : ℕ). cond y (get_or rom x 0 % 256) z in
   let lower = ap (λ x. mem x (in_ram (pads v)) (reads_intim (pads v))) a.1 ∙
@@ -116,7 +118,7 @@ pub read : (rom : List ℕ) (keys : Inputs) (d : Machine) (v : Wire) →
   Coupled Machine (device rom keys) d v × Socket rom v (pads v) ×
   (next.beam.now ≡ release d.beam + 1) × (next.ram ≡ d.ram) ×
   (next.timer ≡ tick (v 1156 && intim v) (idle d.timer (stall d.beam))) ×
-  (intim v ≡ true → pad-byte v ≡ (idle d.timer (stall d.beam)).0 % 256) ×
+  (intim v ≡ true → pad-byte v ≡ keys.counter (release d.beam) (pads v) (idle d.timer (stall d.beam)).0 % 256) ×
   (ram v ≡ true → pad-byte v ≡ d.ram (cell v) % 256)
 read rom keys d v rw data-pin =
   let timer-pin : reads_intim (pads v) ≡ (v 1156 && intim v) = grind_qf only ((timer v).0,rw) in
@@ -124,6 +126,16 @@ read rom keys d v rw data-pin =
    socket rom v (λ hi. grind only (hi,data-pin)), refl, refl,
    ap (λ x. tick x (idle d.timer (stall d.beam))) timer-pin,
    λ hit. grind only (hit,data-pin), λ hit. grind only (hit,data-pin))
+
+pub timed-read : (rom : List ℕ) (keys : ℕ → ℕ → ℕ) (d : Machine) (v : Wire) →
+  v 1156 ≡ true → pad-byte v ≡ response rom (timed keys) d v →
+  let next = (device rom (timed keys)).after_read d (pads v) in
+  Coupled Machine (device rom (timed keys)) d v × Socket rom v (pads v) ×
+  (next.beam.now ≡ release d.beam + 1) × (next.ram ≡ d.ram) ×
+  (next.timer ≡ tick (v 1156 && intim v) (idle d.timer (stall d.beam))) ×
+  (intim v ≡ true → pad-byte v ≡ (idle d.timer (stall d.beam)).0 % 256) ×
+  (ram v ≡ true → pad-byte v ≡ d.ram (cell v) % 256)
+timed-read rom keys = read rom (timed keys)
 
 pub write : (rom : List ℕ) (keys : Inputs) (d : Machine) (v : Wire) →
   v 1156 ≡ false →

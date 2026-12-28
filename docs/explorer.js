@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const repo = "https://github.com/maxproske/rattle-dragster/blob/main/";
+const repo = "https://github.com/maxproske/prove-reality/blob/main/";
 const files = ["cpu-ready", "branch-pla", "reset-vector", "reset-start", "clock-pad", "next-pc"];
 
 const stops = [

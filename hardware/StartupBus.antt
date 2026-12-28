@@ -1,20 +1,22 @@
 -- Startup writes RSYNC. The horizontal Trace used later for the strip
 -- rules this out, so use PH0 directly at the bus boundary here.
 from RattleGenerated.Prelude use
-  List, Some, true, false, ℕ, ◌∷◌, ◌≡◌, ◌+◌, ◌%◌
+  List, Some, true, false, ℕ, ◌∷◌, ◌≡◌, ◌+◌, ◌%◌, ◌*◌
 from std.Path use ap, subst, ◌∙◌
 from Rattle.cpu.types use Cpu
 from Rattle.cpu.specs.Step use run, step
-from Rattle.dragster.crate.proofs.FreeClock use Clock, levels
+from Rattle.dragster.crate.proofs.FreeClock use skip, Clock, levels
 from Rattle.dragster.specs.Ntsc use tia
-from Rattle.dragster.crate.proofs.Tia use Wire
-from Rattle.dragster.crate.proofs.ClockPad use Falling, edge, phi2-pin
+from Rattle.dragster.crate.proofs.Tia use Wire, Stable, Retain
+from Rattle.dragster.crate.proofs.Graphics use Controls
+from Rattle.dragster.crate.proofs.ClockPad use Falling, edge, phi2-pin, Physical, phi2
 from Rattle.dragster.crate.proofs.ClockRun use Cable, links
-from Rattle.dragster.crate.proofs.BoardContact use Pins, decode
+from Rattle.dragster.crate.proofs.BoardContact use Pins, decode, Cable as BusPins
 from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
 from Rattle.dragster.crate.proofs.Contact use Contact, tick, events
 from Rattle.dragster.crate.proofs.Observe use History
-from Rattle.dragster.crate.proofs.Pads use Write, Edge
+from Rattle.dragster.crate.proofs.Pads use Drivers, Write, Edge, Lanes, Held, ResetSync
+from Rattle.dragster.crate.proofs.Ready use pads, pad-byte
 
 abbrev pub Phase : (ℕ → Wire) → ℕ → Type 0
 Phase beam k =
@@ -44,6 +46,85 @@ Drives rom keys c d beam cpu =
   let k = tick rom keys c d n in
   events rom keys r.0 r.1 ≡ Some (a,value) ∷ xs → tia a ≡ true →
   Pins beam cpu k a value
+
+-- The instruction obligation concerns CPU pads only. A board transfer
+-- is triggered by a physical falling edge, independently of the log.
+abbrev pub Output : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → Type 0
+Output rom keys c d cpu =
+  (n a value : ℕ) (xs : History) →
+  let r = run Machine (bus rom keys) n c d in
+  let v = cpu (tick rom keys c d n + 3) in
+  events rom keys r.0 r.1 ≡ Some (a,value) ∷ xs → tia a ≡ true →
+  (pads v ≡ a) × (pad-byte v ≡ value) × (v 1156 ≡ false)
+
+-- Physical wiring is independent of the instruction log, the chosen
+-- lane and the start of the score strip. Only a selected write needs
+-- the data bus to propagate from CPU to TIA.
+abbrev pub Transfer : (ℕ → Wire) → (ℕ → Wire) → Type 0
+Transfer beam cpu =
+  (i : ℕ) → let v = cpu i in let p = beam (i + 1) in let q = beam (i + 2) in
+  v 421 ≡ true → cpu (i + 1) 421 ≡ false →
+  Physical beam i × (p 646 ≡ v 1156) × ResetSync q ×
+  (v 1156 ≡ false → tia (pads v) ≡ true → Lanes p × Lanes q × Held p q × BusPins v p)
+
+-- Reindex the physical samples, including the falling edge and both
+-- TIA samples, without requesting a second transfer hypothesis.
+abbrev AtPins : Wire → Wire → Wire → Type 0
+AtPins v p q =
+  (Stable p × Stable q × Retain p q × Drivers q × Controls q) ×
+  (p 646 ≡ v 1156) × ResetSync q ×
+  (v 1156 ≡ false → tia (pads v) ≡ true → Lanes p × Lanes q × Held p q × BusPins v p)
+
+pub shift-transfer : (beam cpu : ℕ → Wire) (n : ℕ) → Transfer beam cpu →
+  Transfer (skip beam n) (skip cpu n)
+shift-transfer beam cpu n tr i high low =
+  let j = 6 * n + i in
+  let off : cpu (j + 1) 421 ≡ false = ap (λ k. cpu k 421) omega ∙ low in
+  let h : AtPins (cpu j) (beam (j + 1)) (beam (j + 2)) = tr j high off in
+  let a : AtPins (cpu j) (skip beam n (i + 1)) (beam (j + 2)) =
+    subst (λ k. AtPins (cpu j) (beam k) (beam (j + 2))) omega h in
+  subst (λ k. AtPins (cpu j) (skip beam n (i + 1)) (beam k)) omega a
+
+pub sample : (beam cpu : ℕ → Wire) (n : ℕ) → Clock beam → Cable beam cpu → Transfer beam cpu →
+  let k = 6 * n in let i = k + 3 in
+  let v = cpu i in let p = beam (i + 1) in let q = beam (i + 2) in
+  Physical beam i × (p 646 ≡ v 1156) × ResetSync q ×
+  (v 1156 ≡ false → tia (pads v) ≡ true → Lanes p × Lanes q × Held p q × BusPins v p)
+sample beam cpu n clk cable pins =
+  let i = 6 * n + 3 in
+  let ph = levels beam n clk in
+  let edge : (t : ℕ) → cpu t 421 ≡ beam t 1123 =
+    λ t. (phi2 (cpu t) (cable t).0).0 ∙ (cable t).1 in
+  pins i (edge i ∙ ph.0) (edge (i + 1) ∙ ap (λ j. beam j 1123) omega ∙ ph.1)
+
+pub decoder : (beam cpu : ℕ → Wire) (n : ℕ) → Clock beam → Cable beam cpu → Transfer beam cpu →
+  ResetSync (beam (6 * n + 5))
+decoder beam cpu n clk cable pins =
+  subst (λ j. ResetSync (beam j)) omega (sample beam cpu n clk cable pins).2
+
+abbrev pub Store : Wire → ℕ → ℕ → Type 0
+Store v a value = (pads v ≡ a) × (pad-byte v ≡ value) × (v 1156 ≡ false)
+
+pub route : (beam cpu : ℕ → Wire) (n a value : ℕ) →
+  Clock beam → Cable beam cpu → Transfer beam cpu → tia a ≡ true →
+  Store (cpu (6 * n + 3)) a value → Pins beam cpu (6 * n) a value
+route beam cpu n a value clk cable pins sel w =
+  let k = 6 * n in let i = k + 3 in
+  let slot = sample beam cpu n clk cable pins in
+  let h = slot.3 w.2 (ap tia w.0 ∙ sel) in
+  let e : beam (i + 1) ≡ beam (k + 4) = ap beam omega in
+  let f : beam (i + 2) ≡ beam (k + 5) = ap beam omega in
+  (slot.0, subst Lanes e h.0, subst Lanes f h.1,
+   subst (Held (beam (k + 4))) f (subst (λ z. Held z (beam (i + 2))) e h.2),
+   subst (BusPins (cpu i)) e h.3, w.0,w.1,w.2)
+
+pub deliver : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (beam cpu : ℕ → Wire) →
+  Clock beam → Cable beam cpu → Transfer beam cpu → Output rom keys c d cpu →
+  Drives rom keys c d beam cpu
+deliver rom keys c d beam cpu clk cable pins out n a value xs logged sel =
+  let r = run Machine (bus rom keys) n c d in
+  route beam cpu (step Machine (bus rom keys) r.0 r.1).1.beam.now a value clk cable pins sel
+    (out n a value xs logged sel)
 
 abbrev pub Writes : List ℕ → Inputs → Cpu → Machine → (ℕ → Wire) → (ℕ → Wire) → Type 0
 Writes rom keys c d beam cpu = Clock beam × Drives rom keys c d beam cpu

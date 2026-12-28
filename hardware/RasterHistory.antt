@@ -1,0 +1,313 @@
+-- Locate the previous horizontal motion command on the same absolute
+-- bus. No assumption on its data byte, player settings or caller.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  List, Some, None, [], ◌∷◌, ℕ, true, false, refl, cond, eqb, inl, inr, ◌||◌,
+  ◌⊎◌, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌<◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu, ReadMem, Zp, Lda, RegA, Store
+from Rattle.cpu.specs.Step use run, step, ahead
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.types use position-Pulse as Pulse
+from Rattle.dragster.specs.Bound use Bound, vector, Wired, TOP
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.specs.Ntsc use stall
+from Rattle.dragster.specs.Palette use clearing
+from Rattle.dragster.specs.Position use DelayCode, Initialized, Ready
+from Rattle.dragster.specs.Scope use RasterSafe
+from Rattle.dragster.specs.BeamTime use position_call, passage, tested
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, wiring, device
+from Rattle.dragster.crate.proofs.Contact use Contact, events, receipt, recorded
+from Rattle.dragster.crate.proofs.Coupling use strobe
+from Rattle.dragster.crate.proofs.Install use Installed
+from Rattle.dragster.crate.proofs.Observe use empty
+from Rattle.dragster.crate.proofs.Pads use Write
+from Rattle.dragster.crate.proofs.PaintHistory use Silent, apart
+from Rattle.dragster.crate.proofs.PaintFlow use Idle, before
+from Rattle.dragster.crate.proofs.Period use fetched
+from Rattle.dragster.crate.proofs.Position use emit
+from Rattle.dragster.crate.proofs.Processor use
+  Pads, System, From, Total, total, pin, marked, Watch
+from Rattle.dragster.crate.proofs.Provenance use last
+from Rattle.dragster.crate.proofs.RasterCommands use advance, Older, prior, early, timing
+from Rattle.dragster.crate.proofs.RasterLock use release-origin
+from Rattle.dragster.crate.proofs.StartupLock use anchor
+from Rattle.dragster.crate.proofs.StartupMatch use exit, Code
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.TopPalette use progress
+from Rattle.dragster.crate.proofs.VerticalFlow use path, member
+from Rattle.dragster.crate.proofs.VerticalSync use Times, stamp, times
+
+-- The first position call must return before the $F10C score setup.
+-- The last member of this region before that setup has to be HMOVE.
+abbrev Edges : (ℕ → ℕ) → Type 0
+Edges pc = (i : ℕ) → 1028 ≤ i → passage (pc i) (pc (suc i)) ≡ true
+
+crossing : (pc : ℕ → ℕ) (j k : ℕ) → Edges pc → 1028 ≤ j → j ≤ k →
+  pc j ≡ TOP → pc k ≡ 0xF10C → (i : ℕ) × (j ≤ i) × (i < k) × (pc i ≡ 0xF524)
+crossing pc j k edges late le top setup =
+  let flag = λ (i : ℕ). cond (position_call (pc i)) 1 0 in
+  let hit : flag j ≡ 1 = grind only top in
+  let g = last flag 1 j k le hit in let i = g.0 in
+  let l : j ≤ i = g.3 j le hit in
+  let r : i < k = grind only (g.1,g.2,setup) in
+  let out : flag (suc i) ≡ 1 → ⊥ =
+    λ h. omega only (g.3 (suc i) (omega only r) h) in
+  (i,l,r,grind only (g.2,out,edges i (omega only (l,late))))
+
+-- The initial clearing loop writes all 64 aliases. Its exit and
+-- the palette invariant rule out using that exception later.
+pub past : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom →
+  Code rom → c.pc ≡ 0xF000 → (i : ℕ) → 1028 ≤ i →
+  let a = (run Machine (bus rom keys) i c d).0 in clearing a.pc a.x ≡ false
+past rom keys c d bound reset wired init graph code entry zero late = absurd (omega only late)
+past rom keys c d bound reset wired init graph code entry (suc i) late =
+  let b = bus rom keys in let r = λ (j : ℕ). run Machine b j c d in
+  let cases : (suc i ≡ 1028) ⊎ (1028 ≤ i) = omega only late in
+  elim cases [
+    inl here ↦ ap (λ p. clearing p (r (suc i)).0.x)
+      (ap (λ j. (r j).0.pc) here ∙ (exit rom keys c d code entry).0)
+  | inr go ↦
+      let prev = past rom keys c d bound reset wired init graph code entry i go in
+      let h = member rom keys c d bound reset wired init graph i (omega only go) in
+      let e = progress rom keys (r i).0 (r i).1 (r 273).1.ram h.0 h.1 prev in
+      let one : (run Machine b 1 (r i).0 (r i).1).0 ≡ (step Machine b (r i).0 (r i).1).0 = grind only in
+      let next = (join Machine b i 1 (suc i) c d omega (total rom keys c d bound reset wired i)).0 ∙ one in
+      subst (λ a. clearing a.pc a.x ≡ false) (sym next) e.1.0 ]
+
+abbrev Miss : List ℕ → Inputs → Cpu → Machine → Type 0
+Miss rom keys c d = (i : ℕ) → 1028 ≤ i →
+  let s = run Machine (bus rom keys) i c d in s.0.pc ≢ 0xF524 → Silent 42 (events rom keys s.0 s.1)
+
+miss : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom →
+  Code rom → c.pc ≡ 0xF000 → Miss rom keys c d
+miss rom keys c d bound reset wired init graph code entry i late away =
+  let r = λ (j : ℕ). run Machine (bus rom keys) j c d in
+  let h = member rom keys c d bound reset wired init graph i (omega only late) in
+  let e = progress rom keys (r i).0 (r i).1 (r 273).1.ram h.0 h.1
+    (past rom keys c d bound reset wired init graph code entry i late) in
+  let ok : tested rom h.0.0 42 ≡ true = grind_qf only (h.0.1.0,h.0.2.4,e.0,away) in
+  apart rom keys (r i).0 (r i).1 42 (h.0.0,h.0.1,h.0.2.0) h.0.2.1 omega (grind only ok)
+
+abbrev command : Cpu → ℕ → ℕ → Pulse
+command c pc k = record { pc = pc; indexed = false; base = k; value = c.a; x = c.x; y = c.y }
+
+abbrev StoreAt : List ℕ → Inputs → Cpu → Machine → ℕ → ℕ → ℕ → Type 0
+StoreAt rom keys c d i pc k =
+  let r = λ (l : ℕ). run Machine (bus rom keys) l c d in
+  let a = (r i).1.beam in let z = (r (suc i)).1.beam in
+  ((r (suc i)).0.pc ≡ pc + 2) × (z.now ≡ release a + 3) ×
+  (z.phase ≡ (a.phase + stall a + 3) % 76) × (z.hold ≡ eqb k 2) ×
+  (events rom keys (r i).0 (r i).1 ≡ [ Some (k,(r i).0.a),None,None ])
+
+pub store : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (i pc k : ℕ) →
+  Total rom keys c d → k < 64 → k ≢ 3 →
+  let s = run Machine (bus rom keys) i c d in
+  Ready rom (command s.0 pc k) s.0 → StoreAt rom keys c d i pc k
+store rom keys c d i pc k fine small ordinary ready =
+  let b = bus rom keys in let s = run Machine b i c d in
+  let p = command s.0 pc k in
+  let h = emit Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) s.0 s.1 p ready in
+  let r = join Machine b i 1 (suc i) c d omega (fine i) in
+  let a : (run Machine b 1 s.0 s.1).0 ≡ (step Machine b s.0 s.1).0 = grind only in
+  let z : (run Machine b 1 s.0 s.1).1 ≡ (step Machine b s.0 s.1).1 = grind only in
+  let e = ap (λ v. v.beam) (r.1 ∙ z ∙ ap (λ v. v.0) h.4) in
+  let op : b.value s.1 s.0.pc ≡ 0x85 = grind_qf only (ready.0.0,ready.0.1,ready.0.2,ready.1) in
+  let fetch = fetched Machine b s.0 s.1 (Store RegA Zp) (ap decode op) in
+  let log = recorded rom keys s.0 s.1 p ready in
+  (ap (λ v. v.pc) (r.0 ∙ a ∙ ap (λ v. v.0) fetch) ∙ (omega only (ready.0.1,ready.1)),
+   ap (λ v. v.now) e ∙ omega,
+   ap (λ v. v.phase) e ∙ (grind only (small,ordinary)),
+   ap (λ v. v.hold) e ∙ (grind only small),
+   log ∙ ap (λ q. [ Some (q,s.0.a),None,None ]) (omega only small))
+
+-- The intervening LDA has three reads even for arbitrary RAM and a
+-- possible wait on its opcode fetch.
+load : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (i : ℕ) →
+  Total rom keys c d → DelayCode rom →
+  let r = λ (l : ℕ). run Machine (bus rom keys) l c d in
+  let a = (r i).1.beam in let z = (r (suc i)).1.beam in
+  (r i).0.pc ≡ 0xF526 →
+  ((r (suc i)).0.pc ≡ 0xF528) × (z.now ≡ release a + 3) ×
+  (z.phase ≡ (a.phase + stall a + 3) % 76) × (z.hold ≡ false) ×
+  (events rom keys (r i).0 (r i).1 ≡ [ None,None,None ])
+load rom keys c d i fine code pc =
+  let b = bus rom keys in let s = run Machine b i c d in
+  let r = join Machine b i 1 (suc i) c d omega (fine i) in
+  let a : (run Machine b 1 s.0 s.1).0 ≡ (step Machine b s.0 s.1).0 = grind only in
+  let z : (run Machine b 1 s.0 s.1).1 ≡ (step Machine b s.0 s.1).1 = grind only in
+  let op = ap (b.value s.1) pc ∙ (wiring rom keys).reads s.1 (0xF526 % 8192) omega ∙ code.60.0 in
+  let h = fetched Machine b s.0 s.1 (ReadMem Lda Zp) (ap decode op) in
+  let log = fetched Watch (marked rom keys) s.0 (empty s.1) (ReadMem Lda Zp) (ap decode op) in
+  let e = ap (λ v. v.beam) (r.1 ∙ z ∙ ap (λ v. v.1) h) in
+  (ap (λ v. v.pc) (r.0 ∙ a ∙ ap (λ v. v.0) h) ∙ ap (λ p. ahead p 2) pc,
+   ap (λ v. v.now) e ∙ omega,ap (λ v. v.phase) e ∙ omega,ap (λ v. v.hold) e,
+   ap (λ v. v.1.history) log)
+
+abbrev Four : ℕ → ℕ
+Four i = suc (suc (suc (suc i)))
+
+abbrev Register : ℕ → Type 0
+Register k = (k ≡ 32) ⊎ ((k ≡ 33) ⊎ (k ≡ 43))
+
+-- The successor of STA COLUBK is reached three slots into the next
+-- scan. Both players and HMCLR are untouched until at least then.
+abbrev Pass : List ℕ → Inputs → Cpu → Machine → ℕ → Type 0
+Pass rom keys c d i =
+  let r = λ (l : ℕ). run Machine (bus rom keys) l c d in
+  let a = (r i).1.beam in let u = release a in
+  (a.hold ≡ true) × (stamp rom keys c d i ≡ u + 3) × ((r (Four i)).1.beam.now ≡ u + 79) ×
+  ((l : ℕ) → i < l → l < Four i →
+    let p = (r l).0.pc in
+    ((p ≡ 0xF526) ⊎ ((p ≡ 0xF528) ⊎ (p ≡ 0xF52A))) ×
+    ((k : ℕ) → Register k → Silent k (events rom keys (r l).0 (r l).1)))
+
+ready : (rom : List ℕ) (c : Cpu) → DelayCode rom → c.pc ≡ 0xF524 →
+  Ready rom (command c 0xF524 42) c
+ready rom c code pc = ((omega,omega,code.9,code.10),pc,refl,refl,λ _. refl)
+
+pub sequence : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (i : ℕ) →
+  Total rom keys c d → Times rom keys c d → DelayCode rom →
+  let pc = λ (l : ℕ). (run Machine (bus rom keys) l c d).0.pc in
+  Edges pc → 1028 < i → pc i ≡ 0xF524 → Pass rom keys c d i
+sequence rom keys c d i fine clock code edges late at =
+  let b = bus rom keys in let r = λ (l : ℕ). run Machine b l c d in
+  let pc = λ (l : ℕ). (r l).0.pc in let a = λ (l : ℕ). (r l).1.beam in
+  let p = i - 1 in let l = suc i in let m = suc l in let n = suc m in
+  let eq : suc p ≡ i = omega only late in
+  let sync : pc p ≡ 0xF522 = grind_qf only (edges p (omega only late),ap pc eq,at) in
+  let ws = store rom keys c d p 0xF522 2 fine omega (λ h. omega only h)
+    ((omega,omega,code.7,code.8),sync,refl,refl,λ _. refl) in
+  let held : (a i).hold ≡ true = ap (λ j. (a j).hold) (sym eq) ∙ ws.3 in
+  let move = store rom keys c d i 0xF524 42 fine omega (λ h. omega only h)
+    (ready rom (r i).0 code at) in
+  let colour = load rom keys c d l fine code move.0 in
+  let wait = store rom keys c d m 0xF528 2 fine omega (λ h. omega only h)
+    ((omega,omega,code.60.2,code.60.3),colour.0,refl,refl,λ _. refl) in
+  let back = store rom keys c d n 0xF52A 9 fine omega (λ h. omega only h)
+    ((omega,omega,code.60.4,code.60.5),wait.0,refl,refl,λ _. refl) in
+  let start : (a l).phase ≡ 3 = grind only (held,move.2) in
+  let delay : (a n).phase ≡ 9 = grind only (start,move.3,colour.2,colour.3,wait.2) in
+  let stop : (a n).now ≡ release (a i) + 9 =
+    grind only (move.1,move.3,colour.1,colour.3,wait.1) in
+  (held,clock.0 i ∙ move.1,grind only (back.1,delay,stop,wait.3),
+   λ j lo hi.
+     let post = λ (q : ℕ).
+       ((pc q ≡ 0xF526) ⊎ ((pc q ≡ 0xF528) ⊎ (pc q ≡ 0xF52A))) ×
+       ((k : ℕ) → Register k → Silent k (events rom keys (r q).0 (r q).1)) in
+     let cases : (j ≡ l) ⊎ ((j ≡ m) ⊎ (j ≡ n)) = omega only (lo,hi) in
+     elim cases [
+       inl h ↦ subst post (sym h) (inl move.0,λ k reg. subst (Silent k) (sym colour.4) refl)
+     | inr (inl h) ↦ subst post (sym h) (inr (inl colour.0),λ k reg.
+         subst (Silent k) (sym wait.4) (refl,grind only reg))
+     | inr (inr h) ↦ subst post (sym h) (inr (inr wait.0),λ k reg.
+         subst (Silent k) (sym back.4) (refl,grind only reg)) ])
+
+-- Search the finite prefix for the previous possible store. If no
+-- store was found, use the boot-loop exit as the lower bound instead.
+earlier : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) (i : ℕ) →
+  Bound rom → c.pc ≡ vector rom → Wired c → DelayCode rom → From sys c d 1028 →
+  let r = λ (l : ℕ). run Machine (bus rom keys) l c d in let pc = λ (l : ℕ). (r l).0.pc in
+  Edges pc → Miss rom keys c d → 1056 ≤ i → pc i ≡ 0xF524 →
+  (n : ℕ) → release (r i).1.beam ≤ n + 19 → n < stamp rom keys c d i → Idle 42 (pin cpu n)
+earlier rom keys cpu sys c d i bound reset wired code live edges skip late hit n lo hi =
+  let b = bus rom keys in let r = λ (l : ℕ). run Machine b l c d in
+  let pc = λ (l : ℕ). (r l).0.pc in let now = λ (l : ℕ). (r l).1.beam.now in
+  let f = λ (l : ℕ). cond (eqb l 1028 || eqb (pc l) 0xF524) 1 0 in
+  let found = last f 1 1028 (i - 1) (omega only late) refl in let p = found.0 in
+  let first : 1028 ≤ p = found.3 1028 (omega only late) refl in
+  let end : p < i = omega only (late,found.1) in
+  let quiet = λ (l : ℕ) (a : p < l) (z : l < i).
+    skip l (omega only (first,a))
+      (λ bad. omega only (a,found.3 l (omega only z) (grind only bad))) in
+  let fine = total rom keys c d bound reset wired in
+  let clock = times rom keys c d bound reset wired in
+  let cut : stamp rom keys c d p < n =
+    let cases : (p ≡ 1028) ⊎ (1028 < p) = omega only first in
+    elim cases [
+      inl boot ↦ omega only (boot,late,lo,advance rom keys c d bound reset wired p i (omega only end))
+    | inr prev ↦
+        let old = sequence rom keys c d p fine clock code edges prev (grind only (prev,found.2)) in
+        let le : Four p ≤ i =
+          let no : i < Four p → ⊥ = λ h. omega only (hit,(old.3 i end h).0) in
+          omega only no in
+        omega only (clock.1 (Four p) i le,lo,old.1,old.2) ] in
+  let cases : (n ≤ now i) ⊎ (now i < n) = omega in
+  elim cases [
+    inl left ↦ before rom keys cpu sys c d p i 42 1028 live first clock quiet n cut left
+  | inr right ↦
+      let log = recorded rom keys (r i).0 (r i).1 (command (r i).0 0xF524 42)
+        (ready rom (r i).0 code hit) in
+      prior rom keys cpu sys (r i).0 (r i).1 42 (live i (omega only late))
+        (subst (Older 42) (sym log) refl) n right hi ]
+
+abbrev pub Prior : Pads → Pads → ℕ → ℕ → Type 0
+Prior beam cpu epoch first =
+  (u : ℕ) × (epoch + 229 ≤ u) × (u % 76 ≡ epoch % 76) × (u + 76 ≤ first) ×
+  ((v : ℕ) × Write (beam (6 * u + 22)) (beam (6 * u + 23)) 42 v) ×
+  ((n : ℕ) → u ≤ n + 19 → n ≤ first → strobe 42 (pin cpu n) ≡ true → n ≡ u + 3) ×
+  ((n : ℕ) → u + 4 < n → n ≤ u + 24 → (k : ℕ) → Register k → Idle k (pin cpu n))
+
+-- Search through the actual HMCLR preceding the selected players.
+-- This works for either lane, including another intervening call to
+-- the position routine or any number of complete frames before TOP.
+pub history : (rom : List ℕ) (keys : Inputs) (beam cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) (j n x : ℕ) (h : Installed rom keys c d j n x) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom →
+  Code rom → c.pc ≡ 0xF000 → DelayCode rom → From sys c d 1028 → Contact rom keys c d beam →
+  let b = bus rom keys in let s = run Machine b j c d in let a = car s.1.ram x in
+  1056 ≤ j → s.0.pc ≡ TOP → (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  Prior beam cpu (anchor rom keys c d) first
+history rom keys beam cpu sys c d j n x h bound reset wired init graph boot entry code live contact late top clean over =
+  let b = bus rom keys in let r = λ (l : ℕ). run Machine b l c d in
+  let s = r j in let k = h.0.0.0 in let stop = j + (k + 199) in
+  let first = release (run Machine b (k + 227) s.0 s.1).1.beam in
+  let pc = λ (l : ℕ). (r l).0.pc in let at = stamp rom keys c d in
+  let fine = total rom keys c d bound reset wired in
+  let clock = times rom keys c d bound reset wired in
+  let valid = path rom keys c d bound reset wired init graph in
+  let edges : Edges pc = λ i l. (valid i (omega only l)).1 in
+  let setup = ap (λ v. v.pc) (join Machine b j k (j + k) c d refl (fine j)).0 ∙ h.0.0.2 in
+  let start = crossing pc j (j + k) edges (omega only late) omega top setup in
+  let clear = h.0.2 199 omega (record { pc = 0xF4E9; indexed = false; base = 43; value = 15; x = 0; y = 0 }) refl in
+  let end : pc stop ≡ 0xF4E9 =
+    ap (λ v. v.pc) (join Machine b j (k + 199) stop c d refl (fine j)).0 ∙ clear.1 in
+  let found = last pc 0xF524 start.0 stop (omega only start.2) start.3 in let i = found.0 in
+  let from : 1056 ≤ i = omega only (late,start.1,found.3 start.0 (omega only start.2) start.3) in
+  let lt : i < stop = grind only (end,found.1,found.2) in
+  let u = release (r i).1.beam in
+  let seq = sequence rom keys c d i fine clock code edges (omega only from) found.2 in
+  let le : Four i ≤ stop =
+    let no : stop < Four i → ⊥ = λ bad. omega only (end,(seq.3 stop lt bad).0) in
+    omega only no in
+  let time = timing rom keys c d bound reset wired code j n x h in
+  let registered = release-origin rom keys c d bound reset wired init graph 0 i (omega only from) seq.0 in
+  let report = receipt rom keys c d i (command (r i).0 0xF524 42) (ready rom (r i).0 code found.2) in
+  let sent = report.1 beam contact refl in
+  let before-clear = miss rom keys c d bound reset wired init graph boot entry in
+  let past = earlier rom keys cpu sys c d i bound reset wired code live edges before-clear from found.2 in
+  let quiet = before rom keys cpu sys c d i (suc stop) 42 1028 live (omega only from) clock
+    (λ l low high. before-clear l (omega only (from,low))
+      (λ bad. omega only (low,found.3 l (omega only high) bad))) in
+  let later = early rom keys cpu sys c d j n x h bound reset wired live (omega only late) clean over in
+  (u,omega only (from,advance rom keys c d bound reset wired 272 i (omega only from)),registered,
+   omega only (time.0,seq.2,clock.1 (Four i) (suc stop) (omega only le),clock.0 stop),
+   ((r i).0.a,
+     subst (λ p. Write (beam (6 * u + 22)) (beam p) 42 (r i).0.a) (omega only seq.1)
+       (subst (λ p. Write (beam p) (beam (6 * at i + 5)) 42 (r i).0.a) (omega only seq.1) sent)),
+   λ l lo hi on.
+     let cases : (l < at i) ⊎ ((l ≡ at i) ⊎ ((at i < l) × (l ≤ at stop)) ⊎ (at stop < l)) =
+       omega only (seq.1,seq.2,clock.1 (Four i) (suc stop) (omega only le),clock.0 stop) in
+     elim cases [
+       inl old ↦ absurd (grind_qf only (on,past l lo old))
+     | inr (inl here) ↦ here ∙ seq.1
+     | inr (inr (inl mid)) ↦ absurd (grind_qf only (on,quiet l mid.0 (omega only (mid.1,clock.0 stop))))
+     | inr (inr (inr right)) ↦ absurd (grind_qf only (on,later l right (omega only (hi,time.5)))) ],
+   λ l lo hi reg ok.
+     before rom keys cpu sys c d i (Four i) reg 1028 live (omega only from) clock
+       (λ t a z. (seq.3 t a z).1 reg ok) l (omega only (lo,seq.1)) (omega only (hi,seq.2)))

@@ -104,7 +104,7 @@ net("resetSync", [i for i, g, m in inc(826)])
 print("""abbrev pub ResetSync : Wire → Type 0
 ResetSync v = v 826 ≡ high v resetSync 9999 826
 
-reduceSync : (v : Wire) → ResetSync v →
+pub reduceSync : (v : Wire) → ResetSync v →
   v 826 ≡ not (v 947 || v 2304 || v 1817 || v 2659 || v 2099 || v 1917 || v 1123 || v 465 || v 2454)
 reduceSync v h = h
 """)
@@ -258,6 +258,22 @@ Lanes v =
 abbrev pub Held : Wire → Wire → Type 0
 Held p v =
   {prod([f"v {c[3]} ≡ p {c[3]}" for c in data])}
+
+-- On a low CLK2, evaluate each feedback channel with the inverter
+-- of the preceding sample. All other gates have their live values.
+abbrev pub Feedback : Wire → Wire → Type 0
+Feedback p v =
+  let g = λ (n : ℕ). cond ({' || '.join(f'eqb n {c[4]}' for c in data)}) (p n) (v n) in
+  {prod([f"v {c[3]} ≡ high g lane{i} 9999 {c[3]}" for i, c in enumerate(data)])}
+
+pub retained : (p v : Wire) → Lanes p → Stable v → v 124 ≡ false → Feedback p v → Held p v
+retained p v old now low feed =
+  let ph = phase v now in""")
+for j, (pin, inv, src, store, lo, hi, n) in enumerate(data):
+    print(f"""  let prior{j} : p {lo} ≡ not (p {store}) = old.{j}.3 in
+  let save{j} : v {store} ≡ not (v 1817 && v {inv} || v 801 && p {lo}) = feed.{j} in
+  let same{j} : v {store} ≡ p {store} = grind_qf only (ph.0,ph.1,low,prior{j},save{j}) in""")
+print(f"""  {tup([f'same{j}' for j in range(len(data))])}
 
 pub byte : (p v : Wire) → Edge p v → Lanes p → Lanes v → Held p v → Bus v ≡ Byte p
 byte p v h a b held =

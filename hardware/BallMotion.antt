@@ -1,0 +1,137 @@
+-- The ball has its own HMOVE latch. Once it has stopped, the only
+-- way to restart it is a new request at the closing sample of 2057.
+-- The preceding horizontal group is needed at strip offsets 0 and 1.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+  ℕ, Bool, [], ◌∷◌, cond, eqb, not, false, true, inl, inr, refl,
+  ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌≤◌, ◌<◌, ◌≡◌, ◌⊎◌, ◌&&◌, ◌||◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire, Net, high
+from Rattle.dragster.crate.proofs.Tia use Divider
+from Rattle.dragster.crate.proofs.Blank use aligned, Row as BlankRow
+from Rattle.dragster.crate.proofs.Motion use Drive
+from Rattle.dragster.crate.proofs.Positioning use Setup, Row, scan, rows
+from Rattle.dragster.crate.proofs.PlayerSerial use Rows
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Continuous use slice
+
+abbrev pub node1078 : Net
+node1078 = [
+  (137, 1078, 2229),    -- 1471
+  (2057, 1078, 1107),   -- 1567
+  (1740, 1078, 2229)    -- 2505
+  ]
+
+abbrev pub node1929 : Net
+node1929 = [
+  (693, 1929, 137),     -- 3207
+  (2611, 1929, 2229),   -- 3694
+  (1107, 1929, 2229)    -- 4517
+  ]
+
+abbrev pub node799 : Net
+node799 = [
+  (2057, 2490, 2229),   -- 837
+  (1078, 799, 2490)     -- 1401
+  ]
+
+abbrev pub node1047 : Net
+node1047 = [ (799, 1047, 2229) ]  -- 2275
+
+abbrev pub Gates : Wire → Type 0
+Gates v =
+  (v 1078 ≡ high v node1078 9999 1078) × (v 1929 ≡ high v node1929 9999 1929) ×
+  (v 799 ≡ high v node799 9999 799) × (v 1047 ≡ high v node1047 9999 1047)
+
+-- Each destination has only one incident channel.
+abbrev pub Pass : Wire → Wire → Type 0
+Pass u v =
+  (v 1107 ≡ cond (v 2057) (v 1078) (u 1107)) ×  -- 1567
+  (v 2611 ≡ cond (v 2057) (v 420) (u 2611)) ×   -- 3103
+  (v 137 ≡ cond (v 693) (v 1929) (u 137))       -- 3207
+
+abbrev pub Circuit : Pads → Type 0
+Circuit b = ((t : ℕ) → Gates (b t)) × ((t : ℕ) → Pass (b t) (b (t + 1)))
+
+separate : (v : Wire) → Divider v → v 2057 ≡ true → v 693 ≡ false
+separate v h on =
+  let x : v 56 ≡ not (v 615 && v 1132 || v 1043) = h.3 in
+  let y : v 1043 ≡ not (v 56 || v 826 || v 597 && v 1132) = h.4 in
+  let z : v 615 ≡ not (v 826 || v 597 || v 1642) = h.7 in
+  let m : v 693 ≡ not (v 56 || v 398) = h.17 in
+  let n : v 2057 ≡ not (v 1043 || v 567) = h.18 in
+  grind_qf only (x,y,z,m,n,on)
+
+abbrev Phase : Wire → ℕ → Type 0
+Phase v t = (v 2057 ≡ eqb (t % 8 / 2) 0) ×
+  (v 2057 ≡ true → v 693 ≡ false) × (t % 8 ≡ 1 → v 420 ≡ false)
+
+phase : (w : Pads) (n t k : ℕ) → BlankRow (eqb n 3) w → Drive w →
+  t < 456 → t % 8 ≡ (k + 4) % 8 → (n ≡ 3 → 4 < t / 8) → Phase (w t) k
+phase w n t k blank motion small same later =
+  let line = blank.2 t small in
+  let clk = (motion.3 t small).3 in
+  let g = blank.0.1 (t / 8) (omega only small) in
+  (grind only (clk,same),separate (w t) line.0,λ edge.
+    let p : t ≡ 8 * (t / 8) + 4 + 1 = omega only (edge,same) in
+    ap (λ j. w j 420) p ∙ g.2 ∙ grind only later)
+
+inputs : (s : Setup) (y : ℕ) (w : Pads) → Row s y w →
+  (t : ℕ) → t < 456 → Phase (w t) t
+inputs s y w h t lt =
+  let n = s.n + y in let seq = rows s (suc n) h.9 in
+  let choice : (t < 4) ⊎ (4 ≤ t) = omega in
+  elim choice [
+    inl early ↦
+      let eq : w t ≡ aligned (scan s n) (452 + t) =
+        ap (λ f. f t) h.10 ∙ ap s.beam omega in
+      subst (λ v. Phase v t) (sym eq)
+        (phase (aligned (scan s n)) n (452 + t) t (seq n omega) (h.11 n omega)
+          (omega only early) omega (λ same. omega))
+  | inr late ↦
+      let eq : w t ≡ aligned (scan s (suc n)) (t - 4) =
+        ap (λ f. f t) h.10 ∙ ap (scan s (suc n)) (omega only late) in
+      subst (λ v. Phase v t) (sym eq)
+        (phase (aligned (scan s (suc n))) (suc n) (t - 4) t (seq (suc n) omega)
+          (h.11 (suc n) omega) (omega only lt) (omega only late) (λ same. omega only (same,h.8))) ]
+
+abbrev Stopped : Wire → ℕ → Type 0
+Stopped v t = (v 137 ≡ true) × (0 < t % 8 → (v 1107 ≡ false) × (v 2611 ≡ false))
+
+step : (u v : Wire) (i : ℕ) → Stopped u i → Phase v (suc i) → Gates v → Pass u v →
+  Stopped v (suc i)
+step u v i prev clk g p =
+  let cases : (v 2057 ≡ true) ⊎ (v 2057 ≡ false) = grind_qf in
+  elim cases [
+    inl on ↦
+      let stored : v 137 ≡ true = grind_qf only (prev.0,p.2,clk.1 on) in
+      (stored,λ next.
+        let end : suc i % 8 ≡ 1 = grind only (next,clk.0,on) in
+        (grind_qf only (p.0,g.0,stored,on),grind_qf only (p.1,clk.2 end,on)))
+  | inr off ↦
+      let q = prev.1 (grind only (clk.0,off)) in
+      let a : v 1107 ≡ false = grind_qf only (q.0,off,p.0) in
+      let b : v 2611 ≡ false = grind_qf only (q.1,off,p.1) in
+      (grind_qf only (a,b,prev.0,p.2,g.1),λ next. (a,b)) ]
+
+stay : (b : Pads) (o : ℕ) (s : Setup) → Circuit b → Rows s (slice b o) →
+  b (6 * o) 137 ≡ true → (t : ℕ) → t < 456 * 8 → Stopped (b (6 * o + t)) t
+stay b o s net rows start zero lt =
+  (ap (λ i. b i 137) omega ∙ start,λ bad. absurd (omega only bad))
+stay b o s net rows start (suc t) lt =
+  let w = slice b o in let y = suc t / 456 in let k = suc t % 456 in
+  let p = inputs s y (w y) (rows y (omega only lt)) k omega in
+  let same : w y k ≡ b (6 * o + suc t) = ap b omega in
+  let clk : Phase (b (6 * o + suc t)) (suc t) =
+    subst (λ v. Phase v (suc t)) same (grind only p.0,p.1,λ e. p.2 (omega only e)) in
+  step (b (6 * o + t)) (b (6 * o + suc t)) t (stay b o s net rows start t (omega only lt))
+    clk (net.0 (6 * o + suc t)) (subst (Pass (b (6 * o + t))) (ap b omega) (net.1 (6 * o + t)))
+
+pub stopped : (b : Pads) (o : ℕ) (s : Setup) → Circuit b → Rows s (slice b o) →
+  b (6 * o) 137 ≡ true → (y t : ℕ) → y < 8 → t < 456 →
+  slice b o y t 1047 ≡ false
+stopped b o s net rows start y t row lt =
+  let p = (stay b o s net rows start (456 * y + t) (omega only (row,lt))).0 in
+  let g = net.0 (6 * o + (456 * y + t)) in
+  let off : b (6 * o + (456 * y + t)) 1047 ≡ false = grind_qf only (p,g.0,g.2,g.3) in
+  ap (λ j. b j 1047) omega ∙ off

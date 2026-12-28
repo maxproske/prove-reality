@@ -1,0 +1,92 @@
+-- The raw time at which Broadcast needs the ball seed for a strip is
+-- 6 * o, where o is the strip-entry release used by Broadcast.Screen
+-- and BallCircuit.supply (Seed (b (6 * o))), and by RasterEntry for
+-- its first/o coordinates. For the preceding launch q supplied by
+-- BallPass.timed, o is the second WSYNC release Second q plus 152
+-- cycles and a whole number of 76-cycle lines.
+--
+-- Both releases are line boundaries for the same anchor: the entry
+-- beam and the beam at q + 26 are both held, and release-origin
+-- (the anchor lemma behind RasterEntry's alignment) puts every such
+-- release at anchor % 76, past instruction 273. (RasterEntry.position
+-- itself needs Program/TOP/Contact hypotheses that broadcast205 does
+-- not carry, so its underlying RasterLock anchor lemma is used.) The launch clock
+-- puts instruction q + 47 at second + 79, and entry is after q + 47,
+-- so o >= second + 79; with the congruence that forces at least
+-- second + 152. Hence 6 * o = 6 * second + 912 + 456 * n, with
+-- n = (o - second - 152) / 76. No offset adjustment is needed: the
+-- seed sample is 6 * o itself, as in Screen and BallCircuit.supply.
+from RattleGenerated.Prelude use
+  List, ℕ, ◌/◌, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌, refl
+from Prim.Native.Nat use suc
+from std.Path use ap, sym
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.specs.Bound use Bound, vector, Wired
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.specs.Position use DelayCode, Initialized, BootCode
+from Rattle.dragster.specs.Scope use RasterSafe
+from Rattle.dragster.specs.Ntsc use stall
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Processor use total
+from Rattle.dragster.crate.proofs.Readout use Lane
+from Rattle.dragster.crate.proofs.VerticalSync use stamp, times
+from Rattle.dragster.crate.proofs.StartupLock use anchor
+from Rattle.dragster.crate.proofs.RasterLock use release-origin
+from Rattle.dragster.crate.proofs.BallPass use strip as passStrip, timed as passTimed
+from Rattle.dragster.crate.proofs.BallLaunchCycle use Cycle
+from Rattle.dragster.crate.proofs.BallPassHit use Second, flowOf
+
+-- The number of full scans from the end of the launch to strip entry.
+pub broadcastSeedTime : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (bound : Bound rom) (reset : c.pc ≡ vector rom) (wired : Wired c)
+  (initial : Initialized rom) (graph : RasterSafe rom) (boot : BootCode rom)
+  (code : DelayCode rom)
+  (j n x : ℕ) (lane : Lane rom keys c d j n x) →
+  let s = run Machine (bus rom keys) j c d in let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let h = lane.0 in
+  let o = release (run Machine (bus rom keys) (h.0.3 clean over).0 s.0 s.1).1.beam in
+  let p = passStrip rom keys c d
+    (flowOf rom keys c d bound reset wired initial graph boot) j n x lane.0 clean over in
+  let q = p.0 in
+  let second = Second rom keys c d q in
+  (n : ℕ) × (6 * o ≡ 6 * second + 912 + 456 * n)
+broadcastSeedTime rom keys c d bound reset wired initial graph boot code j n x lane clean over =
+  let f = flowOf rom keys c d bound reset wired initial graph boot in
+  let p = passStrip rom keys c d f j n x lane.0 clean over in
+  let q = p.0 in
+  let cyc : Cycle rom keys c d q = passTimed rom keys c d f code j n x lane.0 clean over in
+  let second = Second rom keys c d q in
+  let s = run Machine (bus rom keys) j c d in
+  let h = lane.0 in
+  let rel = (h.0.3 clean over).0 in
+  let o = release (run Machine (bus rom keys) rel s.0 s.1).1.beam in
+  let secPhase : second % 76 ≡ anchor rom keys c d % 76 =
+    release-origin rom keys c d bound reset wired initial graph 0 (q + 26)
+      (omega only p.2) cyc.3 in
+  let entryPhase : o % 76 ≡ anchor rom keys c d % 76 =
+    release-origin rom keys c d bound reset wired initial graph j rel
+      (omega only (p.2, p.3, p.5)) (h.0.5 clean over).0 in
+  let clock = times rom keys c d bound reset wired in
+  let joined = join Machine (bus rom keys) j rel (j + rel) c d refl
+    (total rom keys c d bound reset wired j) in
+  let nowEq : (run Machine (bus rom keys) rel s.0 s.1).1.beam.now
+      ≡ (run Machine (bus rom keys) (j + rel) c d).1.beam.now =
+    sym (ap (λ z. z.beam.now) joined.1) in
+  let relEq : o ≡ (run Machine (bus rom keys) rel s.0 s.1).1.beam.now
+      + stall (run Machine (bus rom keys) rel s.0 s.1).1.beam = refl in
+  let at46 : stamp rom keys c d (q + 46) ≡ second + 79 = cyc.8 in
+  let stamp46 : stamp rom keys c d (q + 46)
+      ≡ (run Machine (bus rom keys) (suc (q + 46)) c d).1.beam.now =
+    clock.0 (q + 46) in
+  let mono : (run Machine (bus rom keys) (suc (q + 46)) c d).1.beam.now
+      ≤ (run Machine (bus rom keys) (j + rel) c d).1.beam.now =
+    clock.1 (suc (q + 46)) (j + rel) (omega only (p.3, p.5)) in
+  let lo : second + 79 ≤ o = omega only (at46, stamp46, mono, nowEq, relEq) in
+  let cong : o % 76 ≡ second % 76 = omega only (secPhase, entryPhase) in
+  let gap : o ≡ second + 152 + 76 * ((o - second - 152) / 76) =
+    omega only (cong, lo) in
+  ((o - second - 152) / 76, omega only gap)

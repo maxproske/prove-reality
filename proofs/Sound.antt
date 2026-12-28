@@ -5,7 +5,7 @@ from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, bit_and, bit_or, bit_xor, cond, eqb, false, inl, inr, leb, length, not, refl, true,
     ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
-from native.Bits use bit_and-le_left, bit_or-lt-two-pow, bit_xor-lt-two-pow
+from native.Bits use bit_and-le_left, bit_or-lt-two-pow, bit_xor-lt-two-pow, bit_and-two-pow-sub-one
 from native.List use elements, get_or, get_or-set-ne, get_or-set_same, lengths, set
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.cpu.types use
@@ -28,7 +28,7 @@ from Rattle.dragster.specs.Atari use Atari, atari, in_ram, in_rom, written
 from Rattle.dragster.specs.Bound use machine
 from Rattle.dragster.crate.proofs.Pick use either, zero-is
 from Rattle.dragster.specs.Abstract use
-    poll, Agrees, Fits, Holds, Keeps, a_add, a_alu, a_changed, a_compare, a_exec, a_find, a_implied, a_modify, a_of,
+    poll, immediate, split_lane, Agrees, Fits, Holds, Keeps, a_add, a_alu, a_changed, a_compare, a_exec, a_find, a_implied, a_modify, a_of,
     a_pushed_out, a_register, a_set_nz, a_step, a_sum, a_taken, added, cpu_of, as_cell, carry_of, cell_value, down, is_negative,
     is_zero, negative_of, next_in_page, on, on1, on2, operand, overflow_of, peek, to, turned, up, within, write, zero_of
 
@@ -805,18 +805,56 @@ poll-sound Bit flag before t c m pc b met = met
 poll-sound Ldx flag before t c m pc b met = met
 poll-sound Ldy flag before t c m pc b met = met
 
+-- An unknown source register is permitted. Only the decoded instruction
+-- and the fitted immediate justify refining the result to two alternatives.
+immediate-sound : (op : Read) (split : Bool) (mo : Option ℕ) (before : ℕ → ℕ) (t : State)
+  (c : Cpu) (m pc : ℕ) (b : Atari) → Fits mo m → Meets before t (jump (alu op c m) pc) b →
+  Lands before (immediate op split mo t) (jump (alu op c m) pc) b
+immediate-sound And split None before t c m pc b fit met = met
+immediate-sound And split (Some v) before t c m pc b fit met =
+  let d = jump (alu And c m) pc in
+  let pair = Two (record t { a = Some 0 }) (record t { a = Some 1 }) in
+  let P = λ (flag : Bool). Lands before (cond flag pair (One t)) d b in
+  elim (either (split && eqb v 1)) [
+    inl split-here ↦
+      let mask : m ≡ 1 = grind_qf only (fit, split-here) in
+      let low : d.a ≡ c.a % 2 = ap (bit_and c.a) mask ∙ bit_and-two-pow-sub-one 1 c.a in
+      let cases : (d.a ≡ 0) ⊎ (d.a ≡ 1) = omega only low in
+      let h = met.0 in
+      subst P (sym split-here) (elim cases [
+        inl zero-bit ↦ inl ((h.0, zero-bit, h.2, h.3, h.4, h.5, h.6, h.7, h.8, h.9, h.10, h.11, h.12, h.13), met.1)
+      | inr one-bit ↦ inr ((h.0, one-bit, h.2, h.3, h.4, h.5, h.6, h.7, h.8, h.9, h.10, h.11, h.12, h.13), met.1)
+      ])
+  | inr skip ↦ subst P (sym skip) met
+  ]
+immediate-sound Ora split mo before t c m pc b fit met = met
+immediate-sound Eor split mo before t c m pc b fit met = met
+immediate-sound Adc split mo before t c m pc b fit met = met
+immediate-sound Sbc split mo before t c m pc b fit met = met
+immediate-sound Cmp split mo before t c m pc b fit met = met
+immediate-sound Cpx split mo before t c m pc b fit met = met
+immediate-sound Cpy split mo before t c m pc b fit met = met
+immediate-sound Bit split mo before t c m pc b fit met = met
+immediate-sound Lda split mo before t c m pc b fit met = met
+immediate-sound Ldx split mo before t c m pc b fit met = met
+immediate-sound Ldy split mo before t c m pc b fit met = met
+
 -- One instruction, the opcode already read: the machine lands in a successor, if there is one.
 pub exec-sound : (rom : List ℕ) (world before : ℕ → ℕ) (instr : Instr) (s : State) (c : Cpu) (b : Atari) → Holds s c
   → Keeps before s b.ram
   → Lands before (a_exec rom instr s) (exec (machine rom world) instr c b).cpu (exec (machine rom world) instr c b).bus
 exec-sound rom world before (ReadImm op) s c b h keeps =
-  read-done rom world before op s c (R rom world b (ahead c.pc 1)) 2 h
-    (after-read rom world before s b keeps (ahead c.pc 1)) (operand rom s 1) (V rom world b (ahead c.pc 1))
-    (operand-sound rom world before s c b h keeps 1) (byte-read rom world b (ahead c.pc 1))
+  let m = operand rom s 1 in
+  let fit = operand-sound rom world before s c b h keeps 1 in
+  immediate-sound op (split_lane s) m before (on (a_alu op s m) 2) c
+    (V rom world b (ahead c.pc 1)) (ahead c.pc 2) (R rom world b (ahead c.pc 1)) fit
+    (read-done rom world before op s c (R rom world b (ahead c.pc 1)) 2 h
+      (after-read rom world before s b keeps (ahead c.pc 1)) m (V rom world b (ahead c.pc 1))
+      fit (byte-read rom world b (ahead c.pc 1)))
 exec-sound rom world before (ReadMem op mode) s c b h keeps =
   let f = find (machine rom world) false mode c b in
   let fs = find-sound rom world before false mode s c b h keeps in
-  poll-sound op (eqb s.pc 0xF046) before (on (a_alu op s (peek rom s (a_find rom mode s))) (bytes mode)) c
+  poll-sound op (eqb s.pc 0xF046 || eqb s.pc 0xF285) before (on (a_alu op s (peek rom s (a_find rom mode s))) (bytes mode)) c
     (V rom world f.bus f.addr) (ahead c.pc (bytes mode)) (R rom world f.bus f.addr)
     (read-done rom world before op s c (R rom world f.bus f.addr) (bytes mode) h
     (after-read rom world before s f.bus fs.1 f.addr) (peek rom s (a_find rom mode s)) (V rom world f.bus f.addr)

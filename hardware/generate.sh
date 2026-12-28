@@ -2,7 +2,22 @@
 # Run once in a disposable checkout, then build normally.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-modules=(Pla Tia Ready Fetch Timer Startup Graphics Luma Ball Divider Blank Motion Positioning Provenance Capture StripTime DotStore Glass Continuous Alignment Overlay Spacing SpacingMove Retention Contact Install Tint Back Paint Overlap Phase DotWidth Point BallCount BallClock Ctrl Sync After Ports Colour Swatch Clear Previous WsStore WsEdge ClockPad BoardSync BoardContact NextPc EntryFetch Composite ReceiverLock StripBoard StripSelect ClockRun Filter Missile Playfield PfStore FreeClock PhaseLock StartupBus IoSelect ResetVector ResetStart Readout FieldWrite StartupLock RasterLock Palette Held Horizontal Broadcast Pads)
+modules=(Pla Tia Ready Fetch Timer Startup Graphics Luma Ball Divider Blank Motion Positioning Provenance Capture StripTime DotStore Glass Continuous Alignment Overlay Spacing SpacingMove Retention Contact Install Tint Back Paint Overlap Phase DotWidth Point BallCount BallClock Ctrl Sync After Ports Colour Swatch Clear Previous WsStore WsEdge ClockPad BoardSync BoardContact NextPc EntryFetch Composite ReceiverLock StripBoard StripSelect ClockRun Filter Missile Playfield PfStore FreeClock GatedClock ResetHold PhaseLock StartupBus IoSelect RiotPair ResetVector ResetStart Readout FieldWrite StartupLock RasterLock WriteStream Palette Held Horizontal StartupMatch Acquisition Broadcast Pads)
+
+modules+=(VerticalFlow VerticalSync VerticalMargins TopPalette)
+modules+=(Deflection Coupling Refine Processor Sweep Transmitter)
+modules+=(SocketBus Untimed Wsync Release Erase)
+modules+=(PlayerStrip Spectrum Carrier Calibration)
+modules+=(PortHold ColourAccess FieldAccess PaintHistory PaintFlow PaintSupply)
+modules+=(PlayerGuard PlayerConfig PlayerSources PlayerSerial PlayerSpacing PlayerClear)
+modules+=(PlayerPrefix RasterCircuit RasterCommands StartupPad ReadDirection BranchPad ChipPad LoopControl FetchCycle FetchWait MissileCells FieldColumns)
+modules+=(RasterHistory RasterEntry Opponents DisplayAccess DisplayCells BallShape VideoMixer DigitCircuit)
+modules+=(BallReset BallMotion BallWheel BallRelays BallCircuit HeldInstruction HeldFetch)
+modules+=(BallWrites BallStorage BallPath BallHistory BallEnable RegisterNet PadNet)
+modules+=(BallLaunch BallLaunchCycle BallBefore BallPass Ball387 BallPassHit BallSeedTiming)
+modules+=(BallCarry BallCompare BallHmbl BallLows BallWave BallBus BallAny BallEarly)
+modules+=(BallRaster BallLoad BallScans BallPrior BallWarm BallSeed)
+modules+=(CpuConduction CpuSilicon CpuStages CpuBoundary CpuIndex CpuZero)
 for module in "${modules[@]}"; do
     if [[ -e proofs/$module.antt ]] || grep -qx "pub mod $module" proofs/Lib.antt; then
         echo "Use a clean checkout. Found $module" >&2
@@ -17,8 +32,11 @@ uv run --no-project python tools/reset-start.py "$1" >"$temp/ResetStart.antt"
 uv run --no-project python tools/clock-pad.py "$1" >"$temp/ClockPad.antt"
 uv run --no-project python tools/next-pc.py "$1" >"$temp/NextPc.antt"
 uv run --no-project python tools/cpu-ready.py "$1" >"$temp/Ready.antt"
+uv run --no-project python tools/cpu-cells.py "$1" --output "$temp"
 uv run --no-project python tools/tia-timing.py "$2" >"$temp/Tia.antt"
 uv run --no-project python tools/graphics.py "$2" >"$temp/Graphics.antt"
+uv run --no-project python tools/registers.py "$2" >"$temp/RegisterNet.antt"
+uv run --no-project python tools/ports.py "$2" >"$temp/PadNet.antt"
 uv run --no-project python tools/pads.py "$2" >"$temp/Pads.antt"
 for module in "${modules[@]}"; do
     if [[ ! -f "$temp/$module.antt" ]]; then

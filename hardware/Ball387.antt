@@ -1,0 +1,95 @@
+-- RESBL strobe from the addressed write.
+-- A RESBL store in slot n (CPU pin sample 6*n+3, pads%64 = 20, a TIA
+-- write) forces TIA node 387 high at all three low samples of that
+-- slot, 6*n+5, 6*n+6 and 6*n+7, through the actual board: PlayerConfig
+-- Board (Clock, Cable, Coupling Circuit, Wires), Coupling.port for the
+-- write/address at the high sample, PlayerStrip save/relay/sample fed
+-- by Wsync.signals for the three Edges, and the BallReset select net
+-- for node 387 (decoder rebuilt locally from MissileCells.lines, as
+-- BallReset.port does privately).
+
+-- Tick 32 after release o is slot n = o+33: StripSelect.time o 32 =
+-- 6*(o+32+1), pin at +3, high at +4, lows at +5,+6,+7. Cross-check by
+-- instructions: Contact.tick = 6*stamp, stamp = o+33 for the RESBL
+-- store, Write at tick+4 and tick+5, the same high/first-low pair.
+from RattleGenerated.Prelude use
+  ℕ, true, eqb, ◌≡◌, ◌+◌, ◌*◌, ◌%◌, ◌&&◌
+from std.Path use ap, subst, ◌∙◌
+from Rattle.dragster.specs.Ntsc use tia
+from Rattle.dragster.crate.proofs.Tia use writing
+from Rattle.dragster.crate.proofs.Pads use Edge, Address
+from Rattle.dragster.crate.proofs.Processor use Pads, pin
+from Rattle.dragster.crate.proofs.StartupBus use Store
+from Rattle.dragster.crate.proofs.Coupling use port as wireport, strobe
+from Rattle.dragster.crate.proofs.FreeClock use wave
+from Rattle.dragster.crate.proofs.Wsync use signals
+from Rattle.dragster.crate.proofs.PlayerStrip use save, relay, sample
+from Rattle.dragster.crate.proofs.PlayerConfig use Board
+from Rattle.dragster.crate.proofs.PortHold use Decoder
+from Rattle.dragster.crate.proofs.MissileCells use lines
+from Rattle.dragster.crate.proofs.BallReset use Circuit as Sel387
+
+-- The 387 select decoder, BallReset.port rebuilt (its port is private).
+decode387 : (b : Pads) → Sel387 b → Decoder b 387 20
+decode387 b h = (λ j up. grind_qf only (up,h j), λ j p e.
+  let l = lines p (b j) e in
+  grind only (h j,l.0,l.1,l.2,l.4,l.7,l.8,l.11,l.12))
+
+-- Edge from the preceding high sample to each of the three lows.
+edges : (b cpu : Pads) (n : ℕ) → Board b cpu →
+  Edge (b (6 * n + 4)) (b (6 * n + 5)) × Edge (b (6 * n + 4)) (b (6 * n + 6)) ×
+    Edge (b (6 * n + 4)) (b (6 * n + 7))
+edges b cpu n board =
+  let k = 6 * n in let p = b (k + 4) in let u = b (k + 5) in
+  let v = b (k + 6) in let w = b (k + 7) in
+  let h = signals b cpu n (wave b n board.0) board.1 in
+  let a = save b (k + 4) (k + 5) board.2 omega h.1 in
+  let d = relay p u v a (save b (k + 5) (k + 6) board.2 omega h.2) in
+  let f = relay p v w d (save b (k + 6) (k + 7) board.2 omega h.3) in
+  let g = board.2.0 (k + 4) in
+  ((sample p u g (board.2.0 (k + 5)) h.0 h.1 a).0,
+   (sample p v g (board.2.0 (k + 6)) h.0 h.2 d).0,
+   (sample p w g (board.2.0 (k + 7)) h.0 h.3 f).0)
+
+-- One RESBL store forces node 387 high on all three low samples.
+pub hit : (b cpu : Pads) (n a v : ℕ) → Board b cpu → Sel387 b →
+  Store (pin cpu n) a v → tia a ≡ true → a % 64 ≡ 20 →
+  (b (6 * n + 5) 387 ≡ true) × (b (6 * n + 6) 387 ≡ true) × (b (6 * n + 7) 387 ≡ true)
+hit b cpu n a v board sel387 store tiaa addr =
+  let k = 6 * n in let p = b (k + 4) in
+  let dec = decode387 b sel387 in
+  let e = edges b cpu n board in
+  let on : strobe 20 (pin cpu n) ≡ true = grind only (store.0,store.2,tiaa,addr) in
+  let drive : (writing p && eqb (Address p) 20) ≡ true =
+    ap (λ j. writing (b j) && eqb (Address (b j)) 20) omega ∙
+      wireport b cpu n 20 board.0 board.1 board.3 ∙ on in
+  (grind only (dec.1 (k + 5) p e.0,drive),
+   grind only (dec.1 (k + 6) p e.1,drive),
+   grind only (dec.1 (k + 7) p e.2,drive))
+
+-- Offset witness: tick 32 from release o, in absolute samples.
+pub offsets : (o : ℕ) →
+  (6 * (o + 33) + 3 ≡ 6 * o + 201) × (6 * (o + 33) + 4 ≡ 6 * o + 202) ×
+    (6 * (o + 33) + 5 ≡ 6 * o + 203) × (6 * (o + 33) + 6 ≡ 6 * o + 204) ×
+    (6 * (o + 33) + 7 ≡ 6 * o + 205)
+offsets o = (omega,omega,omega,omega,omega)
+
+-- Specialised: RESBL at cycle release+32 (pin sample 6*o+201) forces
+-- node 387 high at samples 6*o+203, 6*o+204 and 6*o+205. The value
+-- written is unconstrained; samples are relative to 6*o (slice origin).
+pub resbl205 : (b cpu : Pads) (o v : ℕ) → Board b cpu → Sel387 b →
+  Store (cpu (6 * o + 201)) 20 v →
+  (b (6 * o + 203) 387 ≡ true) × (b (6 * o + 204) 387 ≡ true) ×
+    (b (6 * o + 205) 387 ≡ true)
+resbl205 b cpu o v board sel387 store =
+  let w : Store (pin cpu (o + 33)) 20 v =
+    subst (λ k. Store (cpu k) 20 v) omega store in
+  let h = hit b cpu (o + 33) 20 v board sel387 w grind_qf grind_qf in
+  (subst (λ t. b t 387 ≡ true) omega h.0,
+   subst (λ t. b t 387 ≡ true) omega h.1,
+   subst (λ t. b t 387 ≡ true) omega h.2)
+
+-- The single sample named in the item-2 statement.
+pub at205 : (b cpu : Pads) (o v : ℕ) → Board b cpu → Sel387 b →
+  Store (cpu (6 * o + 201)) 20 v → b (6 * o + 205) 387 ≡ true
+at205 b cpu o v board sel387 store = (resbl205 b cpu o v board sel387 store).2

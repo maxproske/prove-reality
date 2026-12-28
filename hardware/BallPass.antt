@@ -1,0 +1,274 @@
+-- The last ball launch before a strip is complete before the row
+-- entry, and nothing after it reaches the ball. For each strip of
+-- either lane: the last HMCLR at $F4E9 with X = 4 is at instruction q,
+-- its 47 instructions end before the $F1DC that precedes the entry,
+-- and from q to the entry HMBL is written only at q + 24, RESBL only
+-- at q + 38, and HMOVE only at $F524. Every HMOVE after q + 46 follows
+-- an HMCLR at $F4E9 with X ≠ 4 that is itself after the launch.
+--
+-- No cartridge byte is assumed. The premises are those of
+-- BallLaunch.Flow and the strip's own Installed, clean and over.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, [], ◌∷◌, true, false, eqb, not, inl, inr, refl,
+  ◌+◌, ◌-◌, ◌%◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌<◌, ◌⊎◌, ◌&&◌, ◌||◌
+from std.Path use ap, subst, sym, ◌∙◌
+from native.List use get_or, length
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.specs.Position use DelayCode
+from Rattle.dragster.specs.BeamTime use placing, tested
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.Processor use total
+from Rattle.dragster.crate.proofs.Install use Installed
+from Rattle.dragster.crate.proofs.VerticalFlow use member
+from Rattle.dragster.crate.proofs.RasterHistory use past
+from Rattle.dragster.crate.proofs.TopPalette use progress
+from Rattle.dragster.crate.proofs.Contact use events
+from Rattle.dragster.crate.proofs.PaintHistory use Silent, apart
+from Rattle.dragster.crate.proofs.BallLaunch use
+  Flow, Route, Launch, path1, path2, path3, launch, stores, silent, clean as preceded
+from Rattle.dragster.crate.proofs.BallLaunchCycle use Cycle, cycle
+from Rattle.dragster.crate.proofs.BallBefore use Start, latest, checked
+
+-- What the address p of instruction k of a launch may be, by
+-- evaluation of the three literal paths.
+abbrev good : ℕ → ℕ → Bool
+good k p =
+  (eqb k 0 || not (eqb p 0xF4E9)) && not (eqb p 0xF1DC) && (not (eqb p 0xF50F) || eqb k 24) &&
+  (not (eqb p 0xF516) || eqb k 38) && (not (eqb p 0xF524) || eqb k 46)
+
+abbrev every : Route → ℕ → Bool
+every [] n = true
+every (e ∷ es) n = good n e.0 && every es (suc n)
+
+each : (es : Route) (n k i : ℕ) → every es n ≡ true → k < length es → i ≡ n + k →
+  good i (get_or es k (0,false)).0 ≡ true
+each [] n k i ok len at = absurd (omega only len)
+each (e ∷ es) n zero i ok len at =
+  let h : good n e.0 ≡ true = grind_qf only ok in
+  subst (λ t. good t e.0 ≡ true) (omega only at) h
+each (e ∷ es) n (suc k) i ok len at =
+  each es (suc n) k i (grind_qf only ok) (omega only len) (omega only at)
+
+-- Instruction k of a launch, for k from 0 through 47: HMCLR is only
+-- instruction 0, the HMBL store only 24, the RESBL store only 38 and
+-- HMOVE only 46. None is the $F1DC before a row entry.
+abbrev pub Shape : ℕ → ℕ → Type 0
+Shape k p =
+  (1 ≤ k → p ≢ 0xF4E9) × (p ≢ 0xF1DC) × (p ≡ 0xF50F → k ≡ 24) × (p ≡ 0xF516 → k ≡ 38) ×
+  (p ≡ 0xF524 → k ≡ 46)
+
+mean : (k p : ℕ) → good k p ≡ true → Shape k p
+mean k p h =
+  (λ lo at. absurd (grind only (h,lo,at)),λ at. absurd (grind only (h,at)),
+   λ at. grind only (h,at),λ at. grind only (h,at),λ at. grind only (h,at))
+
+pub shape : (cpu : ℕ → Cpu) (a k : ℕ) → Launch cpu a → k ≤ 47 → Shape k (cpu (a + k)).pc
+shape cpu a k l le =
+  let cases : (k < 24) ⊎ ((24 ≤ k) × (k < 38)) ⊎ ((38 ≤ k) × (k < 47)) ⊎ (k ≡ 47) = omega only le in
+  elim cases [
+    inl one ↦
+      let e = (l.0 k one).0 in
+      mean k (cpu (a + k)).pc
+        (subst (λ p. good k p ≡ true) (sym e) (each path1 0 k k refl one omega))
+  | inr later ↦ elim later [
+      inl two ↦
+        let n = k - 24 in
+        let same : a + 24 + n ≡ a + k = omega only two.0 in
+        let e = ap (λ i. (cpu i).pc) (sym same) ∙ (l.1 n (omega only two)).0 in
+        mean k (cpu (a + k)).pc
+          (subst (λ p. good k p ≡ true) (sym e)
+            (each path2 24 n k refl (omega only two) (omega only two.0)))
+    | inr last ↦ elim last [
+        inl three ↦
+          let n = k - 38 in
+          let same : a + 38 + n ≡ a + k = omega only three.0 in
+          let e = ap (λ i. (cpu i).pc) (sym same) ∙ (l.2 n (omega only three)).0 in
+          mean k (cpu (a + k)).pc
+            (subst (λ p. good k p ≡ true) (sym e)
+              (each path3 38 n k refl (omega only three) (omega only three.0)))
+      | inr end ↦
+          subst (λ t. Shape t (cpu (a + t)).pc) (sym end)
+            (mean 47 (cpu (a + 47)).pc (subst (λ p. good 47 p ≡ true) (sym l.3) refl)) ] ] ]
+
+-- A launch has no HMCLR after its first instruction, so another
+-- HMCLR at $F4E9 is at least 48 instructions later.
+pub spread : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Flow rom keys c d →
+  let cpu = λ (i : ℕ). (run Machine (bus rom keys) i c d).0 in
+  (a b : ℕ) → 1028 ≤ a → Start cpu a → a < b → (cpu b).pc ≡ 0xF4E9 → a + 47 < b
+spread rom keys c d f a b late start lt at =
+  let cpu = λ (i : ℕ). (run Machine (bus rom keys) i c d).0 in
+  let l = (launch rom keys c d f a late start.0 start.1).0 in
+  let split : (a + 47 < b) ⊎ (b ≤ a + 47) = omega in
+  elim split [
+    inl far ↦ far
+  | inr near ↦
+      let k = b - a in
+      let here : (cpu (a + k)).pc ≡ 0xF4E9 = ap (λ i. (cpu i).pc) (omega only lt) ∙ at in
+      absurd ((shape cpu a k l (omega only (near,lt))).0 (omega only lt) here) ]
+
+-- The last launch start before e.
+abbrev pub Last : (ℕ → Cpu) → ℕ → ℕ → Type 0
+Last cpu q e = Start cpu q × ((m : ℕ) → q < m → m < e → Start cpu m → ⊥)
+
+-- A launch that an instruction from q on still belongs to is the
+-- launch at q.
+own : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Flow rom keys c d →
+  let cpu = λ (i : ℕ). (run Machine (bus rom keys) i c d).0 in
+  (q e : ℕ) → Last cpu q e → (m : ℕ) → q ≤ m → m < e →
+  (g : ℕ) → 1028 ≤ g → Start cpu g → g ≤ m → m ≤ g + 47 → g ≡ q
+own rom keys c d f q e last m lo hi g late start le near =
+  let order : (q < g) ⊎ (g ≡ q) ⊎ (g < q) = omega in
+  elim order [
+    inl after ↦ absurd (last.1 g after (omega only (le,hi)) start)
+  | inr rest ↦ elim rest [
+      inl same ↦ same
+    | inr before ↦
+        let far = spread rom keys c d f g q late start before last.0.0 in
+        absurd (omega only (far,lo,near)) ] ]
+
+-- From q to e, HMBL is written only by instruction 24 of the launch
+-- at q and RESBL only by instruction 38, under any mirror or index.
+pub ball : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Flow rom keys c d →
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in let cpu = λ (i : ℕ). (r i).0 in
+  (q e : ℕ) → 1028 ≤ q → Last cpu q e → (m : ℕ) → q ≤ m → m < e →
+  (m ≢ q + 24 → Silent 36 (events rom keys (r m).0 (r m).1)) ×
+  (m ≢ q + 38 → Silent 20 (events rom keys (r m).0 (r m).1))
+ball rom keys c d f q e late last m lo hi =
+  let here : 1028 ≤ m = omega only (late,lo) in
+  let s = silent rom keys c d f m here in
+  (λ other. s.0 (λ pc x.
+     let o = stores rom keys c d f m here x (inl pc) in
+     let at = o.4 pc in
+     let same = own rom keys c d f q e last m lo hi o.0 o.1 (o.2,o.3) (omega only at) (omega only at) in
+     other (omega only (at,same))),
+   λ other. s.1 (λ pc x.
+     let o = stores rom keys c d f m here x (inr pc) in
+     let at = o.5 pc in
+     let same = own rom keys c d f q e last m lo hi o.0 o.1 (o.2,o.3) (omega only at) (omega only at) in
+     other (omega only (at,same))))
+
+-- No instruction away from $F524 reaches HMOVE. This is RasterHistory's
+-- private miss, for one instruction.
+pub still : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Flow rom keys c d →
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  (m : ℕ) → 1028 ≤ m → (r m).0.pc ≢ 0xF524 → Silent 42 (events rom keys (r m).0 (r m).1)
+still rom keys c d f m late away =
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  let h = member rom keys c d f.0 f.1 f.2 f.3 f.4 m (omega only late) in
+  let e = progress rom keys (r m).0 (r m).1 (r 273).1.ram h.0 h.1
+    (past rom keys c d f.0 f.1 f.2 f.3 f.4 f.5 f.6 m late) in
+  let ok : tested rom h.0.0 42 ≡ true = grind_qf only (h.0.1.0,h.0.2.4,e.0,away) in
+  apart rom keys (r m).0 (r m).1 42 (h.0.0,h.0.1,h.0.2.0) h.0.2.1 omega (grind only ok)
+
+-- An HMOVE at m with the motion registers cleared after the launch:
+-- the HMCLR at g is later than the launch and is not a ball pass, and
+-- only the positioning pass lies between g and m.
+abbrev pub Cleared : (ℕ → Cpu) → ℕ → ℕ → Type 0
+Cleared cpu q m =
+  (g : ℕ) × (q + 47 < g) × (g < m) × ((cpu g).pc ≡ 0xF4E9) × ((cpu g).x ≢ 4) ×
+    ((l : ℕ) → g < l → l ≤ m → placing (cpu l).pc ≡ true)
+
+-- The only HMOVE from q through q + 47 is instruction 46. Every later
+-- one before e is Cleared.
+pub move : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Flow rom keys c d →
+  let cpu = λ (i : ℕ). (run Machine (bus rom keys) i c d).0 in
+  (q e : ℕ) → 1028 ≤ q → Last cpu q e → (m : ℕ) → q ≤ m → m < e →
+  (cpu m).pc ≡ 0xF524 → m ≢ q + 46 → Cleared cpu q m
+move rom keys c d f q e late last m lo hi at other =
+  let cpu = λ (i : ℕ). (run Machine (bus rom keys) i c d).0 in
+  let l = (launch rom keys c d f q late last.0.0 last.0.1).0 in
+  let o = preceded rom keys c d f m (omega only (late,lo)) at in
+  let g = o.0 in let p = o.1 in
+  let split : (q + 47 < m) ⊎ (m ≤ q + 47) = omega in
+  let far : q + 47 < m = elim split [
+      inl clear ↦ clear
+    | inr near ↦
+        let k = m - q in
+        let here : (cpu (q + k)).pc ≡ 0xF524 = ap (λ i. (cpu i).pc) (omega only lo) ∙ at in
+        absurd (other (omega only (lo,(shape cpu q k l (omega only (near,lo))).4 here))) ] in
+  let order : (q + 47 < g) ⊎ (g ≡ q + 47) ⊎ (g < q + 47) = omega in
+  let pos : q + 47 < g = elim order [
+      inl clear ↦ clear
+    | inr rest ↦ elim rest [
+        inl same ↦
+          let x : (cpu (q + 47)).pc ≡ 0xF4E9 = ap (λ i. (cpu i).pc) (sym same) ∙ p.2 in
+          absurd (omega only (x,l.3))
+      | inr before ↦
+          let inside = p.3 (q + 47) before (omega only far) in
+          absurd (grind only (inside,l.3)) ] ] in
+  (g,pos,p.0,p.2,λ x. last.1 g (omega only pos) (omega only (p.0,hi)) (p.2,x),p.3)
+
+-- Everything the cartridge does to the ball and to horizontal motion
+-- from the launch at q to e.
+abbrev pub Window : List ℕ → Inputs → Cpu → Machine → ℕ → ℕ → Type 0
+Window rom keys c d q e =
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in let cpu = λ (i : ℕ). (r i).0 in
+  (m : ℕ) → q ≤ m → m < e →
+    (m ≢ q + 24 → Silent 36 (events rom keys (r m).0 (r m).1)) ×
+    (m ≢ q + 38 → Silent 20 (events rom keys (r m).0 (r m).1)) ×
+    ((cpu m).pc ≢ 0xF524 → Silent 42 (events rom keys (r m).0 (r m).1)) ×
+    ((cpu m).pc ≡ 0xF524 → m ≢ q + 46 → Cleared cpu q m) ×
+    (q < m → (cpu m).pc ≡ 0xF4E9 → (q + 47 < m) × ((cpu m).x ≢ 4))
+
+pub window : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Flow rom keys c d →
+  let cpu = λ (i : ℕ). (run Machine (bus rom keys) i c d).0 in
+  (q e : ℕ) → 1028 ≤ q → Last cpu q e → Window rom keys c d q e
+window rom keys c d f q e late last m lo hi =
+  let b = ball rom keys c d f q e late last m lo hi in
+  (b.0,b.1,still rom keys c d f m (omega only (late,lo)),
+   move rom keys c d f q e late last m lo hi,
+   λ after at. (spread rom keys c d f q m late last.0 after at,λ x. last.1 m after hi (at,x)))
+
+-- For each strip of either lane, under the clean and over premises of
+-- its frame. The row entry is instruction e + 1 and e is at $F1DC.
+abbrev pub Pass : List ℕ → Inputs → Cpu → Machine → ℕ → Type 0
+Pass rom keys c d entry =
+  let cpu = λ (i : ℕ). (run Machine (bus rom keys) i c d).0 in
+  (q : ℕ) × (e : ℕ) × (1069 ≤ q) × (entry ≡ e + 1) × ((cpu e).pc ≡ 0xF1DC) × (q + 47 < e) ×
+    Last cpu q entry × Launch cpu q ×
+    (get_or rom 0x4E9 0 % 256 ≡ 0x85) × (get_or rom 0x4EA 0 % 256 ≡ 43) ×
+    Window rom keys c d q entry
+
+pub strip : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Flow rom keys c d →
+  (j n x : ℕ) (h : Installed rom keys c d j n x) →
+  let b = bus rom keys in let s = run Machine b j c d in let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  Pass rom keys c d (j + (h.0.3 clean over).0)
+strip rom keys c d f j n x h clean over =
+  let b = bus rom keys in
+  let cpu = λ (i : ℕ). (run Machine b i c d).0 in
+  let i = (h.0.3 clean over).0 in
+  let check = checked rom keys c d f.0 f.1 f.2 f.3 f.4 in
+  let o = latest rom keys c d f.0 f.1 f.2 f.3 check j n x h clean over in
+  let q = o.0 in
+  let late : 1028 ≤ q = omega only o.1 in
+  let last : Last cpu q (j + i) = (o.3,o.4) in
+  let row = h.0.5 clean over in let k = row.2 in
+  let call = join Machine b j k (j + k) c d refl (total rom keys c d f.0 f.1 f.2 j) in
+  let at : (cpu (j + k)).pc ≡ 0xF1DC = ap (λ z. z.pc) call.0 ∙ row.4 in
+  let l = launch rom keys c d f q late o.3.0 o.3.1 in
+  let split : (q + 47 < j + k) ⊎ (j + k ≤ q + 47) = omega in
+  let done : q + 47 < j + k = elim split [
+      inl clear ↦ clear
+    | inr near ↦
+        let t = j + k - q in
+        let lo : q ≤ j + k = omega only (o.2,row.3) in
+        let here : (cpu (q + t)).pc ≡ 0xF1DC = ap (λ m. (cpu m).pc) (omega only lo) ∙ at in
+        absurd ((shape cpu q t l.0 (omega only (near,lo))).1 here) ] in
+  (q,j + k,o.1,omega only row.3,at,done,last,l.0,l.1,l.2,
+   window rom keys c d f q (j + i) late last)
+
+-- The clock of that launch, with the delay bytes that BallLaunchCycle
+-- already asks for.
+pub timed : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (f : Flow rom keys c d) →
+  DelayCode rom → (j n x : ℕ) (h : Installed rom keys c d j n x) →
+  let b = bus rom keys in let s = run Machine b j c d in let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  Cycle rom keys c d (strip rom keys c d f j n x h clean over).0
+timed rom keys c d f code j n x h clean over =
+  let p = strip rom keys c d f j n x h clean over in
+  cycle rom keys c d f code p.0 (omega only p.2) p.6.0.0 p.6.0.1

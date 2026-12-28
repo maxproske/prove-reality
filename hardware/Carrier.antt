@@ -1,0 +1,152 @@
+-- At the second sample the colour taps agree. The four output
+-- latches close, so the same pixel still controls the luminance.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, cond, eqb, not, inl, inr,
+  ◌⊎◌, ◌||◌, ◌&&◌, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌%◌
+from native.Bits use test_bit
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use
+  Wire, high, pinL0, pinL1, pinL2, pinBL, asNat, reduceVideoInverters,
+  PassLight, BlankOutput, reducePassLight, reduceBlankOutput, node1721, node1662,
+  node309, node2362, Chroma, common-phase
+from Rattle.dragster.crate.proofs.Pads use Phase207, phase207
+from Rattle.dragster.crate.proofs.Luma use Drivers
+from Rattle.dragster.crate.proofs.Spectrum use Pins, simplify
+from Rattle.dragster.crate.proofs.TopPalette use Choice
+from Rattle.dragster.crate.proofs.Positioning use Setup, Row, carrier
+from Rattle.dragster.crate.proofs.Sync use sink, full
+from Rattle.dragster.crate.proofs.Composite use mix, Timing
+from Rattle.dragster.crate.proofs.Filter use Bounds, fir, output
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream, lines
+
+-- The two static solutions of a closed cross-coupled pair are
+-- distinguished by applying its previous output to the feedback gate.
+abbrev prior : Wire → Wire → Wire
+prior u v i = cond ((eqb i 663 || eqb i 1541) || (eqb i 2464 || eqb i 10)) (u i) (v i)
+
+abbrev pub Gates : Wire → Wire → Type 0
+Gates u v =
+  let latch = high (prior u v) in
+  Phase207 v × Chroma v × PassLight v × BlankOutput v × Drivers v ×
+  (v 1721 ≡ latch node1721 9999 1721) ×
+  (v 1662 ≡ latch node1662 9999 1662) ×
+  (v 309 ≡ latch node309 9999 309) ×
+  (v 2362 ≡ latch node2362 9999 2362)
+
+abbrev pub Circuit : (ℕ → Wire) → Type 0
+Circuit b = (i : ℕ) → (b (i + 1) 1132 ≡ true) → Gates (b i) (b (i + 1))
+
+held : (u v : Wire) → v 207 ≡ false → Gates u v →
+  (v 663 ≡ u 663) × (v 1541 ≡ u 1541) × (v 2464 ≡ u 2464) × (v 10 ≡ u 10)
+held u v shut h =
+  let q = reducePassLight v h.2 in
+  let r = reduceBlankOutput v h.3 in
+  let a : v 1721 ≡ not (u 663 || v 2269 && v 207) = h.5 in
+  let b : v 1662 ≡ not (v 743 && v 207 || u 1541) = h.6 in
+  let c : v 309 ≡ not (v 286 && v 207 || u 2464) = h.7 in
+  let d : v 2362 ≡ not (u 10 || v 2534 && v 207) = h.8 in
+  (grind_qf only (a, q.0, shut), grind_qf only (b, q.2, shut),
+   grind_qf only (c, q.4, shut), grind_qf only (d, r.0, shut))
+
+pins : (v : Wire) → Drivers v →
+  (high v pinL0 9999 2390 ≡ not (v 663)) ×
+  (high v pinL1 9999 2367 ≡ not (v 1541)) ×
+  (high v pinL2 9999 1526 ≡ not (v 2464)) ×
+  (high v pinBL 9999 107 ≡ not (v 10))
+pins v h =
+  let z = reduceVideoInverters v h.0 in
+  let a : v 949 ≡ not (v 1579) = h.1.0 in
+  let b : v 1425 ≡ not (v 2577) = h.2.0 in
+  let c : v 1139 ≡ not (v 1835) = h.3.0 in
+  let d : v 2372 ≡ not (v 629) = h.4.0 in
+  (ap not a ∙ (grind_qf only z.0), ap not b ∙ (grind_qf only z.1),
+   ap not c ∙ (grind_qf only z.2), ap not d ∙ (grind_qf only z.3))
+
+abbrev pub level : ℕ → ℕ → Bool → ℕ
+level flip mask mark =
+  84 + 12 * asNat (test_bit flip 1) +
+  24 * asNat (cond mark (test_bit flip 2) (not (test_bit flip 2))) +
+  48 * asNat (not mark && test_bit mask 3)
+
+pub fixed : (u v : Wire) (flip mask : ℕ) (mark : Bool) →
+  Choice flip mask → Drivers u → Pins u flip mask mark →
+  v 1132 ≡ true → sink v ≡ false → Gates u v →
+  mix v ≡ level flip mask mark
+fixed u v flip mask mark choice first input phase sync h =
+  let shut = phase207 v h.0 ∙ ap not phase in
+  let stored = held u v shut h in
+  let a = pins u first in let b = pins v h.4 in
+  let tap = simplify u flip mask mark choice input in
+  let x = b.0 ∙ ap not stored.0 ∙ sym a.0 ∙ tap.0 in
+  let y = b.1 ∙ ap not stored.1 ∙ sym a.1 ∙ tap.1 in
+  let z = b.2 ∙ ap not stored.2 ∙ sym a.2 ∙ tap.2 in
+  let bl = b.3 ∙ ap not stored.3 ∙ sym a.3 ∙ tap.3 in
+  let col = common-phase v h.1 shut in
+  grind only (x,y,z,bl,col,sync)
+
+-- With the preceding sample outside sync the rounded channel has
+-- an asymmetric error bound. The width, eleven, is below half of 24.
+abbrev pub Band : ℕ → ℕ → Type 0
+Band x z = (x ≤ z + 6) × (z ≤ x + 5)
+
+pub tolerance : (g n x p : ℕ) → 125 ≤ g → g ≤ 127 → n ≤ 6 →
+  84 ≤ x → x ≤ 168 → 52 ≤ p → p ≤ 168 → Band x (fir g 2 n x p)
+tolerance g n x p lo hi small left right base peak =
+  let cases : (g ≡ 125) ⊎ ((g ≡ 126) ⊎ (g ≡ 127)) = omega only (lo,hi) in
+  let claim = λ (k : ℕ). Band x (fir k 2 n x p) in
+  elim cases [
+    inl a ↦ subst claim (sym a) (omega only (right,base), omega only (small,left,peak))
+  | inr rest ↦ elim rest [
+      inl b ↦ subst claim (sym b) (omega only (right,base), omega only (small,left,peak))
+    | inr c ↦ subst claim (sym c) (omega only (right,base), omega only (small,left,peak))
+    ]
+  ]
+
+abbrev pub Feed : (ℕ → Wire) → Stream → Stream → Stream
+Feed b gain noise = output (λ k. mix (b k)) gain noise
+
+abbrev pub Line : (ℕ → Wire) → ℕ → ℕ → ℕ → Wire
+Line b start y t = b (start + 456 * y + t)
+
+abbrev pub Source : (ℕ → Wire) → ℕ → Setup → Stream → Stream → Type 0
+Source b start s gain noise =
+  ((y : ℕ) → y < 8 → Row s y (Line b start y)) ×
+  Timing s (Line b start) × Bounds gain noise × Circuit b
+
+range : (v : Wire) → sink v ≡ false → (52 ≤ mix v) × (mix v ≤ 168)
+range v off = (grind only off, grind only off)
+
+scaled : (b : ℕ → Wire) (g n : Stream) (k x : ℕ) →
+  Bounds g n → 52 ≤ mix (b k) → mix (b k) ≤ 168 →
+  mix (b (k + 1)) ≡ x → 84 ≤ x → x ≤ 168 →
+  Band x (Feed b g n (k + 1))
+scaled b g n k x bounds lo hi h l r =
+  let p = bounds (k + 1) in
+  let off : k + 1 - 1 ≡ k = omega in
+  let old = ap (λ t. mix (b t)) off in
+  let ok = tolerance (g (k + 1)) (n (k + 1)) x (mix (b (k + 1 - 1)))
+    p.0 p.1 p.2 l r (omega only (lo,old)) (omega only (hi,old)) in
+  subst (λ j. Band x (fir (g (k + 1)) 2 (n (k + 1)) j (mix (b (k + 1 - 1))))) (sym h) ok
+
+pub sample : (b : ℕ → Wire) (start : ℕ) (s : Setup) (g n : Stream)
+  (flip mask y t : ℕ) (mark : Bool) → Source b start s g n → Choice flip mask →
+  y < 8 → 173 ≤ t → t ≤ 251 → t % 2 ≡ 1 →
+  let u = Line b start y t in
+  Drivers u → Pins u flip mask mark →
+  Band (level flip mask mark) (lines (Feed b g n) start y (t + 1))
+sample b start s g n flip mask y t mark src choice row left right odd driver input =
+  let w = Line b start y in let u = w t in let v = w (t + 1) in
+  let p = full s y w (src.0 y row) (src.1 y row) in
+  let quiet : sink u ≡ false = p t (omega only right) ∙ (grind only left) in
+  let next : sink v ≡ false = p (t + 1) (omega only right) ∙ (grind only left) in
+  let phase : v 1132 ≡ true = carrier s y w (src.0 y row) (t + 1)
+    (omega only left) (omega only right) ∙ (grind only odd) in
+  let k = start + 456 * y + t in
+  let offset : start + 456 * y + (t + 1) ≡ k + 1 = omega in
+  let wire = ap b offset in
+  let h = src.3 k (sym (ap (λ z. z 1132) wire) ∙ phase) in
+  let gate = subst (Gates u) (sym wire) h in
+  let exact = sym (ap mix wire) ∙ fixed u v flip mask mark choice driver input phase next gate in
+  let prev = range u quiet in
+  let a = scaled b g n k (level flip mask mark) src.2 prev.0 prev.1 exact (grind) (grind) in
+  subst (λ j. Band (level flip mask mark) (Feed b g n j)) (sym offset) a

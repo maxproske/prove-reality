@@ -38,7 +38,51 @@ comparison only. Keep the cartridge, netlists and generated files local.
 CPU PHI2 reaches TIA CLK2 one half-clock later. The startup state uses
 seed 2 for the TIA, RAM cleared to zero and a behavioural RIOT timer.
 [startup.py](startup.py) checks the sampled reset levels, both vector
-reads, the first latched opcode and both RSYNC writes.
+reads, the first five opcode loads, the registers after SEI, CLD
+and LDX, the LDX operand and counter signals, and both RSYNC writes.
+For LDA it checks the operand, decimal adjustment controls, accumulator,
+zero and negative flags and next PC at samples 51 and 53.
+For STA zp,X it checks the operand, dummy read, indexed address,
+accumulator write and TIA input one half-clock after the CPU drives it.
+For the original cartridge it follows all 256 iterations of the clear
+loop, including the 42 and 68 held CPU cycles after writes to $02 and $42.
+It checks the WSYNC feedback and RDY pin at every intervening half-clock,
+including the low phase where RDY has risen but the CPU still holds
+the previous stop decision. Of the 76 initial CPU phases, only phase
+zero predicts both waits in this trace. Ignoring RSYNC predicts 56
+cycles for the second wait. Ignoring chip select introduces two
+spurious waits at $82 and $C2. For both waits the replay also searches
+backwards from the write for the horizontal counter seed, checks all
+57 advances and predicts the accepted read from that seed.
+For $42 it also checks the offset from the $03 RSYNC pulse, the
+counter seed six half-clocks later and nine intervening lines
+without another reset before the independently located line start.
+It checks the stack transfer (TXS), increment and flags (INX), and
+whether the read at $F00C is discarded or starts an instruction (BNE).
+
+To vary the reset release by 0 through 75 CPU cycles, run this in
+the output directory with the same cartridge and compiled solver.
+
+    seq 0 75 | xargs -P 4 -n 1 sh -c './link /rom --reset-delay "$1" <keys' sh
+
+Each run starts from the same switch initialization and stops at
+the $43 store. It checks all 68 store addresses, values, cycle counts
+and accumulated waits without writing capture files. At $02 the wait
+is zero for phase 0 and 76 minus the phase otherwise. At $42 it is
+always 68 in these runs. The probe also checks nodes 406 and 332
+at the $02 write, including the late strobe at phase 1. From this
+write through acceptance it checks the latch feedback and TIA ready
+output every half-clock, and CPU RDY at each read attempt. This
+samples one initial chip state.
+
+[opcodes.py](opcodes.py) checks the two saved windows separately.
+It compares accepted fetches with the cartridge and the instruction
+register, checks the branch decision against the flags and reconstructs
+each load address from the operands, index registers and pointer reads.
+It checks the destination, data and flags on 3,737 loads. The 12,063
+fetches cover 69 of the 75 opcode bytes at the 778 starts in `Flow`.
+The windows miss $16, $36, $66, $76, $79 and $F5. These counts describe
+one run. They say nothing about what other inputs can reach.
 
 In this run there were 10,290,865 CPU clocks, including 2,065,298
 held clocks. The score in the switch simulation starts 83 colour

@@ -10,6 +10,7 @@ from Rattle.dragster.crate.proofs.Scan use Mask, readout
 
 from Rattle.dragster.crate.proofs.Graphics use VideoInverters, outL0, outL1, outL2, outBL, DisplayGate, DisplayPass, reduceDisplayGate, reduceDisplayPass, BlankSample, BlankOutput, reduceBlankSample, reduceBlankOutput
 from Rattle.dragster.crate.proofs.Pads use Driven, Phase404, Phase207, phase404, phase207
+from Rattle.dragster.crate.proofs.Graphics use pinL0, pinL1, pinL2, pinBL, reduceVideoInverters
 
 abbrev PlayerData : Wire → Wire → Type 0
 PlayerData a b =
@@ -322,3 +323,43 @@ fill-dot a b v w h l =
   (h.0,h.1,h.2,h.3,h.4,h.5,h.6,
    (h.7,h.8,h.9,h.11,l.9,l.10,l.11,l.6,l.7,l.8),
    h.12,h.13,h.14,h.15,h.16,h.17,h.10)
+
+-- The players and the ball can share an arbitrary foreground. The
+-- priority encoder can then choose any one of them on an overlap.
+abbrev pub Select : Wire → Bool → Bool → ℕ → ℕ → ℕ → ℕ → Type 0
+Select v mark pin x y z k = (p b : Bool) →
+  v x ≡ p → v y ≡ p → v z ≡ p → v k ≡ b → pin ≡ cond mark p b
+
+pub select : (a b v w : Wire) → UncolouredDot a b v w → Polarity a b v w → Drivers w →
+  let mark = a 1790 || a 2115 || v 2043 in
+  Select v mark (high w pinL0 9999 2390) 1807 2610 483 1796 ×
+  Select v mark (high w pinL1 9999 2367) 298 547 1651 1298 ×
+  Select v mark (high w pinL2 9999 1526) 1353 2029 2595 448 ×
+  (high w pinBL 9999 107 ≡ true)
+select a b v w h p g =
+  let x : a 404 ≡ false = grind_qf only (phase404 a h.0, p.0) in
+  let y : b 404 ≡ true = grind_qf only (phase404 b h.1, p.1) in
+  let lo : v 207 ≡ false = grind_qf only (phase207 v h.2, p.2) in
+  let hi : w 207 ≡ true = grind_qf only (phase207 w h.3, p.3) in
+  let t = transfer a b (x, y, h.4) in
+  let clear = unblank a b v h.11 p.4 x y in
+  let r = reducePriority v h.12 in
+  let front : (v 1605 || v 1828 || v 103) ≡ (a 1790 || a 2115 || v 2043) =
+    grind_qf only (r.0,r.1,r.2,r.3,r.4,r.6,r.7,r.8,r.9,clear,reduceBallMix v h.10,
+      h.7,h.8,h.9,h.5,h.6,t.0,t.1) in
+  let back : v 533 ≡ not (a 1790 || a 2115 || v 2043) = grind_qf only (r.5,clear,front) in
+  let q = reducePalette v h.13 in
+  let d = drive v w (lo,hi,h.14) in
+  let u = reduceBlankSample v h.15 in
+  let z = reduceBlankOutput w h.16 in
+  let sampled : v 1232 ≡ true = grind_qf only (lo,clear,u.0,u.1,u.2,u.3,u.4) in
+  let on : w 10 ≡ false = grind_qf only (sampled,h.17,hi,z.0) in
+  let inv = reduceVideoInverters w g.0 in
+  let l0 : w 949 ≡ not (w 1579) = g.1.0 in
+  let l1 : w 1425 ≡ not (w 2577) = g.2.0 in
+  let l2 : w 1139 ≡ not (w 1835) = g.3.0 in
+  let bl : w 2372 ≡ not (w 629) = g.4.0 in
+  (λ f c a b e k. grind_qf only (front,back,q.0,d.0,l0,inv.0,a,b,e,k),
+   λ f c a b e k. grind_qf only (front,back,q.1,d.1,l1,inv.1,a,b,e,k),
+   λ f c a b e k. grind_qf only (front,back,q.2,d.2,l2,inv.2,a,b,e,k),
+   grind_qf only (on,bl,inv.3))

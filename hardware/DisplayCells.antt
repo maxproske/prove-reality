@@ -1,0 +1,135 @@
+-- The VBLANK data bit, live ball selector and CTRLPF width latch.
+-- Each decoder and storage cell is independent of the history that
+-- selects it. The CPU chooses the data, address and time.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, true, false, not, cond, eqb, [], ◌∷◌, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌≤◌, ◌<◌, ◌||◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire, Net, high, bit, FieldPort, size1342, size1476
+from Rattle.dragster.crate.proofs.Pads use Write, Bus, byte, column, strobes
+from Rattle.dragster.crate.proofs.Continuous use slice
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.PlayerConfig use Board
+from Rattle.dragster.crate.proofs.PlayerPrefix use Zero
+from Rattle.dragster.crate.proofs.MissileCells use lines, DelayStorage, direct
+from Rattle.dragster.crate.proofs.PortHold use Decoder, NoLater, Repeats, repeats
+from Rattle.dragster.crate.proofs.DisplayAccess use Receipt
+from Rattle.dragster.crate.proofs.Ctrl use Store, retained
+
+abbrev pub select : Net
+select = [
+  (2554, 972, 2229),  -- 2938
+  (1917, 972, 2229),  -- 2959
+  (2454, 972, 2229),  -- 3037
+  (2304, 972, 2229),  -- 3058
+  (947, 972, 2229),  -- 3460
+  (2659, 972, 2229),  -- 3758
+  (1817, 972, 2229),  -- 3879
+  (465, 972, 2229)  -- 4055
+  ]
+
+abbrev pub blank : Net
+blank = [
+  (112, 2229, 1645),  -- 307
+  (1645, 2229, 2431),  -- 2459
+  (972, 2229, 87),  -- 2808
+  (87, 112, 2431),  -- 3070
+  (972, 112, 361)  -- 4465
+  ]
+
+abbrev pub Vblank : Wire → Wire → Type 0
+Vblank old v =
+  let g = λ (n : ℕ). cond (eqb n 1645) (old n) (v n) in
+  (v 87 ≡ high v blank 361 87) × (v 112 ≡ high g blank 361 112) ×
+  (v 1645 ≡ high v blank 361 1645) × (v 2431 ≡ high v blank 361 2431)
+
+abbrev pub Control : Wire → Wire → Type 0
+Control old v =
+  let g = λ (n : ℕ). cond (eqb n 720 || eqb n 1522) (old n) (v n) in
+  FieldPort v × (v 1342 ≡ high g size1342 2223 1342) ×
+  (v 1476 ≡ high g size1476 889 1476) ×
+  (v 720 ≡ high v size1342 2223 720) × (v 1522 ≡ high v size1476 889 1522)
+
+abbrev pub Storage : Pads → Type 0
+Storage b =
+  ((j : ℕ) → b j 972 ≡ high (b j) select 9999 972) ×
+  ((j : ℕ) → Vblank (b j) (b (j + 1))) ×
+  ((j : ℕ) → FieldPort (b j)) ×
+  ((j : ℕ) → Control (b j) (b (j + 1))) × DelayStorage b
+
+port : (b : Pads) → Storage b → Decoder b 972 1
+port b h =
+  (λ j up. grind_qf only (up,h.0 j),λ j p e. let l = lines p (b j) e in
+    grind only (h.0 j,l.0,l.1,l.3,l.4,l.6,l.8,l.10,l.12))
+
+transfer : (u v : Wire) → Vblank u v →
+  (v 1645 ≡ cond (v 972) (not (bit (Bus v) 6)) (u 1645)) × (v 2431 ≡ not (v 1645))
+transfer u v h =
+  let a : v 87 ≡ not (v 972) = h.0 in
+  let d : v 1645 ≡ not (v 112) = h.2 in
+  (grind_qf only (a,d,h.1,(column 6 v omega).0),grind_qf only (d,h.3))
+
+keep : (b : Pads) (t end : ℕ) →
+  Storage b → Write (b (t + 4)) (b (t + 5)) 1 0 → Repeats b 972 t end →
+  (j : ℕ) → t + 5 + j ≤ end →
+  (b (t + 5 + j) 1645 ≡ true) × (b (t + 5 + j) 2431 ≡ false)
+keep b t end h sent repeated zero le =
+  let p = b (t + 4) in let v = b (t + 5) in
+  let on : v 972 ≡ true = grind only ((port b h).1 (t + 5) p sent.0,sent.4,sent.5) in
+  let payload = byte p v sent.0 sent.1 sent.2 sent.3 ∙ sent.6 in
+  let mem = transfer p v (subst (λ n. Vblank p (b n)) omega (h.1 (t + 4))) in
+  let off : v 1645 ≡ true = mem.0 ∙ ap (λ a. cond (v 972) (not (bit a 6)) (p 1645)) payload ∙
+    grind_qf only on in
+  subst (λ n. (b n 1645 ≡ true) × (b n 2431 ≡ false)) omega (off,grind_qf only (off,mem.1))
+keep b t end h sent repeated (suc j) le =
+  let old = keep b t end h sent repeated j (omega only le) in
+  let k = t + 5 + j in let v = b (t + 5 + suc j) in
+  let mem = transfer (b k) v (subst (λ n. Vblank (b k) (b n)) omega (h.1 k)) in
+  let payload = byte (b (t + 4)) (b (t + 5)) sent.0 sent.1 sent.2 sent.3 ∙ sent.6 in
+  let pin : v 972 ≡ true → bit (Bus v) 6 ≡ false = λ on.
+    ap (λ a. bit a 6) ((repeated j (omega only le) on).1 ∙ payload) in
+  let off : v 1645 ≡ true = grind_qf only (mem.0,old.0,pin) in
+  (off,grind_qf only (off,mem.1))
+
+pub control : (b cpu : Pads) (m end : ℕ) → Board b cpu → Storage b →
+  NoLater cpu 10 m end → Store b (6 * m) end
+control b cpu m end board h quiet =
+  let t = 6 * m in let root = b (t + 5) in
+  let dec : Decoder b 1833 10 = (λ j up. grind_qf only (up,(h.2 j).0),
+    λ j p e. (strobes p (b j) e).5 (h.2 j)) in
+  let span = repeats b cpu 1833 10 m end board.0 board.1 board.2 board.3 dec quiet in
+  let cells = λ (i j : ℕ) (adj : i + 1 ≡ j). subst (λ n. Control (b i) (b n)) adj (h.3 i) in
+  (cells (t + 4) (t + 5) omega, λ i lt.
+    let v = b (t + 5 + suc i) in
+    (cells (t + 5 + i) (t + 5 + suc i) omega, λ on.
+      let e = span i lt on in
+      (e.0,(column 3 v omega).0 ∙ ap (λ a. bit a 3) e.1 ∙ sym (column 3 root omega).0,
+       (column 2 v omega).0 ∙ ap (λ a. bit a 2) e.1 ∙ sym (column 2 root omega).0)))
+
+abbrev pub Settings : (ℕ → ℕ → Wire) → Type 0
+Settings w = (y t : ℕ) → y < 8 → 163 ≤ t → t ≤ 249 →
+  let v = w y t in
+  (v 2431 ≡ false) × (v 1936 ≡ true) × (v 1342 ≡ true) × (v 1476 ≡ false) ×
+  (v 720 ≡ false) × (v 1522 ≡ true)
+
+pub supply : (b cpu : Pads) (i m o : ℕ) → Board b cpu → Storage b →
+  Receipt b cpu o → Zero b cpu 39 i o → NoLater cpu 10 m (6 * o + 456 * 7 + 248) →
+  Write (b (6 * m + 4)) (b (6 * m + 5)) 10 16 → 6 * m + 5 < 6 * o + 163 →
+  Settings (slice b o) × Store b (6 * m) (6 * o + 456 * 7 + 216)
+supply b cpu i m o board h receipt cleared safe write early =
+  let end = 6 * o + 456 * 7 + 249 in
+  let j = receipt.0 in
+  let held = repeats b cpu 972 1 j end board.0 board.1 board.2 board.3 (port b h)
+    (λ n after le. receipt.3 n after (omega only le)) in
+  let delay = direct b cpu i board h.4 cleared.0 cleared.1 in
+  let store = control b cpu m end board h (λ n after le. safe n after (omega only le)) in
+  let bits = retained b (6 * m) end write store in
+  (λ y t row lo hi.
+    let k = 6 * o + 456 * y + t in let v = b k in
+    let window : k ≤ end = omega only (row,hi) in
+    let later : 6 * j + 5 ≤ k = omega only (lo,receipt.1) in
+    let saved = keep b (6 * j) end h receipt.2 held (k - (6 * j + 5)) (omega only (later,window)) in
+    let off : v 2431 ≡ false = ap (λ l. b l 2431) (omega only later) ∙ saved.1 in
+    let span = bits k (omega only (lo,early)) window in
+    (off,delay k (omega only (lo,cleared.2)),span.0,span.1,span.2,span.3),
+   (store.0,λ j le. store.1 j (omega only le)))

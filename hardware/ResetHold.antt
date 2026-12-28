@@ -1,0 +1,104 @@
+-- RES held low across adjacent CPU half-clocks. A first sync may
+-- change the length of either PH0 phase. No interval is skipped.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, true, false, not, refl, ℕ, ◌≡◌, ◌-◌, ◌≤◌, ◌<◌, ◌&&◌, ◌||◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Ready use Core, clocks, level
+from Rattle.dragster.crate.proofs.ResetStart use Asserted, Inhibit, force-reset, force-read
+
+-- The evaluated equations below are checked against the generated
+-- channel expressions in Asserted and Inhibit when building both
+-- witnesses in held. Closed transmission gates retain just one sample.
+pub record Cell (u v : Wire) : Type 0 where
+  pub core : Core v
+  pub ground : v 558 ≡ false
+  pub input : v 312 ≡ not (v 159)
+  pub pull : v 943 ≡ true → v 854 ≡ not (v 975 || v 312 && v 943)
+  pub keep854 : v 943 ≡ false → v 854 ≡ u 854
+  pub pass1395 : v 710 ≡ true → v 1395 ≡ v 854
+  pub keep1395 : v 710 ≡ false → v 1395 ≡ u 1395
+  pub invert : v 67 ≡ not (v 1395 || v 1395)
+  pub pass1036 : v 943 ≡ true → v 1036 ≡ v 67
+  pub keep1036 : v 943 ≡ false → v 1036 ≡ u 1036
+  pub mask : v 717 ≡ not (v 1036 || v 1132)
+  pub inhibit : v 926 ≡ not (v 717)
+  pub drive : v 710 ≡ true → v 402 ≡ level v 402
+  pub keep402 : v 710 ≡ false → v 402 ≡ u 402
+
+abbrev pub Pins : (ℕ → Wire) → ℕ → Type 0
+Pins p n = (i : ℕ) → 0 < i → i ≤ n → (p i 159 ≡ false) × Cell (p (i - 1)) (p i)
+
+choose : {A : Type 0} (b : Bool) → (b ≡ true → A) → (b ≡ false → A) → A
+choose true a b = a refl
+choose false a b = b refl
+
+-- Persist a single value across every intervening half-clock. Later
+-- stages may rely on the values already established at the same sample.
+carry : (P : ℕ → Type 0) (k n : ℕ) → P k →
+  ((i : ℕ) → k < i → i ≤ n → P (i - 1) → P i) →
+  (i : ℕ) → k ≤ i → i ≤ n → P i
+carry P k n init step zero lo hi = subst P (omega only lo) init
+carry P k n init step (suc i) lo hi =
+  let pull : k ≤ i → P (suc i) = λ le.
+    step (suc i) (omega only le) hi (subst P omega (carry P k n init step i le (omega only hi))) in
+  let at : k ≡ suc i → P (suc i) = λ eq. subst P eq init in
+  grind only (pull,at,lo)
+
+charge : (u v : Wire) → Cell u v → v 159 ≡ false → v 943 ≡ true → v 854 ≡ false
+charge u v h pin hi = grind_qf only (h.input,h.pull hi,pin,hi)
+
+driven : (u v : Wire) → Cell u v → v 1036 ≡ true → v 710 ≡ true → v 402 ≡ false
+driven u v h reset lo =
+  let path : v 402 ≡ not (v 710 && (v 1131 || v 248 || v 926)) = h.drive lo in
+  grind_qf only (path,h.mask,h.inhibit,lo,reset)
+
+-- Four alternating levels are enough to discharge 854, transfer to
+-- 1395, load 1036 and inhibit 402. The following high retains 402.
+pub held : (p : ℕ → Wire) (n a b c d : ℕ) → Pins p n →
+  0 < a → a < b → b < c → c < d → d < n →
+  p a 1171 ≡ true → p b 1171 ≡ false → p c 1171 ≡ true →
+  p d 1171 ≡ false → p (suc d) 1171 ≡ true →
+  (i : ℕ) → d < i → i ≤ n → (p i 402 ≡ false) × (p i 1036 ≡ true)
+held p n a b c d h pos ab bc cd dn ha lb hc ld he =
+  let x = h a pos (omega only (ab,bc,cd,dn)) in
+  let y = h b (omega only (pos,ab)) (omega only (bc,cd,dn)) in
+  let z = h c (omega only (pos,ab,bc)) (omega only (cd,dn)) in
+  let w = h d (omega only (pos,ab,bc,cd)) (omega only dn) in
+  let end = h (suc d) omega (omega only dn) in
+  let aa = (clocks (p a) x.1.core x.1.ground).1 ∙ ha in
+  let bb = (clocks (p b) y.1.core y.1.ground).0 ∙ ap not lb in
+  let ee = (clocks (p (suc d)) end.1.core end.1.ground).0 ∙ ap not he in
+  let first = charge (p (a - 1)) (p a) x.1 x.0 aa in
+  let one = carry (λ i. p i 854 ≡ false) a n first (λ i lo hi old.
+    let t = h i (omega only lo) hi in
+    choose (p i 943)
+      (charge (p (i - 1)) (p i) t.1 t.0)
+      (λ off. t.1.keep854 off ∙ old)) in
+  let second = y.1.pass1395 bb ∙ one b (omega only ab) (omega only (bc,cd,dn)) in
+  let two = carry (λ i. p i 1395 ≡ false) b n second (λ i lo hi old.
+    let t = (h i (omega only lo) hi).1 in
+    choose (p i 710)
+      (λ on. t.pass1395 on ∙ one i (omega only (ab,lo)) hi)
+      (λ off. t.keep1395 off ∙ old)) in
+  let latch : Asserted (p a) (p b) (p c) =
+    (x.1.core,y.1.core,z.1.core,x.1.ground,y.1.ground,z.1.ground,x.0,x.1.input,x.1.pull aa,
+     λ _. one b (omega only ab) (omega only (bc,cd,dn)) ∙ sym first,y.1.pass1395,
+     λ _. two c (omega only bc) (omega only (cd,dn)) ∙ sym second,z.1.invert,z.1.pass1036) in
+  let third = force-reset (p a) (p b) (p c) latch ha lb hc in
+  let three = carry (λ i. p i 1036 ≡ true) c n third (λ i lo hi old.
+    let t = (h i (omega only lo) hi).1 in
+    choose (p i 943)
+      (λ on. t.pass1036 on ∙ grind_qf only (t.invert,two i (omega only (bc,lo)) hi))
+      (λ off. t.keep1036 off ∙ old)) in
+  let mask : Inhibit (p c) (p d) (p (suc d)) =
+    (w.1.core,w.1.ground,λ _. three d (omega only cd) (omega only dn) ∙ sym third,
+     w.1.mask,w.1.inhibit,w.1.drive,end.1.keep402 ee ∙ ap (λ i. p i 402) omega) in
+  let fourth = force-read (p c) (p d) (p (suc d)) mask third ld in
+  let four = carry (λ i. p i 402 ≡ false) (suc d) n fourth (λ i lo hi old.
+    let t = (h i (omega only lo) hi).1 in
+    choose (p i 710)
+      (driven (p (i - 1)) (p i) t (three i (omega only (cd,lo)) hi))
+      (λ off. t.keep402 off ∙ old)) in
+  λ i lo hi. (four i (omega only lo) hi,three i (omega only (cd,lo)) hi)

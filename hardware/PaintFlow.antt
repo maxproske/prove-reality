@@ -1,0 +1,137 @@
+-- The half-clock interval from each setup store to the last colour
+-- sample is covered by the ordered CPU actions, including every retry.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  List, ℕ, true, false, refl, cond, ltb, inl, inr,
+  ◌⊎◌, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌<◌, ◌≤◌, ◌≡◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.specs.Bound use vector, Bound, Wired
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.specs.Scope use Guarded
+from Rattle.dragster.specs.Video use Program
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.Contact use events
+from Rattle.dragster.crate.proofs.Observe use History, tap, empty, schedule
+from Rattle.dragster.crate.proofs.Processor use
+  Pads, System, From, At, Watch, Total, total, continue
+from Rattle.dragster.crate.proofs.Sweep use Span, Rule, event, window
+from Rattle.dragster.crate.proofs.Coupling use strobe
+from Rattle.dragster.crate.proofs.Provenance use last
+from Rattle.dragster.crate.proofs.VerticalSync use Times, times, stamp
+from Rattle.dragster.crate.proofs.WsStore use recorded
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.StripSelect use enter
+from Rattle.dragster.crate.proofs.Install use Installed
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.PortHold use NoLater
+from Rattle.dragster.crate.proofs.PaintHistory use Silent, Target, silent
+
+abbrev pub Idle : ℕ → Wire → Type 0
+Idle k v = strobe k v ≡ false
+
+-- The prefix can contain arbitrary reads, internal writes or stalls.
+-- For any requested slot, choose the last instruction which started
+-- before it. This also covers the instruction whose final clock it is.
+pub before : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) (start stop k cut : ℕ) → From sys c d cut → cut ≤ start →
+  Times rom keys c d →
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  ((i : ℕ) → start < i → i < stop → Silent k (events rom keys (r i).0 (r i).1)) →
+  Span cpu (Idle k) (stamp rom keys c d start) (r stop).1.beam.now
+before rom keys cpu sys c d start stop k cut live late clock quiet n lo hi =
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  let now = λ (i : ℕ). (r i).1.beam.now in
+  let earlier = λ (i : ℕ). cond (ltb (now i) n) 1 0 in
+  let le : suc start ≤ stop = grind only (clock.1 stop (suc start),clock.0 start,lo,hi) in
+  let h = last earlier 1 (suc start) stop le (grind only (lo,clock.0 start)) in
+  let i = h.0 in
+  let left : start < i = omega only (h.3 (suc start) le (grind only (lo,clock.0 start))) in
+  let begin : now i < n = grind only h.2 in
+  let right : i < stop = grind only (begin,hi,h.1) in
+  let end : n ≤ stamp rom keys c d i =
+    grind only (clock.0 i,h.3 (suc i) (omega only right)) in
+  let law : Rule (Idle k) (Silent k) (λ a. a % 8192) =
+    (λ v rd. grind_qf only rd,λ xs ok. ok,λ xs a v p ok set. (ok.0,grind_qf only (ok.1,set.0))) in
+  event rom keys cpu sys (r i).0 (r i).1 (live i (omega only (left,late)))
+    (Idle k) (Silent k) law (quiet i left right) n begin end
+
+-- In the observed strip the schedule accepts only writes to WSYNC,
+-- GRP0, GRP1 and ENABL. Run the CPU monitor on that very history.
+abbrev pub Outside : ℕ → Type 0
+Outside k = (k ≡ 2 → ⊥) × (k ≡ 27 → ⊥) × (k ≡ 28 → ⊥) × (k ≡ 31 → ⊥)
+
+strip : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) (count k : ℕ) → At sys c d → Total rom keys c d → Outside k →
+  let b = bus rom keys in let xs = (run Watch (tap Machine b) count c (empty d)).1.history in
+  (schedule (release d.beam) xs).ok ≡ true →
+  Span cpu (Idle k) d.beam.now (run Machine b count c d).1.beam.now
+strip rom keys cpu sys c d count k at fine outside ok =
+  let m = tap Machine (bus rom keys) in let o = release d.beam in
+  let P = Idle k in let F = λ (xs : History). (schedule o xs).ok ≡ true in
+  let law : Rule P F (λ a. a) =
+    (λ p rd. grind_qf only rd,λ xs h. h,λ xs a v p h set.
+     (grind_qf only h,grind only (outside.0,outside.1,outside.2,outside.3,h,set.0))) in
+  window rom keys cpu sys c d at fine P F law count ok
+
+-- The two checked intervals abut at the completion of the WSYNC.
+-- Its own three accesses are covered separately in the first interval.
+pub through : (rom : List ℕ) (keys : Inputs) (beam cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) (j n x : ℕ) (h : Installed rom keys c d j n x) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Program rom → From sys c d 1028 → 1028 ≤ j →
+  let b = bus rom keys in let s = run Machine b j c d in let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let entry = run Machine b (h.0.3 clean over).0 s.0 s.1 in let o = release entry.1.beam in
+  (i k : ℕ) → Outside k →
+  ((u : Cpu) (v : Machine) (l : ℕ) → Guarded rom l u → i < l → Silent k (events rom keys u v)) →
+  Span cpu (Idle k) (stamp rom keys c d (j + (h.0.0.0 + i))) (o + 593)
+through rom keys beam cpu sys c d j n x h bound reset wired program live late clean over i k outside check =
+  let b = bus rom keys in let r = λ (m : ℕ). run Machine b m c d in let s = r j in
+  let view = h.0.3 clean over in let row = h.0.5 clean over in let u = h.0.0.0 in
+  let start = j + (u + i) in let stop = j + view.0 in
+  let entry = run Machine b view.0 s.0 s.1 in let o = release entry.1.beam in
+  let fine = total rom keys c d bound reset wired in
+  let range = times rom keys c d bound reset wired in
+  let quiet : (l : ℕ) → start < l → l < stop → Silent k (events rom keys (r l).0 (r l).1) =
+    λ l lo hi.
+      let m = l - j in let cut = join Machine b j m l c d (omega only lo) (fine j) in
+      let cases : (m < row.2) ⊎ (m ≡ row.2) = omega only (lo,hi,row.3) in
+      elim cases [
+        inl earlier ↦
+          let ok = subst (Guarded rom (m - u)) (sym cut.0) (row.5 m (omega only lo) earlier) in
+          check (r l).0 (r l).1 (m - u) ok (omega only lo)
+      | inr sync ↦
+          let pc = ap (λ z. z.pc) cut.0 ∙ ap (λ z. (run Machine b z s.0 s.1).0.pc) sync ∙ row.4 in
+          let ws = recorded rom keys (r l).0 (r l).1 program pc in
+          subst (Silent k) (sym ws) (refl,grind_qf only outside.0) ] in
+  let setup = before rom keys cpu sys c d start stop k 1028 live (omega only late) range quiet in
+  let in-place = enter rom keys c d cpu sys fine live j view.0 late in
+  let image = (view.2.4 beam).1 in
+  let pixels = strip rom keys cpu sys entry.0 entry.1 151 k in-place.0 in-place.1
+    outside image.3 in
+  let begin = ap (λ z. z.beam.now) (join Machine b j view.0 stop c d refl (fine j)).1 in
+  let cut = join Machine b view.0 151 (view.0 + 151) s.0 s.1 refl
+    (continue rom keys c d fine j view.0) in
+  let end = sym (ap (λ z. z.beam.now) cut.1) ∙ view.2.2 in
+  λ t lo hi.
+    let cases : (t ≤ entry.1.beam.now) ⊎ (entry.1.beam.now < t) = omega in
+    elim cases [
+      inl early ↦ setup t lo (omega only (early,begin))
+    | inr later ↦ pixels t later (omega only (hi,end)) ]
+
+pub protected : (rom : List ℕ) (keys : Inputs) (beam cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) (j n x : ℕ) (h : Installed rom keys c d j n x) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Program rom → From sys c d 1028 → 1028 ≤ j →
+  let b = bus rom keys in let s = run Machine b j c d in let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let entry = run Machine b (h.0.3 clean over).0 s.0 s.1 in let o = release entry.1.beam in
+  (i k : ℕ) → Target i k →
+  NoLater cpu k (stamp rom keys c d (j + (h.0.0.0 + i))) (6 * o + 456 * 7 + 250)
+protected rom keys beam cpu sys c d j n x h bound reset wired program live late clean over i k target =
+  let out : Outside k = (λ eq. omega only (eq,target),λ eq. omega only (eq,target),
+    λ eq. omega only (eq,target),λ eq. omega only (eq,target)) in
+  let off = through rom keys beam cpu sys c d j n x h bound reset wired program live late clean over
+    i k out (λ u v l g lt. silent rom keys u v i l k g target lt) in
+  λ t lo hi. off t lo (omega only hi)

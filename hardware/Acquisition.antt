@@ -1,0 +1,1074 @@
+-- Clock the same receiver once per ADC sample, including between lanes.
+-- n counts samples already consumed. No edge, strip time or lane is an input.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, Option, Some, None, true, false, cond, eqb, leb, ltb, not, refl,
+  inl, inr, ◌⊎◌, [], ◌∷◌,
+  ◌&&◌, ◌||◌, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌<◌, ◌≤◌, ◌≡◌
+from std.Path use ap, sym, subst, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream, lines, edge, unique
+from Rattle.dragster.crate.proofs.Composite use
+  Signal, Pulses, sync, mask, score, mix, Channel, Timing, Visible, separate as discriminate
+from Rattle.dragster.crate.proofs.Filter use Bounds, output, beam as channel
+from Rattle.dragster.crate.proofs.Graphics use Wire, asNat, SyncDecode, SyncLatch, reduceSyncLatch,
+  SyncDriver, syncOut, Net, high
+from Rattle.dragster.crate.proofs.Scan use readout
+from Rattle.dragster.crate.proofs.Point use level
+from Rattle.dragster.crate.proofs.Blank use aligned
+from Rattle.dragster.crate.proofs.Sync use Clock, scanned
+from Rattle.dragster.crate.proofs.Tia use
+  Scan, Phase, Color, four, color, divider-low, divider-high, Stable, Retain, high as pull,
+  writing, capture as capture-bus
+from Rattle.dragster.crate.proofs.Pads use Driven, Address, Drivers, Lanes, phase as pad-phase, elapsed-at
+from Rattle.dragster.crate.proofs.Positioning use Setup, scan
+from Rattle.dragster.crate.proofs.Observe use History, schedule, allowed, Observed, tap, empty
+from Rattle.dragster.crate.proofs.StripSelect use Outputs
+from Rattle.dragster.crate.proofs.Retention use Low, low
+from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.ClockPad use phi2-pin
+from Rattle.dragster.crate.proofs.StartupBus use Transfer, sample as bus-sample
+from Rattle.dragster.crate.proofs.FreeClock use Clock as Running, levels, wave
+from Rattle.dragster.crate.proofs.BoardContact use decode
+from Rattle.dragster.crate.proofs.Ready use pads
+from Rattle.dragster.crate.proofs.Continuous use slice, Machine, Inputs as Controllers, bus
+from Rattle.dragster.specs.Ntsc use tia
+from Rattle.dragster.crate.proofs.Readout use Lane, origin as setup, distance, room, release-phase
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.specs.Bound use Bound, Wired, vector
+from Rattle.dragster.specs.Position use DelayCode
+from Rattle.dragster.specs.Frame use car
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+
+-- A 3648-sample shift register. Discard the oldest sample even when
+-- the sync test fails. The next clock can still produce a picture.
+abbrev pub push : Stream → ℕ → Stream
+push old input zero = input
+push old input (suc d) = cond (ltb d 3647) (old d) 0
+
+pub history : Stream → ℕ → Stream
+history a zero = λ _. 0
+history a (suc n) = push (history a n) (a n)
+
+abbrev taps : Stream → Signal
+taps r y t = r (3647 - (456 * y + t))
+
+abbrev pub frame : Stream → ℕ → Signal
+frame a n = taps (history a n)
+
+-- Fixed taps compare all eight rows in parallel with the same pulse
+-- pattern. All taps (including out-of-picture lookups) use past data.
+pub all : (ℕ → Bool) → ℕ → Bool
+all f zero = true
+all f (suc n) = all f n && f n
+
+abbrev matches : Signal → ℕ → ℕ → Bool
+matches z y t = cond (leb 44 t && ltb t 76) (sync (z y t)) (not (sync (z y t)))
+
+abbrev synchronised : Signal → Bool
+synchronised z = all (λ y. all (matches z y) 456) 8
+
+abbrev pub ready : Stream → ℕ → Bool
+ready a n = synchronised (frame a n)
+
+abbrev pub receive : Stream → ℕ → Option Signal
+receive a n = cond (ready a n) (Some (frame a n)) None
+
+-- These equations hold from reset for arbitrary prefixes, including
+-- junk, missing pulses, and phase changes anywhere before a strip.
+slot : (a : Stream) (n d : ℕ) → d < 3648 → d < n →
+  history a n d ≡ a (n - 1 - d)
+unfolding history
+slot a zero d small live = absurd (omega only live)
+slot a (suc n) zero small live = ap a omega
+slot a (suc n) (suc d) small live =
+  let pass : ltb d 3647 ≡ true = grind only small in
+  ap (λ b. cond b (history a n d) 0) pass ∙
+    slot a n d (omega only small) (omega only live) ∙ ap a omega
+
+pub sample : (a : Stream) (start y t : ℕ) → y < 8 → t < 456 →
+  frame a (start + 3648) y t ≡ lines a start y t
+sample a start y t row small =
+  slot a (start + 3648) (3647 - (456 * y + t)) omega omega ∙ ap a (omega only (row,small))
+
+-- Changing any samples before or after the eight rows cannot change
+-- any output tap, even when the input used to be out of sync.
+pub buffered : (a b : Stream) (start : ℕ) →
+  ((k : ℕ) → start ≤ k → k < start + 3648 → a k ≡ b k) →
+  frame a (start + 3648) ≡ frame b (start + 3648)
+buffered a b start same =
+  fun_ext (λ y. fun_ext (λ t.
+    let d = 3647 - (456 * y + t) in
+    slot a (start + 3648) d omega omega ∙ same (start + 3648 - 1 - d) omega omega ∙
+    sym (slot b (start + 3648) d omega omega)))
+
+complete : (f : ℕ → Bool) (n : ℕ) → ((k : ℕ) → k < n → f k ≡ true) → all f n ≡ true
+unfolding all
+complete f zero h = refl
+complete f (suc n) h = grind_qf only (complete f n (λ k lt. h k (omega only lt)),h n omega)
+
+sound : (f : ℕ → Bool) (n : ℕ) → all f n ≡ true → (k : ℕ) → k < n → f k ≡ true
+unfolding all
+sound f zero h k lt = absurd (omega only lt)
+sound f (suc n) h k lt =
+  let prev : all f n ≡ true = grind_qf only h in
+  let here : f n ≡ true = grind_qf only h in
+  grind only (lt, here, sound f n prev k)
+
+pub accept : (a : Stream) (start : ℕ) → Pulses (lines a start) → ready a (start + 3648) ≡ true
+accept a start pulse =
+  let z = frame a (start + 3648) in
+  let seen : (y t : ℕ) → y < 8 → t < 456 → matches z y t ≡ true =
+    λ y t row small.
+      let p = ap sync (sample a start y t row small) ∙ pulse y t row small in
+      grind_qf only p in
+  complete (λ y. all (matches z y) 456) 8
+    (λ y row. complete (matches z y) 456 (λ t small. seen y t row small))
+
+pub accepted : (a : Stream) (start : ℕ) → ready a (start + 3648) ≡ true → Pulses (lines a start)
+accepted a start valid y t row small =
+  let z = frame a (start + 3648) in
+  let hit = sound (matches z y) 456 (sound (λ i. all (matches z i) 456) 8 valid y row) t small in
+  sym (ap sync (sample a start y t row small)) ∙ (grind_qf only hit)
+
+pub emit : (a : Stream) (start : ℕ) → Pulses (lines a start) →
+  receive a (start + 3648) ≡ Some (frame a (start + 3648))
+emit a start pulse = ap (λ b. cond b (Some (frame a (start + 3648))) None) (accept a start pulse)
+
+-- While part of the register still contains its initial value, the
+-- first tap sees 0 (sync) instead of porch. No sample counter is needed.
+cold : (a : Stream) (n d : ℕ) → n ≤ d → history a n d ≡ 0
+unfolding history
+cold a zero d le = refl
+cold a (suc n) zero le = absurd (omega only le)
+cold a (suc n) (suc d) le = grind_qf only (cold a n d (omega only le))
+
+pub origin : (a : Stream) (n : ℕ) → ready a n ≡ true →
+  (start : ℕ) × (n ≡ start + 3648) × Pulses (lines a start)
+origin a n valid =
+  let z = frame a n in
+  let first = sound (matches z 0) 456 (sound (λ i. all (matches z i) 456) 8 valid 0 omega) 0 omega in
+  let enough : 3648 ≤ n = grind only (first,cold a n 3647) in
+  let eq : n ≡ n - 3648 + 3648 = omega only enough in
+  (n - 3648, eq, accepted a (n - 3648) (sym (ap (ready a) eq) ∙ valid))
+
+-- If the next picture's first leading edge is in this picture, it has
+-- to be one of this picture's eight edges. In particular, two valid
+-- outputs can never be separated by only 1..455 samples.
+pub phase : (a : Stream) (start next : ℕ) →
+  Pulses (lines a start) → Pulses (lines a next) → start ≤ next → next + 44 < start + 3648 →
+  next ≡ start + 456 * ((next - start) / 456)
+phase a start next first second lo hi =
+  let y = (next - start + 44) / 456 in let t = (next - start + 44) % 456 in
+  let hit = unique a next second 0 44 omega omega in
+  let event : edge a (start + 456 * y + t) ≡ true =
+    ap (edge a) (omega only lo) ∙ hit in
+  let same : t ≡ 44 = grind only (event,unique a start first y t (omega only (lo,hi)) omega) in
+  omega only (same,lo)
+
+pub spacing : (a : Stream) (n m : ℕ) → ready a n ≡ true → ready a m ≡ true →
+  n < m → n + 456 ≤ m
+spacing a n m left right before =
+  let p = origin a n left in let q = origin a m right in
+  let align = phase a p.0 q.0 p.2 q.2 (omega only (p.1,q.1,before)) in
+  grind only (align,p.1,q.1,before)
+
+pub reject : (a : Stream) (n m : ℕ) → ready a n ≡ true →
+  n < m → m < n + 456 → receive a m ≡ None
+reject a n m left before close =
+  let no : ready a m ≡ false = grind only (spacing a n m left, before,close) in
+  ap (λ b. cond b (Some (frame a m)) None) no
+
+pub transfer : (w : ℕ → ℕ → Wire) (a : Stream) (start : ℕ) → Channel w (lines a start) →
+  Channel w (frame a (start + 3648))
+transfer w a start ch y t row small =
+  let h = ch y t row small in let p = sample a start y t row small in
+  (omega only (h.0,p), omega only (h.1,p))
+
+pub pixel : (a : Stream) (start k y i : ℕ) → k ≤ 234 → y < 8 → i < 8 →
+  mask (frame a (start + 3648)) k y i ≡ mask (lines a start) k y i
+pixel a start k y i cell row col =
+  let p = sample a start y (k + 2 * i + 3) row (omega only (cell,col)) in
+  grind_qf only p
+
+digit : (a : Stream) (start k : ℕ) → k ≤ 234 →
+  readout (mask (frame a (start + 3648)) k) ≡ readout (mask (lines a start) k)
+digit a start k cell =
+  let same = pixel a start k in
+  grind_qf only (same 1 2 cell omega omega, same 6 2 cell omega omega,
+    same 4 3 cell omega omega, same 1 5 cell omega omega)
+
+pub decoded : (a : Stream) (start : ℕ) →
+  score (frame a (start + 3648)) ≡ score (lines a start)
+decoded a start =
+  let same = digit a start in
+  grind_qf only (same 170 omega, same 186 omega, same 218 omega, same 234 omega)
+
+-- start belongs to the transmitter proof. It tells us when the
+-- receiver emitted this particular picture, never when to start it.
+abbrev pub Locked : Stream → ℕ → Type 0
+Locked a start =
+  let n = start + 3648 in
+  (receive a n ≡ Some (frame a n)) × (ready a n ≡ true) ×
+  ((y t : ℕ) → y < 8 → t < 456 → frame a n y t ≡ lines a start y t) ×
+  ((y t : ℕ) → y < 8 → t < 456 → edge a (start + 456 * y + t) ≡ eqb t 44) ×
+  ((m : ℕ) → n < m → m < n + 456 → receive a m ≡ None) ×
+  (score (frame a n) ≡ score (lines a start))
+
+pub lock : (a : Stream) (start : ℕ) → Pulses (lines a start) → Locked a start
+lock a start pulse =
+  let found = accept a start pulse in
+  (emit a start pulse, found, sample a start, unique a start pulse,
+   λ m. reject a (start + 3648) m found, decoded a start)
+
+-- Horizontal pulses by themselves cannot locate row zero. Recognise
+-- the separator in the samples, before interpreting any numeral. Its
+-- two dark columns occupy the bottom three rows of the centre cell.
+abbrev point : Signal → ℕ → ℕ → Bool
+point z y i = eqb (mask z 202 y i) (asNat ((eqb i 3 || eqb i 4) && leb 5 y))
+
+abbrev pub marker : Signal → Bool
+marker z = all (λ y. all (point z y) 8) 8
+
+abbrev pub found : Stream → ℕ → Bool
+found a n = ready a n && marker (frame a n)
+
+-- During blanking all four readouts are the blank character (10).
+-- Suppress the number in that case, even if the point is present.
+abbrev blank : Signal → Bool
+blank z =
+  let empty = λ (k : ℕ). eqb (readout (mask z k)) 10 in
+  empty 170 && empty 186 && empty 218 && empty 234
+
+abbrev pub Blank : Signal → Type 0
+Blank z =
+  let d = λ (k : ℕ). readout (mask z k) in
+  (d 170 ≡ 10) × (d 186 ≡ 10) × (d 218 ≡ 10) × (d 234 ≡ 10)
+
+abbrev number : Signal → Option ℕ
+number z =
+  cond ((synchronised z && marker z) && not (blank z)) (Some (score z)) None
+
+-- This is the decoder's entire input. It can be wired directly to
+-- the delay line. The time index only occurs in its execution trace.
+abbrev pub report : Stream → Option ℕ
+report r = number (taps r)
+
+pub finite : (r s : Stream) → ((d : ℕ) → d < 3648 → r d ≡ s d) → report r ≡ report s
+finite r s same = ap number (fun_ext (λ y. fun_ext (λ t. same (3647 - (456 * y + t)) omega)))
+
+abbrev pub reading : Stream → ℕ → Option ℕ
+reading a n = report (history a n)
+
+pub local : (a b : Stream) (start : ℕ) →
+  ((k : ℕ) → start ≤ k → k < start + 3648 → a k ≡ b k) →
+  reading a (start + 3648) ≡ reading b (start + 3648)
+local a b start same = ap number (buffered a b start same)
+
+pub inspect : (a : Stream) (n : ℕ) →
+  (Blank (frame a n) × (reading a n ≡ None)) ⊎ Visible (frame a n)
+inspect a n =
+  let z = frame a n in
+  let cases : (blank z ≡ true) ⊎ (blank z ≡ false) = grind_qf in
+  elim cases [
+    inl clear ↦
+      let quiet : (found a n && not (blank z)) ≡ false = grind_qf only clear in
+      inl ((grind only clear,grind only clear,grind only clear,grind only clear),
+        ap (λ b. cond b (Some (score z)) None) quiet)
+  | inr lit ↦ inr (λ bad. grind only (lit,bad.0,bad.1,bad.2,bad.3))
+  ]
+
+-- This is the conclusion of the ball and output-driver proof.
+abbrev pub Dot : Signal → Type 0
+Dot z = (y i : ℕ) → y < 8 → i < 8 →
+  mask z 202 y i ≡ asNat ((eqb i 3 || eqb i 4) && level false y)
+
+point-level : (y : ℕ) → level false y ≡ leb 5 y
+point-level zero = refl
+point-level (suc y) = grind
+
+pub recognise : (z : Signal) → Dot z → marker z ≡ true
+recognise z shape =
+  complete (λ y. all (point z y) 8) 8 (λ y row.
+    complete (point z y) 8 (λ i col. grind only (shape y i row col,point-level y)))
+
+-- Conversely every numeric output came from a full, synchronised,
+-- nonblank buffer with the point at the right place. This statement
+-- concerns the sampled signal alone and makes no claim of a finish.
+pub emitted : (a : Stream) (n k : ℕ) → reading a n ≡ Some k →
+  let z = frame a n in
+  (start : ℕ) × (n ≡ start + 3648) × Pulses (lines a start) ×
+  Dot z × Visible z × (k ≡ score z)
+emitted a n k out =
+  let z = frame a n in
+  let gate = found a n && not (blank z) in
+  let bad : gate ≡ false → ⊥ = λ no.
+    let miss : reading a n ≡ None = ap (λ b. cond b (Some (score z)) None) no in
+    grind_qf only (out,miss) in
+  let on : gate ≡ true = grind_qf only bad in
+  let p = origin a n (grind_qf only on) in
+  let shape : marker z ≡ true = grind_qf only on in
+  let num : reading a n ≡ Some (score z) = ap (λ b. cond b (Some (score z)) None) on in
+  (p.0,p.1,p.2,λ y i row col.
+    let r = sound (λ j. all (point z j) 8) 8 shape y row in
+    grind only (point-level y,sound (point z y) 8 r i col),
+    λ clear. grind only (on,clear.0,clear.1,clear.2,clear.3),grind_qf only (out,num))
+
+centre : (z : Signal) → marker z ≡ true → (y : ℕ) → y < 8 →
+  mask z 202 y 3 ≡ asNat (leb 5 y)
+centre z hit y row =
+  let ok = sound (λ i. all (point z i) 8) 8 hit y row in
+  grind only (sound (point z y) 8 ok 3 omega)
+
+-- At a nonzero whole-line shift that still overlaps the strip, some
+-- dark row of the first point would have to be light in the second.
+conflict : (a : Stream) (s t : ℕ) → Pulses (lines a s) → Pulses (lines a t) →
+  marker (frame a (s + 3648)) ≡ true → marker (frame a (t + 3648)) ≡ true →
+  s < t → t + 44 < s + 3648 → ⊥
+conflict a s t first second left right later overlap =
+  let offset = phase a s t first second (omega only later) overlap in
+  let d = (t - s) / 456 in let y = 5 + (d - 5) in let j = y - d in
+  let old : y < 8 = omega only (offset,overlap) in
+  let new : j < 5 = omega only (offset,later) in
+  let p = centre (frame a (s + 3648)) left y old in
+  let q = centre (frame a (t + 3648)) right j (omega only new) in
+  let shared : lines a s y 211 ≡ lines a t j 211 = ap a (omega only offset) in
+  let same = sample a s y 211 old omega ∙ shared ∙ sym (sample a t j 211 (omega only new) omega) in
+  grind only (p,q,same,new)
+
+pub separate : (a : Stream) (n m : ℕ) → found a n ≡ true → found a m ≡ true →
+  n < m → n + 3604 ≤ m
+separate a n m left right later =
+  let p = origin a n (grind_qf only left) in let q = origin a m (grind_qf only right) in
+  let l : marker (frame a (p.0 + 3648)) ≡ true = grind_qf only (left,p.1) in
+  let r : marker (frame a (q.0 + 3648)) ≡ true = grind_qf only (right,q.1) in
+  let no = conflict a p.0 q.0 p.2 q.2 l r (omega only (p.1,q.1,later)) in
+  grind only (no,p.1,q.1)
+
+abbrev pub Located : Stream → ℕ → Type 0
+Located a n =
+  (found a n ≡ true) × (reading a n ≡ Some (score (frame a n))) ×
+  ((m : ℕ) → m < n + 3604 → n < m + 3604 → (m ≡ n → ⊥) → reading a m ≡ None)
+
+pub locate : (a : Stream) (start : ℕ) → Locked a start →
+  Visible (frame a (start + 3648)) → Dot (frame a (start + 3648)) → Located a (start + 3648)
+locate a start locked lit shape =
+  let n = start + 3648 in
+  let hit : found a n ≡ true = grind_qf only (locked.1,recognise (frame a n) shape) in
+  let clear : blank (frame a n) ≡ true → ⊥ = λ empty.
+    lit (grind only empty,grind only empty,grind only empty,grind only empty) in
+  let show : (found a n && not (blank (frame a n))) ≡ true = grind_qf only (hit,clear) in
+  let choose = λ (i : ℕ) (b : Bool). cond b (Some (score (frame a i))) None in
+  (hit, ap (choose n) show, λ m lo hi other.
+    let no : found a m ≡ false =
+      grind only (lo,hi,other,hit,separate a n m hit,separate a m n) in
+    let skip : (found a m && not (blank (frame a m))) ≡ false = grind_qf only no in
+    ap (choose m) skip)
+
+-- A counterexample at the ADC interface, independent of reachability
+-- by a particular program. Two displays 97 rows apart have identical
+-- sync and separators but differ at a numeral tap. A live lane need
+-- not meet the finished-lane bound. A one-line slip still has sync.
+abbrev example : Stream
+example n =
+  let y = n / 456 in let t = n % 456 in
+  let dark = ((eqb y 1 || eqb y 98) && (eqb t 193 || eqb t 225)) ||
+    ((eqb y 4 || eqb y 101) && eqb t 243) || (eqb y 98 && eqb t 247) ||
+    (((leb 5 y && ltb y 8) || (leb 102 y && ltb y 105)) && (eqb t 211 || eqb t 213)) in
+  cond (leb 44 t && ltb t 76) 24 (cond dark 84 132)
+
+example-sync : (r : ℕ) → Pulses (lines example (456 * r))
+example-sync r y t row small = grind only small
+
+example-dot : (r : ℕ) → (r ≡ 0) ⊎ (r ≡ 97) → Dot (frame example (456 * r + 3648))
+example-dot r which y i row col =
+  pixel example (456 * r) 202 y i omega row col ∙
+    grind only (which,row,col,point-level y)
+
+pub ambiguity :
+  (a : Stream) ×
+  (reading a 3648 ≡ Some 557) × (reading a (97 * 456 + 3648) ≡ Some 554) ×
+  (ready a (456 + 3648) ≡ true) × (reading a (456 + 3648) ≡ None) ×
+  (receive a 3649 ≡ None) × (reading a (97 * 456 + 3647) ≡ None)
+ambiguity =
+  let off = 97 * 456 in
+  let h = lock example 0 (example-sync 0) in
+  let one : readout (mask (frame example 3648) 186) ≡ 5 = digit example 0 186 omega ∙ refl in
+  let two : readout (mask (frame example (off + 3648)) 186) ≡ 5 =
+    digit example off 186 omega ∙ refl in
+  let a = locate example 0 h (λ bad. omega only (one,bad.1)) (example-dot 0 (inl refl)) in
+  let b = locate example off (lock example off (example-sync 97))
+    (λ bad. omega only (two,bad.1)) (example-dot 97 (inr refl)) in
+  let first : score (lines example 0) ≡ 557 = refl in
+  let second : score (lines example off) ≡ 554 = refl in
+  (example,a.1 ∙ ap Some (decoded example 0 ∙ first),
+    b.1 ∙ ap Some (decoded example off ∙ second),accept example 456 (example-sync 1),
+    a.2 (456 + 3648) omega omega (λ bad. omega only bad),h.4 3649 omega omega,
+    b.2 (off + 3647) omega omega (λ bad. omega only bad))
+
+-- The last 44 samples of one picture can coincide with the quiet
+-- start of the next. No larger universal lower bound follows from
+-- this receiver alone, even when both pictures produce numbers.
+abbrev close-pair : Stream
+close-pair n = cond (ltb n 3604) (example n) (example (n - 3604 + 97 * 456))
+
+close-hit : (s : ℕ) → (s ≡ 0) ⊎ (s ≡ 3604) → Located close-pair (s + 3648)
+close-hit s which =
+  let pulse : Pulses (lines close-pair s) = λ y t row small. grind only (which,row,small) in
+  let shape : Dot (frame close-pair (s + 3648)) = λ y i row col.
+    pixel close-pair s 202 y i omega row col ∙ grind only (which,row,col,point-level y) in
+  let five : readout (mask (lines close-pair s) 186) ≡ 5 = elim which [
+      inl a ↦ ap (λ t. readout (mask (lines close-pair t) 186)) a ∙ refl
+    | inr b ↦ ap (λ t. readout (mask (lines close-pair t) 186)) b ∙ refl ] in
+  let d = digit close-pair s 186 omega ∙ five in
+  locate close-pair s (lock close-pair s pulse) (λ bad. omega only (bad.1,d)) shape
+
+pub tight : (a : Stream) × (reading a 3648 ≡ Some 557) × (reading a (3648 + 3604) ≡ Some 554)
+tight =
+  let first : score (lines close-pair 0) ≡ 557 = refl in
+  let second : score (lines close-pair 3604) ≡ 554 = refl in
+  (close-pair,(close-hit 0 (inl refl)).1 ∙ ap Some (decoded close-pair 0 ∙ first),
+    (close-hit 3604 (inr refl)).1 ∙ ap Some (decoded close-pair 3604 ∙ second))
+
+-- Transmitter. Use the same divider that clocks the players. A group
+-- runs from the high sample at +4 to the next high sample at +12.
+abbrev group : (ℕ → Wire) → ℕ → ℕ → Wire
+group w i t = w (4 + 8 * i + t)
+
+abbrev clocks : (ℕ → Wire) → Type 0
+clocks u =
+  (u 1 2057 ≡ false) ×
+  (u 2 693 ≡ false) × (u 3 693 ≡ false) × (u 4 693 ≡ false) ×
+  (u 5 693 ≡ false) × (u 6 693 ≡ false) × (u 7 693 ≡ false) ×
+  (u 5 2057 ≡ true) × (u 6 2057 ≡ false) × (u 7 2057 ≡ false) ×
+  (u 8 2057 ≡ false) × (u 8 693 ≡ true)
+
+boundary : (w : ℕ → Wire) → Scan w → (i : ℕ) → i ≤ 57 → Phase (w (8 * i))
+boundary w tr zero le = tr.0.0
+boundary w tr (suc i) le =
+  (four (w (8 * i)) (w (8 * i + 1)) (w (8 * i + 2)) (w (8 * i + 3))
+    (w (8 * i + 4)) (w (8 * i + 5)) (w (8 * i + 6)) (w (8 * i + 7))
+    (w (8 * suc i)) (tr.1 i le) (boundary w tr i (omega only le))).0
+
+-- On each high sample the new divider bits are already present. When
+-- 398 is low, 487 forces 575 low so the master switch is shut too.
+high-phase : (p v q : Wire) → Color p v q →
+  (v 693 ≡ not (q 56 || q 398)) × (q 398 ≡ false → v 2057 ≡ false)
+high-phase p v q h =
+  let load : v 693 ≡ not (v 56 || v 398) = h.1.17 in
+  let off = (divider-high v h.1 h.2 h.3).1 in
+  let gate : v 575 ≡ not (v 2614 || v 487) = h.1.10 in
+  let b : v 567 ≡ not (v 398 || v 826 || v 575 && v 1132) = h.1.6 in
+  let sample : v 2057 ≡ not (v 1043 || v 567) = h.1.18 in
+  (grind_qf only (load,h.6,h.7), λ low. grind_qf only (low,h.7,h.3,off,gate,b,sample))
+
+phases : (w : ℕ → Wire) → Scan (λ t. aligned w (t + 1)) →
+  (i : ℕ) → i < 57 → clocks (group w i)
+phases w tr i small =
+  let z = λ (t : ℕ). aligned w (t + 1) in
+  let p = z (8 * i) in let a = z (8 * i + 1) in let q = z (8 * i + 2) in
+  let b = z (8 * i + 3) in let r = z (8 * i + 4) in let c = z (8 * i + 5) in
+  let s = z (8 * i + 6) in let d = z (8 * i + 7) in let t = z (8 * suc i) in
+  let f = tr.1 i small in
+  let x = boundary z tr i (omega only small) in let y = boundary z tr (suc i) small in
+  let h = color p a q f.0 in let j = color q b r f.1 in let k = color r c s f.2 in
+  let q1 : q 398 ≡ true = grind_qf only (h.1,x.0) in
+  let r0 : r 56 ≡ true = j.0 ∙ q1 in
+  let r1 : r 398 ≡ true = grind_qf only (j.1,h.0,x.1) in
+  let s0 : s 56 ≡ true = k.0 ∙ r1 in
+  let s1 : s 398 ≡ false = grind_qf only (k.1,r0) in
+  let up = high-phase r c s f.2 in let last = high-phase s d t f.3 in
+  let lo = divider-low s f.3.0 in let mid = divider-low r f.2.0 in
+  let at = λ (node : ℕ) (l m : ℕ) (eq : 4 + 8 * i + l ≡ m + 1 + 4).
+    ap (λ u. w u node) eq in
+  (at 2057 1 (8 * i) omega ∙ grind_qf only (x.0,(divider-low p f.0.0).3),
+   at 693 2 (8 * i + 1) omega ∙ grind_qf only (q1,(high-phase p a q f.0).0),
+   at 693 3 (8 * i + 2) omega ∙ grind_qf only (q1,(divider-low q f.1.0).2),
+   at 693 4 (8 * i + 3) omega ∙ grind_qf only (r0,(high-phase q b r f.1).0),
+   at 693 5 (8 * i + 4) omega ∙ grind_qf only (r0,mid.2),
+   at 693 6 (8 * i + 5) omega ∙ grind_qf only (s0,up.0),
+   at 693 7 (8 * i + 6) omega ∙ grind_qf only (s0,lo.2),
+   at 2057 5 (8 * i + 4) omega ∙ grind_qf only (r0,r1,mid.3),
+   at 2057 6 (8 * i + 5) omega ∙ up.1 s1,
+   at 2057 7 (8 * i + 6) omega ∙ grind_qf only (s1,lo.3),
+   at 2057 8 (8 * i + 7) omega ∙ last.1 y.1,
+   at 693 8 (8 * i + 7) omega ∙ grind_qf only (y.0,y.1,last.0))
+
+-- Sim2600 af3bc453. Each dynamic node has just one incident channel.
+-- Sample its source when conducting and retain its own preceding level
+-- when isolated. The driven ends use the existing decode/latch cones.
+-- 1199,1792,1508 are FETs 3074,2387,3073. 2276,1314 are 2248,3566.
+abbrev pub Stage : Wire → Wire → Type 0
+Stage p v =
+  SyncLatch v ×
+  (v 1199 ≡ cond (v 2057) (v 243) (p 1199)) ×
+  (v 1792 ≡ cond (v 2057) (v 2602) (p 1792)) ×
+  (v 1508 ≡ cond (v 2057) (v 86) (p 1508)) ×
+  (v 2276 ≡ cond (v 693) (v 271) (p 2276)) ×
+  (v 1314 ≡ cond (v 693) (v 388) (p 1314))
+
+abbrev pub Gates : (ℕ → Wire) → Type 0
+Gates w =
+  ((i : ℕ) → i < 57 → SyncDecode (w (4 + 8 * i + 5))) ×
+  ((t : ℕ) → 4 ≤ t → t ≤ 460 → Stage (w (t - 1)) (w t))
+
+-- During the second half of 693 the master is already isolated.
+-- Repeating the transfer therefore leaves the slave unchanged.
+refresh : (p v u : Wire) → Stage p v → Stage v u → v 693 ≡ true → u 2057 ≡ false →
+  u 86 ≡ v 86
+refresh p v u a b load off =
+  let x = reduceSyncLatch v a.0 in let y = reduceSyncLatch u b.0 in
+  let set : u 271 ≡ v 271 = grind_qf only (x.0,y.0,b.1,b.3,off) in
+  let clear : u 388 ≡ v 388 = grind_qf only (x.1,y.1,b.2,off) in
+  let h : u 2276 ≡ v 2276 = grind_qf only (set,a.4,b.4,load) in
+  let g : u 1314 ≡ v 1314 = grind_qf only (clear,a.5,b.5,load) in
+  grind_qf only (h,g,x.2,x.3,y.2,y.3)
+
+isolated : (v u : Wire) → SyncLatch v → Stage v u → u 693 ≡ false → u 86 ≡ v 86
+isolated v u a b off =
+  let x = reduceSyncLatch v a in let y = reduceSyncLatch u b.0 in
+  grind_qf only (off,b.4,b.5,x.2,x.3,y.2,y.3)
+
+abbrev Steps : (ℕ → Wire) → Type 0
+Steps u = (i : ℕ) → i < 8 → Stage (u i) (u (suc i))
+
+steps : (w : ℕ → Wire) (i : ℕ) → Gates w → i < 57 → Steps (group w i)
+steps w i g small j lt =
+  let k = 4 + 8 * i + suc j in
+  subst (λ m. Stage (w m) (w k)) omega (g.1 k omega (omega only (small,lt)))
+
+hold : (p : Wire) (u : ℕ → Wire) → clocks u → u 0 693 ≡ true → Stage p (u 0) → Steps u →
+  (t : ℕ) → t < 8 → u t 86 ≡ u 0 86
+hold p u h load start f t small =
+  let a = refresh p (u 0) (u 1) start (f 0 omega) load h.0 in
+  let b = isolated (u 1) (u 2) (f 0 omega).0 (f 1 omega) h.1 in
+  let c = isolated (u 2) (u 3) (f 1 omega).0 (f 2 omega) h.2 in
+  let d = isolated (u 3) (u 4) (f 2 omega).0 (f 3 omega) h.3 in
+  let e = isolated (u 4) (u 5) (f 3 omega).0 (f 4 omega) h.4 in
+  let g = isolated (u 5) (u 6) (f 4 omega).0 (f 5 omega) h.5 in
+  let z = isolated (u 6) (u 7) (f 5 omega).0 (f 6 omega) h.6 in
+  grind only (small,a,b,c,d,e,g,z)
+
+capture : (u : ℕ → Wire) → clocks u → Steps u →
+  (u 8 1199 ≡ u 5 243) × (u 8 1792 ≡ u 5 2602) × (u 8 1508 ≡ u 5 86) ×
+  (u 8 2276 ≡ u 8 271) × (u 8 1314 ≡ u 8 388)
+capture u h f =
+  let a = f 4 omega in let b = f 5 omega in let c = f 6 omega in let d = f 7 omega in
+  (grind_qf only (h.7,h.8,h.9,h.10,a.1,b.1,c.1,d.1),
+   grind_qf only (h.7,h.8,h.9,h.10,a.2,b.2,c.2,d.2),
+   grind_qf only (h.7,h.8,h.9,h.10,a.3,b.3,c.3,d.3),
+   grind_qf only (h.11,d.4), grind_qf only (h.11,d.5))
+
+incoming : (w : ℕ → Wire) → Scan (λ t. aligned w (t + 1)) → w 4 693 ≡ true →
+  (i : ℕ) → i < 57 → group w i 0 693 ≡ true
+incoming w tr start zero small = start
+incoming w tr start (suc i) small =
+  ap (λ k. w k 693) omega ∙ (phases w tr i (omega only small)).11
+
+clock : (w : ℕ → Wire) → Scan (λ t. aligned w (t + 1)) → w 4 693 ≡ true → Gates w → Clock w
+clock w tr start g =
+  (λ i small.
+    let u = group w i in let h = phases w tr i small in
+    let f = steps w i g small in let pins = capture u h f in
+    let end : w (4 + 8 * suc i) ≡ u 8 = ap w omega in
+    let latch = subst SyncLatch (sym end) (f 7 omega).0 in
+    (g.0 i small,latch,h.7,ap (λ v. v 693) end ∙ h.11,
+     ap (λ v. v 1199) end ∙ pins.0,ap (λ v. v 1792) end ∙ pins.1,
+     ap (λ v. v 1508) end ∙ pins.2,grind_qf only (end,pins.3),grind_qf only (end,pins.4)),
+   λ i t left right live.
+    let k = 4 + 8 * i in
+    let small : i < 57 = omega only (left,live) in
+    let p = hold (w (k + 0 - 1)) (group w i) (phases w tr i small) (incoming w tr start i small)
+      (g.1 (k + 0) omega (omega only small)) (steps w i g small) (t - k) (omega only right) in
+    ap (λ j. w j 86) (omega only left) ∙ p ∙ ap (λ j. w j 86) omega)
+
+-- The last high sample of the preceding line is the first high sample
+-- of this one. Neither the phase nor the incoming latch is prescribed.
+abbrev pub Scans : Setup → Type 0
+Scans s = (i : ℕ) → Scan (λ t. aligned (scan s i) (t + 1))
+
+chain : (s : Setup) → Scans s →
+  (i : ℕ) → 0 < i → i ≤ suc (s.n + 7) → Gates (scan s i) → Clock (scan s i)
+chain s raster i lo hi gates =
+  let last = (phases (scan s (i - 1)) (raster (i - 1)) 56 omega).11 in
+  let start : scan s i 4 693 ≡ true = ap (λ k. s.beam k 693) (omega only lo) ∙ last in
+  clock (scan s i) (raster i) start gates
+
+abbrev pub Horizontal : Setup → Type 0
+Horizontal s = (i : ℕ) → s.n ≤ i → i ≤ suc (s.n + 7) → Gates (scan s i)
+
+abbrev Pads : (ℕ → ℕ → Wire) → Type 0
+Pads w = (y t : ℕ) → y < 8 → t < 456 → let v = w y t in
+  SyncDriver v × Driven v syncOut 1003 × (v 596 ≡ false)
+
+timing : (s : Setup) (w : ℕ → ℕ → Wire) →
+  3 ≤ s.n → Scans s → Horizontal s →
+  ((y : ℕ) → w y ≡ scan s (suc (s.n + y))) → Pads w → Timing s w
+timing s w lo raster gates link pads y row =
+  let run = λ (i : ℕ) (a : s.n ≤ i) (b : i ≤ suc (s.n + 7)).
+    chain s raster i (omega only (lo,a)) b (gates i a b) in
+  (run (s.n + y) omega (omega only row),
+   subst Clock (sym (link y)) (run (suc (s.n + y)) omega (omega only row)),
+   λ t small. pads y t row small)
+
+pulses : (s : Setup) (w : ℕ → ℕ → Wire) (z : Signal) →
+  Scans s → ((y : ℕ) → w y ≡ scan s (suc (s.n + y))) →
+  Timing s w → Channel w z → Pulses z
+pulses s w z raster link time ch y t row small =
+  let before = raster (s.n + y) in
+  let here = subst (λ l. Scan (λ j. aligned l (j + 1))) (sym (link y))
+    (raster (suc (s.n + y))) in
+  discriminate (w y t) (z y t) (ch y t row small) ∙
+    scanned s y (w y) (link y) before here (time y row) t small
+
+-- Vertical sync. The eight incident channels of VSYNC (2227), its
+-- inverter, and the D1 storage cell. FET indices from Sim2600 af3bc453.
+abbrev selectNet : Net
+selectNet = [
+  (2659, 2227, 2229),  -- 1062
+  (2554, 2227, 2229),  -- 1085
+  (465, 2227, 2229),   -- 1420
+  (2304, 2227, 2229),  -- 1752
+  (947, 2227, 2229),   -- 2047
+  (2454, 2227, 2229),  -- 2269
+  (1817, 2227, 2229),  -- 2539
+  (30, 2227, 2229)     -- 4466
+  ]
+
+abbrev cellNet : Net
+cellNet = [
+  (2649, 2229, 1036),  -- 886
+  (1036, 2229, 596),   -- 1943
+  (2227, 361, 2649),   -- 1959
+  (1743, 2649, 596),   -- 2801
+  (2227, 2229, 1743)   -- 3200
+  ]
+
+-- As in the ENABL cell, feed back the previous inverter level when
+-- evaluating the storage node. Static equations alone have two roots.
+abbrev pub Cell : Wire → Wire → Type 0
+Cell old v =
+  let gates = λ (n : ℕ). cond (eqb n 1036) (old n) (v n) in
+  (v 2227 ≡ high v selectNet 9999 2227) × (v 1743 ≡ high v cellNet 361 1743) ×
+  (v 2649 ≡ high gates cellNet 361 2649) × (v 1036 ≡ high v cellNet 361 1036) ×
+  (v 596 ≡ high v cellNet 361 596)
+
+store : (old v : Wire) → Cell old v →
+  (v 596 ≡ cond (v 2227) (v 361) (not (old 1036))) × (v 1036 ≡ not (v 596))
+store old v h =
+  let keep : v 1743 ≡ not (v 2227) = h.1 in
+  let save : v 2649 ≡ not (v 2227 && not (v 361) || v 1743 && old 1036) = h.2 in
+  let inv : v 1036 ≡ not (v 2649) = h.3 in
+  let out : v 596 ≡ not (v 1036 || v 1743 && false) = h.4 in
+  (grind_qf only (keep,save,inv,out), grind_qf only out)
+
+-- An asserted write needs the CPU address wires connected. Transfers
+-- supply those wires on TIA stores. On reads the R/W pin alone suffices.
+abbrev pub Safe : Wire → Type 0
+Safe v = v 1156 ≡ false → (tia (pads v) ≡ true) × (eqb (pads v % 64) 0 ≡ false)
+
+abbrev ticks : History → ℕ
+ticks xs = (schedule 0 xs).tick
+
+-- Include every held read, not just the entries in the instruction log.
+scheduled : (cpu : ℕ → Wire) (o : ℕ) (xs : History) →
+  (schedule o xs).ok ≡ true → Outputs cpu o xs →
+  (i : ℕ) → i < ticks xs → Safe (cpu (6 * (o + i + 1) + 3))
+scheduled cpu o [] ok pins i small = absurd (omega only small)
+scheduled cpu o (None ∷ xs) ok pins i small =
+  let cases : (i < ticks xs) ⊎ (i ≡ ticks xs) = omega only small in
+  elim cases [
+    inl early ↦ scheduled cpu o xs ok pins.0 i early
+  | inr hit ↦ λ write. absurd (grind only (hit,pins.1,write))
+  ]
+scheduled cpu o (Some (a, value) ∷ xs) ok pins i small =
+  let cases : (i < ticks xs) ⊎ ((i ≡ ticks xs) ⊎ (ticks xs < i)) = omega in
+  elim cases [
+    inl early ↦ scheduled cpu o xs (grind_qf only ok) pins.0 i early
+  | inr later ↦ elim later [
+      inl hit ↦
+        let port : allowed a ≡ true = grind_qf only ok in
+        let addr : pads (cpu (6 * (o + i + 1) + 3)) ≡ a = grind_qf only (hit,pins.1.0) in
+        λ write. (ap tia addr ∙ grind_qf only port, grind only (addr,port))
+    | inr held ↦ λ write. absurd (grind_qf only (write,pins.2 i held small))
+    ]
+  ]
+
+abbrev Inputs : Wire → Wire → Type 0
+Inputs p v = Stable p × Stable v × (p 124 ≡ true) × (v 124 ≡ false) × Retain p v × Drivers v
+
+select : (p v : Wire) → Inputs p v →
+  high v selectNet 9999 2227 ≡ (writing p && eqb (Address p) 0)
+select p v h =
+  let c = capture-bus p h.0 h.2 in
+  let s = h.1 in let clk = (pad-phase v s).0 ∙ h.3 in
+  let x : v 1563 ≡ not (v 1813) = s.53 in
+  let y : v 947 ≡ not (v 1563) = s.52 in
+  let wr : v 947 ≡ not (writing p) = grind_qf only (x,y,h.4.6,c.6) in
+  let i0 : v 97 ≡ not (v 2559) = s.22 in
+  let a0 : v 30 ≡ not (v 97) = s.24 in
+  let r0 : v 30 ≡ p 1824 = grind_qf only (h.4.0,c.0,i0,a0) in
+  let i1 : v 1405 ≡ not (v 2509) = s.27 in
+  let a1 : v 2554 ≡ not (v 1405) = h.5.1.0 in
+  let r1 : v 2554 ≡ p 1088 = grind_qf only (h.4.1,c.1,i1,a1) in
+  let i2 : v 437 ≡ not (v 2126) = s.32 in
+  let a2 : v 2304 ≡ not (v 437) = s.34 in
+  let r2 : v 2304 ≡ p 52 = grind_qf only (h.4.2,c.2,i2,a2) in
+  let i3 : v 2045 ≡ not (v 349) = s.37 in
+  let a3 : v 2454 ≡ not (v 2045) = s.39 in
+  let r3 : v 2454 ≡ p 1144 = grind_qf only (h.4.3,c.3,i3,a3) in
+  let i4 : v 318 ≡ not (v 883) = s.42 in
+  let a4 : v 465 ≡ not (v 318) = s.44 in
+  let r4 : v 465 ≡ p 2259 = grind_qf only (h.4.4,c.4,i4,a4) in
+  let i5 : v 517 ≡ not (v 449) = s.47 in
+  let a5 : v 2659 ≡ not (v 517) = s.49 in
+  let r5 : v 2659 ≡ p 1156 = grind_qf only (h.4.5,c.5,i5,a5) in
+  grind only (clk,wr,r0,r1,r2,r3,r4,r5)
+
+extend : (p v u : Wire) → Inputs p v → Low v u → Drivers u → Inputs p u
+extend p v u h l d =
+  let m = low v u h.1 l in let r = h.4 in
+  (h.0,l.0,h.2,l.1,
+   (m.0 ∙ r.0,m.1 ∙ r.1,m.2 ∙ r.2,m.3 ∙ r.3,m.4 ∙ r.4,m.5 ∙ r.5,m.6 ∙ r.6),d)
+
+-- Relative to each falling sample (+5), CLK2 is low for offsets
+-- 0..2 and high for 3..5, including the following CPU cycle's +4.
+pub clk2 : (beam cpu : ℕ → Wire) (n : ℕ) → Running beam → Cable beam cpu →
+  (j : ℕ) → j < 6 → beam (6 * n + 5 + j) 124 ≡ leb 3 j
+clk2 beam cpu n clk link j small =
+  let k = 6 * n in let ph = wave beam n clk in let last = (levels beam (suc n) clk).0 in
+  let t = k + 4 + j in
+  let stamp : beam (k + 5 + j) 124 ≡ beam t 1123 =
+    ap (λ i. beam i 124) omega ∙ phi2-pin beam cpu t (t + 1) (link t) in
+  stamp ∙ grind only (small,ph.1,ph.2,ph.3,ph.4,ph.5,last)
+
+-- Outside the strip there can also be RAM and RIOT writes. Only two
+-- address wires are needed to inhibit the TIA for those transactions.
+abbrev Chips : Wire → Wire → Type 0
+Chips c p = (c 1493 ≡ false → p 1093 ≡ c 1237) × (p 1174 ≡ c 1493)
+
+abbrev Skip : Wire → Wire → Type 0
+Skip c p = c 1156 ≡ false →
+  ((tia (pads c) ≡ true) × (eqb (pads c % 64) 0 ≡ false)) ⊎
+  ((tia (pads c) ≡ false) × Chips c p)
+
+fall : (beam cpu : ℕ → Wire) (n : ℕ) → Running beam → Cable beam cpu → Transfer beam cpu →
+  Skip (cpu (6 * n + 3)) (beam (6 * n + 3 + 1)) →
+  let p = beam (6 * n + 3 + 1) in
+  Inputs p (beam (6 * n + 5)) × ((writing p && eqb (Address p) 0) ≡ false)
+fall beam cpu n clk link bus safe =
+  let i = 6 * n + 3 in let c = cpu i in let p = beam (i + 1) in let v = beam (i + 2) in
+  let h = bus-sample beam cpu n clk link bus in
+  let addr : c 1156 ≡ false → (writing p && eqb (Address p) 0) ≡ false = λ write.
+    elim (safe write) [
+      inl reg ↦
+        let wire = (h.3 write reg.0).3 in
+        let off = ap (λ a. eqb a 0) (decode c p wire reg.0 write).1 ∙ reg.1 in
+        grind_qf only off
+    | inr other ↦ grind_qf only (other.0,other.1.0,other.1.1)
+    ] in
+  let hi = phi2-pin beam cpu i (i + 1) (link i) ∙ (levels beam n clk).0 in
+  let lo : v 124 ≡ false = ap (λ t. beam t 124) omega ∙ clk2 beam cpu n clk link 0 omega in
+  let g : Inputs p v = (h.0.0,h.0.1,hi,lo,h.0.2,h.0.3) in
+  (subst (Inputs p) (ap beam omega) g,grind only (addr,h.1))
+
+-- On high CLK2 the decoder is inhibited. On consecutive lows use the
+-- delayed feedback equations of the address and write-enable cells.
+abbrev pub Front : Wire → Wire → Type 0
+Front old v = Cell old v ×
+  (v 124 ≡ true → (v 2648 ≡ pull v 2648) × (v 1817 ≡ pull v 1817)) ×
+  (old 124 ≡ false → v 124 ≡ false → Low old v × Drivers v)
+
+abbrev Switches : (ℕ → Wire) → ℕ → ℕ → Type 0
+Switches beam o end = (k : ℕ) → 6 * o ≤ k → k < end → Front (beam (k - 1)) (beam k)
+
+abbrev pub Circuit : (ℕ → Wire) → ℕ → Type 0
+Circuit beam o = Switches beam o (6 * o + 3648) ×
+  ((k : ℕ) → 6 * o ≤ k → k < 6 * o + 3648 → let v = beam k in
+    SyncDriver v × Driven v syncOut 1003)
+
+-- The first cell read still uses the preceding falling edge. The
+-- final sample is itself a falling edge. The monitor covers all CPU
+-- slots o+1 through o+593, leaving two before and fourteen after.
+abbrev pub Margins : (ℕ → Wire) → ℕ → Type 0
+Margins cpu o = (n : ℕ) → o ≤ n + 1 → n ≤ o + 607 →
+  (n ≤ o) ⊎ (o + 594 ≤ n) → Safe (cpu (6 * n + 3))
+
+abbrev Slots : (ℕ → Wire) → ℕ → Type 0
+Slots cpu o = (n : ℕ) → o ≤ n + 1 → n ≤ o + 607 → Safe (cpu (6 * n + 3))
+
+slots : (cpu : ℕ → Wire) (o : ℕ) (xs : History) →
+  (schedule o xs).ok ≡ true → (schedule o xs).tick ≡ 593 →
+  Outputs cpu o xs → Margins cpu o → Slots cpu o
+slots cpu o xs ok span out sides n lo hi =
+  let cases : ((n ≤ o) ⊎ (o + 594 ≤ n)) ⊎ ((o < n) × (n ≤ o + 593)) = omega in
+  elim cases [
+    inl side ↦ sides n lo hi side
+  | inr middle ↦
+    let end : ticks xs ≡ 593 = elapsed-at o xs ∙ span in
+    let i = n - o - 1 in
+    let safe = scheduled cpu o xs ok out i (omega only (middle.1,end)) in
+    subst (λ k. Safe (cpu (6 * k + 3))) (omega only middle.0) safe
+  ]
+
+retain : (beam cpu : ℕ → Wire) (o end n : ℕ) → Running beam → Cable beam cpu →
+  Switches beam o end → o ≤ n + 1 →
+  let p = beam (6 * n + 3 + 1) in let k = 6 * n + 5 in
+  Inputs p (beam k) → (j : ℕ) → j < 3 → k + j < end → Inputs p (beam (k + j))
+retain beam cpu o end n clk cable circuit lo h zero small hi =
+  subst (λ t. Inputs (beam (6 * n + 3 + 1)) (beam t)) omega h
+retain beam cpu o end n clk cable circuit lo h (suc j) small hi =
+  let k = 6 * n + 5 in let t = k + suc j in
+  let before = retain beam cpu o end n clk cable circuit lo h j (omega only small) (omega only hi) in
+  let left : beam (t - 1) 124 ≡ false = ap (λ i. beam i 124) omega ∙ before.3 in
+  let right : beam t 124 ≡ false = clk2 beam cpu n clk cable (suc j) (omega only small) ∙
+    grind only small in
+  let u = (circuit t (omega only lo) hi).2 left right in
+  let l : Low (beam (k + j)) (beam t) = subst (λ i. Low (beam i) (beam t)) omega u.0 in
+  extend (beam (6 * n + 3 + 1)) (beam (k + j)) (beam t) before l u.1
+
+quiet : (beam cpu : ℕ → Wire) (o end : ℕ) → 0 < o → Running beam → Cable beam cpu →
+  Transfer beam cpu → Switches beam o end →
+  (k : ℕ) → 6 * o ≤ k → k < end →
+  let n = (k - 5) / 6 in
+  ((k - 5) % 6 < 3 → Skip (cpu (6 * n + 3)) (beam (6 * n + 3 + 1))) → beam k 2227 ≡ false
+quiet beam cpu o end pos clk cable bus circuit k lo hi valid =
+  let n = (k - 5) / 6 in let j = (k - 5) % 6 in
+  let stamp : 6 * n + 5 + j ≡ k = omega only (pos,lo) in
+  let head = circuit k lo hi in
+  let v = beam k in
+  let cases : (j < 3) ⊎ (3 ≤ j) = omega in
+  head.0.0 ∙ elim cases [
+    inl early ↦
+      let lower : o ≤ n + 1 = omega only (lo,stamp) in
+      let edge = fall beam cpu n clk cable bus (valid early) in
+      let held = retain beam cpu o end n clk cable circuit lower edge.0 j early (omega only (hi,stamp)) in
+      let p = beam (6 * n + 3 + 1) in
+      select p v (subst (Inputs p) (ap beam stamp) held) ∙ edge.1
+  | inr late ↦
+      let high : v 124 ≡ true = ap (λ t. beam t 124) (sym stamp) ∙
+        clk2 beam cpu n clk cable j omega ∙ grind only late in
+      let a : v 2648 ≡ not (v 124) = (head.1 high).0 in
+      let b : v 1817 ≡ not (v 2648) = (head.1 high).1 in
+      grind_qf only (high,a,b)
+  ]
+
+-- Induction on the number of half-clocks after a known clear.
+-- A selected zero write and an isolated cell both preserve zero.
+carry : (beam : ℕ → Wire) (o end : ℕ) → 0 < o → beam (6 * o - 1) 1036 ≡ true →
+  Switches beam o end →
+  ((k : ℕ) → 6 * o ≤ k → k < end → beam k 2227 ≡ true → beam k 361 ≡ false) →
+  (i : ℕ) → 6 * o - 1 + i < end → beam (6 * o - 1 + i) 1036 ≡ true
+carry beam o end pos seed g stable zero small = ap (λ t. beam t 1036) omega ∙ seed
+carry beam o end pos seed g stable (suc i) small =
+  let k = 6 * o - 1 + suc i in let lo : 6 * o ≤ k = omega only pos in
+  let h = store (beam (k - 1)) (beam k) (g k lo small).0 in
+  let prev : beam (k - 1) 1036 ≡ true = ap (λ t. beam t 1036) omega ∙
+    carry beam o end pos seed g stable i (omega only small) in
+  grind_qf only (h.0,h.1,stable k lo small,prev)
+
+-- Search CPU pins, not the picture, for the last write to any mirror
+-- of VSYNC. The result is one past its slot, or zero if none occurred.
+abbrev pub request : Wire → Bool
+request c = not (c 1156) && tia (pads c) && eqb (pads c % 64) 0
+
+pub latest : (ℕ → Wire) → ℕ → ℕ
+latest cpu zero = 0
+latest cpu (suc n) = cond (request (cpu (6 * n + 3))) (suc n) (latest cpu n)
+
+pub last-write : (cpu : ℕ → Wire) (n : ℕ) →
+  let i = latest cpu n in
+  (i ≤ n) × (0 < i → request (cpu (6 * (i - 1) + 3)) ≡ true) ×
+  ((j : ℕ) → i ≤ j → j < n → request (cpu (6 * j + 3)) ≡ false)
+unfolding latest
+last-write cpu zero = (omega,λ pos. absurd (omega only pos),λ j lo hi. absurd (omega only hi))
+last-write cpu (suc n) =
+  let before = last-write cpu n in let here = request (cpu (6 * n + 3)) in
+  (grind only before.0,λ pos. grind only (before.1,pos),
+   λ j lo hi. grind only (before.2 j,lo,hi))
+
+-- D1 input lane on consecutive lows. Use the delayed feedback gate
+-- of 1634 (84 through 830) just as for the address in Retention.low.
+abbrev dataNet : Net
+dataNet = [
+  (1817, 2605, 1634),  -- 1676
+  (1611, 2229, 2605),  -- 2921
+  (801, 830, 1634),    -- 1357
+  (84, 2229, 830)      -- 3292
+  ]
+
+abbrev pub D1 : Wire → Wire → Type 0
+D1 old v =
+  let g = λ (i : ℕ). cond (eqb i 84) (old i) (v i) in
+  Lanes v × (v 1634 ≡ high g dataNet 9999 1634)
+
+keep-data : (old v : Wire) → D1 old v → Stable v → v 124 ≡ false → old 84 ≡ true →
+  (v 361 ≡ false) × (v 84 ≡ true)
+keep-data old v gates s low last =
+  let ph = pad-phase v s in
+  let q : v 1634 ≡ not (v 1817 && v 1611 || v 801 && old 84) = gates.1 in
+  let inv : v 84 ≡ not (v 1634) = gates.0.1.3 in
+  let out : v 361 ≡ not (v 84) = gates.0.1.5.0 in
+  (grind_qf only (q,ph.0,ph.1,low,last,inv,out),grind_qf only (q,ph.0,ph.1,low,last,inv))
+
+-- An actual write of D1 low clears the feedback cell, irrespective
+-- of its old level. The input comes from CPU node 82 via board pin
+-- 1577 and the data latch, never from a supplied TIA register value.
+clear : (beam cpu : ℕ → Wire) (n : ℕ) → Running beam → Cable beam cpu → Transfer beam cpu →
+  let c = cpu (6 * n + 3) in let k = 6 * n + 5 in
+  request c ≡ true → c 82 ≡ false → Cell (beam (k - 1)) (beam k) →
+  (beam k 1036 ≡ true) × (beam k 84 ≡ true)
+clear beam cpu n clk cable bus hit pin gates =
+  let i = 6 * n + 3 in let c = cpu i in let p = beam (i + 1) in let v = beam (i + 2) in
+  let h = bus-sample beam cpu n clk cable bus in
+  let write : c 1156 ≡ false = grind_qf only hit in
+  let selected : tia (pads c) ≡ true = grind_qf only hit in
+  let path = h.3 write selected in let info = decode c p path.3 selected write in
+  let hi = phi2-pin beam cpu i (i + 1) (cable i) ∙ (levels beam n clk).0 in
+  let lo : v 124 ≡ false = ap (λ t. beam t 124) omega ∙ clk2 beam cpu n clk cable 0 omega in
+  let input : Inputs p v = (h.0.0,h.0.1,hi,lo,h.0.2,h.0.3) in
+  let k = 6 * n + 5 in
+  let line : beam k ≡ v = ap beam omega in
+  let on : beam k 2227 ≡ true = gates.0 ∙ ap (λ u. high u selectNet 9999 2227) line ∙
+    select p v input ∙ grind only (info.0,info.1,hit) in
+  let ph = pad-phase p h.0.0 in
+  let d : p 1611 ≡ not (p 1577) = path.0.1.0 in
+  let q : p 1634 ≡ not (p 1817 && p 1611 || p 801 && p 84) = path.0.1.2 in
+  let a : v 84 ≡ not (v 1634) = path.1.1.3 in
+  let z : v 361 ≡ not (v 84) = path.1.1.5.0 in
+  let saved : beam k 84 ≡ true =
+    grind_qf only (line,ph.0,ph.1,hi,d,q,a,path.2.1,path.3.12,pin) in
+  let out = store (beam (k - 1)) (beam k) gates in
+  (grind_qf only (out.0,out.1,saved,line,z,on),saved)
+
+-- What the transmitter still needs from the earlier history. The last
+-- CPU VSYNC store must exist and drive D1 low. Its slot is computed.
+-- Only the two following low samples need D1 feedback. For later
+-- writes outside TIA address space use the board chip-select wires.
+abbrev pub Prime : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
+Prime beam cpu o =
+  let i = latest cpu o in let k = 6 * (i - 1) + 5 in
+  (0 < i) × (cpu (6 * (i - 1) + 3) 82 ≡ false) × Cell (beam (k - 1)) (beam k) ×
+  Switches beam i (6 * o) ×
+  ((j : ℕ) → j < 2 → 6 * i + j < 6 * o → D1 (beam (6 * i + j - 1)) (beam (6 * i + j))) ×
+  ((n : ℕ) → i ≤ n → n < o → let c = cpu (6 * n + 3) in
+    c 1156 ≡ false → tia (pads c) ≡ false → Chips c (beam (6 * n + 3 + 1)))
+
+following : (beam cpu : ℕ → Wire) (o i : ℕ) → Running beam → Cable beam cpu → 0 < i →
+  Switches beam i (6 * o) →
+  ((j : ℕ) → j < 2 → 6 * i + j < 6 * o → D1 (beam (6 * i + j - 1)) (beam (6 * i + j))) →
+  (j : ℕ) → j < 2 → 6 * i + j < 6 * o → beam (6 * i + j - 1) 84 ≡ true →
+  (beam (6 * i + j) 361 ≡ false) × (beam (6 * i + j) 84 ≡ true)
+following beam cpu o i clk cable pos g inputs j small hi prev =
+  let k = 6 * i + j in
+  let level = clk2 beam cpu (i - 1) clk cable in
+  let a : beam (k - 1) 124 ≡ false = ap (λ t. beam t 124) (omega only pos) ∙
+    level j (omega only small) ∙ grind only small in
+  let b : beam k 124 ≡ false = ap (λ t. beam t 124) (omega only pos) ∙
+    level (suc j) (omega only small) ∙ grind only small in
+  keep-data (beam (k - 1)) (beam k) (inputs j small hi) ((g k omega hi).2 a b).0.0 b prev
+
+pub prime : (beam cpu : ℕ → Wire) (o : ℕ) → Running beam → Cable beam cpu →
+  Transfer beam cpu → Prime beam cpu o → beam (6 * o - 1) 1036 ≡ true
+prime beam cpu o clk cable bus h =
+  let i = latest cpu o in let k = 6 * (i - 1) + 5 in
+  let last = last-write cpu o in let pos = h.0 in
+  let pin = clear beam cpu (i - 1) clk cable bus (last.1 pos) h.1 h.2 in
+  let first = following beam cpu o i clk cable pos h.3 h.4 in
+  let seed : beam (6 * i - 1) 1036 ≡ true = ap (λ j. beam j 1036) (omega only pos) ∙ pin.0 in
+  let valid : (n : ℕ) → i ≤ n → n < o → Skip (cpu (6 * n + 3)) (beam (6 * n + 3 + 1)) =
+    λ n lo hi write.
+      let c = cpu (6 * n + 3) in
+      let cases : (tia (pads c) ≡ true) ⊎ (tia (pads c) ≡ false) = grind_qf in
+      elim cases [
+        inl sel ↦ inl (sel,grind_qf only (last.2 n lo hi,write,sel))
+      | inr other ↦ inr (other,h.5 n lo hi write other)
+      ] in
+  let safe : (t : ℕ) → 6 * i ≤ t → t < 6 * o → beam t 2227 ≡ true → beam t 361 ≡ false =
+    λ t lo hi on.
+      let cases : (t ≡ 6 * i) ⊎ ((t ≡ 6 * i + 1) ⊎ (6 * i + 2 ≤ t)) = omega only lo in
+      let start : 6 * i + 0 < 6 * o = omega only (lo,hi) in
+      let held = first 0 omega start (ap (λ j. beam j 84) (omega only pos) ∙ pin.1) in
+      elim cases [
+        inl initial ↦ ap (λ j. beam j 361) (omega only initial) ∙ held.0
+      | inr later ↦ elim later [
+          inl one ↦ ap (λ j. beam j 361) one ∙
+            (first 1 omega (omega only (hi,one)) (ap (λ j. beam j 84) omega ∙ held.1)).0
+        | inr rest ↦
+            let off = quiet beam cpu i (6 * o) pos clk cable bus h.3 t lo hi
+              (λ early. valid ((t - 5) / 6) (omega only (rest,early)) (omega only hi)) in
+            absurd (grind_qf only (off,on))
+        ]
+      ] in
+  let kept = carry beam i (6 * o) pos seed h.3 safe (6 * o - 6 * i)
+    (omega only (pos,last.0)) in
+  ap (λ j. beam j 1036) (omega only (pos,last.0)) ∙ kept
+
+abbrev pub Vertical : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
+Vertical beam cpu o = Prime beam cpu o × Circuit beam o × Margins cpu o
+
+vertical : (beam cpu : ℕ → Wire) (o : ℕ) → 0 < o → Running beam → Cable beam cpu →
+  Transfer beam cpu → Vertical beam cpu o → Slots cpu o → Pads (slice beam o)
+vertical beam cpu o pos clk cable bus v valid y t row small =
+  let k = 6 * o + 456 * y + t in let end = 6 * o + 3648 in
+  let hi : k < end = omega only (row,small) in
+  let front = v.1.1 k omega hi in
+  let off : (j : ℕ) → 6 * o ≤ j → j < end → beam j 2227 ≡ false =
+    λ j lo lt. quiet beam cpu o end pos clk cable bus v.1.0 j lo lt (λ early write.
+      inl (valid ((j - 5) / 6) (omega only lo) (omega only lt) write)) in
+  let seed = prime beam cpu o clk cable bus v.0 in
+  let kept = carry beam o end pos seed v.1.0
+    (λ j lo lt active. absurd (grind_qf only (off j lo lt,active))) (suc (456 * y + t))
+    (omega only (hi,pos)) in
+  let inv : beam k 1036 ≡ true = ap (λ j. beam j 1036) (omega only pos) ∙ kept in
+  let h = store (beam (k - 1)) (beam k) (v.1.0 k omega hi).0 in
+  (front.0,front.1,grind_qf only (h.1,inv))
+
+-- The program fixes the two releases on the common beam. Their
+-- difference is used only in the transmitter timing proof.
+-- In particular the receiver is already running while the kernel
+-- positions the players, and continues between the two score strips.
+abbrev pub Reception : Setup → (ℕ → ℕ → Wire) → Stream → ℕ → Type 0
+Reception s w a start =
+  let n = start + 3648 in let z = frame a n in
+  Timing s w × Locked a start × Channel w z ×
+  ((Blank z × (reading a n ≡ None)) ⊎ Visible z)
+
+pub acquire : (rom : List ℕ) (keys : Controllers) (c : Cpu) (d : Machine) (j n x : ℕ)
+  (lane : Lane rom keys c d j n x) (beam cpu : ℕ → Wire) (gain noise : Stream) →
+  Bound rom → c.pc ≡ vector rom → Wired c → DelayCode rom →
+  Running beam → Cable beam cpu → Transfer beam cpu → Bounds gain noise →
+  let h = lane.0 in let b = bus rom keys in let s = run Machine b j c d in
+  let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let entry = run Machine b (h.0.3 clean over).0 s.0 s.1 in
+  let o = release entry.1.beam in
+  let hist = (run (Observed Machine) (tap Machine b) 151 entry.0 (empty entry.1)).1.history in
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  let cfg = setup beam first (distance first o) in
+  let signal = output (λ k. mix (beam k)) gain noise in
+  Outputs cpu o hist → Scans cfg → Horizontal cfg → Vertical beam cpu o →
+  Reception cfg (slice beam o) signal (6 * o) ×
+  (6 * o + 3648 < 6 * (run Machine b (j + n) c d).1.beam.now)
+acquire rom keys c d j n x lane beam cpu gain noise bound reset wired code clk cable pins limits
+    clean over outputs raster gates cells =
+  let h = lane.0 in let b = bus rom keys in let s = run Machine b j c d in
+  let view = h.0.3 clean over in let entry = run Machine b view.0 s.0 s.1 in
+  let o = release entry.1.beam in
+  let hist = (run (Observed Machine) (tap Machine b) 151 entry.0 (empty entry.1)).1.history in
+  let image = (view.2.4 beam).1 in
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  let cfg = setup beam first (distance first o) in let w = slice beam o in
+  let a = output (λ k. mix (beam k)) gain noise in
+  let phase = release-phase rom keys c d code j n x h clean over in
+  let count = (room rom keys c d bound reset wired code j n x h clean over).1 phase in
+  let link : (y : ℕ) → w y ≡ scan cfg (suc (cfg.n + y)) =
+    λ y. fun_ext (λ t. ap beam (omega only count.1)) in
+  let valid = slots cpu o hist image.3 image.4 outputs cells.2 in
+  let pads = vertical beam cpu o (omega only count.1) clk cable pins cells valid in
+  let time = timing cfg w count.0 raster gates link pads in
+  let ch = channel beam (6 * o) gain noise limits in
+  let locked = lock a (6 * o) (pulses cfg w (lines a (6 * o)) raster link time ch) in
+  let through = transfer w a (6 * o) ch in
+  ((time,locked,through,inspect a (6 * o + 3648)),
+   omega only (lane.2 clean over).0)

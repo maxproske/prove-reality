@@ -1,0 +1,119 @@
+-- The same two capacitors control all four digits and the separator.
+-- Start with the counter at line entry and follow each slave pulse,
+-- including the high samples between low-to-low observations.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, true, false, cond, refl, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌≡◌, ◌||◌, ◌⊎◌
+from std.Path use ap, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use
+  Wire, high, BallSize, BallDecode, node2342, node1018, size1476, reduceBallSize
+from Rattle.dragster.crate.proofs.BallClock use Raster, closed
+from Rattle.dragster.crate.proofs.BallCount use Stream, pulse, at
+from Rattle.dragster.crate.proofs.Positioning use Setup, Row
+from Rattle.dragster.crate.proofs.Point use Chain
+from Rattle.dragster.crate.proofs.DotWidth use Decoder
+from Rattle.dragster.crate.proofs.Ball use Pipeline, output
+from Rattle.dragster.crate.proofs.Glass use light, timed
+from Rattle.dragster.crate.proofs.DisplayCells use Settings
+from Rattle.dragster.crate.proofs.Continuous use slice
+from Rattle.dragster.crate.proofs.Processor use Pads
+
+-- Devices 929 and 1089 are the sole incident channels at 601 and 2150.
+abbrev pub Pass : Wire → Wire → Type 0
+Pass u v =
+  (v 601 ≡ cond (v 1000) (v 2342) (u 601)) ×
+  (v 2150 ≡ cond (v 540) (v 1018) (u 2150))
+
+abbrev pub Width : Wire → Type 0
+Width v = BallSize v × (v 1522 ≡ high v size1476 889 1522) × (v 1624 ≡ high v size1476 889 1624)
+
+abbrev pub Circuit : Pads → Type 0
+Circuit b = ((t : ℕ) → Width (b t)) × ((t : ℕ) → Pass (b t) (b (t + 1)))
+
+abbrev Rows : Setup → (ℕ → ℕ → Wire) → Type 0
+Rows s w = (y : ℕ) → y < 8 → Row s y (w y)
+
+abbrev pub Run : Setup → (ℕ → ℕ → Wire) → Type 0
+Run s w = Chain w × Raster w × Rows s w × Stream w
+
+hold : (b : Pads) (o : ℕ) (s : Setup) →
+  let w = slice b o in Circuit b → Run s w →
+  (y i d : ℕ) → y < 8 → d ≤ 6 → 144 + 8 * i + d ≤ 248 →
+  w y (144 + 8 * i + d) 2150 ≡ w y (144 + 8 * i) 2150
+hold b o s h q y i zero row short bound = ap (λ t. slice b o y t 2150) omega
+hold b o s h q y i (suc d) row short bound =
+  let w = slice b o in let k = 144 + 8 * i in let t = k + suc d in
+  let p = closed s w q.0 q.1 q.2 y t row omega bound (omega only short) (omega only short) in
+  let link : Pass (w y (k + d)) (w y t) =
+    subst (Pass (w y (k + d))) (ap b omega) (h.1 (6 * o + 456 * y + (k + d))) in
+  let held : w y t 2150 ≡ w y (k + d) 2150 = grind_qf only (p,link.1) in
+  held ∙ hold b o s h q y i d row (omega only short) (omega only bound)
+
+pub away : (b : Pads) (o : ℕ) (s : Setup) →
+  let w = slice b o in Circuit b → Run s w → Settings w →
+  (y t : ℕ) → y < 8 → 170 ≤ t → t ≤ 248 → t % 2 ≡ 0 → (t < 208) ⊎ (215 < t) →
+  let v = w y t in ((v 2157 || v 1638) ≡ true) × ((v 1053 || v 720 || v 1764) ≡ true)
+away b o s h q settings y t row lo hi even far =
+  let w = slice b o in let i = (t - 144) / 8 in let d = t % 8 in
+  let v = w y t in let net = h.0 (6 * o + 456 * y + t) in
+  let size = reduceBallSize v net.0 in
+  let idle : v 2150 ≡ false =
+    ap (λ k. w y k 2150) (omega only lo) ∙
+    hold b o s h q y i d row (omega only even) (omega only (lo,hi)) ∙
+    pulse w q.3 q.0 y i row (omega only hi) ∙ grind only far in
+  let low : v 1624 ≡ false = grind_qf only ((settings y t row (omega only lo) (omega only hi)).5,net.2) in
+  (grind_qf only (size.2,idle),grind_qf only (size.4,low))
+
+pub dark : (b : Pads) (o : ℕ) (s : Setup) →
+  let w = slice b o in Circuit b → Run s w → Settings w →
+  (x y i : ℕ) → 85 ≤ x → x ≤ 117 → (x ≤ 93) ⊎ (109 ≤ x) → y < 8 → i < 8 →
+  let t = light w (2 * x) y i in Pipeline (t 0) (t 1) (t 2) → t 2 2043 ≡ false
+dark b o s h q settings x y i left right far row col pipe =
+  let w = slice b o in let t = light w (2 * x) y i in
+  let p = timed s w q.2 x left right y i row col in
+  let m = away b o s h q settings y (2 * x + 2 * i + 0) row (omega only left)
+    (omega only (right,col)) omega (omega only (far,col)) in
+  output (t 0) (t 1) (t 2) false pipe p.0 p.1 p.2 m.0 m.1
+
+abbrev Stage : (ℕ → Wire) → ℕ → Type 0
+Stage w j =
+  let a = w (196 + 2 * j) in let b = w (196 + 2 * (j + 2)) in
+  BallDecode a × (a 601 ≡ high a node2342 9999 601) ×
+  (b 601 ≡ a 601) × (b 2150 ≡ high b node1018 9999 2150) ×
+  ((n : ℕ) → j + 2 ≤ n → n < j + 6 → n ≤ 10 → w (196 + 2 * n) 2150 ≡ b 2150)
+
+stage : (b : Pads) (o : ℕ) (s : Setup) →
+  let w = slice b o in Circuit b → Run s w →
+  (y i j : ℕ) → y < 8 → 7 ≤ i → i ≤ 9 → 140 + 8 * i ≡ 196 + 2 * j →
+  Stage (w y) j
+stage b o s h q y i j row lo hi eq =
+  let w = slice b o in let k = 140 + 8 * i in
+  let a = w y k in let v = w y (k + 4) in
+  let source : at i ≡ k = grind only hi in
+  let cycle = (q.3.1 y i row (omega only hi) (omega only (row,hi))).0 in
+  let transfer = cycle.8 cycle.6 cycle.7 in
+  let relay : Pass (w y (k - 1)) a =
+    subst (Pass (w y (k - 1))) (ap b omega) (h.1 (6 * o + 456 * y + (k - 1))) in
+  let acquire : a 601 ≡ a 2342 = grind only (source,relay.0,cycle.6) in
+  let copied : v 601 ≡ a 601 = grind only (source,transfer.12,acquire) in
+  let link : v 2150 ≡ high v node1018 9999 2150 = grind only (source,transfer.13,cycle.3,cycle.7) in
+  let sample : a 601 ≡ high a node2342 9999 601 = grind only (source,acquire,cycle.1.3,cycle.6) in
+  let first : a ≡ w y (196 + 2 * j) = ap (w y) eq in
+  let next : v ≡ w y (196 + 2 * (j + 2)) = ap (w y) (omega only eq) in
+  (subst BallDecode (ap (w y) (source ∙ eq)) cycle.1,
+   subst (λ u. u 601 ≡ high u node2342 9999 601) first sample,
+   grind only (first,next,copied),
+   subst (λ u. u 2150 ≡ high u node1018 9999 2150) next link,
+   λ n lower upper limit.
+     let d = 196 + 2 * n - (144 + 8 * i) in
+     ap (λ t. w y t 2150) (omega only (lower,eq)) ∙
+       hold b o s h q y i d row (omega only (upper,eq)) (omega only (lower,eq,limit)) ∙
+       ap (λ t. w y t 2150) (omega only eq))
+
+pub decoder : (b : Pads) (o : ℕ) (s : Setup) →
+  Circuit b → Run s (slice b o) → (y : ℕ) → y < 8 → Decoder (slice b o y)
+decoder b o s h q y row =
+  (stage b o s h q y 7 0 row omega omega refl,
+   stage b o s h q y 8 4 row omega omega refl,
+   stage b o s h q y 9 8 row omega omega refl,
+   λ n lo hi. h.0 (6 * o + 456 * y + (196 + 2 * n)))

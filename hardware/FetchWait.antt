@@ -1,0 +1,177 @@
+-- Once the physical clock path has been recovered from the quiet
+-- suffix, count down its actual WSYNC latch until an opcode is taken.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  List, [], true, false, not, refl, ℕ, ◌+◌, ◌-◌, ◌%◌, ◌≡◌, ◌≤◌, ◌<◌,
+  ◌⊎◌, inl, inr
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use step
+from Rattle.dragster.specs.Scope use RasterSafe
+from Rattle.dragster.crate.proofs.Processor use
+  Pads, pin, Read, Cursor, Valid, port, Instruction
+from Rattle.dragster.crate.proofs.StartupBus use Store
+from Rattle.dragster.crate.proofs.SocketBus use Ram, Socket
+from Rattle.dragster.crate.proofs.Ready use pad-byte, pads
+from Rattle.dragster.crate.proofs.StartupLock use fetch
+from Rattle.dragster.crate.proofs.FetchCycle use
+  Ready, Open, Core, Fetch, Boundary, instant, stopped, active
+from Rattle.dragster.crate.proofs.Refine use Actions, instruction
+from Rattle.dragster.crate.proofs.Wsync use H
+from Rattle.dragster.crate.proofs.Release use Running, delay, retry, running, start as service
+from Rattle.dragster.crate.proofs.Continuous use Machine
+from Rattle.dragster.crate.proofs.Untimed use Placed
+from Rattle.dragster.crate.proofs.Processor use System, At
+from Rattle.dragster.crate.proofs.SocketBus use memory, samples
+from Rattle.dragster.crate.proofs.FreeClock use Clock
+from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.Coupling use Circuit, Wires, reset
+from Rattle.dragster.crate.proofs.Wsync use Feedback, wsync
+from Rattle.dragster.crate.proofs.PhaseLock use Origin
+from Rattle.dragster.crate.proofs.FetchCycle use propagate, read, continuous
+from Rattle.dragster.crate.proofs.BranchPad use Circuit as ReadCircuit
+
+abbrev Holds : Pads → ℕ → ℕ → Type 0
+Holds cpu t n = (i : ℕ) → i < n →
+  let v = pin cpu (t + i + 1) in (v 1156 ≡ true) × (v 89 ≡ false)
+
+start : (b cpu : Pads) (q t : ℕ) → Running b cpu q → q ≤ t →
+  delay b q t ≡ 0 → Ready cpu t
+start b cpu q t scan lo none =
+  let h = scan t lo in
+  let idle : H b t ≡ false = grind_qf only (h.2,none) in
+  h.0 ∙ ap not idle
+
+free : (b cpu : Pads) (q t : ℕ) → Running b cpu q → q ≤ t →
+  Ready cpu t → delay b q t ≡ 0
+free b cpu q t scan lo high =
+  let idle : H b t ≡ false = grind_qf only ((scan t lo).0,high) in
+  grind_qf only idle
+
+-- Each low RDY clock removes exactly one from the delay. The graph
+-- state and the simulated RAM contents are unchanged at every retry.
+pub wait : (rom : List ℕ) (b cpu : Pads) (q : ℕ) (initial : Ram)
+  (graph : RasterSafe rom) (B : Cpu → ℕ → Type 0) →
+  Running b cpu q → Core cpu B → Fetch cpu B → (c : Cpu) (n t : ℕ) →
+  q ≤ t → Boundary graph cpu initial B c t → delay b q t ≡ n →
+  Holds cpu t n × Ready cpu (t + n) × Boundary graph cpu initial B c (t + n)
+wait rom b cpu q initial graph B scan core rd c zero t lo state eq =
+  (λ i lt. absurd (omega only lt),subst (Ready cpu) omega (start b cpu q t scan lo eq),
+   subst (Boundary graph cpu initial B c) omega state)
+wait rom b cpu q initial graph B scan core rd c (suc n) t lo state eq =
+  let rw = rd c t state.1 in
+  let low : pin cpu (t + 1) 89 ≡ false = grind_qf only (free b cpu q t scan lo,eq) in
+  let dec = retry b cpu q t scan lo rw low in
+  let next = stopped rom cpu initial graph B core rd c t state low in
+  let after = wait rom b cpu q initial graph B scan core rd c n (t + 1)
+    (omega only lo) next (omega only (dec,eq)) in
+  (λ i lt.
+    let split : (i ≡ 0) ⊎ (0 < i) = omega in
+    let pair = λ (k : ℕ). (pin cpu k 1156 ≡ true) × (pin cpu k 89 ≡ false) in
+    elim split [
+      inl here ↦ subst pair (omega only here) (rw,low)
+    | inr later ↦ subst pair (omega only later) (after.0 (i - 1) (omega only (lt,later))) ],
+   subst (Ready cpu) omega after.1,subst (Boundary graph cpu initial B c) omega after.2)
+
+-- The only difference between the two cursors before the first
+-- transaction is the run of held opcode reads. Once the first read
+-- commits, the clocks agree and every further access starts together.
+abbrev Begin : Pads → (ℕ → ℕ) → ℕ → ℕ → ℕ → Type 0
+Begin cpu n t i j = (i ≡ j) ⊎
+  ((j ≡ t) × (i ≡ j + n j) × Holds cpu j (n j) × (pin cpu (i + 1) 1156 ≡ true))
+
+abbrev Link : Pads → (ℕ → ℕ) → ℕ → ℕ → Cursor → Cursor → Type 0
+Link cpu n q t x y = (q ≤ y.0) × Valid cpu n y.1 × Begin cpu n t x.0 y.0
+
+meet : (b cpu : Pads) (q t i j a : ℕ) → Running b cpu q → q ≤ j →
+  let n = delay b q in Begin cpu n t i j → Read cpu i 0 a →
+  (i + 0 + 1 ≡ j + n j + 1) × Read cpu j (n j) a
+meet b cpu q t i j a scan lo rel rd =
+  let n = delay b q in
+  let eq : (i ≡ j + n j) × Holds cpu j (n j) = elim rel [
+    inl same ↦
+      let high : Ready cpu j = ap (λ k. pin cpu k 89) (omega only same) ∙ rd.2 in
+      let none = free b cpu q j scan lo high in
+      (omega only (none,same),λ k lt. absurd (omega only (lt,none)))
+  | inr init ↦ (init.1,init.2) ] in
+  let times : i + 0 + 1 ≡ j + n j + 1 = omega only eq.0 in
+  (times,(eq.1,ap (λ k. pin cpu k 1156) (sym times) ∙ rd.1,
+    ap (λ k. pin cpu k 89) (sym times) ∙ rd.2,
+    ap (λ k. pads (pin cpu k)) (sym times) ∙ rd.3))
+
+write-clock : (cpu : Pads) (n : ℕ → ℕ) (t i j a v : ℕ) →
+  Begin cpu n t i j → Store (pin cpu (i + 1)) a v → i ≡ j
+write-clock cpu n t i j a v h wr = elim h [
+    inl same ↦ same
+  | inr first ↦ absurd (grind_qf only (first.3,wr.2)) ]
+
+actions : (b cpu : Pads) (q t : ℕ) → Running b cpu q →
+  let n = delay b q in
+  Actions (port cpu instant) (port cpu n) (λ x. Valid cpu instant x.1) (Link cpu n q t)
+actions b cpu q t scan =
+  let n = delay b q in
+  (λ x a ok. ok.0,λ x a v ok. ok.0,
+   λ x y a h ok.
+     let same = meet b cpu q t x.0 y.0 (a % 8192) scan h.0 h.2 ok.1 in
+     ap (λ k. pad-byte (pin cpu k)) (sym same.0),
+   λ x y a h ok.
+     let same = meet b cpu q t x.0 y.0 (a % 8192) scan h.0 h.2 ok.1 in
+     (omega only h.0,(h.1,same.1),inl same.0),
+   λ x y a v h ok.
+     let same = write-clock cpu n t x.0 y.0 (a % 8192) v h.2 ok.1 in
+     (omega only h.0,(h.1,subst (λ i. Store (pin cpu (i + 1)) (a % 8192) v) same ok.1),
+      inl (omega only same)))
+
+abbrev pub Live : {rom : List ℕ} → RasterSafe rom → Pads → Ram →
+  (Cpu → ℕ → Type 0) → ℕ → Cpu → ℕ → Type 0
+Live graph cpu initial B q c t = (q ≤ t) × Boundary graph cpu initial B c t
+
+finish : (cpu : Pads) (n : ℕ → ℕ) (t i j : ℕ) → Begin cpu n t i j → t < j → i ≡ j
+finish cpu n t i j h after = elim h [
+    inl same ↦ same
+  | inr first ↦ absurd (omega only (first.0,after)) ]
+
+pub processor : (rom : List ℕ) (b cpu : Pads) (q : ℕ) (initial : Ram)
+  (graph : RasterSafe rom) (B : Cpu → ℕ → Type 0) →
+  Running b cpu q → Open cpu → Socket rom cpu initial → Core cpu B → Fetch cpu B →
+  Instruction cpu (delay b q) (Live graph cpu initial B q)
+processor rom b cpu q initial graph B scan advance socket core rd c t state =
+  let n = delay b q in let a = t + n t in
+  let h = wait rom b cpu q initial graph B scan core rd c (n t) t state.0 state.1 refl in
+  let one = active rom cpu initial graph B advance socket core rd c a h.2 h.1 in
+  let fast = port cpu instant in let timed = port cpu n in
+  let x = step Cursor fast c (a,[]) in let y = step Cursor timed c (t,[]) in
+  let sim = instruction Cursor Cursor fast timed (λ d. Valid cpu instant d.1)
+    (Link cpu n q t) (actions b cpu q t scan) c (a,[]) (t,[]) one.0 in
+  let linked = sim.1 (state.0,refl,inr (refl,refl,h.0,rd c a h.2.1)) in
+  let tick = fetch timed (λ z. z.0) (λ z i. omega,λ z i v. omega) c (t,[]) in
+  let same = finish cpu n t x.1.0 y.1.0 linked.0.2 tick in
+  let keep = subst (Boundary graph cpu initial B x.0) same one.2 in
+  (linked.0.1,λ _. (linked.0.0,
+    subst (λ z. Boundary graph cpu initial B z y.1.0) (sym linked.1.0) keep))
+
+-- First cover any finite prefix using the untimed board laws.
+-- Then use the quiet suffix to obtain the free-running raster.
+-- Only the last two lines refer to the calibrated wait function.
+pub connect : (rom : List ℕ) (b cpu : Pads) (q : ℕ) (initial : Ram)
+  (x : Cpu) (d : Machine) (B : Cpu → ℕ → Type 0) →
+  (graph : RasterSafe rom) → Placed graph x d.ram → d.ram ≡ memory cpu initial d.beam.now →
+  Socket rom cpu initial → Core cpu B → B x d.beam.now →
+  q ≤ d.beam.now → d.beam.phase % 76 ≡ (d.beam.now - q) % 76 → d.beam.hold ≡ false →
+  ((j : ℕ) → q < j → j ≤ d.beam.now → wsync (pin cpu j) ≡ false) →
+  (((j : ℕ) → d.beam.now < j → reset (pin cpu j) ≡ false) → Origin b q) →
+  Clock b → Cable b cpu → ReadCircuit cpu → Circuit b → Wires b cpu →
+  ((i : ℕ) → Feedback b cpu i) →
+  (sys : System rom (samples cpu) cpu) × At sys x d ×
+  ((j : ℕ) → d.beam.now < j → reset (pin cpu j) ≡ false)
+connect rom b cpu q initial x d B graph placed ram sock core live lo phase empty stopped origin
+    clk cable chip net wire feedback =
+  let advance = propagate b cpu clk cable net wire feedback in
+  let rd = read b cpu B clk cable chip core in
+  let state : Boundary graph cpu initial B x d.beam.now = (subst (Placed graph x) ram placed, live) in
+  let order = continuous rom cpu initial graph B advance sock core rd x d.beam.now state in
+  let free = origin (λ j late. (order j late).0) in
+  let scan = running b cpu q free cable net wire feedback in
+  let proc = processor rom b cpu q initial graph B scan advance sock core rd in
+  service rom b cpu q initial x d (delay b q) (Live graph cpu initial B q) graph placed ram sock
+    proc (lo,state) lo phase empty stopped (λ _. free) cable net wire feedback

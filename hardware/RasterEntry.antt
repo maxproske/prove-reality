@@ -1,0 +1,530 @@
+-- Recover the entering state of both player motion latches. For the
+-- previous HMOVE the bytes may be arbitrary, so we have to traverse
+-- every comparator value, including zero and fifteen.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, true, false, refl, cond, not, leb, ltb, inl, inr, ℕ, ◌⊎◌, ◌&&◌, ◌||◌,
+  ◌+◌, ◌-◌, ◌*◌, ◌≡◌, ◌≤◌, ◌<◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use
+  Wire, asNat, MotionCount, Carry, Increment, NextCount,
+  MotionLatch0, MotionLatch1, reduceMotionCount, reduceCompare0, reduceCompare1,
+  reduceMotionLatch0, reduceMotionLatch1
+from Rattle.dragster.crate.proofs.Motion use Counter, step, value, ready
+from Rattle.dragster.crate.proofs.Positioning use Setup
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.specs.Bound use Bound, vector, Wired, TOP
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.specs.Position use DelayCode, Initialized
+from Rattle.dragster.specs.Scope use RasterSafe
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.Contact use Contact, tick
+from Rattle.dragster.crate.proofs.Install use Installed
+from Rattle.dragster.crate.proofs.Processor use Pads, System, From
+from Rattle.dragster.crate.proofs.StartupLock use anchor
+from Rattle.dragster.crate.proofs.StartupMatch use Code
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.Pads use strobes
+from Rattle.dragster.crate.proofs.PlayerConfig use Board
+from Rattle.dragster.crate.proofs.Readout use origin, distance, Lane
+from Rattle.dragster.crate.proofs.PlayerClear use Electrical
+from Rattle.dragster.crate.proofs.RasterCommands use commands, advance
+from Rattle.dragster.crate.proofs.VerticalSync use times
+from Rattle.dragster.specs.Video use Program
+from Rattle.dragster.crate.proofs.PhaseLock use Origin, lock
+from Rattle.dragster.crate.proofs.RasterLock use aligned
+from Rattle.dragster.crate.proofs.RasterHistory use Prior, history
+from Rattle.dragster.crate.proofs.RasterCircuit use
+  Clock, clock, horizontal, entering, timing, retain, RequestCell, request-window,
+  Bit, Equations, During, Register0, Register1, Ports, ports, selected, clear-select,
+  Hardware, PlayerOutputs, stop, Positioning, installed
+
+-- These are the isolated, single-channel leaves of the two phases.
+-- An open transistor samples the current input. Otherwise its plate
+-- retains the immediately preceding level.
+abbrev Tap : Wire → Wire → ℕ → ℕ → ℕ → Type 0
+Tap a v g x d = v d ≡ cond (v g) (v x) (a d)
+
+abbrev Counting : Wire → Wire → Type 0
+Counting a v =
+  MotionCount v × Carry v × Increment v × NextCount v ×
+  Tap a v 2057 1984 639 × Tap a v 2057 1388 1487 × Tap a v 2057 202 2528 × Tap a v 2057 699 519 ×
+  Tap a v 2057 348 482 × Tap a v 2057 1138 2202 × Tap a v 2057 1237 59 × Tap a v 2057 111 409 ×
+  Tap a v 693 1783 1931 × Tap a v 693 54 1204 × Tap a v 693 2185 461 × Tap a v 693 1466 2022
+
+abbrev Latching : Wire → Wire → Type 0
+Latching a v =
+  MotionLatch0 v × MotionLatch1 v ×
+  Tap a v 2057 420 2059 × Tap a v 2057 420 721 × Tap a v 2057 1774 929 × Tap a v 2057 66 2265 ×
+  Tap a v 693 819 993 × Tap a v 693 1148 2051 × Tap a v 693 77 1901 × Tap a v 693 1334 1327 ×
+  Tap a v 2057 1588 1785 × Tap a v 2057 287 939
+
+abbrev Pair : Wire → Wire → Type 0
+Pair a v = RequestCell a v × Counting a v × Latching a v
+
+abbrev pub Cells : Pads → ℕ → ℕ → Type 0
+Cells b epoch first =
+  let lo = 6 * epoch + 5 in let hi = 6 * first + 4 in
+  During b lo hi Pair × Register0 b lo hi × Register1 b lo hi
+
+abbrev Path : Setup → ℕ → Type 0
+Path s end = During s.beam 1257 end Pair
+
+abbrev Pulse : Setup → ℕ → Type 0
+Pulse s end = (t : ℕ) → 1276 ≤ t → t ≤ end → s.beam t 420 ≡ (leb 1396 t && ltb t 1404)
+
+abbrev master : ℕ → ℕ
+master i = 1281 + 8 * i
+
+abbrev slave : ℕ → ℕ
+slave i = master i + 4
+
+abbrev sample : Setup → ℕ → Wire
+sample s i = s.beam (master i)
+
+abbrev between : Setup → ℕ → Wire
+between s i = s.beam (slave i)
+
+-- Sample the LAST open half of each gate to admit arbitrary motion
+-- data changes outside the aperture.
+hold : (s : Setup) (end a g : ℕ) → 1257 ≤ a → a + 4 ≤ end →
+  s.beam a g ≡ true → ((t : ℕ) → a < t → t ≤ a + 4 → s.beam t g ≡ false) →
+  (x d : ℕ) → During s.beam 1257 end (λ p v. Tap p v g x d) →
+  (s.beam (a + 4) d ≡ s.beam a x) × (s.beam a d ≡ s.beam a x)
+hold s end a g lo hi on off x d h =
+  let here : s.beam a d ≡ s.beam a x = grind_qf only (h a lo (omega only hi),on) in
+  let through = retain Bool (λ t. s.beam t d) a (a + 4) omega (λ t left right.
+    grind_qf only (h t (omega only (lo,left)) (omega only (hi,right)),off t left right)) in
+  (through ∙ here,here)
+
+abbrev Transfer : Setup → ℕ → ℕ → ℕ → ℕ → Type 0
+Transfer s end a b g = (x d : ℕ) → During s.beam 1257 end (λ p v. Tap p v g x d) →
+  (s.beam b d ≡ s.beam a x) × (s.beam a d ≡ s.beam a x)
+
+phases : (s : Setup) (end i : ℕ) → Clock s → master (suc i) ≤ end →
+  (sample s i 2057 ≡ true) × (between s i 693 ≡ true) ×
+  Transfer s end (master i) (slave i) 2057 × Transfer s end (slave i) (master (suc i)) 693
+phases s end i clk hi =
+  let a = master i in let b = slave i in let c = master (suc i) in
+  let p : s.beam a 2057 ≡ true = grind only (clk a omega).2 in
+  let q : s.beam b 693 ≡ true = grind only (clk b omega).3 in
+  let l = hold s end a 2057 omega (omega only hi) p
+    (λ t start stop. grind only ((clk t (omega only start)).2,start,stop)) in
+  let r = hold s end b 693 omega (omega only hi) q
+    (λ t start stop. grind only ((clk t (omega only start)).3,start,stop)) in
+  let eq : b + 4 ≡ c = omega in
+  (p,q,l,subst (λ z. Transfer s end b z 693) eq r)
+
+counter : (s : Setup) (end i : ℕ) → Clock s → Path s end → master (suc i) ≤ end →
+  Counter (sample s i) (between s i) (sample s (suc i))
+counter s end i clk wires hi =
+  let p = phases s end i clk hi in let f = p.2 in let g = p.3 in
+  let r = λ (t : ℕ) (l : 1257 ≤ t) (u : t ≤ end). (wires t l u).1 in
+  let a = r (master i) omega (omega only hi) in let b = r (slave i) omega (omega only hi) in
+  (a.0,a.1,a.2,b.3,
+   ((f 1984 639 (λ t l u. (r t l u).4)).0,(f 1388 1487 (λ t l u. (r t l u).5)).0,
+    (f 202 2528 (λ t l u. (r t l u).6)).0,(f 699 519 (λ t l u. (r t l u).7)).0,
+    (f 348 482 (λ t l u. (r t l u).8)).0,(f 1138 2202 (λ t l u. (r t l u).9)).0,
+    (f 1237 59 (λ t l u. (r t l u).10)).0,(f 111 409 (λ t l u. (r t l u).11)).0,
+    (g 1783 1931 (λ t l u. (r t l u).12)).0,(g 54 1204 (λ t l u. (r t l u).13)).0,
+    (g 2185 461 (λ t l u. (r t l u).14)).0,(g 1466 2022 (λ t l u. (r t l u).15)).0),p.0,p.1)
+
+-- Fifteen quiet transfers return every possible counter state to
+-- zero. The only trigger is then at index 15, so all sixteen values
+-- are visited in order, independently of the previous counter content.
+sweep : (s : Setup) (end : ℕ) → 1541 ≤ end → Clock s → Path s end → Pulse s end →
+  (i : ℕ) → i ≤ 15 → value (sample s (15 + i)) ≡ i
+sweep s end size clk wires fire zero small =
+  ready (sample s (15 + 0)) (sample s,between s,λ i lt.
+    (counter s end i clk wires (omega only (size,lt)),
+     grind only (lt,fire (master i) omega (omega only (size,lt)))),refl)
+sweep s end size clk wires fire (suc i) small =
+  let a = 15 + i in
+  let prev = sweep s end size clk wires fire i (omega only small) in
+  let h = step (sample s a) (between s a) (sample s (suc a))
+    (counter s end a clk wires (omega only (size,small))) in
+  let eq : 15 + suc i ≡ suc a = omega in
+  ap (λ k. value (sample s k)) eq ∙ h ∙
+    (grind only (prev,small,fire (master a) omega (omega only (size,small))))
+
+abbrev Cross : Wire → Wire → Type 0
+Cross a c =
+  (c 1774 ≡ (not (a 1588) && (a 420 || a 1774))) ×
+  (c 66 ≡ (not (a 287) && (a 420 || a 66)))
+
+transfer : (s : Setup) (end i : ℕ) → Clock s → Path s end → master (suc i) ≤ end →
+  Cross (sample s i) (sample s (suc i))
+transfer s end i clk wires hi =
+  let p = phases s end i clk hi in let f = p.2 in let g = p.3 in
+  let r = λ (t : ℕ) (l : 1257 ≤ t) (u : t ≤ end). (wires t l u).2 in
+  let b = r (slave i) omega (omega only hi) in let c = r (master (suc i)) omega hi in
+  let l = reduceMotionLatch0 (between s i) b.0 in let m = reduceMotionLatch0 (sample s (suc i)) c.0 in
+  let q = reduceMotionLatch1 (between s i) b.1 in let z = reduceMotionLatch1 (sample s (suc i)) c.1 in
+  (grind_qf only (l.0,l.2,m.1,m.3,
+      (f 420 2059 (λ t lo u. (r t lo u).2)).0,(f 1774 929 (λ t lo u. (r t lo u).4)).0,
+      (f 1588 1785 (λ t lo u. (r t lo u).10)).0,(g 819 993 (λ t lo u. (r t lo u).6)).0,
+      (g 77 1901 (λ t lo u. (r t lo u).8)).0),
+   grind_qf only (q.0,q.2,z.1,z.3,
+      (f 420 721 (λ t lo u. (r t lo u).3)).0,(f 66 2265 (λ t lo u. (r t lo u).5)).0,
+      (f 287 939 (λ t lo u. (r t lo u).11)).0,(g 1148 2051 (λ t lo u. (r t lo u).7)).0,
+      (g 1334 1327 (λ t lo u. (r t lo u).9)).0))
+
+-- Bit 7 of the horizontal offset has the opposite polarity at the
+-- comparator. It is deliberately complemented in the threshold.
+abbrev target : Bool → Bool → Bool → Bool → ℕ
+target a b c d = asNat a + 2 * asNat b + 4 * asNat c + 8 * asNat (not d)
+
+bounded : (a b c d : Bool) → target a b c d ≤ 15
+bounded a b c d = grind
+
+digits : (v : Wire) (a b c d : Bool) → value v ≡ target a b c d →
+  (v 1931 ≡ a) × (v 1204 ≡ b) × (v 461 ≡ c) × (v 2022 ≡ not d)
+digits v a b c d eq =
+  (grind only eq,grind only eq,grind only eq,grind only eq)
+
+-- Hold each HMP latch from the first comparison to the last. No
+-- value is required from a setup store or from an unselected bus.
+abbrev Saved : Wire → Wire → ℕ → ℕ → Type 0
+Saved a v q fb = (v q ≡ a q) × (v fb ≡ a q)
+
+saved : (w : Pads) (sel hold t : ℕ) → 1401 ≤ t → t ≤ 1521 →
+  ((j : ℕ) → 1401 ≤ j → j ≤ 1521 → (w j sel ≡ false) × (w j 931 ≡ false)) →
+  (d q inv fb : ℕ) → During w 1401 1521 (Equations true sel hold d q inv fb) →
+  Saved (w 1401) (w t) q fb
+saved w sel hold t lo hi off d q inv fb cell =
+  let same = retain Bool (λ k. w k q) 1401 t lo (λ k l u.
+    let h = cell k (omega only l) (omega only (hi,u)) in
+    let p = cell (k - 1) (omega only l) (omega only (hi,u)) in
+    let z = off k (omega only l) (omega only (hi,u)) in
+    grind_qf only (h.0,h.1,p.2,z.0,z.1)) in
+  let h = cell t lo hi in
+  (same,grind_qf only (same,h.2,h.3,(off t lo hi).1))
+
+abbrev Registers : Setup → Type 0
+Registers s =
+  Register0 s.beam 1401 1521 × Register1 s.beam 1401 1521 ×
+  ((t : ℕ) → 1401 ≤ t → t ≤ 1521 →
+    (s.beam t 2148 ≡ false) × (s.beam t 2328 ≡ false) × (s.beam t 931 ≡ false))
+
+abbrev left : Setup → ℕ
+left s = let v = s.beam 1401 in target (v 183) (v 184) (v 2340) (v 460)
+
+abbrev right : Setup → ℕ
+right s = let v = s.beam 1401 in target (v 921) (v 1715) (v 426) (v 2145)
+
+hit0 : (s : Setup) (t : ℕ) → Registers s → 1401 ≤ t → t ≤ 1521 →
+  MotionCount (s.beam t) → value (s.beam t) ≡ left s → s.beam t 1588 ≡ true
+hit0 s t regs lo hi count eq =
+  let v = s.beam t in let a = s.beam 1401 in let h = regs.0 in
+  let p = reduceCompare0 v (h.0 t lo hi) in let m = reduceMotionCount v count in
+  let read = saved s.beam 2148 1277 t lo hi
+    (λ j l u. ((regs.2 j l u).0,(regs.2 j l u).2)) in
+  let f = read 2223 183 2242 845 h.1 in let g = read 889 184 63 1566 h.2 in
+  let y = read 718 2340 1358 454 h.3 in let z = read 1091 460 1136 2478 h.4 in
+  let d = digits v (a 183) (a 184) (a 2340) (a 460) eq in
+  grind_qf only (p.0,p.1,p.2,p.3,p.4,p.5,p.6,p.7,p.8,m.0,m.1,m.2,m.3,
+    f.0,f.1,g.0,g.1,y.0,y.1,z.0,z.1,d.0,d.1,d.2,d.3)
+
+hit1 : (s : Setup) (t : ℕ) → Registers s → 1401 ≤ t → t ≤ 1521 →
+  MotionCount (s.beam t) → value (s.beam t) ≡ right s → s.beam t 287 ≡ true
+hit1 s t regs lo hi count eq =
+  let v = s.beam t in let a = s.beam 1401 in let h = regs.1 in
+  let p = reduceCompare1 v (h.0 t lo hi) in let m = reduceMotionCount v count in
+  let read = saved s.beam 2328 121 t lo hi
+    (λ j l u. ((regs.2 j l u).1,(regs.2 j l u).2)) in
+  let f = read 2223 921 481 510 h.1 in let g = read 889 1715 2398 225 h.2 in
+  let y = read 718 426 1887 1340 h.3 in let z = read 1091 2145 1038 1224 h.4 in
+  let d = digits v (a 921) (a 1715) (a 426) (a 2145) eq in
+  grind_qf only (p.0,p.1,p.2,p.3,p.4,p.5,p.6,p.7,p.8,m.0,m.1,m.2,m.3,
+    f.0,f.1,g.0,g.1,y.0,y.1,z.0,z.1,d.0,d.1,d.2,d.3)
+
+persist : (v : ℕ → Bool) (i k : ℕ) → i ≤ k → v i ≡ false →
+  ((j : ℕ) → i ≤ j → j < k → v j ≡ false → v (suc j) ≡ false) → v k ≡ false
+persist v i zero le clear next = ap v (omega only le) ∙ clear
+persist v i (suc k) le clear next =
+  let cases : (suc k ≡ i) ⊎ (i ≤ k) = omega only le in
+  elim cases [
+    inl equal ↦ ap v equal ∙ clear
+  | inr lt ↦ next k lt omega
+      (persist v i k lt clear (λ j lo hi. next j lo (omega only hi))) ]
+
+-- A match at zero inhibits the very transfer that sees the trigger.
+-- A match at fifteen inhibits the transfer back to the parked count.
+stopped : (s : Setup) (end : ℕ) → 1541 ≤ end → Clock s → Path s end → Pulse s end → Registers s →
+  (sample s 31 1774 ≡ false) × (sample s 31 66 ≡ false)
+stopped s end size clk wires fire regs =
+  let v = s.beam 1401 in
+  let x = 15 + left s in let y = 15 + right s in
+  let l = bounded (v 183) (v 184) (v 2340) (v 460) in
+  let r = bounded (v 921) (v 1715) (v 426) (v 2145) in
+  let here = sweep s end size clk wires fire in
+  let count = λ (i : ℕ) (le : i ≤ 15).
+    (wires (master (15 + i)) omega (omega only (le,size))).1.0 in
+  let p = hit0 s (master x) regs omega (omega only l) (count (left s) l) (here (left s) l) in
+  let q = hit1 s (master y) regs omega (omega only r) (count (right s) r) (here (right s) r) in
+  let shift = λ (i : ℕ) (le : i < 31). transfer s end i clk wires (omega only (le,size)) in
+  let off : (i : ℕ) → 15 < i → i < 31 → sample s i 420 ≡ false =
+    λ i lo hi. grind only (lo,fire (master i) omega (omega only (hi,size))) in
+  (persist (λ i. sample s i 1774) (suc x) 31 (omega only l)
+     (grind_qf only (p,(shift x (omega only l)).0))
+     (λ i lo hi old. grind_qf only (old,(shift i hi).0,off i (omega only lo) hi)),
+   persist (λ i. sample s i 66) (suc y) 31 (omega only r)
+     (grind_qf only (q,(shift y (omega only r)).1))
+     (λ i lo hi old. grind_qf only (old,(shift i hi).1,off i (omega only lo) hi)))
+
+abbrev Parked : Wire → Type 0
+Parked v =
+  (v 1774 ≡ false) × (v 66 ≡ false) ×
+  (v 2059 ≡ false) × (v 721 ≡ false) × (v 929 ≡ false) × (v 2265 ≡ false) ×
+  (v 993 ≡ true) × (v 2051 ≡ true)
+
+-- One additional slave transfer removes the old enable from both
+-- feedback paths. From here even arbitrary new offsets are harmless.
+drain : (s : Setup) (end : ℕ) → 1541 ≤ end → Clock s → Path s end → Pulse s end → Registers s →
+  Parked (s.beam 1533)
+drain s end size clk wires fire regs =
+  let d = stopped s end size clk wires fire regs in
+  let tr = phases s end 31 clk (omega only size) in let m = tr.2 in
+  let b = (wires 1533 omega (omega only size)).2 in
+  let p = reduceMotionLatch0 (s.beam 1533) b.0 in let q = reduceMotionLatch1 (s.beam 1533) b.1 in
+  let g = λ (j : ℕ) (lo : 1257 ≤ j) (hi : j ≤ end). (wires j lo hi).2 in
+  let off : s.beam 1529 420 ≡ false = fire 1529 omega (omega only size) in
+  let a = (m 420 2059 (λ j l r. (g j l r).2)).0 ∙ off in
+  let z = (m 420 721 (λ j l r. (g j l r).3)).0 ∙ off in
+  let x = (m 1774 929 (λ j l r. (g j l r).4)).0 ∙ d.0 in
+  let y = (m 66 2265 (λ j l r. (g j l r).5)).0 ∙ d.1 in
+  let e : s.beam 1533 993 ≡ true = grind_qf only (a,x,b.6,tr.1,p.2) in
+  let f : s.beam 1533 2051 ≡ true = grind_qf only (z,y,b.7,tr.1,q.2) in
+  (grind_qf only (e,p.3),grind_qf only (f,q.3),a,z,x,y,e,f)
+
+maintain : (a v : Wire) → Parked a → Latching a v → v 420 ≡ false →
+  (v 2057 ≡ true → v 693 ≡ false) → Parked v
+maintain a v h e off separate =
+  let l = reduceMotionLatch0 v e.0 in let r = reduceMotionLatch1 v e.1 in
+  let p : v 993 ≡ true = grind_qf only (h.2,h.4,h.6,e.2,e.4,e.6,separate,l.2) in
+  let q : v 2051 ≡ true = grind_qf only (h.3,h.5,h.7,e.3,e.5,e.7,separate,r.2) in
+  let x : v 1774 ≡ false = grind_qf only (p,l.3) in
+  let y : v 66 ≡ false = grind_qf only (q,r.3) in
+  (x,y,grind_qf only (h.2,e.2,off),grind_qf only (h.3,e.3,off),
+   grind_qf only (h.4,e.4,x),grind_qf only (h.5,e.5,y),p,q)
+
+parked : (s : Setup) (end : ℕ) → Clock s → Path s end → Pulse s end →
+  Parked (s.beam 1533) → (t : ℕ) → 1533 ≤ t → t ≤ end → Parked (s.beam t)
+parked s end clk path fire seed zero lo hi = absurd (omega only lo)
+parked s end clk path fire seed (suc i) lo hi =
+  let cases : (suc i ≡ 1533) ⊎ (1533 ≤ i) = omega only lo in
+  elim cases [
+    inl eq ↦ subst (λ j. Parked (s.beam j)) (sym eq) seed
+  | inr earlier ↦
+      let t = suc i in let h = clk t (omega only lo) in
+      let prev = parked s end clk path fire seed i earlier (omega only hi) in
+      maintain (s.beam (t - 1)) (s.beam t) (subst (λ j. Parked (s.beam j)) omega prev)
+        (path t (omega only lo) hi).2 (grind only (lo,fire t (omega only lo) hi))
+        (λ on. grind only (on,h.2,h.3)) ]
+
+-- Translate the earlier absolute circuit into the same HMOVE time
+-- coordinates as the later one. Only the request window is inspected.
+abbrev start : ℕ → ℕ
+start u = 6 * (u - 228)
+
+abbrev finish : ℕ → ℕ → ℕ
+finish u first = 6 * first + 4 - start u
+
+abbrev prior : Pads → ℕ → Setup
+prior b u = origin b (u - 228) 0
+
+slice : (b : Pads) (epoch first u : ℕ) →
+  epoch + 229 ≤ u → u + 76 ≤ first → (f : Wire → Wire → Type 0) → During b (6 * epoch + 5) (6 * first + 4) f →
+  During (prior b u).beam 1401 1521 f
+slice b epoch first u lo hi f gates t l r =
+  subst (λ j. f (b j) (b (start u + t))) (omega only l)
+    (gates (start u + t) (omega only (lo,l)) (omega only (lo,hi,r)))
+
+-- The three possible low samples point back to the sole slot which
+-- can present their address. This covers repeated lows at +6 and +7.
+registers : (b cpu : Pads) (epoch first : ℕ) → Board b cpu → Ports b → Cells b epoch first →
+  (h : Prior b cpu epoch first) → Registers (prior b h.0)
+registers b cpu epoch first board gates cells h =
+  let u = h.0 in let v = prior b u in
+  let l = cells.1 in let r = cells.2 in
+  let get = slice b epoch first u h.1 h.3 in
+  let path = λ (t : ℕ). ports (b t) (gates t).0 in
+  ((λ t a z. l.0 (start u + t) (omega only (h.1,a)) (omega only (h.1,h.3,z)),
+    get (Bit true 2148 1277 2223 183 2242 845) l.1,get (Bit true 2148 1277 889 184 63 1566) l.2,
+    get (Bit true 2148 1277 718 2340 1358 454) l.3,get (Bit true 2148 1277 1091 460 1136 2478) l.4),
+   (λ t a z. r.0 (start u + t) (omega only (h.1,a)) (omega only (h.1,h.3,z)),
+    get (Bit true 2328 121 2223 921 481 510) r.1,get (Bit true 2328 121 889 1715 2398 225) r.2,
+    get (Bit true 2328 121 718 426 1887 1340) r.3,get (Bit true 2328 121 1091 2145 1038 1224) r.4),
+   λ t a z.
+     let k = start u + t in let sel = selected b cpu k in
+     let off0 : v.beam t 2148 ≡ true → ⊥ = λ on.
+       let e = sel 2148 32 board (omega only a) (λ j. (path j).0) on in
+       let quiet = h.6 e.0 (omega only (h.1,a,e.2)) (omega only (h.1,z,e.1)) 32 (inl refl) in
+       grind_qf only (e.3,quiet) in
+     let off1 : v.beam t 2328 ≡ true → ⊥ = λ on.
+       let e = sel 2328 33 board (omega only a) (λ j. (path j).1) on in
+       let quiet = h.6 e.0 (omega only (h.1,a,e.2)) (omega only (h.1,z,e.1)) 33 (inr (inl refl)) in
+       grind_qf only (e.3,quiet) in
+     let offclear : v.beam t 931 ≡ true → ⊥ = λ on.
+       let e = sel 931 43 board (omega only a) (λ j. clear-select (b j) (gates j).1) on in
+       let quiet = h.6 e.0 (omega only (h.1,a,e.2)) (omega only (h.1,z,e.1)) 43 (inr (inr refl)) in
+       grind_qf only (e.3,quiet) in
+     (grind_qf only off0,grind_qf only off1,grind_qf only offclear))
+
+trigger : (b cpu : Pads) (epoch first : ℕ) → Board b cpu → Ports b →
+  (h : Prior b cpu epoch first) →
+  let s = prior b h.0 in let end = finish h.0 first in
+  Clock s → Path s end → Pulse s end
+trigger b cpu epoch first board gates h clk path =
+  let u = h.0 in let s = prior b u in let end = finish u first in
+  let p = h.4.1 in let a = 6 * u + 22 in let z = 6 * u + 23 in
+  let on : b z 984 ≡ true = grind only (((strobes (b a) (b z) p.0).3 (gates z).0).2,p.4,p.5) in
+  let hit : s.beam 1391 984 ≡ true = ap (λ k. b k 984) (omega only h.1) ∙ on in
+  let quiet : (t : ℕ) → 1257 ≤ t → t ≤ end → s.beam t 984 ≡ true → (1391 ≤ t) × (t ≤ 1393) =
+    λ t l r enabled.
+      let f = selected b cpu (start u + t) 984 42 board (omega only l)
+        (λ j. (ports (b j) (gates j).0).2) enabled in
+      let time = h.5 f.0 (omega only (h.1,l,f.2)) (omega only (h.1,h.3,r,f.1)) f.3 in
+      (omega only (time,h.1,f.1),omega only (time,h.1,f.2)) in
+  request-window s end (omega only (h.1,h.3)) clk (λ t l r. (path t l r).0) quiet hit
+
+pub disarmed : (b cpu : Pads) (epoch first : ℕ) → Origin b epoch → Board b cpu →
+  Ports b → Cells b epoch first → Prior b cpu epoch first →
+  (b (6 * first + 4) 1774 ≡ false) × (b (6 * first + 4) 66 ≡ false)
+disarmed b cpu epoch first origin board gates cells h =
+  let u = h.0 in let s = prior b u in let end = finish u first in
+  let time = aligned b epoch (u - 228) origin (omega only h.1) (omega only (h.1,h.2)) in
+  let clk = clock s (timing s (horizontal b (u - 228) 0 time)
+    (entering b epoch (u - 228) 0 (lock b epoch origin) (omega only h.1))) in
+  let path : Path s end = λ t l r.
+    subst (λ j. Pair (b j) (s.beam t)) (omega only l)
+      (cells.0 (start u + t) (omega only (h.1,l)) (omega only (h.1,h.3,r))) in
+  let size : 1541 ≤ end = omega only (h.1,h.3) in
+  let fire = trigger b cpu epoch first board gates h clk path in
+  let seed = drain s end size clk path fire (registers b cpu epoch first board gates cells h) in
+  let last = parked s end clk path fire seed end (omega only size) omega in
+  let final : Parked (b (6 * first + 4)) =
+    subst Parked (ap b (omega only (h.1,h.3))) last in
+  (final.0,final.1)
+
+-- The same plates implement both requests. Cover the entire interval
+-- on the absolute axis once, without passing in a store time, a handoff
+-- state, a separate nineteen-sample tail or a clocked circuit per row.
+abbrev pub Switches : Pads → ℕ → ℕ → ℕ → Type 0
+Switches b epoch first n =
+  let s = origin b first n in let lo = 6 * epoch + 5 in let end = 6 * first + 1513 in
+  Ports b × During b lo (6 * first + stop s) Pair ×
+  Register0 b lo end × Register1 b lo end × PlayerOutputs s
+
+part : (b : Pads) (lo hi a z : ℕ) → lo ≤ a → z ≤ hi →
+  (p : Wire → Wire → Type 0) → During b lo hi p → During b a z p
+part b lo hi a z l h p f t x y = f t (omega only (l,x)) (omega only (h,y))
+
+part0 : (b : Pads) (lo hi a z : ℕ) → lo ≤ a → z ≤ hi →
+  Register0 b lo hi → Register0 b a z
+part0 b lo hi a z l h old =
+  let get = part b lo hi a z l h in
+  (λ k x y. old.0 k (omega only (l,x)) (omega only (h,y)),
+   get (Bit true 2148 1277 2223 183 2242 845) old.1,get (Bit true 2148 1277 889 184 63 1566) old.2,
+   get (Bit true 2148 1277 718 2340 1358 454) old.3,get (Bit true 2148 1277 1091 460 1136 2478) old.4)
+
+part1 : (b : Pads) (lo hi a z : ℕ) → lo ≤ a → z ≤ hi →
+  Register1 b lo hi → Register1 b a z
+part1 b lo hi a z l h old =
+  let get = part b lo hi a z l h in
+  (λ k x y. old.0 k (omega only (l,x)) (omega only (h,y)),
+   get (Bit true 2328 121 2223 921 481 510) old.1,get (Bit true 2328 121 889 1715 2398 225) old.2,
+   get (Bit true 2328 121 718 426 1887 1340) old.3,get (Bit true 2328 121 1091 2145 1038 1224) old.4)
+
+earlier : (b : Pads) (epoch first n : ℕ) → Switches b epoch first n → Cells b epoch first
+earlier b epoch first n h =
+  let lo = 6 * epoch + 5 in let hi = 6 * first + 1513 in let z = 6 * first + 4 in
+  (part b lo (6 * first + stop (origin b first n)) lo z omega omega Pair h.1,
+   part0 b lo hi lo z omega omega h.2,part1 b lo hi lo z omega omega h.3)
+
+after : (b : Pads) (epoch first n : ℕ) (t : ℕ → ℕ) →
+  epoch + 4 ≤ first → 6 * epoch ≤ t 225 → 6 * epoch ≤ t 267 →
+  Switches b epoch first n →
+  (b (6 * first + 4) 1774 ≡ false) × (b (6 * first + 4) 66 ≡ false) →
+  Hardware b first n t
+after b epoch first n t space lt rt h seed =
+  let s = origin b first n in let start = 6 * first in let lo = 6 * epoch + 5 in
+  let end = start + 1513 in let outputs = h.4 in
+  let on : (k : ℕ) → 4 ≤ k → k ≤ stop s → Pair (s.beam (k - 1)) (s.beam k) = λ k l z.
+    subst (λ i. Pair (b i) (s.beam k)) (omega only l)
+      (h.1 (start + k) (omega only (space,l)) (omega only z)) in
+  let a = λ (k : ℕ) (l : 4 ≤ k) (z : k ≤ stop s). (on k l z).0 in
+  let c = λ (k : ℕ) (l : 4 ≤ k) (z : k ≤ stop s). (on k l z).1 in
+  let m = λ (k : ℕ) (l : 4 ≤ k) (z : k ≤ stop s). (on k l z).2 in
+  (h.0,
+   part0 b lo end (t 225 + 5) end (omega only lt) omega h.2,
+   part1 b lo end (t 267 + 5) end (omega only rt) omega h.3,
+   λ k l z.
+     let i = start - 16 + k in
+     let x = (h.1 i (omega only (space,l)) (omega only z)).0 in
+     let f : RequestCell (b (start - 16 + (k - 1))) (b i) =
+       subst (λ j. RequestCell (b j) (b i)) (omega only l) x in
+     (tt,f.3,f.1,f.2,f.4,f.5,f.6),
+   (tt,λ k l z. (a k l z).4,λ k l z. (a k l z).5,λ k l z. (a k l z).6,
+    λ k l z. let f = a k l z in (f.0,f.1,f.2,f.3,tt)),
+   (λ k l z. (c k l z).0,λ k l z. (c k l z).1,λ k l z. (c k l z).2,λ k l z. (c k l z).3,
+    λ k l z. (c k l z).4,λ k l z. (c k l z).5,λ k l z. (c k l z).6,λ k l z. (c k l z).7,
+    λ k l z. (c k l z).8,λ k l z. (c k l z).9,λ k l z. (c k l z).10,λ k l z. (c k l z).11,
+    λ k l z. (c k l z).12,λ k l z. (c k l z).13,λ k l z. (c k l z).14,λ k l z. (c k l z).15,
+    λ k l z. (m k l z).10,λ k l z. (m k l z).11),
+   (λ k l z. (m k l z).2,λ k l z. (m k l z).3,λ k l z. (m k l z).4,λ k l z. (m k l z).5,
+    λ k l z. (m k l z).6,λ k l z. (m k l z).7,λ k l z. (m k l z).8,λ k l z. (m k l z).9,
+    λ k l z. (m k l z).0,λ k l z. (m k l z).1,outputs.0,outputs.1,outputs.2,seed.0,seed.1),
+   outputs.3,outputs.4,outputs.5,outputs.6,outputs.7)
+
+pub recover : (rom : List ℕ) (keys : Inputs) (beam cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) (j n x : ℕ) (h : Installed rom keys c d j n x) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom →
+  Code rom → c.pc ≡ 0xF000 → DelayCode rom → From sys c d 1028 → Contact rom keys c d beam →
+  let b = bus rom keys in let s = run Machine b j c d in let a = car s.1.ram x in
+  1056 ≤ j → s.0.pc ≡ TOP → (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  let o = release (run Machine b (h.0.3 clean over).0 s.0 s.1).1.beam in
+  let t = λ (i : ℕ). tick rom keys c d (j + (h.0.0.0 + i)) in
+  let epoch = anchor rom keys c d in
+  Origin beam epoch → Board beam cpu → Switches beam epoch first (distance first o) →
+  Hardware beam first (distance first o) t
+recover rom keys beam cpu sys c d j n x h bound reset wired init graph boot entry code live contact
+    late top clean over origin board switches =
+  let b = bus rom keys in let s = run Machine b j c d in
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  let o = release (run Machine b (h.0.3 clean over).0 s.0 s.1).1.beam in
+  let t = λ (i : ℕ). tick rom keys c d (j + (h.0.0.0 + i)) in
+  let epoch = anchor rom keys c d in
+  let previous = history rom keys beam cpu sys c d j n x h bound reset wired init graph boot entry
+    code live contact late top clean over in
+  let count = distance first o in
+  let seed = disarmed beam cpu epoch first origin board switches.0
+    (earlier beam epoch first count switches) previous in
+  let get : (i : ℕ) → 6 * epoch ≤ t i = λ i.
+    let a = j + (h.0.0.0 + i) in
+    omega only ((times rom keys c d bound reset wired).0 a,
+      advance rom keys c d bound reset wired 272 (suc a) (omega only late),late) in
+  after beam epoch first count t (omega only (previous.1,previous.3)) (get 225) (get 267) switches seed
+
+pub position : (rom : List ℕ) (keys : Inputs) (beam cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) (j n x : ℕ) (lane : Lane rom keys c d j n x) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom →
+  Code rom → c.pc ≡ 0xF000 → Program rom → DelayCode rom → From sys c d 1028 → Contact rom keys c d beam →
+  let h = lane.0 in let b = bus rom keys in let s = run Machine b j c d in let a = car s.1.ram x in
+  1056 ≤ j → s.0.pc ≡ TOP → (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  let o = release (run Machine b (h.0.3 clean over).0 s.0 s.1).1.beam in
+  let t = λ (i : ℕ). tick rom keys c d (j + (h.0.0.0 + i)) in
+  let epoch = anchor rom keys c d in
+  Origin beam epoch → Board beam cpu → Electrical beam → Switches beam epoch first (distance first o) →
+  Positioning beam first o t
+position rom keys beam cpu sys c d j n x lane bound reset wired init graph boot entry program code live contact
+    late top clean over origin board electrical switches =
+  let hw = recover rom keys beam cpu sys c d j n x lane.0 bound reset wired init graph boot entry
+    code live contact late top clean over origin board switches in
+  let writes = commands rom keys beam cpu sys c d j n x lane bound reset wired program code live
+    (omega only late) clean over in
+  installed rom keys c d bound reset wired code init j n x lane.0 clean over beam cpu origin graph
+    contact board electrical writes hw

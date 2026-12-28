@@ -1,0 +1,100 @@
+-- Lift an instruction-final output law through all the intermediate
+-- accesses of an instruction. A monitor need only survive reads, writes
+-- with A7 set, and writes for which the last-cycle law is available.
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, false, true, ℕ, ◌%◌, ◌+◌, ◌≡◌, ◌≤◌
+from native.List use get_or
+from std.Path use ap, ◌∙◌
+from Rattle.cpu.types use
+    Cpu, Instr, ReadImm, ReadMem, Store, ModifyMem, ModifyA, OneByte, Branch, Pha, Php, Pla, Plp, Jmp, JmpInd, Jsr,
+    Rts, Rti, Brk, Mode, Zp, ZpX, ZpY, Abs, AbsX, AbsY, IndX, IndY
+from Rattle.cpu.specs.Step use Bus, ahead, exec, find, step, stack
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.types use lift-State as State
+from Rattle.dragster.specs.Abstract use Holds, Fits
+from Rattle.dragster.specs.BeamTime use private_page, final_only, final_at
+
+abbrev pub Laws : {D : Type 0} → Bus D → (D → Type 0) → (D → Type 0) → Type 0
+Laws {D} b P Last =
+  ((d : D) (a : ℕ) → P d → P (b.after_read d a)) ×
+  ((d : D) (a v : ℕ) → P d → 128 ≤ a % 256 → P (b.after_write d a v)) ×
+  ((d : D) (a v : ℕ) → P d → Last (b.after_write d a v) → P (b.after_write d a v))
+
+addresses : {D : Type 0} (b : Bus D) (P Last : D → Type 0) → Laws b P Last →
+  (w : Bool) (m : Mode) (c : Cpu) (d : D) → P d → P (find b w m c d).bus
+addresses b P Last law w Zp c d prev = grind only (law.0, prev)
+addresses b P Last law w ZpX c d prev = grind only (law.0, prev)
+addresses b P Last law w ZpY c d prev = grind only (law.0, prev)
+addresses b P Last law w Abs c d prev = grind only (law.0, prev)
+addresses b P Last law w AbsX c d prev = grind only (law.0, prev)
+addresses b P Last law w AbsY c d prev = grind only (law.0, prev)
+addresses b P Last law w IndX c d prev = grind only (law.0, prev)
+addresses b P Last law w IndY c d prev = grind only (law.0, prev)
+
+indexed : (v : ℕ) (x : Option ℕ) (i : ℕ) → Fits x i → private_page ZpX v x ≡ true →
+  128 ≤ (v + i) % 256
+indexed v None i h ok = absurd (grind_qf only ok)
+indexed v (Some x) i h ok = grind_qf only (h, ok)
+
+internal : {D : Type 0} (b : Bus D) (m : Mode) (c : Cpu) (d : D) (s : State) → Holds s c →
+  private_page m (b.value d (ahead c.pc 1)) s.x ≡ true → 128 ≤ (find b true m c d).addr % 256
+internal b Zp c d s h ok = grind_qf only ok
+internal b ZpX c d s h ok = omega only (indexed (b.value d (ahead c.pc 1)) s.x c.x h.2 ok)
+internal b ZpY c d s h ok = absurd (grind_qf only ok)
+internal b Abs c d s h ok = absurd (grind_qf only ok)
+internal b AbsX c d s h ok = absurd (grind_qf only ok)
+internal b AbsY c d s h ok = absurd (grind_qf only ok)
+internal b IndX c d s h ok = absurd (grind_qf only ok)
+internal b IndY c d s h ok = absurd (grind_qf only ok)
+
+pushes : (s : State) (sp : Option ℕ) (i : ℕ) → Fits sp i → final_only Jsr 0 (record s { s = sp }) ≡ true →
+  (128 ≤ stack i % 256) × (128 ≤ stack (i + 255) % 256)
+pushes s None i h ok = absurd (grind_qf only ok)
+pushes s (Some x) i h ok = grind_qf only (h, ok)
+
+carry : {D : Type 0} (b : Bus D) (P Last : D → Type 0) → Laws b P Last →
+  (i : Instr) (c : Cpu) (d : D) (s : State) → Holds s c → P d →
+  final_only i (b.value d (ahead c.pc 1)) s ≡ true → Last (exec b i c d).bus → P (exec b i c d).bus
+carry b P Last law (ReadImm op) c d s h prev ok end = grind only (law.0, prev)
+carry b P Last law (ModifyA op) c d s h prev ok end = grind only (law.0, prev)
+carry b P Last law (OneByte op) c d s h prev ok end = grind only (law.0, prev)
+carry b P Last law (Branch test) c d s h prev ok end = grind only (law.0, prev)
+carry b P Last law Pla c d s h prev ok end = grind only (law.0, prev)
+carry b P Last law Plp c d s h prev ok end = grind only (law.0, prev)
+carry b P Last law Jmp c d s h prev ok end = grind only (law.0, prev)
+carry b P Last law JmpInd c d s h prev ok end = grind only (law.0, prev)
+carry b P Last law Rts c d s h prev ok end = grind only (law.0, prev)
+carry b P Last law Rti c d s h prev ok end = grind only (law.0, prev)
+carry b P Last law (ReadMem op m) c d s h prev ok end =
+  grind only (law.0, addresses b P Last law false m c d prev)
+carry b P Last law (Store reg m) c d s h prev ok end =
+  grind only (law.2, addresses b P Last law true m c d prev, end)
+carry b P Last law (ModifyMem op m) c d s h prev ok end =
+  grind only (law.0, law.1, addresses b P Last law true m c d prev, internal b m c d s h ok)
+carry b P Last law Pha c d s h prev ok end = grind only (law.0, law.2, prev, end)
+carry b P Last law Php c d s h prev ok end = grind only (law.0, law.2, prev, end)
+carry b P Last law Jsr c d s h prev ok end =
+  grind only (law.0, law.1, prev, pushes s s.s c.s h.4 ok)
+carry b P Last law Brk c d s h prev ok end = absurd (grind_qf only ok)
+
+pub monitor : {D : Type 0} (b : Bus D) (P Last : D → Type 0) → Laws b P Last →
+  (rom : List ℕ) (c : Cpu) (d : D) (s : State) → Holds s c →
+  b.value d c.pc ≡ get_or rom (s.pc % 2048) 0 % 256 →
+  b.value (b.after_read d c.pc) (ahead c.pc 1) ≡ get_or rom (s.pc % 2048 + 1) 0 % 256 →
+  final_at rom s ≡ true → P d → Last (step D b c d).1 → P (step D b c d).1
+monitor {D} b P Last law rom c d s h op addr ok prev =
+  let f = b.after_read d c.pc in
+  let test : ℕ → ℕ → Bool = λ k v. elim (decode k) [ None ↦ false | Some i ↦ final_only i v s ] in
+  let safe : test (b.value d c.pc) (b.value f (ahead c.pc 1)) ≡ true =
+    ap (λ k. test k (b.value f (ahead c.pc 1))) op ∙ ap (test (get_or rom (s.pc % 2048) 0 % 256)) addr ∙ ok in
+  cases (decode (b.value d c.pc)) safe prev
+  where
+    cases : (o : Option Instr) →
+      let f = b.after_read d c.pc in
+      let r : Cpu × D × Option ℕ = elim o [
+        None ↦ (c, f, None)
+      | Some i ↦ let z = exec b i c f in (z.cpu, z.bus, Some z.cycles)
+      ] in
+      elim o [ None ↦ false | Some i ↦ final_only i (b.value f (ahead c.pc 1)) s ] ≡ true →
+      P d → Last r.1 → P r.1
+    cases None safe old = absurd (grind_qf only safe)
+    cases (Some i) safe old = carry b P Last law i c (b.after_read d c.pc) s h (law.0 d c.pc old) safe

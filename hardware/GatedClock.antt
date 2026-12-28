@@ -1,0 +1,946 @@
+-- A first sync can change the CPU divider's slave nodes. Derive the
+-- running clock forwards from that event, allowing later RSYNC writes.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, true, false, not, refl, eqb, cond, ℕ, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌≤◌, ◌<◌, ◌&&◌, ◌||◌, ◌⊎◌, inl, inr
+from std.Path use ap, fun_ext, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use
+  Wire, clocked, bank, orbit, attach, CpuNet, CpuEdge, cpu-low, cpu-edge, third, Divider, Logic, Master, Slave, HoldA, HoldB,
+  high, sense, Phase, Color, color, divider-low, divider-high, Four, four, At, count, zero-six,
+  Certificate, terminal, shift, retain-word, transfer, CpuTrace, Trace, CpuFour, Window,
+  exists-trace, line as horizontal, start as idle, lanes
+from Rattle.dragster.crate.proofs.Pads use ResetSync
+from Rattle.dragster.crate.proofs.FreeClock use
+  Clock, skip, Hit, wave, origin as index, latest, parity, prepare, found, Before
+from Rattle.dragster.crate.proofs.BoardSync use line, middle
+from Rattle.dragster.crate.proofs.StartupLock use Reset, at-reset
+from Rattle.dragster.crate.proofs.PhaseLock use Origin
+
+choose : {A : Type 0} (b : Bool) → (b ≡ true → A) → (b ≡ false → A) → A
+choose true a b = a refl
+choose false a b = b refl
+
+-- Net equations are evaluated on the generated channel lists. Dynamic
+-- counter nodes are checked when their respective transmission gates open.
+pub record Net (v : Wire) : Type 0 where
+  pub cpu : CpuNet v
+  pub div : Divider v
+  pub mask : v 1131 ≡ sense v 1131
+  pub rs : ResetSync v
+
+pub record Low (v : Wire) : Type 0 where
+  pub net : Net v
+  pub pin : v 2461 ≡ false
+  pub logic : Logic v
+  pub master : v 2057 ≡ true → Master v
+  pub slave : v 693 ≡ true → Slave v
+
+-- The first two cross-coupled slave pairs have asynchronous pulldowns
+-- 2799 and 4217. Charge retention applies only with 1849 inactive.
+-- RSYNC can similarly override both horizontal latch pairs and set 58.
+pub record Gate (u h v : Wire) : Type 0 where
+  pub before : Low u
+  pub top : Net h
+  pub after : Low v
+  pub pin : h 2461 ≡ true
+  pub clock : (h 2648 ≡ high h 2648) × (h 1817 ≡ high h 1817)
+  pub masters : (h 174 ≡ u 174) × (h 109 ≡ u 109) × (h 1151 ≡ u 1151) × (h 1367 ≡ u 1367)
+  pub slaves : v 1849 ≡ false → (v 846 ≡ h 846) × (v 1968 ≡ h 1968)
+  pub rise : h 826 ≡ false → (h 615 ≡ u 615) × (h 487 ≡ u 487) × (h 56 ≡ true → h 58 ≡ u 58)
+  pub fall : v 826 ≡ false → (v 56 ≡ h 56) × (v 398 ≡ h 398) × (v 56 ≡ true → v 58 ≡ h 58)
+  pub a : v 2057 ≡ false → HoldA u v
+  pub b : v 826 ≡ false → v 693 ≡ false → HoldB u v
+  pub decode : v 693 ≡ true → h 1899 ≡ v 1899
+
+abbrev pub Laws : (ℕ → Wire) → Type 0
+Laws s = (i : ℕ) → Gate (s (1 + 2 * i)) (s (2 + 2 * i)) (s (3 + 2 * i))
+
+-- Use the board cable to discharge this equality.
+abbrev pub Delay : (ℕ → Wire) → Type 0
+Delay s = (i : ℕ) → s (i + 1) 124 ≡ s i 1123
+
+-- CLK0 high still drives 846 through 174, even while 1849 masks 1968.
+-- At CLK0 low the same pulse unconditionally sets (846,1968) to (1,0).
+pub gated : (u h v : Wire) → Gate u h v →
+  (h 846 ≡ third u) × (h 1968 ≡ (u 846 && not (h 1849))) ×
+  (u 1123 ≡ not (u 846)) × (h 1123 ≡ not (u 846 || third u)) ×
+  (v 846 ≡ (h 846 || v 1849)) × (v 1968 ≡ (h 1968 && not (v 1849)))
+gated u h v g =
+  let p = cpu-low u g.before.net.cpu g.before.pin in
+  let q = g.top.cpu in let r = g.after.net.cpu in
+  let a : h 1942 ≡ not (h 2461) = q.0 in
+  let b : h 1132 ≡ not (h 1942) = q.1 in
+  let c : h 846 ≡ not (h 174 && h 1132 || h 1465) = q.10 in
+  let d : h 1465 ≡ not (h 109 && h 1132 || h 1849 || h 846) = q.11 in
+  let e : h 1968 ≡ not (h 1288 || h 1367 && h 1132 || h 1849) = q.12 in
+  let f : h 1288 ≡ not (h 1151 && h 1132 || h 1968) = q.13 in
+  let j : h 1318 ≡ not (h 846 || h 1151) = q.18 in
+  let k : h 1471 ≡ not (h 1318) = q.20 in
+  let l : h 1123 ≡ not (h 1471 || h 2229) = q.22 in
+  let up : h 1132 ≡ true = grind_qf only (a,b,g.pin) in
+  let x : h 846 ≡ third u = grind_qf only (up,c,d,g.masters.0,g.masters.1,p.0,p.1) in
+  let m : v 1942 ≡ not (v 2461) = r.0 in
+  let n : v 1132 ≡ not (v 1942) = r.1 in
+  let o : v 846 ≡ not (v 174 && v 1132 || v 1465) = r.10 in
+  let t : v 1465 ≡ not (v 109 && v 1132 || v 1849 || v 846) = r.11 in
+  let w : v 1968 ≡ not (v 1288 || v 1367 && v 1132 || v 1849) = r.12 in
+  (x,grind_qf only (up,e,f,g.masters.2,g.masters.3,p.2,p.3),p.4,
+   grind_qf only (x,j,k,l,q.23,g.masters.2,p.2),
+   choose (v 1849) (λ on. grind_qf only (m,n,o,t,g.after.pin,on))
+     (λ off. grind_qf only (off,(g.slaves off).0)),
+   choose (v 1849) (λ on. grind_qf only (w,on))
+     (λ off. grind_qf only (off,(g.slaves off).1)))
+
+pulse : (v : Wire) → Net v → v 1849 ≡ (not (v 56 || v 398) && not (v 1899))
+pulse v s =
+  let a : v 2371 ≡ not (v 693 && v 1131) = s.cpu.2 in
+  let b : v 1849 ≡ not (v 2371) = s.cpu.3 in
+  let c : v 1131 ≡ not (v 1899 || v 693 && false) = s.mask in
+  let d : v 693 ≡ not (v 56 || v 398) = s.div.17 in
+  grind_qf only (a,b,c,d)
+
+-- A regular edge is now a consequence of the two gated updates.
+abbrev Safe : Wire → Wire → Wire → Type 0
+Safe u h v = (h 1849 ≡ true → third u ≡ true) × (v 1849 ≡ true → third u ≡ true)
+
+edge : (u h v : Wire) → Gate u h v → Safe u h v → CpuEdge u h v
+edge u h v g ok =
+  let p = gated u h v g in let m = g.masters in
+  (g.before.net.cpu,g.top.cpu,m.0,m.1,m.2,m.3,
+   grind_qf only (p.0,p.4,ok.1),grind_qf only (p.1,p.5,ok.1))
+
+persist : (u h v : Wire) → Gate u h v → h 1849 ≡ true → v 826 ≡ false → v 1849 ≡ true
+persist u h v g on idle =
+  let a = g.fall idle in
+  let b : v 693 ≡ not (v 56 || v 398) = g.after.net.div.17 in
+  let enabled : v 693 ≡ true = grind_qf only (on,pulse h g.top,a.0,a.1,b) in
+  grind_qf only (on,pulse h g.top,a.0,a.1,g.decode enabled,pulse v g.after.net)
+
+off : (u h v : Wire) → Gate u h v → v 826 ≡ false → v 693 ≡ false → Safe u h v
+off u h v g idle closed =
+  let a = g.fall idle in
+  let b : v 693 ≡ not (v 56 || v 398) = g.after.net.div.17 in
+  (λ on. grind_qf only (on,pulse h g.top,a.0,a.1,b,closed),
+   λ on. grind_qf only (on,pulse v g.after.net,b,closed))
+
+rs : (v : Wire) → Net v → v 826 ≡ true → (v 1123 ≡ false) × (v 1817 ≡ false)
+rs v s on =
+  let d : v 826 ≡ not (v 947 || v 2304 || v 1817 || v 2659 || v 2099 ||
+    v 1917 || v 1123 || v 465 || v 2454) = s.rs in
+  (grind_qf only (d,on),grind_qf only (d,on))
+
+forced : (v : Wire) → Divider v → v 826 ≡ true →
+  (v 56 ≡ true) × (v 398 ≡ true) × (v 58 ≡ true) × (v 615 ≡ false) × (v 487 ≡ false)
+forced v d on =
+  let a : v 56 ≡ not (v 615 && v 1132 || v 1043) = d.3 in
+  let b : v 1043 ≡ not (v 56 || v 826 || v 597 && v 1132) = d.4 in
+  let c : v 398 ≡ not (v 567 || v 487 && v 1132) = d.5 in
+  let e : v 567 ≡ not (v 398 || v 826 || v 575 && v 1132) = d.6 in
+  let f : v 615 ≡ not (v 826 || v 597 || v 1642) = d.7 in
+  let g : v 487 ≡ not (v 826 || v 2012 || v 575) = d.9 in
+  let i : v 674 ≡ not (v 56) = d.19 in
+  let j : v 58 ≡ not (v 674 || v 2629) = d.20 in
+  let k : v 2629 ≡ not (v 58 || v 826) = d.21 in
+  let x : v 56 ≡ true = grind_qf only (a,b,f,on) in
+  (x,grind_qf only (c,e,g,on),grind_qf only (x,i,j,k,on),
+   grind_qf only (on,f),grind_qf only (on,g))
+
+-- The time index counts colours since the synchronising low sample.
+-- At a normal group boundary n further shifts precede the terminal
+-- group. Its final colour must again end at index 0 modulo 3.
+abbrev Mark : Wire → ℕ → Type 0
+Mark v i = (v 846 ≡ eqb (i % 3) 0) × (v 1968 ≡ eqb (i % 3) 1)
+
+abbrev Countdown : Wire → ℕ → Type 0
+Countdown u j = (n : ℕ) × Certificate (count u) n × ((j + 4 * n) % 3 ≡ 0)
+
+-- Between the master and slave transfers remember the actual master
+-- sample. A forced master instead carries a clear to the next boundary.
+abbrev Pending : Wire → ℕ → Type 0
+Pending u j =
+  ((u 1899 ≡ false) × (j % 3 ≡ 0)) ⊎
+  ((p : Wire) × Logic p × Master p × (p 2057 ≡ true) × (p 58 ≡ false) × HoldA p u × Countdown p j)
+
+abbrev Scan : Wire → ℕ → Type 0
+Scan u i = u 826 ≡ false →
+  (Phase u × Countdown u (i + 4)) ⊎
+  ((u 56 ≡ false) × (u 398 ≡ true) × Countdown u (i + 3)) ⊎
+  ((u 56 ≡ true) × (u 398 ≡ true) × Pending u (i + 2)) ⊎
+  ((u 56 ≡ true) × (u 398 ≡ false) × Pending u (i + 1))
+
+-- Recover the countdown from Tia.line on its constructed, idle trace.
+-- The witness is only used to obtain this closed fact about six bits.
+certificate : (b : ℕ → Wire) (w : ℕ → ℕ → Wire) (n k : ℕ) →
+  Trace b w → Phase (b n) → Window b w (suc n) k → Certificate (count (b n)) k
+certificate b w n zero tr phase win =
+  let t = four (b n) (w n 0) (w n 1) (w n 2) (w n 3) (w n 4) (w n 5) (w n 6) (b (suc n)) (tr n) phase in
+  (sym t.2 ∙ win.2,sym t.1 ∙ win.1)
+certificate b w n (suc k) tr phase win =
+  let t = four (b n) (w n 0) (w n 1) (w n 2) (w n 3) (w n 4) (w n 5) (w n 6) (b (suc n)) (tr n) phase in
+  (sym t.2 ∙ win.0.0,subst (λ x. Certificate x k) t.1 (certificate b w (suc n) k tr t.0 win.1))
+
+line-certificate : Certificate zero-six 56
+line-certificate =
+  let first = exists-trace.1 in
+  let win = (horizontal idle lanes 0 exists-trace.0 first).1 in
+  subst (λ x. Certificate x 56) first.1 (certificate idle lanes 0 56 exists-trace.0 first.0 win)
+
+start : (v : Wire) (j : ℕ) → count v ≡ zero-six → j % 3 ≡ 0 → Countdown v (j + 4)
+start v j word time =
+  let cert : Certificate zero-six 56 = line-certificate in
+  (56,subst (λ x. Certificate x 56) (sym word) cert,omega only time)
+
+mark : (u h v : Wire) (i : ℕ) → Gate u h v → Mark u i → Safe u h v → Mark v (suc i)
+mark u h v i g old ok =
+  let step = cpu-edge u h v (edge u h v g ok) g.before.pin g.pin ok.0 in
+  let turn : suc i % 3 ≡ cond (eqb (i % 3) 2) 0 (suc (i % 3)) = grind_qf in
+  let small : i % 3 < 3 = omega in
+  (grind_qf only (turn,small,step.0,old.0,old.1),grind_qf only (turn,small,step.1,old.0))
+
+time : (v : Wire) (i : ℕ) → Mark v i → suc i % 3 ≡ 0 → third v ≡ true
+time v i m eq =
+  let rem : i % 3 ≡ 2 = omega only eq in
+  grind_qf only (m.0,m.1,rem)
+
+hold : (p q v : Wire) → HoldA p q → HoldA q v → HoldA p v
+hold p q v a b =
+  (b.0 ∙ a.0,b.1 ∙ a.1,b.2 ∙ a.2,b.3 ∙ a.3,b.4 ∙ a.4,b.5 ∙ a.5,b.6 ∙ a.6)
+
+keep : (u v : Wire) (j : ℕ) → HoldA u v → Pending u j → Pending v j
+keep u v j h old =
+  elim old [
+    inl reset ↦ inl (h.6 ∙ reset.0,reset.1)
+  | inr p ↦ inr (p.0,p.1,p.2,p.3,p.4,hold p.0 u v p.5 h,p.6) ]
+
+-- Node 406 masks all six slave outputs when the held master requests
+-- a reset. No initial values of the horizontal counter are used.
+cleared : (v : Wire) → Logic v → v 406 ≡ true → count v ≡ zero-six
+cleared v s on =
+  let a : v 1267 ≡ not (v 406) = s.0 in
+  let b : v 232 ≡ not (v 1267 || v 2057 && false) = s.2 in
+  let c : v 2408 ≡ not (v 232 || v 953 || v 2057 && false) = s.12 in
+  let d : v 1011 ≡ not (v 2057 && false || v 232 || v 701) = s.13 in
+  let e : v 1103 ≡ not (v 2057 && false || v 906 || v 232) = s.14 in
+  let f : v 1275 ≡ not (v 232 || v 1293 || v 2057 && false) = s.15 in
+  let g : v 226 ≡ not (v 2057 && false || v 1631 || v 232) = s.16 in
+  let h : v 2339 ≡ not (v 232 || v 1213) = s.17 in
+  grind_qf only (a,b,on,c,d,e,f,g,h)
+
+-- A low at a group boundary either loads the next word or completes
+-- one of the two clear paths. In the latter case the countdown restarts
+-- at 56, since a whole line has 57 groups and 228 is divisible by 3.
+abbrev Boundary : Wire → Wire → Wire → ℕ → Type 0
+Boundary u h v i = Safe u h v × Countdown v (suc i + 4)
+
+load : (u h v p : Wire) (i n : ℕ) → Gate u h v → Mark u i → v 693 ≡ true →
+  (count v ≡ shift (count p)) →
+  v 406 ≡ terminal (count p) → Certificate (count p) n → (i + 1 + 4 * n) % 3 ≡ 0 → Boundary u h v i
+load u h v p i zero g m enabled word clear cert stamp =
+  let ok = time u i m (omega only stamp) in
+  ((λ _. ok,λ _. ok),start v (suc i) (word ∙ cert.1) (omega only stamp))
+load u h v p i (suc n) g m enabled word clear cert stamp =
+  let latch : v 406 ≡ not (v 693 && v 1899) = (g.after.slave enabled).6 in
+  let held : v 1899 ≡ true = grind_qf only (enabled,latch,clear,cert.0) in
+  let ok : Safe u h v =
+    (λ on. grind_qf only (on,pulse h g.top,g.decode enabled,held),
+     λ on. grind_qf only (on,pulse v g.after.net,held)) in
+  (ok,(n,subst (λ x. Certificate x n) (sym word) cert.1,omega only stamp))
+
+boundary : (u h v : Wire) (i : ℕ) → Gate u h v → Mark u i → v 693 ≡ true →
+  v 2057 ≡ false → Pending u (i + 1) → Boundary u h v i
+boundary u h v i g m enabled shut old =
+  let e = g.a shut in let s = g.after.slave enabled in
+  elim old [
+    inl reset ↦
+      let gate : v 406 ≡ not (v 693 && v 1899) = s.6 in
+      let on : v 406 ≡ true = grind_qf only (gate,enabled,e.6,reset.0) in
+      let ok = time u i m (omega only reset.1) in
+      ((λ _. ok,λ _. ok),start v (suc i) (cleared v g.after.logic on) (omega only reset.1))
+  | inr p ↦
+      let t = transfer p.0 v p.1 p.2 p.3 p.4 (hold p.0 u v p.5 e) g.after.logic s enabled in
+      load u h v p.0 i p.6.0 g m enabled t.0 t.1 p.6.1 p.6.2 ]
+
+abbrev Step : Wire → Wire → Wire → ℕ → Type 0
+Step u h v i = Safe u h v × Scan v (suc i)
+
+normal : (u h v : Wire) (i : ℕ) → Gate u h v → Mark u i → Scan u i →
+  u 826 ≡ false → h 826 ≡ false → v 826 ≡ false → Step u h v i
+normal u h v i g m scan quiet mid idle =
+  let a = g.rise mid in let b = g.fall idle in
+  let low : Divider v × (v 2461 ≡ false) × (v 826 ≡ false) = (g.after.net.div,g.after.pin,idle) in
+  let c : Color u h v =
+    ((g.before.net.div,g.before.pin,quiet),g.top.div,g.pin,mid,a.0,a.1,b.0,b.1,low) in
+  let turn = color u h v c in
+  let pins = divider-low v low in
+  let fixed = λ (shut : v 693 ≡ false).
+    retain-word u v g.before.logic g.after.logic (g.b idle shut) in
+  elim (scan quiet) [
+    inl p ↦
+      let x : v 56 ≡ false = turn.0 ∙ p.0.1 in
+      let y : v 398 ≡ true = turn.1 ∙ ap not p.0.0 in
+      let z : v 693 ≡ false = grind_qf only (pins.2,y) in
+      let cert = subst (λ w. Certificate w p.1.0) (sym (fixed z)) p.1.1 in
+      (off u h v g idle z,λ _. inr (inl (x,y,(p.1.0,cert,omega only p.1.2))))
+  | inr rest ↦ elim rest [
+      inl q ↦
+        let x : v 56 ≡ true = turn.0 ∙ q.1 in
+        let y : v 398 ≡ true = turn.1 ∙ ap not q.0 in
+        let z : v 693 ≡ false = grind_qf only (pins.2,y) in
+        let clk : v 2057 ≡ true = grind_qf only (pins.3,x,y) in
+        let reset = b.2 x ∙ a.2 (sym b.0 ∙ x) ∙ (divider-low u c.0).4 q.0 in
+        let cert = subst (λ w. Certificate w q.2.0) (sym (fixed z)) q.2.1 in
+        let next : Pending v (suc i + 2) = inr (v,g.after.logic,g.after.master clk,clk,reset,
+          (refl,refl,refl,refl,refl,refl,refl),(q.2.0,cert,omega only q.2.2)) in
+        (off u h v g idle z,λ _. inr (inr (inl (x,y,next))))
+    | inr last ↦ elim last [
+        inl r ↦
+          let x : v 56 ≡ true = turn.0 ∙ r.1 in
+          let y : v 398 ≡ false = turn.1 ∙ ap not r.0 in
+          let z : v 693 ≡ false = grind_qf only (pins.2,x) in
+          let held = g.a (grind_qf only (pins.3,y)) in
+          let next : Pending v (suc i + 1) = subst (Pending v) omega (keep u v (i + 2) held r.2) in
+          (off u h v g idle z,λ _. inr (inr (inr (x,y,next))))
+      | inr s ↦
+          let x : v 56 ≡ false = turn.0 ∙ s.1 in
+          let y : v 398 ≡ false = turn.1 ∙ ap not s.0 in
+          let enabled : v 693 ≡ true = grind_qf only (pins.2,x,y) in
+          let step = boundary u h v i g m enabled (grind_qf only (pins.3,x)) s.2 in
+          (step.0,λ _. inl ((x,y),step.1)) ] ] ]
+
+-- If either half of the outgoing colour carries RSYNC, the PH0 and
+-- delayed CLK2 gates place it at CPU phase 0. A low-only strobe also
+-- zeros 615 and 487, so both horizontal bits stay high on the rise.
+reset-high : (u h v : Wire) → Gate u h v → h 124 ≡ u 1123 → h 826 ≡ true → u 1123 ≡ false
+reset-high u h v g wire on =
+  let a : h 2648 ≡ not (h 124) = g.clock.0 in
+  let b : h 1817 ≡ not (h 2648) = g.clock.1 in
+  grind_qf only ((rs h g.top on).1,a,b,wire)
+
+force-top : (u h v : Wire) → Gate u h v → (u 826 ≡ true) ⊎ (h 826 ≡ true) →
+  (h 56 ≡ true) × (h 398 ≡ true) × (h 58 ≡ true)
+force-top u h v g reset =
+  choose (h 826)
+    (λ on. let set = forced h g.top.div on in (set.0,set.1,set.2))
+    (λ mid.
+      let on : u 826 ≡ true = elim reset [ inl e ↦ e | inr e ↦ grind_qf only (e,mid) ] in
+      let set = forced u g.before.net.div on in
+      let top = divider-high h g.top.div g.pin mid in
+      let a = g.rise mid in
+      let x : h 56 ≡ true = top.0 ∙ ap not (a.0 ∙ set.3) in
+      (x,top.1 ∙ ap not (a.1 ∙ set.4),a.2 x ∙ set.2))
+
+discharge : (v : Wire) → Low v → v 56 ≡ true → v 398 ≡ true → v 58 ≡ true →
+  Master v × (v 1899 ≡ false)
+discharge v p x y z =
+  let d = p.net.div in
+  let a : v 1043 ≡ not (v 56 || v 826 || v 597 && v 1132) = d.4 in
+  let b : v 567 ≡ not (v 398 || v 826 || v 575 && v 1132) = d.6 in
+  let c : v 2057 ≡ not (v 1043 || v 567) = d.18 in
+  let write : v 2057 ≡ true = grind_qf only (a,b,c,x,y) in
+  let gate : v 1899 ≡ not (v 2057 && (v 58 || v 423 || v 2142)) = (p.master write).6 in
+  (p.master write,grind_qf only (gate,write,z))
+
+restart : (u h v : Wire) (i : ℕ) → Gate u h v → Mark u i → h 124 ≡ u 1123 →
+  (u 826 ≡ true) ⊎ (h 826 ≡ true) → v 826 ≡ false → Step u h v i
+restart u h v i g m wire reset idle =
+  let early = force-top u h v g reset in
+  let low : u 1123 ≡ false = elim reset [
+    inl e ↦ (rs u g.before.net e).0 | inr e ↦ reset-high u h v g wire e ] in
+  let rem : i % 3 ≡ 0 = grind_qf only (m.0,low,(gated u h v g).2) in
+  let b = g.fall idle in
+  let x = b.0 ∙ early.0 in let y = b.1 ∙ early.1 in
+  let pins = divider-low v (g.after.net.div,g.after.pin,idle) in
+  let clear = (discharge v g.after x y (b.2 x ∙ early.2)).1 in
+  let next : Pending v (suc i + 2) = inl (clear,omega only rem) in
+  (off u h v g idle (grind_qf only (pins.2,x)),λ _. inr (inr (inl (x,y,next))))
+
+-- A strobe beginning at v can mask a high-phase 1849. Node 826's
+-- own PH0 pulldown then forces the very same clock phase.
+step : (u h v : Wire) (i : ℕ) → Gate u h v → Mark u i → Scan u i → h 124 ≡ u 1123 → Step u h v i
+step u h v i g m old wire =
+  choose (v 826) (λ on.
+    let x = (forced v g.after.net.div on).0 in
+    let inactive : v 1849 ≡ false = grind_qf only (x,pulse v g.after.net) in
+    let a = gated u h v g in
+    let b = cpu-low v g.after.net.cpu g.after.pin in
+    let phase : third u ≡ true = grind_qf only ((rs v g.after.net on).0,b.4,a.0,a.4,inactive) in
+    ((λ _. phase,λ _. phase),λ idle. absurd (grind_qf only (on,idle))))
+    (λ idle. choose (u 826)
+      (λ on. restart u h v i g m wire (inl on) idle)
+      (λ quiet. choose (h 826)
+        (λ on. restart u h v i g m wire (inr on) idle)
+        (λ mid. normal u h v i g m old quiet mid idle)))
+
+-- Reindexing never cuts or extends the channel history.
+move : (u h v a b c : Wire) → u ≡ a → h ≡ b → v ≡ c → Gate u h v → Gate a b c
+move u h v a b c x y z g =
+  subst (Gate a b) z (subst (λ q. Gate a q v) y (subst (λ p. Gate p h v) x g))
+
+pub shifted : (s : ℕ → Wire) (n : ℕ) → Laws s → Laws (skip s n)
+shifted s n laws i =
+  let j = 3 * n + i in
+  let b = skip s n in
+  move (s (1 + 2 * j)) (s (2 + 2 * j)) (s (3 + 2 * j))
+    (b (1 + 2 * i)) (b (2 + 2 * i)) (b (3 + 2 * i))
+    (ap s omega) (ap s omega) (ap s omega) (laws j)
+
+sample : (s : ℕ → Wire) → Laws s → (i a b c : ℕ) →
+  a ≡ 1 + 2 * i → b ≡ 2 + 2 * i → c ≡ 3 + 2 * i → Gate (s a) (s b) (s c)
+sample s laws i a b c x y z =
+  move (s (1 + 2 * i)) (s (2 + 2 * i)) (s (3 + 2 * i)) (s a) (s b) (s c)
+    (ap s (sym x)) (ap s (sym y)) (ap s (sym z)) (laws i)
+
+abbrev cut : (ℕ → Wire) → ℕ → ℕ → Wire
+cut b k i = b (k + i)
+
+abbrev pub FromLow : (ℕ → Wire) → Type 0
+FromLow r = (i : ℕ) → Gate (r (2 * i)) (r (2 * i + 1)) (r (2 * i + 2))
+
+pub from-low : (s : ℕ → Wire) (o : ℕ) → o % 2 ≡ 1 → Laws s → FromLow (cut s o)
+from-low s o odd laws i =
+  sample s laws (o / 2 + i) (o + 2 * i) (o + (2 * i + 1)) (o + (2 * i + 2))
+    (omega only odd) (omega only odd) (omega only odd)
+
+-- RSYNC needs PH0 low, the buffered CLK2 low and the write latch.
+-- These hold at every sample from the switch equations alone.
+net-at : (s : ℕ → Wire) → Laws s → (j : ℕ) → 1 ≤ j → Net (s j)
+net-at s laws j pos =
+  let split : (j % 2 ≡ 1) ⊎ (j % 2 ≡ 0) = omega in
+  elim split [
+    inl odd ↦ (sample s laws (j / 2) j (j + 1) (j + 2)
+      (omega only odd) (omega only odd) (omega only odd)).before.net
+  | inr even ↦ (sample s laws (j / 2 - 1) (j - 1) j (j + 1)
+      (omega only (even,pos)) (omega only (even,pos)) (omega only (even,pos))).top ]
+
+pub high-idle : (s : ℕ → Wire) → Laws s → (j : ℕ) → 1 ≤ j → s j 1123 ≡ true → s j 826 ≡ false
+high-idle s laws j pos hi =
+  choose (s j 826) (λ on. grind_qf only ((rs (s j) (net-at s laws j pos) on).0,hi)) (λ e. e)
+
+pub unwritten : (s : ℕ → Wire) → Laws s → (j : ℕ) → 1 ≤ j → s j 947 ≡ true → s j 826 ≡ false
+unwritten s laws j pos read =
+  let d : s j 826 ≡ not (s j 947 || s j 2304 || s j 1817 || s j 2659 || s j 2099 ||
+    s j 1917 || s j 1123 || s j 465 || s j 2454) = (net-at s laws j pos).rs in
+  grind_qf only (d,read)
+
+pub clocked-idle : (s : ℕ → Wire) → Laws s → Delay s → (j : ℕ) → 2 ≤ j → j % 2 ≡ 0 →
+  s (j - 1) 1123 ≡ true → s j 826 ≡ false
+clocked-idle s laws wire j lo even hi =
+  let g = sample s laws (j / 2 - 1) (j - 1) j (j + 1)
+    (omega only (even,lo)) (omega only (even,lo)) (omega only (even,lo)) in
+  let a : s j 2648 ≡ not (s j 124) = g.clock.0 in
+  let b : s j 1817 ≡ not (s j 2648) = g.clock.1 in
+  let pin : s j 124 ≡ s (j - 1) 1123 = ap (λ t. s t 124) (omega only lo) ∙ wire (j - 1) in
+  choose (s j 826) (λ on. grind_qf only ((rs (s j) g.top on).1,a,b,pin,hi)) (λ e. e)
+
+delay : (b : ℕ → Wire) (o : ℕ) → Delay b → Delay (cut b o)
+delay b o wire i = ap (λ j. b j 124) omega ∙ wire (o + i)
+
+abbrev lo : (ℕ → Wire) → ℕ → Wire
+lo s i = s (2 * i)
+
+abbrev hi : (ℕ → Wire) → ℕ → Wire
+hi s i = s (2 * i + 1)
+
+pair : (s : ℕ → Wire) (i : ℕ) → FromLow s → Gate (lo s i) (hi s i) (lo s (suc i))
+pair s i laws = subst (Gate (lo s i) (hi s i)) (ap s omega) (laws i)
+
+-- The terminal slave produces the low sync on the very same wires.
+-- The high decoder needs just its closed master and the divider bits.
+abbrev pub Group : (ℕ → Wire) → Type 0
+Group s = Four (s 3) (s 4) (s 5) (s 6) (s 7) (s 8) (s 9) (s 10) (s 11)
+
+abbrev pub Seed : (ℕ → Wire) → Type 0
+Seed s = At (s 11) zero-six true × (s 11 1849 ≡ true)
+
+pub reference : (s : ℕ → Wire) → Laws s → Group s → Hit (s 3) → (s 10 1849 ≡ true) × Seed s
+reference s laws f hit =
+  let g = laws 4 in
+  let t = four (s 3) (s 4) (s 5) (s 6) (s 7) (s 8) (s 9) (s 10) (s 11) f hit.0 in
+  let clear = t.2 ∙ hit.1 in
+  let word : shift (count (s 3)) ≡ zero-six = grind_qf only hit.1 in
+  let on : s 11 693 ≡ true = grind_qf only ((divider-low (s 11) f.3.8).2,t.0.0,t.0.1) in
+  let gate : s 11 406 ≡ not (s 11 693 && s 11 1899) = f.8.6 in
+  let held : s 11 1899 ≡ false = grind_qf only (gate,clear,on) in
+  let q = g.fall f.3.8.2 in
+  (grind_qf only (pulse (s 10) g.top,q.0,q.1,g.decode on,held,t.0.0,t.0.1),
+   ((t.0,t.1 ∙ word,clear),grind_qf only (pulse (s 11) g.after.net,held,t.0.0,t.0.1)))
+
+abbrev State : (ℕ → Wire) → ℕ → Type 0
+State s i = Mark (lo s i) i × Scan (lo s i) i
+
+next : (s : ℕ → Wire) (i : ℕ) → FromLow s → Delay s → State s i →
+  Step (lo s i) (hi s i) (lo s (suc i)) i
+next s i laws wire old =
+  step (lo s i) (hi s i) (lo s (suc i)) i (pair s i laws) old.0 old.1 (wire (2 * i))
+
+advance : (s : ℕ → Wire) (i : ℕ) → FromLow s → Delay s → State s i → State s (suc i)
+advance s i laws wire old =
+  let p = next s i laws wire old in
+  (mark (lo s i) (hi s i) (lo s (suc i)) i (pair s i laws) old.0 p.0,p.1)
+
+state : (s : ℕ → Wire) → FromLow s → Delay s → State s 1 → (i : ℕ) → State s (suc i)
+state s laws wire init zero = init
+state s laws wire init (suc i) = advance s (suc i) laws wire (state s laws wire init i)
+
+-- After a clear or an RSYNC the same induction applies. Index zero
+-- is the first low of the synchronizing color, and index 1 its successor.
+forward : (s : ℕ → Wire) → FromLow s → Delay s → State s 1 → Clock (cut s 1)
+forward s laws wire init =
+  let u = λ (i : ℕ). cut s 1 (3 + 2 * i) in
+  let h = λ (i : ℕ). cut s 1 (4 + 2 * i) in
+  let at = λ (i : ℕ).
+    move (lo s (suc (suc i))) (hi s (suc (suc i))) (lo s (suc (suc (suc i))))
+      (u i) (h i) (u (suc i)) (ap s omega) (ap s omega) (ap s omega) (pair s (suc (suc i)) laws) in
+  let ok : (i : ℕ) → Safe (u i) (h i) (u (suc i)) = λ i.
+    let old = (next s (suc (suc i)) laws wire (state s laws wire init (suc i))).0 in
+    (λ on. ap (λ k. third (s k)) omega ∙ old.0 (ap (λ k. s k 1849) omega ∙ on),
+     λ on. ap (λ k. third (s k)) omega ∙ old.1 (ap (λ k. s k 1849) omega ∙ on)) in
+  ((λ i. edge (u i) (h i) (u (suc i)) (at i) (ok i),
+    λ i. ((at i).before.pin,(at i).pin,(ok i).0,persist (u i) (h i) (u (suc i)) (at i))),
+   time (lo s 2) 2 (state s laws wire init 1).0 refl)
+
+locked : (s : ℕ → Wire) → Laws s → Delay s → Seed s → State (cut s 11) 1
+locked s laws wire seed =
+  let p = gated (s 9) (s 10) (s 11) (laws 4) in
+  let init : State (cut s 11) 0 =
+    ((grind_qf only (p.4,seed.1),grind_qf only (p.5,seed.1)),
+     λ _. inl (seed.0.0,start (s 11) 0 seed.0.1 refl)) in
+  advance (cut s 11) 0 (from-low s 11 refl laws) (delay s 11 wire) init
+
+-- At the normal reference the running clock starts at sample 15.
+-- No assertion is made about any earlier six-sample waveform.
+pub clock : (s : ℕ → Wire) → Laws s → Delay s → Seed s → Clock (skip s 2)
+clock s laws wire seed =
+  let r = cut s 11 in
+  let e : cut r 1 ≡ skip s 2 = fun_ext (λ i. ap s omega) in
+  subst Clock e (forward r (from-low s 11 refl laws) (delay s 11 wire) (locked s laws wire seed))
+
+-- Work back just one colour from the terminal word. At 3 the counter
+-- cannot be masked to zero, so a sync cannot have forced 846 there.
+-- If 846 is high, the preceding low at 1 must have had PH0 high.
+no-clear : (v : Wire) → Low v → Hit v → v 1849 ≡ false
+no-clear v g hit =
+  let on : v 693 ≡ true = grind_qf only (g.net.div.17,hit.0.0,hit.0.1) in
+  let latch : v 406 ≡ not (v 693 && v 1899) = (g.slave on).6 in
+  choose (v 406)
+    (λ set. grind_qf only (ap terminal (cleared v g.logic set),hit.1))
+    (λ idle. grind_qf only (idle,latch,pulse v g.net))
+
+abbrev pub first : (ℕ → Wire) → ℕ
+first s = cond (s 3 846) 1 3
+
+-- Choose reset sampling points from the actual divider, before the
+-- pulse can shorten a high phase or stretch a low phase. In both
+-- cases the following high has arrived by 13.
+pub prefix : (s : ℕ → Wire) → Laws s → Delay s → Group s → Hit (s 3) → Seed s →
+  let k = first s in
+  (s k 1123 ≡ true) × (s (k + 3) 1123 ≡ false) × (s (k + 6) 1123 ≡ true) ×
+  (s 12 1123 ≡ false) × (s 13 1123 ≡ true)
+prefix s laws wire f hit seed =
+  let pre = gated (s 1) (s 2) (s 3) (laws 0) in
+  let quiet = no-clear (s 3) (laws 0).after hit in
+  let one = color (s 3) (s 4) (s 5) f.0 in
+  let two = color (s 5) (s 6) (s 7) f.1 in
+  let three = color (s 7) (s 8) (s 9) f.2 in
+  let a = off (s 3) (s 4) (s 5) (laws 1) f.0.8.2
+    (grind_qf only (one.1,hit.0.0,(divider-low (s 5) f.0.8).2)) in
+  let b = off (s 5) (s 6) (s 7) (laws 2) f.1.8.2
+    (grind_qf only (two.0,one.1,hit.0.0,(divider-low (s 7) f.1.8).2)) in
+  let c = off (s 7) (s 8) (s 9) (laws 3) f.2.8.2
+    (grind_qf only (three.0,two.1,one.0,hit.0.1,(divider-low (s 9) f.2.8).2)) in
+  let p = cpu-edge (s 3) (s 4) (s 5) (edge (s 3) (s 4) (s 5) (laws 1) a) f.0.0.1 f.0.2 a.0 in
+  let q = cpu-edge (s 5) (s 6) (s 7) (edge (s 5) (s 6) (s 7) (laws 2) b) f.1.0.1 f.1.2 b.0 in
+  let r = cpu-edge (s 7) (s 8) (s 9) (edge (s 7) (s 8) (s 9) (laws 3) c) f.2.0.1 f.2.2 c.0 in
+  let t = gated (s 9) (s 10) (s 11) (laws 4) in
+  let y = gated (s 11) (s 12) (s 13) (laws 5) in
+  let z = gated (s 13) (s 14) (s 15) (laws 6) in
+  let m = (locked s laws wire seed).0 in
+  let low : s 12 1123 ≡ false = grind_qf only (y.3,t.4,seed.1) in
+  let high : s 13 1123 ≡ true = grind_qf only (z.2,m.0) in
+  choose (s 3 846)
+    (λ on.
+      let eq : first s ≡ 1 = grind_qf only on in
+      (ap (λ j. s j 1123) eq ∙ grind_qf only (pre.0,pre.2,pre.4,quiet,on),
+       ap (λ j. s (j + 3) 1123) eq ∙ grind_qf only (p.3,on),
+       ap (λ j. s (j + 6) 1123) eq ∙ grind_qf only (q.0,p.1,r.2,on),low,high))
+    (λ off.
+      let eq : first s ≡ 3 = grind_qf only off in
+      (ap (λ j. s j 1123) eq ∙ grind_qf only (p.2,off),
+       ap (λ j. s (j + 3) 1123) eq ∙ grind_qf only (q.3,p.1,off),
+       ap (λ j. s (j + 6) 1123) eq ∙ grind_qf only (t.2,r.0,q.0,q.1,p.0,p.1,off),low,high))
+
+-- The next two low samples cannot start RSYNC. A write on the
+-- intervening high can force both divider bits but cannot reopen 693.
+held : (u h v : Wire) → Gate u h v → u 826 ≡ false → v 846 ≡ false →
+  (v 826 ≡ false) × (v 56 || v 398 ≡ true → v 693 ≡ false) ×
+  (u 56 ≡ false → v 398 ≡ true) × (u 398 ≡ true → v 56 ≡ true)
+held u h v g quiet bit =
+  let pin = cpu-low v g.after.net.cpu g.after.pin in
+  let idle : v 826 ≡ false =
+    choose (v 826) (λ on. grind_qf only ((rs v g.after.net on).0,pin.4,bit)) (λ e. e) in
+  let b = g.fall idle in
+  let c = divider-low v (g.after.net.div,g.after.pin,idle) in
+  let turn : (u 56 ≡ false → v 398 ≡ true) × (u 398 ≡ true → v 56 ≡ true) =
+    choose (h 826)
+      (λ on. let f = forced h g.top.div on in (λ _. b.1 ∙ f.1, λ _. b.0 ∙ f.0))
+      (λ mid.
+        let a = g.rise mid in
+        let t = color u h v ((g.before.net.div,g.before.pin,quiet),g.top.div,g.pin,mid,a.0,a.1,
+                             b.0,b.1,(g.after.net.div,g.after.pin,idle)) in
+        (λ e. t.1 ∙ ap not e,λ e. t.0 ∙ e)) in
+  (idle,λ on. grind_qf only (on,c.2),turn.0,turn.1)
+
+pub clear : (s : ℕ → Wire) → Laws s → Delay s → Group s → Seed s →
+  (s 15 406 ≡ true) × (s 15 2461 ≡ false)
+clear s laws wire f seed =
+  let one = locked s laws wire seed in
+  let two = advance (cut s 11) 1 (from-low s 11 refl laws) (delay s 11 wire) one in
+  let a = held (s 11) (s 12) (s 13) (laws 5) f.3.8.2 one.0.0 in
+  let b = held (s 13) (s 14) (s 15) (laws 6) a.0 two.0.0 in
+  let y = a.2 seed.0.0.0 in
+  let x = b.3 y in
+  let p = (laws 5).b a.0 (a.1 (grind_qf only y)) in
+  let q = (laws 6).b b.0 (b.1 (grind_qf only x)) in
+  (q.6 ∙ p.6 ∙ seed.0.2,(laws 6).after.pin)
+
+-- The same switch laws also give the finite reset window and the
+-- two infinite timing traces used by the receiver after the last write.
+colour : (u h v : Wire) → Gate u h v → u 826 ≡ false → h 826 ≡ false → v 826 ≡ false → Color u h v
+colour u h v g quiet mid idle =
+  let a = g.rise mid in let b = g.fall idle in
+  ((g.before.net.div,g.before.pin,quiet),g.top.div,g.pin,mid,a.0,a.1,b.0,b.1,
+   (g.after.net.div,g.after.pin,idle))
+
+silent : (v : Wire) → Net v → v 1123 ≡ true → v 826 ≡ false
+silent v g pin = choose (v 826) (λ on. grind_qf only (pin,(rs v g on).0)) (λ e. e)
+
+-- A second strobe may legally occur at k + 6. To start a line there
+-- the only extra premise about the divider is that this slot is quiet.
+pub reset-window : (s : ℕ → Wire) (j : ℕ) → Laws s → Delay s → Clock s →
+  let k = 6 * j + 5 in s k 826 ≡ true → s (k + 6) 826 ≡ false → Reset s k
+reset-window s j laws wire clk pulse quiet =
+  let k = 6 * j + 5 in
+  let u = s k in let p = s (k + 2) in let q = s (k + 4) in let v = s (k + 6) in
+  let f = sample s laws (3 * j + 2) k (k + 1) (k + 2) omega omega omega in
+  let g = sample s laws (3 * j + 3) (k + 2) (k + 3) (k + 4) omega omega omega in
+  let h = sample s laws (3 * j + 4) (k + 4) (k + 5) (k + 6) omega omega omega in
+  let a = wave s j clk in let b = wave s (suc j) clk in
+  let x = silent p f.after.net (ap (λ t. s t 1123) omega ∙ a.4) in
+  let y = silent (s (k + 3)) g.top (ap (λ t. s t 1123) omega ∙ a.5) in
+  let high : q 1123 ≡ true = ap (λ t. s t 1123) omega ∙ b.0 in
+  let z = silent q g.after.net high in
+  let w : s (k + 5) 124 ≡ q 1123 = ap (λ t. s t 124) omega ∙ wire (k + 4) in
+  let mid : s (k + 5) 826 ≡ false =
+    choose (s (k + 5) 826) (λ on. grind_qf only (high,reset-high q (s (k + 5)) v h w on)) (λ e. e) in
+  let start = forced u f.before.net.div pulse in
+  let left = discharge u f.before start.0 start.1 start.2 in
+  let top = force-top u (s (k + 1)) p f (inl pulse) in
+  let p0 = (f.fall x).0 ∙ top.0 in let p1 = (f.fall x).1 ∙ top.1 in
+  let right = discharge p f.after p0 p1 ((f.fall x).2 p0 ∙ top.2) in
+  let c = colour p (s (k + 3)) q g x y z in
+  let d = colour q (s (k + 5)) v h z mid quiet in
+  let e = color p (s (k + 3)) q c in let t = color q (s (k + 5)) v d in
+  let first = g.a (grind_qf only ((divider-low q c.8).3,e.1,p0)) in
+  let pins = divider-low v d.8 in
+  let last = h.a (grind_qf only (pins.3,t.0,e.1,p0)) in
+  let load : v 693 ≡ true = grind_qf only (pins.2,t.0,t.1,e.0,e.1,p0,p1) in
+  (f.before.net.div,left.0,p0 ∙ sym start.0,p1 ∙ sym start.1,c,d,
+   last.6 ∙ first.6 ∙ right.1 ∙ sym left.1,h.after.logic,h.after.slave load)
+
+-- Recover the horizontal group itself from four individual transfers.
+-- This is used only when those four transfers have no RSYNC.
+block : (p h q i r j s k t : Wire) →
+  Gate p h q → Gate q i r → Gate r j s → Gate s k t →
+  Color p h q → Color q i r → Color r j s → Color s k t →
+  Phase p → Four p h q i r j s k t
+block p h q i r j s k t f g l m a b c d phase =
+  let e = color p h q a in let u = color q i r b in
+  let v = color r j s c in let w = color s k t d in
+  let pr = divider-low r b.8 in let ps = divider-low s c.8 in let pt = divider-low t d.8 in
+  let y : q 56 ≡ false = e.0 ∙ phase.1 in
+  let r1 : r 56 ≡ true = grind_qf only (u.0,e.1,phase.0) in
+  let r2 : r 398 ≡ true = grind_qf only (u.1,y) in
+  let write = g.after.master (grind_qf only (pr.3,r1,r2)) in
+  let load = m.after.slave (grind_qf only (pt.2,w.0,w.1,v.0,v.1,r1,r2)) in
+  let reset = (g.fall b.8.2).2 r1 ∙ (g.rise b.3).2 (sym b.6 ∙ r1) ∙ (divider-low q a.8).4 y in
+  (a,b,c,d,f.before.logic,g.after.logic,m.after.logic,write,load,
+   f.b a.8.2 (grind_qf only ((divider-low q a.8).2,e.1,phase.0)),
+   g.b b.8.2 (grind_qf only (pr.2,r1)),
+   l.b c.8.2 (grind_qf only (ps.2,v.0,r2)),
+   l.a (grind_qf only (ps.3,v.1,r1)),
+   m.a (grind_qf only (pt.3,w.0,v.1,r1)),λ _. reset)
+
+-- No premise about a later trace's phase. This one residual physical
+-- condition excludes unmodelled writes to RSYNC after the last reset.
+abbrev pub Quiet : (ℕ → Wire) → ℕ → Type 0
+Quiet s o = (i : ℕ) → o ≤ i → s i 826 ≡ false
+
+abbrev Lane : Wire → Wire → Wire → Type 0
+Lane u h v = Gate u h v × Color u h v × CpuEdge u h v
+
+lane : (s : ℕ → Wire) (o : ℕ) → Laws s → Clock s → Quiet s o → (i a b c : ℕ) →
+  o ≤ a → a ≡ 3 + 2 * i → b ≡ 4 + 2 * i → c ≡ 3 + 2 * suc i → Lane (s a) (s b) (s c)
+lane s o laws clk quiet i a b c le x y z =
+  let g = sample s laws (suc i) a b c (omega only x) (omega only y) (omega only z) in
+  let f = colour (s a) (s b) (s c) g (quiet a le)
+    (quiet b (omega only (le,x,y))) (quiet c (omega only (le,x,z))) in
+  let edge1 = subst (λ j. CpuEdge (s j) (s (4 + 2 * i)) (s (3 + 2 * suc i))) (sym x) (clk.0.0 i) in
+  let edge2 = subst (λ j. CpuEdge (s a) (s j) (s (3 + 2 * suc i))) (sym y) edge1 in
+  (g,f,subst (λ j. CpuEdge (s a) (s b) (s j)) (sym z) edge2)
+
+abbrev Block : (ℕ → Wire) → (ℕ → ℕ → Wire) → ℕ → Type 0
+Block b w n =
+  Four (b n) (w n 0) (w n 1) (w n 2) (w n 3) (w n 4) (w n 5) (w n 6) (b (suc n)) ×
+  CpuFour (b n) (w n 0) (w n 1) (w n 2) (w n 3) (w n 4) (w n 5) (w n 6) (b (suc n)) ×
+  Phase (b (suc n))
+
+group : (s : ℕ → Wire) (t : ℕ) → Laws s → Clock s → Quiet s (6 * t + 5) →
+  let b = line s (6 * t + 5) in let w = middle s (6 * t + 5) in
+  (n : ℕ) → Phase (b n) → Block b w n
+group s t laws clk quiet n phase =
+  let o = 6 * t + 5 in let i = 3 * t + 1 + 4 * n in
+  let b = line s o in let w = middle s o in
+  let k = o + 8 * n in
+  let get = lane s o laws clk quiet in
+  let a = get i k (k + 1 + 0) (k + 1 + 1) omega omega omega omega in
+  let c = get (i + 1) (k + 1 + 1) (k + 1 + 2) (k + 1 + 3) omega omega omega omega in
+  let d = get (i + 2) (k + 1 + 3) (k + 1 + 4) (k + 1 + 5) omega omega omega omega in
+  let e = get (i + 3) (k + 1 + 5) (k + 1 + 6) (o + 8 * suc n) omega omega omega omega in
+  let h = block (b n) (w n 0) (w n 1) (w n 2) (w n 3) (w n 4) (w n 5) (w n 6) (b (suc n))
+    a.0 c.0 d.0 e.0 a.1 c.1 d.1 e.1 phase in
+  let p = (four (b n) (w n 0) (w n 1) (w n 2) (w n 3) (w n 4) (w n 5) (w n 6) (b (suc n)) h phase).0 in
+  let on : b (suc n) 693 ≡ true = grind_qf only ((divider-low (b (suc n)) e.1.8).2,p.0,p.1) in
+  (h,(a.2,c.2,d.2,e.2,e.0.top.mask,e.0.decode on),p)
+
+blocks : (s : ℕ → Wire) (t : ℕ) → Laws s → Clock s → Quiet s (6 * t + 5) →
+  let b = line s (6 * t + 5) in let w = middle s (6 * t + 5) in
+  Phase (b 0) → (n : ℕ) → Block b w n
+blocks s t laws clk quiet phase zero = group s t laws clk quiet 0 phase
+blocks s t laws clk quiet phase (suc n) =
+  group s t laws clk quiet (suc n) (blocks s t laws clk quiet phase n).2
+
+pub traces : (s : ℕ → Wire) (t : ℕ) → Laws s → Clock s → Quiet s (6 * t + 5) →
+  Phase (s (6 * t + 5)) →
+  Trace (line s (6 * t + 5)) (middle s (6 * t + 5)) ×
+  CpuTrace (line s (6 * t + 5)) (middle s (6 * t + 5))
+traces s t laws clk quiet phase =
+  let f = blocks s t laws clk quiet (subst (λ j. Phase (s j)) omega phase) in
+  (λ n. (f n).0,λ n. (f n).1)
+
+pub origin : (s : ℕ → Wire) (t : ℕ) → 0 < t → Laws s → Delay s → Clock s →
+  Quiet s (6 * t + 5) → s (6 * t - 1) 826 ≡ true → Origin s t
+origin s t pos laws wire clk quiet pulse =
+  let j = t - 1 in let k = 6 * j + 5 in
+  let active : s k 826 ≡ true = ap (λ i. s i 826) (omega only pos) ∙ pulse in
+  let local = reset-window s j laws wire clk active (quiet (k + 6) (omega only pos)) in
+  let seed : At (s (6 * t + 5)) zero-six true =
+    subst (λ i. At (s i) zero-six true) (omega only pos) (at-reset s k local active) in
+  let tr = traces s t laws clk quiet seed.0 in
+  (clk,tr.0,tr.1,seed)
+
+-- During acquisition the horizontal divider must run undisturbed
+-- through the reference group. No phase, count or PH0 bit is fixed.
+abbrev pub Cold : (ℕ → Wire) → Type 0
+Cold b = (i : ℕ) → 3 ≤ i → i ≤ index b + 11 → b i 826 ≡ false
+
+slice : (b : ℕ → Wire) (k : ℕ) → k % 2 ≡ 0 → Laws b → Laws (cut b k)
+slice b k eq laws i =
+  sample b laws (k / 2 + i) (k + (1 + 2 * i)) (k + (2 + 2 * i)) (k + (3 + 2 * i))
+    (omega only eq) (omega only eq) (omega only eq)
+
+pub window : (b : ℕ → Wire) → Laws b → Laws (cut b (index b))
+window b = slice b (index b) (parity b)
+
+abbrev Interval : (ℕ → Wire) → Type 0
+Interval s = (i : ℕ) → 3 ≤ i → i ≤ 11 → s i 826 ≡ false
+
+piece : (s : ℕ → Wire) → Laws s → Interval s → Phase (s 3) → Group s
+piece s l q phase =
+  block (s 3) (s 4) (s 5) (s 6) (s 7) (s 8) (s 9) (s 10) (s 11)
+    (l 1) (l 2) (l 3) (l 4)
+    (colour (s 3) (s 4) (s 5) (l 1) (q 3 omega omega) (q 4 omega omega) (q 5 omega omega))
+    (colour (s 5) (s 6) (s 7) (l 2) (q 5 omega omega) (q 6 omega omega) (q 7 omega omega))
+    (colour (s 7) (s 8) (s 9) (l 3) (q 7 omega omega) (q 8 omega omega) (q 9 omega omega))
+    (colour (s 9) (s 10) (s 11) (l 4) (q 9 omega omega) (q 10 omega omega) (q 11 omega omega))
+    phase
+
+pub cold : (b : ℕ → Wire) → Cold b → Laws b → Before b × Group (cut b (index b))
+cold b q l =
+  let interval : (k : ℕ) → k ≤ index b → Interval (cut b k) = λ k le i lo hi.
+    q (k + i) (omega only lo) (omega only (le,hi)) in
+  let before = prepare b
+    (colour (b 3) (b 4) (b 5) (l 1) (q 3 omega omega) (q 4 omega omega) (q 5 omega omega),
+     colour (b 5) (b 6) (b 7) (l 2) (q 5 omega omega) (q 6 omega omega) (q 7 omega omega),
+     colour (b 7) (b 8) (b 9) (l 3) (q 7 omega omega) (q 8 omega omega) (q 9 omega omega))
+    (λ k eq le phase.
+      let g = piece (cut b k) (slice b k eq l) (interval k le) phase in
+      subst (λ j. Four (b (k + 3)) (b (k + 4)) (b (k + 5)) (b (k + 6)) (b (k + 7))
+        (b (k + 8)) (b (k + 9)) (b (k + 10)) (b j)) omega g) in
+  (before,piece (cut b (index b)) (window b l) (interval (index b) omega) (found b before).1.0)
+
+-- A physical strobe can establish the CPU phase before the first
+-- normal terminal group. The preceding transfer rules out state 11.
+strobe : (u h v : Wire) → Gate u h v → h 124 ≡ u 1123 →
+  (u 846 ≡ true → u 1968 ≡ false) → (u 826 ≡ true) ⊎ (h 826 ≡ true) →
+  Mark v 1 × Scan v 1
+strobe u h v g wire unique active =
+  let low : u 1123 ≡ false = elim active [
+    inl e ↦ (rs u g.before.net e).0 | inr e ↦ reset-high u h v g wire e ] in
+  let p = gated u h v g in
+  let x : u 846 ≡ true = grind_qf only (low,p.2) in
+  let m : Mark u 0 = (x,unique x) in
+  let idle : v 826 ≡ false = choose (v 826)
+    (λ on.
+      let off : v 1849 ≡ false = grind_qf only (pulse v g.after.net,(forced v g.after.net.div on).0) in
+      let high = (cpu-low v g.after.net.cpu g.after.pin).4 in
+      grind_qf only (x,p.0,p.4,off,high,(rs v g.after.net on).0))
+    (λ e. e) in
+  let t = restart u h v 0 g m wire active idle in
+  (mark u h v 0 g m t.0,t.1)
+
+from-strobe : (b : ℕ → Wire) (j : ℕ) → Laws b → Delay b → b (3 + j) 826 ≡ true →
+  Clock (cut b (4 + 2 * (j / 2)))
+from-strobe b j laws wire on =
+  let i = j / 2 in let o = 3 + 2 * i in let r = cut b o in
+  let l = from-low b o omega laws in let d = delay b o wire in
+  let p = gated (b (1 + 2 * i)) (b (2 + 2 * i)) (r 0)
+    (sample b laws i (1 + 2 * i) (2 + 2 * i) (o + 0) refl refl omega) in
+  let unique : r 0 846 ≡ true → r 0 1968 ≡ false = λ x. grind_qf only (x,p.0,p.1,p.4,p.5) in
+  let active : (r 0 826 ≡ true) ⊎ (r 1 826 ≡ true) = choose (eqb (j % 2) 0)
+    (λ even. inl (ap (λ k. b k 826) (grind only even) ∙ on))
+    (λ odd. inr (ap (λ k. b k 826) (grind only odd) ∙ on)) in
+  let init : State r 1 = strobe (r 0) (r 1) (r 2) (l 0) (d 0) unique active in
+  let eq : cut r 1 ≡ cut b (4 + 2 * i) = fun_ext (λ k. ap b omega) in
+  subst Clock eq (forward r l d init)
+
+search : (b : ℕ → Wire) (n : ℕ) →
+  ((i : ℕ) → i < n → b (3 + i) 826 ≡ false) ⊎
+  ((i : ℕ) × (i < n) × (b (3 + i) 826 ≡ true))
+search b zero = inl (λ i bad. grind only bad)
+search b (suc n) =
+  choose (b (3 + n) 826) (λ on. inr (n,omega,on))
+    (λ off. elim (search b n) [
+      inl q ↦ inl (λ i lt.
+        let last : i ≡ n → b (3 + i) 826 ≡ false = λ eq. ap (λ j. b (3 + j) 826) eq ∙ off in
+        grind only (lt,last,q i))
+    | inr hit ↦ inr (hit.0,omega only hit.1,hit.2) ])
+
+-- No exclusion of RSYNC is needed for PH0 acquisition itself.
+-- The first high of a full repeating waveform is at o + 3 ≤ 517.
+pub converge : (b : ℕ → Wire) → Laws b → Delay b →
+  (o : ℕ) × (o % 2 ≡ 0) × (o ≤ 514) × Clock (cut b o)
+converge b laws wire =
+  elim (search b 511) [
+    inl quiet ↦
+      let idle : Cold b = λ i lo hi.
+        ap (λ j. b j 826) (omega only lo) ∙ quiet (i - 3) (omega only (hi,latest b)) in
+      let init = cold b idle laws in
+      let r = cut b (index b) in let l = window b laws in
+      let seed = (reference r l init.1 (found b init.0).1).1 in
+      let e : skip r 2 ≡ cut b (index b + 12) = fun_ext (λ i. ap b omega) in
+      (index b + 12,omega only (parity b),omega only (latest b),
+       subst Clock e (clock r l (delay b (index b) wire) seed))
+  | inr hit ↦
+      (4 + 2 * (hit.0 / 2),omega,omega only hit.1,from-strobe b hit.0 laws wire hit.2) ]
+
+-- A finite row starts on a low CLK0 sample. Restrict the same Laws
+-- to this origin and require only an idle RSYNC decoder through its end.
+abbrev pub Idle : (ℕ → Wire) → ℕ → Type 0
+Idle r n = (i : ℕ) → i ≤ n → r i 826 ≡ false
+
+abbrev RowGroup : (ℕ → Wire) → ℕ → Type 0
+RowGroup r i = Four (r (8 * i)) (r (8 * i + 1)) (r (8 * i + 2)) (r (8 * i + 3))
+  (r (8 * i + 4)) (r (8 * i + 5)) (r (8 * i + 6)) (r (8 * i + 7)) (r (8 * suc i))
+
+portion : (r : ℕ → Wire) (n i : ℕ) → FromLow r → Idle r (8 * n) → i < n →
+  Phase (r (8 * i)) → RowGroup r i × Phase (r (8 * suc i))
+portion r n i l q lt phase =
+  let get : (j a b c : ℕ) → a ≡ 2 * j → b ≡ 2 * j + 1 → c ≡ 2 * j + 2 → c ≤ 8 * n →
+        Gate (r a) (r b) (r c) × Color (r a) (r b) (r c) = λ j a b c x y z le.
+    let g = move (r (2 * j)) (r (2 * j + 1)) (r (2 * j + 2)) (r a) (r b) (r c)
+      (ap r (sym x)) (ap r (sym y)) (ap r (sym z)) (l j) in
+    (g,colour (r a) (r b) (r c) g (q a (omega only (x,z,le))) (q b (omega only (y,z,le))) (q c le)) in
+  let k = 8 * i in let m = 8 * suc i in
+  let a = get (4 * i) k (k + 1) (k + 2) omega omega omega (omega only lt) in
+  let b = get (4 * i + 1) (k + 2) (k + 3) (k + 4) omega omega omega (omega only lt) in
+  let c = get (4 * i + 2) (k + 4) (k + 5) (k + 6) omega omega omega (omega only lt) in
+  let d = get (4 * i + 3) (k + 6) (k + 7) m omega omega omega (omega only lt) in
+  let f = block (r k) (r (k + 1)) (r (k + 2)) (r (k + 3)) (r (k + 4))
+    (r (k + 5)) (r (k + 6)) (r (k + 7)) (r m) a.0 b.0 c.0 d.0 a.1 b.1 c.1 d.1 phase in
+  (f,(four (r k) (r (k + 1)) (r (k + 2)) (r (k + 3)) (r (k + 4))
+    (r (k + 5)) (r (k + 6)) (r (k + 7)) (r m) f phase).0)
+
+portions : (r : ℕ → Wire) (n : ℕ) → FromLow r → Phase (r 0) → Idle r (8 * n) →
+  (i : ℕ) → i < n → RowGroup r i × Phase (r (8 * suc i))
+portions r n l phase q zero lt = portion r n 0 l q lt phase
+portions r n l phase q (suc i) lt =
+  portion r n (suc i) l q lt (portions r n l phase q i (omega only lt)).1
+
+pub groups : (r : ℕ → Wire) (n : ℕ) → FromLow r → Phase (r 0) → Idle r (8 * n) →
+  (i : ℕ) → i < n → RowGroup r i
+groups r n l phase q i lt = (portions r n l phase q i lt).0
+
+-- A terminal group with the wrong CPU phase. The first pulse changes
+-- 846 on the falling edge, directly contradicting unconditional hold.
+abbrev witness-low : Wire
+witness-low = attach (clocked (bank (true,false,true,false,false,true) (orbit 0)) false true false) false true
+
+abbrev witness-high : Wire
+witness-high n =
+  let h = attach (clocked (bank (true,false,true,false,false,true) (orbit 0)) true true false) false true in
+  cond (eqb n 1465) false (h n)
+
+abbrev witness-sync : Wire
+witness-sync = attach (clocked (bank (orbit 0) (orbit 0)) false false false) true false
+
+pub correction : (u : Wire) × (h : Wire) × (v : Wire) × Gate u h v × (h 124 ≡ u 1123) × (v 124 ≡ h 1123) ×
+  (terminal (count u) ≡ true) × (u 846 ≡ false) × (u 1968 ≡ true) ×
+  (h 1849 ≡ true) × (h 846 ≡ false) × (h 1465 ≡ false) × (v 1849 ≡ true) ×
+  (v 846 ≡ true) × (v 1968 ≡ false) × At v zero-six true ×
+  (u 826 ≡ false) × (h 826 ≡ false) × (v 826 ≡ false) ×
+  (CpuEdge u h v → true ≡ false)
+correction =
+  let u = witness-low in let h = witness-high in let v = witness-sync in
+  let a : Net u = record {
+    cpu = (refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,
+           refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl);
+    div = (refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,
+           refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl);
+    mask = refl; rs = refl;
+  } in
+  let b : Net h = record {
+    cpu = (refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,
+           refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl);
+    div = (refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,
+           refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl);
+    mask = refl; rs = refl;
+  } in
+  let c : Net v = record {
+    cpu = (refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,
+           refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl);
+    div = (refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,
+           refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl);
+    mask = refl; rs = refl;
+  } in
+  let g : Gate u h v = record {
+    before = record {
+      net = a; pin = refl;
+      logic = (refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl);
+      master = λ on. grind_qf only on;
+      slave = λ on. grind_qf only on;
+    };
+    top = b;
+    after = record {
+      net = c; pin = refl;
+      logic = (refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl);
+      master = λ on. grind_qf only on;
+      slave = λ _. (refl,refl,refl,refl,refl,refl,refl);
+    };
+    pin = refl; clock = (refl,refl);
+    masters = (refl,refl,refl,refl); slaves = λ off. grind_qf only off;
+    rise = λ _. (refl,refl,λ _. refl); fall = λ _. (refl,refl,λ _. refl);
+    a = λ _. (refl,refl,refl,refl,refl,refl,refl);
+    b = λ _ off. grind_qf only off; decode = λ _. refl;
+  } in
+  (u,h,v,g,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,
+   ((refl,refl),refl,refl),refl,refl,refl,λ e. e.6)

@@ -1,6 +1,6 @@
 //! Prove each pair of visible bytes for both lanes. The rest of RAM and
 //! the console's replies are unknown. Every step must have one successor.
-use crate::lift::{a_step, search, starts, Cell, Goal, Next, State};
+use crate::lift::{a_step, blank, search, starts, Cell, Goal, Next, State};
 use crate::play::{lay, plain};
 
 ghost { from Rattle.dragster.specs.Bound use Bound };
@@ -20,6 +20,52 @@ fn calm(rom: &[u8], s: &State) -> bool
 }
 
 #[total]
+fn monitored(rom: &[u8], s: &State) -> bool
+    ensures { result ≡ true → specs.Monitored rom.now s.now }
+{
+    calm(rom, s) && crate::beamtime::final_at(rom, s) && crate::beamtime::vertical_at(rom, s)
+        && crate::palette::palette_at(rom, s)
+        && crate::beamtime::player_at(rom, s) && crate::beamtime::sizes_at(rom, s)
+        && crate::beamtime::display_at(rom, s)
+        && crate::beamtime::ball_at(rom, s)
+        && crate::beamtime::launch_at(rom, s)
+}
+
+#[total]
+fn calm_all(rom: &[u8], seen: &[State]) -> bool
+    ensures { result ≡ true → specs.CalmAll rom.now seen.now }
+{
+    let mut k = 0;
+    while k < seen.len() {
+        if !monitored(rom, &seen[k]) { return false; }
+        k += 1;
+    }
+    true
+}
+
+#[total]
+fn resumed() -> State
+    ensures { result ≡ specs.resumed }
+{
+    State { a: Some(0), x: Some(67), ..blank(0xF008) }
+}
+
+// Check the complete forward closure from the end of the second RSYNC.
+// The search may forget information or hit its limit. Every successor
+// still has to be covered, and every member must be safe to execute.
+#[total]
+pub fn raster(rom: &[u8]) -> bool
+    ensures { result ≡ true → specs.RasterSafe rom.now }
+{
+    let start = resumed();
+    let mut seen: Vec<State> = Vec::new();
+    let mut first: Vec<usize> = Vec::new();
+    let mut second: Vec<usize> = Vec::new();
+    search(rom, start, start, 0, 40000, true, &mut seen, &mut first, &mut second);
+    starts(rom, &seen, &first, &second, &start, &start, 0, 0, Goal::Boot) && calm_all(rom, &seen)
+}
+
+#[total]
 fn follow(rom: &[u8], start: State, pc: u16, y: u8) -> Option<State>
     ensures { (t : types.lift-State) → result ≡ Some t → specs.PathTo rom.now start t }
 {
@@ -28,6 +74,7 @@ fn follow(rom: &[u8], start: State, pc: u16, y: u8) -> Option<State>
     while i < 512 && !reached(&s, pc, y) {
         if s.pc == 0xF226 { return None; }
         if !calm(rom, &s) { return None; }
+        if !crate::beamtime::guard(rom, &s, start.pc, i) { return None; }
         match a_step(rom, s) {
             Next::One(next) => s = next,
             _ => return None,
@@ -149,11 +196,39 @@ fn stage(rom: &[u8], pc: u16, j: u8, v: u8, target: u16, x: u8) -> bool
     starts(rom, &seen, &first, &second, &s, &s, target, 0xF226, Goal::Lane(x))
 }
 
+// A common background sample on every row of each of the eleven glyphs.
+#[total]
+fn column(rom: &[u8], d: usize) -> bool
+    requires { d < 11 }
+    ensures { result ≡ true → specs.Column rom.now d }
+{
+    if rom.len() != 2048 { return false; }
+    let mut y = 0;
+    while y < 8 {
+        if rom[0x700 + 8 * d + (7 - y)] >= 128 { return false; }
+        y += 1;
+    }
+    true
+}
+
+#[total]
+fn border(rom: &[u8]) -> bool
+    ensures { result ≡ true → specs.Border rom.now }
+{
+    let mut d = 0;
+    while d < 11 {
+        if !column(rom, d) { return false; }
+        d += 1;
+    }
+    true
+}
+
 #[total]
 pub fn picture(rom: &[u8]) -> bool
     ensures { result ≡ true → (specs.Stages rom.now × specs.Kernel rom.now) × specs.Hardware rom.now }
 {
-    if !crate::palette::palette(rom) { return false; }
+    if !border(rom) || !crate::palette::palette(rom) { return false; }
+    if !raster(rom) { return false; }
     if !crate::beamtime::frame_time(rom) || !crate::position::position(rom) { return false; }
     stage(rom, 0xF016, 15, 0, 0xF10C, 0) && stage(rom, 0xF016, 15, 1, 0xF10C, 0)
         && stage(rom, 0xF10C, 42, 0, 0xF051, 1) && stage(rom, 0xF051, 42, 1, 0xF10C, 1)

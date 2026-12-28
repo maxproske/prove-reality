@@ -1,0 +1,299 @@
+-- Luminance on the actual open-drain pins, for every TOP palette.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  Bool, List, cond, eqb, false, true, not, refl, ℕ, ◌≡◌, ◌&&◌, ◌||◌,
+  ◌<◌, ◌≤◌, ◌+◌, ◌*◌, ◌/◌, ◌%◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.Bits use test_bit, test_bit_def
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.types use frame-Car as Car
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.specs.Bound use Bound, Lift, Recorded, TOP, Wired, vector
+from Rattle.dragster.specs.Video use row as font-row, tens_index
+from Rattle.dragster.specs.Palette use PaletteSafe
+from Rattle.dragster.specs.Position use DelayCode
+from Rattle.dragster.specs.Rules use Fastest
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, slice, device, wiring
+from Rattle.dragster.crate.proofs.Console use console-bound
+from Rattle.dragster.crate.proofs.Graphics use
+  Wire, bit, high, pinL0, pinL1, pinL2, pinBL, reg0, reg1, reg2, reg3, Selector0, Selector1, Drive0, Drive1
+from Rattle.dragster.crate.proofs.Luma use Uncoloured, UncolouredDot, Polarity, Drivers, select
+from Rattle.dragster.crate.proofs.Colour use Bits, Stores as Paint, retained
+from Rattle.dragster.crate.proofs.Palette use tint, dark, lit, low, Values
+from Rattle.dragster.crate.proofs.Held use values
+from Rattle.dragster.crate.proofs.TopPalette use Choice
+from Rattle.dragster.crate.proofs.Glass use
+  PlainCell, Pattern, Strip, light, historyAt, highAt, pad, timed, Between, quiet-with
+from Rattle.dragster.crate.proofs.Scan use Latches
+from Rattle.dragster.crate.proofs.Picture use Result
+from Rattle.dragster.crate.proofs.Continuous use slice
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.Contact use tick, Contact
+from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty
+from Rattle.dragster.crate.proofs.Readout use Lane, feed, Storage, origin, distance
+from Rattle.dragster.crate.proofs.Positioning use Setup, Row, CircuitRow, scan, Retained0, Retained1
+from Rattle.dragster.crate.proofs.ClockRun use Aligned, Cable
+from Rattle.dragster.crate.proofs.StripSelect use Samples as BusSamples
+from Rattle.dragster.crate.proofs.StripBoard use Gaps
+from Rattle.dragster.crate.proofs.Playfield use Strip as Background, Digits, digits, Dot, point
+from Rattle.dragster.crate.proofs.Missile use Retained, plain, point as centre
+from Rattle.dragster.crate.proofs.Ports use Pixel, Output
+from Rattle.dragster.crate.proofs.Point use
+  PlainNetwork, Window, Stores, Chain, mark, decimal, level, ball, blank
+from Rattle.dragster.crate.proofs.Ball use Carry
+from Rattle.dragster.crate.proofs.BallCount use Channels, samples as counts
+from Rattle.dragster.crate.proofs.BallClock use Raster, stream, gates
+from Rattle.dragster.crate.proofs.Ctrl use Store, retained as control
+from Rattle.dragster.crate.proofs.DotWidth use Decoder, sized, width, supply
+from Rattle.dragster.crate.proofs.Install use precedes
+
+-- In the ROM table 0 and $CC agree at bit 1 and differ at bits 2,3.
+-- A mark selects either player or the ball. BL is released throughout.
+abbrev pub Pins : Wire → ℕ → ℕ → Bool → Type 0
+Pins w flip mask mark =
+  (high w pinL0 9999 2390 ≡ (test_bit flip 1 && test_bit mask 1)) ×
+  (high w pinL1 9999 2367 ≡ (cond mark (test_bit flip 2) (not (test_bit flip 2)) && test_bit mask 2)) ×
+  (high w pinL2 9999 1526 ≡ (cond mark (test_bit flip 3) (not (test_bit flip 3)) && test_bit mask 3)) ×
+  (high w pinBL 9999 107 ≡ true)
+
+abbrev pub Registers : Wire → ℕ → ℕ → Type 0
+Registers v flip mask =
+  let p = tint 0 flip mask in
+  Bits reg0 v p × Bits reg1 v p × Bits reg2 v p × Bits reg3 v (tint 204 flip mask)
+
+pub sample : (a b v w : Wire) (flip mask : ℕ) → UncolouredDot a b v w →
+  Polarity a b v w → Drivers w → Registers v flip mask →
+  Pins w flip mask (a 1790 || a 2115 || v 2043)
+sample a b v w flip mask path timing drivers bits =
+  let q = select a b v w path timing drivers in
+  let p = tint 0 flip mask in
+  let z = tint 204 flip mask in
+  let l0 = q.0 (bit p 6) (bit z 6) bits.0.0 bits.1.0 bits.2.0 bits.3.0 in
+  let l1 = q.1 (bit p 5) (bit z 5) bits.0.1 bits.1.1 bits.2.1 bits.3.1 in
+  let l2 = q.2 (bit p 4) (bit z 4) bits.0.2 bits.1.2 bits.2.2 bits.3.2 in
+  let u = λ (i : ℕ). sym (test_bit_def p i) ∙ dark flip mask i in
+  let x = sym (test_bit_def z 1) ∙ low flip mask in
+  let y = sym (test_bit_def z 2) ∙ lit flip mask 2 (test_bit_def 204 2) in
+  let t = sym (test_bit_def z 3) ∙ lit flip mask 3 (test_bit_def 204 3) in
+  (grind only (l0,u 1,x), grind only (l1,u 2,y), grind only (l2,u 3,t), q.3)
+
+pub dark-sample : (w : Wire) (flip mask : ℕ) (mark : Bool) → Pins w flip mask mark →
+  test_bit mask 3 ≡ false → high w pinL2 9999 1526 ≡ false
+dark-sample w flip mask mark pins off = grind_qf only (pins.2,off)
+
+-- Every reachable mask passes bits 1 and 2. If it passes bit 3 the
+-- flip is zero. Hence L1 always toggles, though its polarity can vary.
+pub simplify : (w : Wire) (flip mask : ℕ) (mark : Bool) → Choice flip mask → Pins w flip mask mark →
+  (high w pinL0 9999 2390 ≡ test_bit flip 1) ×
+  (high w pinL1 9999 2367 ≡ cond mark (test_bit flip 2) (not (test_bit flip 2))) ×
+  (high w pinL2 9999 1526 ≡ (not mark && test_bit mask 3)) ×
+  (high w pinBL 9999 107 ≡ true)
+simplify w flip mask mark choices pins =
+  (grind only (pins.0,choices,test_bit_def mask 1),
+   grind only (pins.1,choices,test_bit_def mask 2),
+   grind only (pins.2,choices,test_bit_def mask 3,test_bit_def flip 3),pins.3)
+
+abbrev Rows : Setup → (ℕ → ℕ → Wire) → Type 0
+Rows s w = (y : ℕ) → y < 8 → Row s y (w y)
+
+abbrev Samples : (ℕ → ℕ → Wire) → ℕ → ℕ → Type 0
+Samples w flip mask = (k : ℕ) → 170 ≤ k → k ≤ 234 → (y i : ℕ) → y < 8 → i < 8 →
+  Registers (light w k y i 2) flip mask
+
+-- The fourth phase of each sample is the very same absolute beam
+-- half-clock used by the composite channel.
+abbrev pub Digit : List ℕ → ℕ → (ℕ → ℕ → Wire) → ℕ → ℕ → ℕ → Type 0
+Digit rom d w k flip mask = (y i : ℕ) → y < 8 → i < 8 →
+  Pins (w y (k + 2 * i + 3)) flip mask (bit (font-row rom d y) i)
+
+digit : (rom : List ℕ) (d : ℕ) (w : ℕ → ℕ → Wire) (flip mask : ℕ) (s : Setup) →
+  Rows s w → Samples w flip mask → (second : Bool) (start x : ℕ) → 85 ≤ x → x ≤ 117 →
+  let r = light w (2 * x) in
+  PlainCell second s start (2 * x) r → Pattern rom d r → Pixel r → Digit rom d w (2 * x) flip mask
+digit rom d w flip mask s rows saved second start x lo hi cells pattern drivers y i row col =
+  let t = light w (2 * x) y i in
+  let path = (cells y i row col).1 in
+  let select : (t 0 1790 || t 0 2115 || t 2 2043) ≡ bit (font-row rom d y) i =
+    grind_qf only (path.1,pattern y i row col) in
+  subst (Pins (t 3) flip mask) select
+    (sample (t 0) (t 1) (t 2) (t 3) flip mask path.0 (timed s w rows x lo hi y i row col)
+      (drivers y i row col) (saved (2 * x) (omega only lo) (omega only hi) y i row col))
+
+abbrev pub Low : (ℕ → ℕ → Wire) → ℕ → Type 0
+Low w k = (y i : ℕ) → y < 8 → i < 8 → high (w y (k + 2 * i + 3)) pinL2 9999 1526 ≡ false
+
+abbrev pub Panel : List ℕ → Car → (ℕ → ℕ → Wire) → ℕ → ℕ → Type 0
+Panel rom a w flip mask =
+  let p = tens_index a.high in let q = a.high % 16 in
+  let r = a.mid / 16 in let s = a.mid % 16 in
+  Digit rom p w 170 flip mask × Digit rom q w 186 flip mask ×
+  Digit rom r w 218 flip mask × Digit rom s w 234 flip mask ×
+  ((p < 11) × (q < 11) × (r < 11) × (s < 11)) × (0 < a.off) ×
+  ((((p ≡ 10) × (q ≡ 10) × (r ≡ 10) × (s ≡ 10)) → ⊥) → Recorded a) ×
+  Result a p q r s
+
+pub dark-panel : (rom : List ℕ) (a : Car) (w : ℕ → ℕ → Wire) (flip mask : ℕ) →
+  Panel rom a w flip mask → test_bit mask 3 ≡ false →
+  Low w 170 × Low w 186 × Low w 218 × Low w 234
+dark-panel rom a w flip mask h off =
+  let low : (d k : ℕ) → Digit rom d w k flip mask → Low w k =
+    λ d k pins y i row col.
+      dark-sample (w y (k + 2 * i + 3)) flip mask (bit (font-row rom d y) i) (pins y i row col) off in
+  (low (tens_index a.high) 170 h.0, low (a.high % 16) 186 h.1,
+   low (a.mid / 16) 218 h.2, low (a.mid % 16) 234 h.3)
+
+-- Link the four instructions to the register cells on the same
+-- beam as the serializers. The retention interval ends at the last
+-- palette sample, one half-clock before the last output.
+registers : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ) →
+  (lane : Lane rom keys c d j n x) (beam : ℕ → Wire) → Contact rom keys c d beam →
+  let h = lane.0 in
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let o = release (run Machine b (h.0.3 clean over).0 s.0 s.1).1.beam in
+  let t = λ (i : ℕ). tick rom keys c d (j + (h.0.0.0 + i)) in
+  let shade = λ (i k : ℕ). (run Machine b (j + (h.0.0.0 + i)) c d).1.ram k % 256 in
+  let flip = s.1.ram 4 % 256 in let mask = s.1.ram 5 % 256 in
+  Paint beam t (6 * o + 456 * 7 + 250) → Values shade flip mask → Samples (slice beam o) flip mask
+registers rom keys c d j n x lane beam contact clean over paint exact k lo hi y i row col =
+  let h = lane.0 in
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let o = release (run Machine b (h.0.3 clean over).0 s.0 s.1).1.beam in
+  let t = λ (i : ℕ). tick rom keys c d (j + (h.0.0.0 + i)) in
+  let shade = λ (i k : ℕ). (run Machine b (j + (h.0.0.0 + i)) c d).1.ram k % 256 in
+  let writes = lane.3 clean over in
+  let pos = 6 * o + 456 * y + (k + 2 * i + 2) in
+  let valid : 6 * o + 163 ≤ pos = omega only lo in
+  let bits = retained beam t (6 * o + 456 * 7 + 250) (shade 192 6) (shade 300 12) (shade 288 9)
+    (writes.0.1 beam contact) (writes.1.1 beam contact) (writes.2.1 beam contact) (writes.3.1 beam contact)
+    paint pos (omega only (hi,row,col)) (omega only (writes.0.0,valid)) (omega only (writes.1.0,valid))
+    (omega only (writes.2.0,valid)) (omega only (writes.3.0,valid)) in
+  (subst (Bits reg0 (beam pos)) exact.0 bits.0, subst (Bits reg1 (beam pos)) exact.0 bits.1,
+   subst (Bits reg2 (beam pos)) exact.1 bits.2, subst (Bits reg3 (beam pos)) exact.2 bits.3)
+
+abbrev pub Separator : (ℕ → ℕ → Wire) → ℕ → ℕ → ℕ → Type 0
+Separator w m flip mask = (y i : ℕ) → y < 8 → i < 8 →
+  Pins (w y (202 + 2 * i + 3)) flip mask (mark m false y i)
+
+pub decimal-point : (w : ℕ → ℕ → Wire) (m flip mask : ℕ) → Separator w m flip mask → m / 16 ≤ 9 →
+  (y i : ℕ) → y < 8 → i < 8 →
+  Pins (w y (202 + 2 * i + 3)) flip mask ((eqb i 3 || eqb i 4) && level false y)
+decimal-point w m flip mask pins bcd y i row col =
+  subst (Pins (w y (202 + 2 * i + 3)) flip mask) (decimal m false y i bcd) (pins y i row col)
+
+pub blank-point : (w : ℕ → ℕ → Wire) (flip mask : ℕ) → Separator w 170 flip mask →
+  (y i : ℕ) → y < 8 → i < 8 → Pins (w y (202 + 2 * i + 3)) flip mask false
+blank-point w flip mask pins y i row col =
+  subst (Pins (w y (202 + 2 * i + 3)) flip mask) (blank y i row) (pins y i row col)
+
+separator : (s : Setup) (w : ℕ → ℕ → Wire) (m flip mask : ℕ) → Rows s w → Samples w flip mask →
+  Chain w → Stores w m → w 0 0 1683 ≡ true → PlainNetwork w →
+  ((y i : ℕ) → y < 8 → i < 8 →
+    let v = light w 202 y i 0 in (v 1790 ≡ false) × (v 2115 ≡ false)) →
+  ((y : ℕ) → y < 8 → Window (w y)) → Pixel (light w 202) → Separator w m flip mask
+separator s w m flip mask rows saved chain stores disabled net idle windows drivers y i row col =
+  let t = light w 202 y i in
+  let phase = timed s w rows 101 omega omega y i row col in
+  let h = net.2 y i row col in
+  let off = idle y i row col in
+  let visible = ball w m chain stores net.0 net.1 y i row col (windows y row) h.0 phase in
+  let eq : (t 0 1790 || t 0 2115 || t 2 2043) ≡ mark m false y i =
+    grind_qf only (off.0,off.1,visible,disabled) in
+  subst (Pins (t 3) flip mask) eq
+    (sample (t 0) (t 1) (t 2) (t 3) flip mask h.1 phase (drivers y i row col)
+      (saved 202 omega omega y i row col))
+
+abbrev pub Projection : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ) →
+  Lane rom keys c d j n x → (ℕ → Wire) → (ℕ → Wire) → Type 0
+Projection rom keys c d j n x lane beam cpu =
+  let h = lane.0 in
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let entry = run Machine b (h.0.3 clean over).0 s.0 s.1 in
+  let o = release entry.1.beam in
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  let lines = distance first o in
+  let setup = origin beam first lines in
+  let t = λ (i : ℕ). tick rom keys c d (j + (h.0.0.0 + i)) in
+  let w = slice beam o in
+  let hist = (run (Observed Machine) (tap Machine b) 151 entry.0 (empty entry.1)).1.history in
+  let flip = s.1.ram 4 % 256 in let mask = s.1.ram 5 % 256 in
+  Contact rom keys c d beam → Aligned beam (6 * first + 5) → Cable beam cpu → BusSamples beam cpu o hist →
+  Storage setup (beam (t 225 + 5)) (beam (t 267 + 5)) →
+  ((y : ℕ) → y < 8 → CircuitRow (Retained0 (beam (t 293 + 5))) (Retained1 (beam (t 295 + 5)))
+    setup y (scan setup (suc (lines + y)))) →
+  (before : ℕ → Latches) →
+  Strip Selector0 444 Drive0 before 85 (historyAt w 170) (highAt w 169) →
+  Strip Selector1 389 Drive1 before 93 (historyAt w 186) (highAt w 185) →
+  Strip Selector1 389 Drive1 before 109 (historyAt w 218) (highAt w 217) →
+  Strip Selector0 444 Drive0 before 117 (historyAt w 234) (highAt w 233) →
+  Paint beam t (6 * o + 456 * 7 + 250) → Retained (w 0) → Background w → Digits setup w → Output w →
+  Panel rom a w flip mask ×
+  (test_bit mask 3 ≡ false → Low w 170 × Low w 186 × Low w 218 × Low w 234) ×
+  Gaps (pad w 4) (pad w 5) hist ×
+  (let p = (lane.4 clean over).0 in
+   Carry beam (tick rom keys c d (p.0 + 4)) (6 * o) →
+   Pixel (light w 202) → Dot w → Between setup w → Raster w → Channels w →
+   Store beam (t 191) (6 * o + 456 * 7 + 216) → ((y : ℕ) → y < 8 → Decoder (w y)) →
+   Separator w a.mid flip mask)
+
+pub project : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ)
+  (lane : Lane rom keys c d j n x) (beam cpu : ℕ → Wire) →
+  Bound rom → c.pc ≡ vector rom → Wired c → DelayCode rom → Lift rom → Fastest 167 → PaletteSafe rom →
+  (run Machine (bus rom keys) j c d).0.pc ≡ TOP →
+  ((i : ℕ) → j ≤ i → (run Machine (bus rom keys) i c d).0.pc ≡ 0xF226 → j + n ≤ i) →
+  Projection rom keys c d j n x lane beam cpu
+project rom keys c d j n x lane beam cpu bound reset wired code lift fastest safe root earliest
+    clean over contact start cable samples storage config before l m r u paint off background fields drivers =
+  let h = lane.0 in
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let a = car s.1.ram x in
+  let view = h.0.3 clean over in
+  let o = release (run Machine b view.0 s.0 s.1).1.beam in
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  let setup = origin beam first (distance first o) in
+  let w = slice beam o in
+  let flip = s.1.ram 4 % 256 in let mask = s.1.ram 5 % 256 in
+  let fine = λ (i : ℕ). (console-bound Machine rom (device rom keys) (λ z. z.ram)
+    (wiring rom keys) bound d c reset wired i).0 in
+  let exact = values rom keys c d code.66 safe lift fastest reset wired fine
+    j (j + n) h.0.0.0 root earliest (omega only (h.0.4 clean over,view.1)) in
+  let saved = registers rom keys c d j n x lane beam contact clean over paint exact in
+  let feed = feed rom keys c d bound reset wired code j n x h clean over beam contact storage config in
+  let rows = feed.0 in
+  let strip = feed.1 cpu (start,cable,samples) in
+  let image = (view.2.4 beam).1 in
+  let cells = plain setup w rows off (digits setup w rows background fields) in
+  let glyphs = ((image.1 strip.0).1 before setup rows l m r u).2 cells.0 cells.1 cells.2 cells.3 in
+  let show = λ (d : ℕ). digit rom d w flip mask setup rows saved in
+  let panel : Panel rom a w flip mask =
+    (show (tens_index a.high) false 232 85 omega omega cells.0 glyphs.0 drivers.0,
+     show (a.high % 16) true 640 93 omega omega cells.1 glyphs.1 drivers.1,
+     show (a.mid / 16) true 640 109 omega omega cells.2 glyphs.2 drivers.2,
+     show (a.mid % 16) false 688 117 omega omega cells.3 glyphs.3 drivers.3,
+     glyphs.4, glyphs.5.4, glyphs.5.5, glyphs.6) in
+  (panel,dark-panel rom a w flip mask panel,strip.1,
+   λ carry pins net gap raster channels store decode.
+    let p = (lane.4 clean over).0 in
+    let t = tick rom keys c d (j + (h.0.0.0 + 191)) in
+    let early = precedes rom keys c d bound reset wired j n x h clean over 191 omega in
+    let bits = control beam t (6 * o + 456 * 7 + 216) (h.2.1 beam contact refl) store in
+    let chain : Chain w = λ y k. ap beam omega in
+    let run = stream setup w chain raster rows channels in
+    let windows : (y : ℕ) → y < 8 → Window (w y) = λ y row.
+      let size = sized (w y) (decode y row) (λ k lo hi.
+        let b = bits (6 * o + 456 * y + k) (omega only (early,lo)) (omega only (row,hi)) in
+        (b.0,b.1)) in
+      width (w y) (supply (w y) (gates setup w chain raster rows y row size) (counts w run chain y row)) in
+    let disabled : w 0 0 1683 ≡ true =
+      ap (λ k. beam k 1683) (omega only) ∙ p.4.2 beam contact carry in
+    separator setup w a.mid flip mask rows saved chain (image.2 strip.0) disabled
+      (centre setup w rows off (point setup w rows background net))
+      (quiet-with Uncoloured setup w rows before l m cells.2 gap) windows pins)

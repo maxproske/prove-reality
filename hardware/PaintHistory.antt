@@ -1,0 +1,155 @@
+-- From the index on the selected kernel path to *every* access of
+-- an instruction. The observed 13-bit address includes both low-byte
+-- aliases and all upper address mirrors of the register.
+from RattleGenerated.Prelude use
+  List, [], ◌∷◌, Option, Some, None, eqb, true, false, refl, ℕ,
+  ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌⊎◌, ◌&&◌, inl, inr
+from native.List use get_or
+from Rattle.cpu.types use
+  Cpu, Instr, ReadImm, ReadMem, Store, ModifyMem, ModifyA, OneByte, Branch, Pha, Php, Pla, Plp,
+  Jmp, JmpInd, Jsr, Rts, Rti, Brk, Mode, Zp, ZpX, ZpY, Abs, AbsX, AbsY, IndX, IndY
+from Rattle.cpu.specs.Step use Bus, exec, ahead, find
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.types use lift-State as State
+from Rattle.dragster.specs.Abstract use Fits, Holds
+from Rattle.dragster.specs.Ntsc use tia
+from Rattle.dragster.specs.Scope use Guarded, Safe
+from Rattle.dragster.specs.BeamTime use final_at, offset_ok, store_ok, quiet, checked_op, avoids, paint_at
+from Rattle.dragster.crate.proofs.FinalWrite use Laws, monitor
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs
+from Rattle.dragster.crate.proofs.Observe use empty, History
+from Rattle.dragster.crate.proofs.Contact use events
+from Rattle.dragster.crate.proofs.Processor use Watch, marked
+
+abbrev pub Target : ℕ → ℕ → Type 0
+Target i a =
+  ((i ≡ 187) × (a ≡ 13)) ⊎ (((i ≡ 188) × (a ≡ 14)) ⊎ (((i ≡ 189) × (a ≡ 15)) ⊎
+  (((i ≡ 193) × (a ≡ 6)) ⊎ (((i ≡ 194) × (a ≡ 7)) ⊎ (((i ≡ 290) × (a ≡ 9)) ⊎
+    ((i ≡ 301) × (a ≡ 8)))))))
+
+checked : (rom : List ℕ) (s : State) (i j k : ℕ) →
+  Target i k → i < j → paint_at rom s j ≡ true → avoids rom s k ≡ true
+checked rom s i j k target after ok =
+  elim target [
+    inl hit ↦ grind_qf only (hit,after,ok)
+  | inr t ↦ elim t [
+      inl hit ↦ grind_qf only (hit,after,ok)
+    | inr t ↦ elim t [
+        inl hit ↦ grind_qf only (hit,after,ok)
+      | inr t ↦ elim t [
+          inl hit ↦ grind_qf only (hit,after,ok)
+        | inr t ↦ elim t [
+            inl hit ↦ grind_qf only (hit,after,ok)
+          | inr t ↦ elim t [
+              inl hit ↦ grind_qf only (hit,after,ok)
+            | inr hit ↦ grind_qf only (hit,after,ok) ] ] ] ] ] ]
+
+abbrev pub Off : ℕ → ℕ → Type 0
+Off k a = (tia a && eqb (a % 64) k) ≡ false
+
+abbrev pub Silent : ℕ → History → Type 0
+Silent k [] = true ≡ true
+Silent k (None ∷ xs) = Silent k xs
+Silent k (Some (a,v) ∷ xs) = Silent k xs × Off k a
+
+abbrev pub Last : ℕ → History → Type 0
+Last k [] = true ≡ true
+Last k (None ∷ xs) = true ≡ true
+Last k (Some (a,v) ∷ xs) = Off k a
+
+-- A low-byte carry (including absolute indexed mode) cannot evade
+-- either shifted alias test. Reject unknown indexes and other modes.
+offset : (k v : ℕ) (x : Option ℕ) (i : ℕ) → k < 64 → Fits x i →
+  offset_ok ((v + (259 - k)) % 256) x ≡ true →
+  ((v + i) % 256 ≡ k → ⊥) × ((v + i) % 256 ≡ k + 64 → ⊥)
+offset k v None i lt fit ok = absurd (grind_qf only ok)
+offset k v (Some x) i lt fit ok =
+  (λ bad. grind only (lt,fit,ok,bad),λ bad. grind only (lt,fit,ok,bad))
+
+away : {D : Type 0} (b : Bus D) (m : Mode) (c : Cpu) (d : D) (s : State) (k : ℕ) →
+  k < 64 → Holds s c → store_ok m ((b.value d (ahead c.pc 1) + (259 - k)) % 256) s.x s.y ≡ true →
+  Off k ((find b true m c d).addr % 8192)
+away b Zp c d s k lt h ok = grind only (lt,ok)
+away b ZpX c d s k lt h ok = grind only (lt,offset k (b.value d (ahead c.pc 1)) s.x c.x lt h.2 ok)
+away b ZpY c d s k lt h ok = absurd (grind_qf only ok)
+away b Abs c d s k lt h ok = grind only (lt,ok)
+away b AbsX c d s k lt h ok = absurd (grind_qf only ok)
+away b AbsY c d s k lt h ok = grind only (lt,offset k (b.value d (ahead c.pc 1)) s.y c.y lt h.3 ok)
+away b IndX c d s k lt h ok = absurd (grind_qf only ok)
+away b IndY c d s k lt h ok = absurd (grind_qf only ok)
+
+terminal : (rom : List ℕ) (keys : Inputs) (i : Instr) (c : Cpu) (d : Watch) (s : State) (k : ℕ) →
+  let b = marked rom keys in
+  k < 64 → Holds s c → quiet i ((b.value d (ahead c.pc 1) + (259 - k)) % 256) s.x s.y s.s ≡ true →
+  Last k (exec b i c d).bus.history
+terminal rom keys (ReadImm op) c d s k lt h ok = refl
+terminal rom keys (ReadMem op m) c d s k lt h ok = refl
+terminal rom keys (Store reg m) c d s k lt h ok = away (marked rom keys) m c d s k lt h ok
+terminal rom keys (ModifyMem op m) c d s k lt h ok = away (marked rom keys) m c d s k lt h ok
+terminal rom keys (ModifyA op) c d s k lt h ok = refl
+terminal rom keys (OneByte op) c d s k lt h ok = refl
+terminal rom keys (Branch cond) c d s k lt h ok = grind only
+terminal rom keys Pha c d s k lt h ok = absurd (grind_qf only ok)
+terminal rom keys Php c d s k lt h ok = absurd (grind_qf only ok)
+terminal rom keys Pla c d s k lt h ok = refl
+terminal rom keys Plp c d s k lt h ok = refl
+terminal rom keys Jmp c d s k lt h ok = refl
+terminal rom keys JmpInd c d s k lt h ok = refl
+terminal rom keys Jsr c d s k lt h ok = refl
+terminal rom keys Rts c d s k lt h ok = refl
+terminal rom keys Rti c d s k lt h ok = refl
+terminal rom keys Brk c d s k lt h ok = absurd (grind_qf only ok)
+
+-- On any checked instruction, including the clear loop, all earlier
+-- writes miss TIA. A fact about the last access suffices for every slot.
+pub all : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (k : ℕ) →
+  (h : Safe rom c) → final_at rom h.0 ≡ true →
+  Last k (events rom keys c d) → Silent k (events rom keys c d)
+all rom keys c d k h final end =
+  let b = marked rom keys in let s = h.0 in let p = empty d in
+  let f = b.after_read p c.pc in
+  let op : b.value p c.pc ≡ get_or rom (s.pc % 2048) 0 % 256 = grind_qf only (h.1.0,h.2.0,h.2.1) in
+  let arg : b.value f (ahead c.pc 1) ≡ get_or rom (s.pc % 2048 + 1) 0 % 256 =
+    grind_qf only (h.1.0,h.2.0,h.2.1) in
+  let P = λ (r : Watch). Silent k r.history in let L = λ (r : Watch). Last k r.history in
+  let laws : Laws b P L =
+    (λ r a old. old,λ r a v old ram. (old,grind only ram),λ r a v old end. (old,end)) in
+  monitor b P L laws rom c p s h.1 op arg final refl end
+
+-- FinalWrite checks both pushes of JSR and both writes of RMW. The
+-- shifted operand is used only for analysis, never on the running bus.
+pub apart : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (k : ℕ) →
+  (h : Safe rom c) → final_at rom h.0 ≡ true → k < 64 →
+  avoids rom h.0 k ≡ true → Silent k (events rom keys c d)
+apart rom keys c d k h final lt safe =
+  let b = marked rom keys in let s = h.0 in let p = empty d in
+  let f = b.after_read p c.pc in
+  let op : b.value p c.pc ≡ get_or rom (s.pc % 2048) 0 % 256 = grind_qf only (h.1.0,h.2.0,h.2.1) in
+  let arg : b.value f (ahead c.pc 1) ≡ get_or rom (s.pc % 2048 + 1) 0 % 256 =
+    grind_qf only (h.1.0,h.2.0,h.2.1) in
+  let ok : checked_op (b.value p c.pc) ((b.value f (ahead c.pc 1) + (259 - k)) % 256) s ≡ true =
+    grind_qf only (op,arg,safe) in
+  all rom keys c d k h final (cases (decode (b.value p c.pc)) lt ok)
+  where
+    cases : (o : Option Instr) →
+      let b = marked rom keys in let f = b.after_read (empty d) c.pc in
+      let r : Cpu × Watch × Option ℕ = elim o [
+        None ↦ (c, f, None)
+      | Some i ↦ let z = exec b i c f in (z.cpu, z.bus, Some z.cycles)
+      ] in
+      k < 64 →
+      elim o [ None ↦ false | Some i ↦ quiet i ((b.value f (ahead c.pc 1) + (259 - k)) % 256)
+        h.0.x h.0.y h.0.s ] ≡ true → Last k r.1.history
+    cases None lt ok = absurd (grind_qf only ok)
+    cases (Some instr) lt ok = terminal rom keys instr c ((marked rom keys).after_read (empty d) c.pc)
+      h.0 k lt h.1 ok
+
+pub avoiding : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j k : ℕ) →
+  (guard : Guarded rom j c) → k < 64 → avoids rom guard.0.0 k ≡ true → Silent k (events rom keys c d)
+avoiding rom keys c d j k guard lt safe =
+  apart rom keys c d k guard.0 guard.1 lt safe
+
+pub silent : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (i j k : ℕ) →
+  Guarded rom j c → Target i k → i < j → Silent k (events rom keys c d)
+silent rom keys c d i j k guard target after =
+  avoiding rom keys c d j k guard (omega only target) (checked rom guard.0.0 i j k target after guard.2)

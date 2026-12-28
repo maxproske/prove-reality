@@ -1,6 +1,6 @@
 from Prim.Native.Nat use suc
 from RattleGenerated.Prelude use
-    List, length, Some, [], ◌∷◌, ◌-◌, ◌≢◌, false, inl, inr, refl, ℕ,
+    List, length, Some, [], ◌∷◌, ◌-◌, ◌≢◌, false, true, inl, inr, refl, ℕ,
     ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
 from native.List use get_or, get_or-replicate, length-replicate, replicate
 from std.Path use ap, subst, sym, ◌∙◌
@@ -14,7 +14,8 @@ from Rattle.dragster.specs.Abstract use Fits, Good, Agrees, Holds, Keeps, a_step
 from Rattle.dragster.specs.Blocks use plain, lays
 from Rattle.dragster.specs.Bound use Lift, At, Wired, Panel, Screens, vector, TOP, machine, ran
 from Rattle.dragster.specs.Scope use
-    Calm, Safe, Screen, AtRow, Regs, Untouched, Visit, Displays, Stage, Stages, PathTo, Kernel, Probe, Probes, Known, Pointers, initial, inputs, icon, separator, tail_base, tail_inputs
+    Calm, Guarded, Segment, Progress, Screen, AtRow, Regs, Untouched, Visit, Displays, Stage, Stages, Kernel, Probe, Probes, Known, Pointers, initial, inputs, icon, separator, tail_base, tail_inputs
+from Rattle.dragster.specs.BeamTime use paint_index, paint_at, final_at
 from Rattle.dragster.crate.proofs.Sound use Steps, step-sound
 from Rattle.dragster.crate.proofs.Bound use power, slow, join
 from Rattle.dragster.crate.proofs.Walk use under-meets, walk
@@ -24,23 +25,40 @@ from Rattle.dragster.crate.proofs.Hops use Fed, lays-in, lays-length, lays-shape
 from Rattle.dragster.specs.Video use layout
 from Rattle.dragster.crate.proofs.Console use Wiring, replay, replay-all
 
-pub advance : (rom : List ℕ) (s t u : State) → PathTo rom s t → t.pc ≢ 0xF226 → Calm rom t → a_step rom t ≡ One u → PathTo rom s u
-advance rom s t u path away calm one world c b h k =
-  let r = path world c b h k in
-  let next = step Atari (machine rom world) r.2 r.3 in
-  let lands = subst (λ v. Steps b.ram v next) one (step-sound rom world b.ram t r.2 r.3 r.5 r.6) in
-  let ok = more Atari (machine rom world) r.0 c b r.2 r.3 r.1 r.4 next.0 next.1 lands.1.0
+extend : (rom : List ℕ) (s t u : State) (n : ℕ) → Progress rom s t n → t.pc ≢ 0xF226 → Calm rom t →
+  (final_at rom t ≡ true) × (paint_at rom t (paint_index s.pc n) ≡ true) → a_step rom t ≡ One u →
+  (world : ℕ → ℕ) (c : Cpu) (b : Atari) → Holds s c → Keeps b.ram s b.ram → Segment rom s u world c b (suc n)
+extend rom s t u n path away calm guard one world c b h k =
+  let r = path.1 world c b h k in
+  let next = step Atari (machine rom world) r.1 r.2 in
+  let lands = subst (λ v. Steps b.ram v next) one (step-sound rom world b.ram t r.1 r.2 r.4 r.5) in
+  let ok = more Atari (machine rom world) n c b r.1 r.2 r.0 r.3 next.0 next.1 lands.1.0
     (ap (λ o. (next.0, next.1, o)) lands.1.1) in
-  (suc r.0, ok.0, next.0, next.1, ok.1, lands.0.0, lands.0.1, λ i end.
-    let here : (ran rom world r.0 c b).0.pc ≡ t.pc = ap (λ p. p.0.pc) r.4 ∙ r.5.0 in
-    let diff : r.0 ≢ i = λ e. away (sym here ∙ ap (λ n. (ran rom world n c b).0.pc) e ∙ end) in
-    omega only (diff, r.7 i end),
+  (ok.0, next.0, next.1, ok.1, lands.0.0, lands.0.1, λ i end.
+    let here : (ran rom world n c b).0.pc ≡ t.pc = ap (λ p. p.0.pc) r.3 ∙ r.4.0 in
+    let diff : n ≢ i = λ e. away (sym here ∙ ap (λ l. (ran rom world l c b).0.pc) e ∙ end) in
+    omega only (diff, r.6 i end),
     λ i lt.
-      let cases : (i < r.0) ⊎ (i ≡ r.0) = omega only lt in
+      let cases : (i < n) ⊎ (i ≡ n) = omega only lt in
       elim cases [
-        inl before ↦ r.8 i before
-      | inr eq ↦ subst (Safe rom) (sym (ap (λ n. (ran rom world n c b).0) eq ∙ ap (λ p. p.0) r.4))
-          (t, r.5, calm) ])
+        inl before ↦ r.7 i before
+      | inr eq ↦ subst (λ l. Guarded rom (paint_index s.pc l) (ran rom world l c b).0) (sym eq)
+          (subst (Guarded rom (paint_index s.pc n)) (sym (ap (λ p. p.0) r.3))
+            ((t,r.4,calm),guard.0,guard.1)) ])
+
+pub advance : (rom : List ℕ) (s t u : State) (n m : ℕ) → suc n ≡ m →
+  Progress rom s t n → t.pc ≢ 0xF226 → Calm rom t →
+  (final_at rom t ≡ true) × (paint_at rom t (paint_index s.pc n) ≡ true) →
+  a_step rom t ≡ One u → Progress rom s u m
+advance rom s t u n m eq path away calm guard one =
+  let go = extend rom s t u n path away calm guard one in
+  (λ w c b h k. let p = go w c b h k in (suc n,p.0,p.1,p.2,p.3,p.4,p.5,p.6,p.7),
+   λ w c b h k. subst (Segment rom s u w c b) eq (go w c b h k))
+
+-- The suffix was checked with all seven ports protected. Transport
+-- that stronger check to its actual instruction index in the whole path.
+suffix : (rom : List ℕ) (i : ℕ) (c : Cpu) → Guarded rom 302 c → Guarded rom i c
+suffix rom i c h = (h.0,h.1,grind_qf only h.2)
 
 -- Lift the abstract output bytes to full indirect addresses.
 read-mark : (before ram : ℕ → ℕ) (t : State) (j v : ℕ) → Keeps before t ram → j < 128 →
@@ -142,11 +160,16 @@ kernel rom all world c b x wired pc sp binary lane which clean ready origin y sm
     λ i lt.
       let cases : (i < j) ⊎ (j ≤ i) = omega in
       elim cases [
-        inl before ↦ r.8 i before
+        inl before ↦
+          subst (λ p. Guarded rom (paint_index p i) (ran rom world i c b).0)
+            (sym holds.0 ∙ pc) (r.8 i before)
       | inr le ↦
         let cut = join Atari (machine rom world) j (i - j) i c b (omega only le) (r.1, ap (λ p. p.2) r.4) in
         let same = ap (λ p. (ran rom world (i - j) p.0 p.1).0) r.4 in
-        subst (Safe rom) (sym (cut.0 ∙ same)) (q.8 (i - j) (omega only (lt, le))) ])
+        let guard = subst (λ p. Guarded rom (paint_index p (i - j)) (ran rom world (i - j) r.2 r.3).0)
+          (sym h2.0 ∙ entry.0) (q.8 (i - j) (omega only (lt, le))) in
+        suffix rom i (ran rom world i c b).0
+          (subst (Guarded rom 302) (sym (cut.0 ∙ same)) guard) ])
 
 -- Every completed draw goes through both score setups. The timer may
 -- keep a draw waiting forever, so we quantify over runs that reach F226.
@@ -225,7 +248,7 @@ pub after-entry : (rom : List ℕ) → Kernel rom → (world : ℕ → ℕ) (c :
   let a = car b.ram x in
   a.out ≡ 0 → 0x61 ≤ a.far → (origin y : ℕ) → y < 8 →
   (v : Visit rom world c b n (AtRow (layout origin (icon a.gear) 0 a) a.mid y)) × (visit.0 ≤ v.0)
-  × ((i : ℕ) → visit.0 ≤ i → i < v.0 → Safe rom (ran rom world i c b).0)
+  × ((i : ℕ) → visit.0 ≤ i → i < v.0 → Guarded rom (i - visit.0) (ran rom world i c b).0)
 after-entry rom checked world c b n x lane visit end panel clean over origin y small =
   let j = visit.0 in
   let mid = ran rom world j c b in
@@ -253,7 +276,7 @@ after-entry rom checked world c b n x lane visit end panel clean over origin y s
         (subst (λ v. row v tail.0 tail.1) same r.3))), omega,
     λ i le lt.
       let part = join Atari (machine rom world) j (i - j) i c b (omega only le) visit.2 in
-      subst (Safe rom) (sym part.0) (r.5 (i - j) (omega only (le, lt))))
+      subst (Guarded rom (i - j)) (sym part.0) (r.5 (i - j) (omega only (le, lt))))
 
 pub picture : (rom : List ℕ) → Stages rom × Kernel rom → (world : ℕ → ℕ) (c : Cpu) (b : Atari) (n : ℕ) →
   At c b → Screens b.ram → (ran rom world n c b).0.pc ≡ 0xF226 →

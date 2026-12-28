@@ -1,0 +1,234 @@
+-- Separate a stalled opcode fetch from the rest of the instruction.
+-- After an accepted fetch only the last write can reach WSYNC. Use
+-- that fact before asking the horizontal counter for any timing.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  List, Option, None, Some, [], ◌∷◌, true, false, not, refl, ℕ,
+  ◌+◌, ◌*◌, ◌%◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌, inl, inr
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu, Instr
+from Rattle.cpu.specs.Step use step, ahead
+from Rattle.cpu.specs.Decode use decode
+from native.List use get_or
+from Rattle.dragster.crate.proofs.Refine use operand, Closed, first, Actions
+from Rattle.dragster.specs.Scope use RasterSafe
+from Rattle.dragster.crate.proofs.Processor use Pads, pin, Log, Read, Valid, Cursor, port
+from Rattle.dragster.crate.proofs.SocketBus use Ram, memory, held, Socket, reading
+from Rattle.dragster.crate.proofs.StartupBus use Store
+from Rattle.dragster.crate.proofs.Ready use pads
+from Rattle.dragster.crate.proofs.FinalWrite use Laws, monitor
+from Rattle.dragster.crate.proofs.FreeClock use Clock, wave
+from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.Coupling use Circuit, Wires
+from Rattle.dragster.crate.proofs.Wsync use Feedback, wsync, raw
+from Rattle.dragster.crate.proofs.Untimed use Ordinary, Placed, certified
+from Rattle.dragster.crate.proofs.Bound use Fine
+from Rattle.dragster.crate.proofs.BranchPad use Circuit as ReadCircuit
+from Rattle.dragster.crate.proofs.ChipPad use clocks
+
+abbrev pub Ready : Pads → ℕ → Type 0
+Ready cpu t = pin cpu (t + 1) 89 ≡ true
+
+abbrev pub Open : Pads → Type 0
+Open cpu = (t : ℕ) → Ready cpu t → wsync (pin cpu (t + 1)) ≡ false → Ready cpu (t + 1)
+
+pub propagate : (b cpu : Pads) → Clock b → Cable b cpu → Circuit b → Wires b cpu →
+  ((i : ℕ) → Feedback b cpu i) → Open cpu
+propagate b cpu clk cable net wire fb t enabled quiet =
+  let law = λ (n : ℕ). raw b cpu n clk (wave b n clk) cable net wire (fb n) in
+  let h = law (t + 1) in
+  let old : b (6 * (t + 1) + 3) 1482 ≡ false = grind_qf only (enabled,h.0) in
+  let off : b (6 * (t + 1) + 9) 1482 ≡ false = grind_qf only (old,quiet,h.2) in
+  let slot : b (6 * (t + 1 + 1) + 3) 1482 ≡ false = ap (λ i. b i 1482) omega ∙ off in
+  (law (t + 1 + 1)).0 ∙ ap not slot
+
+abbrev pub instant : ℕ → ℕ
+instant t = 0
+
+-- This describes only CPU outputs, one clock at a time. For each
+-- output the premise can use just earlier successful transactions
+-- and the current RDY input. It says nothing when RDY is low.
+abbrev pub Drive : Pads → Log → Type 0
+Drive cpu [] = true ≡ true
+Drive cpu ((t,a,None) ∷ xs) =
+  Drive cpu xs × (Valid cpu instant xs → Ready cpu t →
+    (pin cpu (t + 1) 1156 ≡ true) × (pads (pin cpu (t + 1)) ≡ a))
+Drive cpu ((t,a,Some v) ∷ xs) =
+  Drive cpu xs × (Valid cpu instant xs → Ready cpu t → Store (pin cpu (t + 1)) a v)
+
+abbrev Pass : Pads → ℕ → Cursor → Type 0
+Pass cpu stop d = Drive cpu d.1 → d.0 ≤ stop →
+  Valid cpu instant d.1 × (d.0 < stop → Ready cpu d.0)
+
+abbrev Last : ℕ → Cursor → Type 0
+Last stop d = d.0 ≡ stop
+
+-- The final access may lower RDY for the next fetch. Every earlier
+-- write has A7 high and therefore misses WSYNC at both aliases.
+clock : (cpu : Pads) (stop : ℕ) → Open cpu →
+  Laws (port cpu instant) (Pass cpu stop) (Last stop)
+clock cpu stop advance =
+  (λ d a before drive le.
+    let t = d.0 in
+    let prev = before drive.0 (omega only le) in
+    let ready = prev.1 (omega only le) in
+    let rd = drive.1 prev.0 ready in
+    let pass : Read cpu t 0 (a % 8192) =
+      (λ j lt. absurd (omega only lt),ap (λ i. pin cpu i 1156) omega ∙ rd.0,
+       ap (λ i. pin cpu i 89) omega ∙ ready,ap (λ i. pads (pin cpu i)) omega ∙ rd.1) in
+    ((prev.0,pass),λ _. subst (Ready cpu) omega (advance t ready (grind_qf only rd.0))),
+   λ d a v before high drive le.
+    let t = d.0 in let prev = before drive.0 (omega only le) in
+    let ready = prev.1 (omega only le) in
+    let wr = drive.1 prev.0 ready in
+    ((prev.0,wr),λ _. advance t ready (grind_qf only (high,wr.0))),
+   λ d a v before end drive le.
+    let prev = before drive.0 (omega only le) in
+    ((prev.0,drive.1 prev.0 (prev.1 (omega only le))),λ lt. absurd (omega only (lt,end))))
+
+-- Get the two ROM bytes needed for the final-write guard without
+-- assuming that the whole instruction has run or will run.
+abbrev Act : Pads → Cursor → Type 0
+Act cpu d = Drive cpu d.1
+
+prefix : (cpu : Pads) → Closed (port cpu instant) (Act cpu)
+prefix cpu = (λ d a h. h.0,λ d a v h. h.0)
+
+at-pc : (cpu : Pads) (c : Cpu) (d : Cursor) →
+  let m = port cpu instant in Act cpu (step Cursor m c d).1 → Act cpu (m.after_read d c.pc)
+at-pc cpu c d =
+  let m = port cpu instant in let h = prefix cpu in
+  let eq : Actions m m (Act cpu) (λ x y. x ≡ y) =
+    (h.0,h.1,λ x y a e _. ap (λ z. m.value z a) (sym e),
+     λ x y a e _. ap (λ z. m.after_read z a) e,
+     λ x y a v e _. ap (λ z. m.after_write z a v) e) in
+  first Cursor Cursor m m (Act cpu) (λ x y. x ≡ y) eq c d d
+
+read-now : (cpu : Pads) (d : Cursor) (a : ℕ) → Act cpu ((port cpu instant).after_read d a) →
+  Valid cpu instant d.1 → Ready cpu d.0 → Read cpu d.0 0 (a % 8192)
+read-now cpu d a drive valid enabled =
+  let rd = drive.1 valid enabled in
+  (λ j lt. absurd (omega only lt),ap (λ i. pin cpu i 1156) omega ∙ rd.0,
+   ap (λ i. pin cpu i 89) omega ∙ enabled,ap (λ i. pads (pin cpu i)) omega ∙ rd.1)
+
+pub unstalled : (rom : List ℕ) (cpu : Pads) (graph : RasterSafe rom) (initial : Ram)
+  (c : Cpu) (t : ℕ) → Open cpu → Socket rom cpu initial →
+  Placed graph c (memory cpu initial t) → Ready cpu t →
+  let z = step Cursor (port cpu instant) c (t,[]) in
+  Drive cpu z.1.1 → Valid cpu instant z.1.1
+unstalled rom cpu graph initial c t advance socket placed enabled drive =
+  let m = port cpu instant in let d : Cursor = (t,[]) in let f = m.after_read d c.pc in
+  let z = step Cursor m c d in let stop = z.1.0 in
+  let h = placed.1 in let s = h.1 in let safe = graph.3 h.0 s h.2 in
+  let initial-read = at-pc cpu c d drive in let rd = read-now cpu d c.pc initial-read refl enabled in
+  let load = reading rom cpu initial socket in
+  let op : m.value d c.pc ≡ get_or rom (s.pc % 2048) 0 % 256 =
+    sym (load (memory cpu initial t) t 0 (c.pc % 8192) refl rd).0 ∙
+    grind_qf only (h.3.0,safe.0.0,safe.0.1) in
+  let code : (i : Instr) × (decode (m.value d c.pc) ≡ Some i) =
+    expose (decode (m.value d c.pc)) (grind_qf only (op,safe.1)) in
+  let a = ahead c.pc 1 in
+  let access = operand m (Act cpu) (prefix cpu) code.0 c f (grind only (drive,code.1)) in
+  let again = advance t enabled (grind_qf only (initial-read.1 refl enabled).0) in
+  let r = read-now cpu f a access (refl,rd) (subst (Ready cpu) omega again) in
+  let arg : m.value f a ≡ get_or rom (s.pc % 2048 + 1) 0 % 256 =
+    sym (load (memory cpu initial f.0) f.0 0 (a % 8192) refl r).0 ∙
+    grind_qf only (h.3.0,safe.0.0,safe.0.1) in
+  let ok = monitor m (Pass cpu stop) (Last stop) (clock cpu stop advance) rom c d s h.3
+    op arg safe.1 (λ _ _. (refl,λ _. enabled)) refl in
+  (ok drive omega).0
+  where
+    expose : (x : Option Instr) → (x ≡ None → ⊥) → (i : Instr) × (x ≡ Some i)
+    expose None impossible = absurd (impossible refl)
+    expose (Some i) ok = (i,refl)
+
+-- The processor obligations are local to a held fetch or an instruction
+-- with no stalls. There is no ROM, machine, clock phase or wait function
+-- in either case. At a held fetch the chip's internal hold node is 248.
+abbrev pub Core : Pads → (Cpu → ℕ → Type 0) → Type 0
+Core cpu B =
+  ((c : Cpu) (t : ℕ) → B c t → pin cpu (t + 1) 89 ≡ false →
+    (pin cpu (t + 1) 248 ≡ true) × B c (t + 1)) ×
+  ((c : Cpu) (t : ℕ) → B c t → Ready cpu t →
+    let z = step Cursor (port cpu instant) c (t,[]) in
+    Drive cpu z.1.1 × (Valid cpu instant z.1.1 → Fine z.2 → B z.0 z.1.0))
+
+abbrev pub Fetch : Pads → (Cpu → ℕ → Type 0) → Type 0
+Fetch cpu B = (c : Cpu) (t : ℕ) → B c t → pin cpu (t + 1) 1156 ≡ true
+
+pub read : (b cpu : Pads) (B : Cpu → ℕ → Type 0) →
+  Clock b → Cable b cpu → ReadCircuit cpu → Core cpu B → Fetch cpu B
+read b cpu B clk cable net core c t live =
+  let split : Ready cpu t ⊎ (pin cpu (t + 1) 89 ≡ false) = grind_qf in
+  elim split [
+    inl go ↦ ((at-pc cpu c (t,[]) (core.1 c t live go).0).1 refl go).0
+  | inr stop ↦
+    let hold = (core.0 c t live stop).0 in
+    let chip = clocks b cpu clk cable net t in
+    grind_qf only (hold,chip.3,chip.4) ]
+
+abbrev pub Boundary : {rom : List ℕ} → RasterSafe rom → Pads → Ram →
+  (Cpu → ℕ → Type 0) → Cpu → ℕ → Type 0
+Boundary graph cpu initial B c t = Placed graph c (memory cpu initial t) × B c t
+
+pub stopped : (rom : List ℕ) (cpu : Pads) (initial : Ram)
+  (graph : RasterSafe rom) (B : Cpu → ℕ → Type 0) →
+  Core cpu B → Fetch cpu B → (c : Cpu) (t : ℕ) → Boundary graph cpu initial B c t →
+  pin cpu (t + 1) 89 ≡ false → Boundary graph cpu initial B c (t + 1)
+stopped rom cpu initial graph B core rd c t state low =
+  let same = held cpu initial t 1 (λ j lt. ap (λ i. pin cpu i 1156) (omega only lt) ∙ rd c t state.1) in
+  (subst (Placed graph c) (sym same) state.0,(core.0 c t state.1 low).1)
+
+pub active : (rom : List ℕ) (cpu : Pads) (initial : Ram)
+  (graph : RasterSafe rom) (B : Cpu → ℕ → Type 0) →
+  Open cpu → Socket rom cpu initial → Core cpu B → Fetch cpu B →
+  (c : Cpu) (t : ℕ) → Boundary graph cpu initial B c t → Ready cpu t →
+  let x = step Cursor (port cpu instant) c (t,[]) in
+  Valid cpu instant x.1.1 × (t < x.1.0) × Boundary graph cpu initial B x.0 x.1.0 ×
+  ((j : ℕ) → t < j → j ≤ x.1.0 → Ordinary cpu j)
+active rom cpu initial graph B advance sock core rd c t state go =
+  let x = step Cursor (port cpu instant) c (t,[]) in
+  let local = core.1 c t state.1 go in
+  let pins = unstalled rom cpu graph initial c t advance sock state.0 go local.0 in
+  let h = certified rom cpu initial instant sock graph c t state.0 pins in
+  let live = local.1 pins h.2 in
+  (pins,h.0,(h.1,live),h.3 (rd x.0 x.1.0 live))
+
+-- Cover a requested finite interval, consuming one clock on a
+-- held fetch, an entire instruction on an accepted fetch. Even an
+-- infinite sequence of holds would keep RSYNC quiet. Only after
+-- obtaining this fact will the counter be used to prove progress.
+cover : (rom : List ℕ) (cpu : Pads) (initial : Ram)
+  (graph : RasterSafe rom) (B : Cpu → ℕ → Type 0) →
+  Open cpu → Socket rom cpu initial → Core cpu B → Fetch cpu B →
+  (fuel : ℕ) (c : Cpu) (t : ℕ) → Boundary graph cpu initial B c t →
+  (j : ℕ) → t < j → j ≤ t + fuel → Ordinary cpu j
+cover rom cpu initial graph B advance sock core rd zero c t state j lo hi =
+  absurd (omega only (lo,hi))
+cover rom cpu initial graph B advance sock core rd (suc n) c t state j lo hi =
+  let split : Ready cpu t ⊎ (pin cpu (t + 1) 89 ≡ false) = grind_qf in
+  let later = cover rom cpu initial graph B advance sock core rd n in
+  elim split [
+    inl go ↦
+      let x = step Cursor (port cpu instant) c (t,[]) in
+      let step = active rom cpu initial graph B advance sock core rd c t state go in
+      let hit : (j ≤ x.1.0) ⊎ (x.1.0 < j) = omega in
+      elim hit [
+        inl here ↦ step.3 j lo here
+      | inr after ↦ later x.0 x.1.0 step.2 j after (omega only (hi,step.1)) ]
+  | inr low ↦
+      let hit : (j ≡ t + 1) ⊎ (t + 1 < j) = omega only lo in
+      elim hit [
+        inl here ↦
+          let direction : pin cpu j 1156 ≡ true = ap (λ i. pin cpu i 1156) here ∙ rd c t state.1 in
+          (grind_qf only direction,λ bad. absurd (grind_qf only (bad,direction)))
+      | inr after ↦ later c (t + 1) (stopped rom cpu initial graph B core rd c t state low)
+          j after (omega only hi) ] ]
+
+pub continuous : (rom : List ℕ) (cpu : Pads) (initial : Ram)
+  (graph : RasterSafe rom) (B : Cpu → ℕ → Type 0) →
+  Open cpu → Socket rom cpu initial → Core cpu B → Fetch cpu B →
+  (c : Cpu) (t : ℕ) → Boundary graph cpu initial B c t →
+  (j : ℕ) → t < j → Ordinary cpu j
+continuous rom cpu initial graph B advance sock core rd c t state j lo =
+  cover rom cpu initial graph B advance sock core rd j c t state j lo omega

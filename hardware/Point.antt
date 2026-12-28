@@ -1,15 +1,15 @@
 -- Eight colour clocks between the ones and tenths columns.
 from Prim.Native.Nat use zero, suc
 from RattleGenerated.Prelude use
-  Bool, cond, eqb, ltb, false, true, not, refl, ℕ, ◌+◌, ◌*◌, ◌/◌, ◌≤◌, ◌<◌, ◌≡◌, ◌&&◌, ◌||◌
+  Bool, eqb, ltb, false, true, not, refl, ℕ, ◌+◌, ◌*◌, ◌/◌, ◌≤◌, ◌<◌, ◌≡◌, ◌&&◌, ◌||◌
 from std.Path use ap, sym, ◌∙◌
 from Rattle.dragster.crate.proofs.Graphics use Wire, bit, asNat
 from Rattle.dragster.crate.proofs.Ball use Initial, leading, Saved, held, Pipeline, output
-from Rattle.dragster.crate.proofs.Glass use light
+from Rattle.dragster.crate.proofs.Glass use light, timed
 from Rattle.dragster.crate.proofs.DotStore use dot as enable
 from Rattle.dragster.crate.proofs.Luma use Levels, UncolouredDot, fill-dot, Separator, Mixer, dark, dot, Polarity
 from Rattle.dragster.crate.proofs.Pads use Write
-from Rattle.dragster.crate.proofs.Positioning use Setup, Row, carrier, active as displayed
+from Rattle.dragster.crate.proofs.Positioning use Setup, Row
 
 abbrev pub Window : (ℕ → Wire) → Type 0
 Window w = (i : ℕ) → i < 8 → let v = w (202 + 2 * i) in
@@ -31,18 +31,53 @@ abbrev pub level : Bool → ℕ → Bool
 level first zero = first
 level first (suc y) = not (ltb y 4)
 
-live : (w : ℕ → ℕ → Wire) (m : ℕ) → m / 16 ≤ 9 → Chain w → Stores w m → Circuit w →
-  (y i : ℕ) → y < 8 → i < 8 → w y (202 + 2 * i) 2078 ≡ level (not (w 0 0 1683)) y
-live w m bcd chain stores gates zero i row col =
+-- The first row uses the preceding enable. Subsequent rows use the
+-- preceding scanline's write, including the blank ($AA) display.
+abbrev enabled : ℕ → Bool → ℕ → Bool
+enabled m first zero = first
+enabled m first (suc y) = bit (enable m y) 6
+
+abbrev pub mark : ℕ → Bool → ℕ → ℕ → Bool
+mark m first y i = (eqb i 3 || eqb i 4) && enabled m first y
+
+pub decimal : (m : ℕ) (first : Bool) (y i : ℕ) → m / 16 ≤ 9 →
+  mark m first y i ≡ ((eqb i 3 || eqb i 4) && level first y)
+decimal m first zero i bcd = refl
+decimal m first (suc y) i bcd = grind only bcd
+
+pub blank : (y i : ℕ) → y < 8 → mark 170 false y i ≡ false
+blank zero i row = grind_qf
+blank (suc y) i row = grind only row
+
+live : (w : ℕ → ℕ → Wire) (m : ℕ) → Chain w → Stores w m →
+  Initial (w 0) → ((y : ℕ) → y < 7 → Saved (w y)) →
+  (y i : ℕ) → y < 8 → i < 8 → w y (202 + 2 * i) 2078 ≡ enabled m (not (w 0 0 1683)) y
+live w m chain stores initial saved zero i row col =
   let eq : 202 + 2 * i ≡ suc (201 + 2 * i) = omega in
-  ap (λ t. w 0 t 2078) eq ∙ (leading (w 0) gates.0 (201 + 2 * i) (omega only col)).0
-live w m bcd chain stores gates (suc y) i row col =
+  ap (λ t. w 0 t 2078) eq ∙ (leading (w 0) initial (201 + 2 * i) (omega only col)).0
+live w m chain stores initial saved (suc y) i row col =
   let eq : 456 + (202 + 2 * i) ≡ 335 + (323 + 2 * i) = omega in
-  let old = held (w y) (enable m y) (stores y (omega only row)) (gates.1 y (omega only row))
+  let old = held (w y) (enable m y) (stores y (omega only row)) (saved y (omega only row))
     (323 + 2 * i) (omega only col) in
-  let high : bit (enable m y) 6 ≡ not (ltb y 4) = grind only bcd in
   sym (ap (λ (p : Wire). p 2078) (chain y (202 + 2 * i))) ∙
-    ap (λ t. w y t 2078) eq ∙ old ∙ high
+    ap (λ t. w y t 2078) eq ∙ old
+
+pub ball : (w : ℕ → ℕ → Wire) (m : ℕ) → Chain w → Stores w m →
+  Initial (w 0) → ((y : ℕ) → y < 7 → Saved (w y)) →
+  (y i : ℕ) → y < 8 → i < 8 → Window (w y) →
+  let t = light w 202 y i in
+  Pipeline (t 0) (t 1) (t 2) → Polarity (t 0) (t 1) (t 2) (t 3) →
+  t 2 2043 ≡ mark m (not (w 0 0 1683)) y i
+ball w m chain stores initial saved y i row col window path phase =
+  let t = light w 202 y i in
+  let size = window i col in
+  let active = eqb i 3 || eqb i 4 in
+  let eq : t 0 ≡ w y (202 + 2 * i) = ap (w y) omega in
+  let mask = ap (λ (v : Wire). v 2157 || v 1638) eq ∙ size.0 in
+  let extra = ap (λ (v : Wire). v 1053 || v 720 || v 1764) eq ∙ size.1 in
+  let pulse = output (t 0) (t 1) (t 2) active path phase.0 phase.1 phase.2 mask extra in
+  let input = ap (λ (v : Wire). v 2078) eq ∙ live w m chain stores initial saved y i row col in
+  pulse ∙ ap (λ v. active && v) input
 
 abbrev pub Shape : (ℕ → ℕ → Wire) → Type 0
 Shape w = (y i : ℕ) → y < 8 → i < 8 →
@@ -52,22 +87,10 @@ pub render : (w : ℕ → ℕ → Wire) (m : ℕ) → m / 16 ≤ 9 → Chain w �
   (s : Setup) → ((y : ℕ) → y < 8 → Row s y (w y)) →
   Circuit w → ((y : ℕ) → y < 8 → Window (w y)) → Shape w
 render w m bcd chain stores s rows gates windows y i row col =
-  let t = light w 202 y i in
-  let sample = λ (j : ℕ) (small : j < 4).
-    carrier s y (w y) (rows y row) (202 + 2 * i + j) omega (omega only (col, small)) in
-  let phase : Polarity (t 0) (t 1) (t 2) (t 3) =
-    (sample 0 omega ∙ grind, sample 1 omega ∙ grind,
-     sample 2 omega ∙ grind, sample 3 omega ∙ grind,
-     displayed s y (w y) (rows y row) (202 + 2 * i + 0) omega (omega only col)) in
+  let phase = timed s w rows 101 omega omega y i row col in
   let path = gates.2 y i row col in
-  let size = windows y row i col in
-  let active = eqb i 3 || eqb i 4 in
-  let eq : t 0 ≡ w y (202 + 2 * i) = ap (w y) omega in
-  let mask = ap (λ (v : Wire). v 2157 || v 1638) eq ∙ size.0 in
-  let extra = ap (λ (v : Wire). v 1053 || v 720 || v 1764) eq ∙ size.1 in
-  let mark = output (t 0) (t 1) (t 2) active path.0 phase.0 phase.1 phase.2 mask extra in
-  let input = ap (λ (v : Wire). v 2078) eq ∙ live w m bcd chain stores gates y i row col in
-  dot (light w 202) y i path.1 phase ∙ ap asNat (mark ∙ ap (λ v. active && v) input)
+  let pulse = ball w m chain stores gates.0 gates.1 y i row col (windows y row) path.0 phase in
+  dot (light w 202) y i path.1 phase ∙ ap asNat (pulse ∙ decimal m (not (w 0 0 1683)) y i bcd)
 
 abbrev pub Network : (ℕ → ℕ → Wire) → Type 0
 Network w =

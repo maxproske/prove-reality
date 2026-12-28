@@ -1,5 +1,5 @@
 -- Unbounded digital clock. Inputs may change on every colour-clock
--- triplet. INTIM is supplied by the tick machine, never by the input.
+-- triplet. The timed instance uses the tick machine for all INTIM reads.
 from RattleGenerated.Prelude use
   List, Some, true, false, cond, refl, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌≤◌, ◌<◌, ◌≡◌
 from native.List use get_or
@@ -37,8 +37,14 @@ power ram = record {
   beam = record { now = 0; phase = 0; hold = false; due = 0; loaded = false; pass = 0 };
 }
 
-abbrev pub Inputs : Type 0
-Inputs = ℕ → ℕ → ℕ
+-- Generalizing the reply to INTIM is sound for a safety proof that
+-- holds for every reply. The timed instance keeps the original RIOT.
+pub record Inputs : Type 0 where
+  pub external : ℕ → ℕ → ℕ
+  pub counter : ℕ → ℕ → ℕ → ℕ
+
+abbrev pub timed : (ℕ → ℕ → ℕ) → Inputs
+timed keys = record { external = keys; counter = λ t a byte. byte }
 
 abbrev pub device : List ℕ → Inputs → Bus Machine
 device rom inputs = record {
@@ -46,7 +52,8 @@ device rom inputs = record {
     let b = d.beam in
     cond (in_rom a) (get_or rom (a % 2048) 0 % 256)
       (cond (in_ram a) (d.ram (a % 128) % 256)
-        (cond (reads_intim a) (idle d.timer (stall b)).0 (inputs (release b) a) % 256));
+        (cond (reads_intim a) (inputs.counter (release b) a (idle d.timer (stall b)).0)
+          (inputs.external (release b) a) % 256));
   after_read = λ d a.
     let b = d.beam in
     record d {

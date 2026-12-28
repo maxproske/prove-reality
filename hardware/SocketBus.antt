@@ -1,0 +1,108 @@
+-- The only data sources that must agree with a model are the
+-- cartridge and the 128 bytes of RAM. Every other port can return
+-- any byte, including INTIM, independently at every release.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, true, false, cond, not, refl, ℕ, ◌+◌, ◌-◌, ◌%◌, ◌≡◌, ◌≤◌, ◌<◌, ◌&&◌
+from native.List use get_or
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.specs.Atari use in_ram, in_rom, written
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Ready use pads, pad-byte
+from Rattle.dragster.crate.proofs.Processor use Pads, pin, Read
+from Rattle.dragster.crate.proofs.StartupBus use Store
+from Rattle.dragster.crate.proofs.IoSelect use DataPins, chips, cell, ram, offset, address, assemble
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.specs.Ntsc use stall
+
+abbrev pub Ram : Type 0
+Ram = ℕ → ℕ
+
+abbrev pub change : Ram → ℕ → ℕ → Ram
+change m a v = cond (in_ram a) (written m (a % 128) v) m
+
+-- Count a clock on each sample, even if the CPU is stalled.
+abbrev pub memory : Pads → Ram → ℕ → Ram
+memory cpu initial zero = initial
+memory cpu initial (suc t) =
+  let m = memory cpu initial t in let v = pin cpu (t + 1) in
+  cond (not (v 1156) && ram v) (written m (cell v) (pad-byte v)) m
+
+abbrev pub Drives : List ℕ → Ram → Wire → Type 0
+Drives rom m v =
+  (v 1237 ≡ true → DataPins v (get_or rom (offset v) 0)) ×
+  (ram v ≡ true → DataPins v (m (cell v)))
+
+abbrev pub Socket : List ℕ → Pads → Ram → Type 0
+Socket rom cpu initial = (t : ℕ) →
+  let v = pin cpu (t + 1) in v 1156 ≡ true → v 89 ≡ true →
+  Drives rom (memory cpu initial t) v
+
+pub writing : (cpu : Pads) (initial : Ram) (t a byte : ℕ) →
+  Store (pin cpu (t + 1)) a byte →
+  memory cpu initial (t + 1) ≡ change (memory cpu initial t) a byte
+writing cpu initial t a byte h =
+  let v = pin cpu (t + 1) in let m = memory cpu initial t in
+  let set = λ (q : Bool) (i value : ℕ). cond q (written m i value) m in
+  let take : (not (v 1156) && ram v) ≡ in_ram a =
+    grind only (h.2,h.0,(chips v).2) in
+  let index : cell v ≡ a % 128 = sym (address v).1 ∙ ap (λ x. x % 128) h.0 in
+  let k : t + 1 ≡ suc t = omega in
+  ap (memory cpu initial) k ∙
+  ap (λ q. set q (cell v) (pad-byte v)) take ∙
+  ap (λ i. set (in_ram a) i (pad-byte v)) index ∙ ap (set (in_ram a) (a % 128)) h.1
+
+pub held : (cpu : Pads) (initial : Ram) (t n : ℕ) →
+  ((j : ℕ) → j < n → pin cpu (t + j + 1) 1156 ≡ true) →
+  memory cpu initial (t + n) ≡ memory cpu initial t
+held cpu initial t zero step = ap (memory cpu initial) omega
+held cpu initial t (suc n) step =
+  let v = pin cpu (t + n + 1) in let m = memory cpu initial (t + n) in
+  let off : (not (v 1156) && ram v) ≡ false = grind only (step n omega) in
+  let k : t + suc n ≡ suc (t + n) = omega in
+  ap (memory cpu initial) k ∙ ap (λ b. cond b (written m (cell v) (pad-byte v)) m) off ∙
+  held cpu initial t n (λ j lt. step j (omega only lt))
+
+abbrev pub response : List ℕ → Ram → ℕ → Wire → ℕ
+response rom m a v =
+  cond (in_rom a) (get_or rom (a % 2048) 0 % 256)
+    (cond (in_ram a) (m (a % 128) % 256) (pad-byte v % 256))
+
+pub driven : (rom : List ℕ) (m : Ram) (v : Wire) (a : ℕ) →
+  Drives rom m v → pads v ≡ a → response rom m a v ≡ pad-byte v
+driven rom m v a h addr =
+  let cart : in_rom a ≡ true → pad-byte v ≡ get_or rom (a % 2048) 0 % 256 =
+    λ hit. assemble v (get_or rom (offset v) 0) (h.0 (sym (chips v).0 ∙ ap in_rom addr ∙ hit)) ∙
+      ap (λ i. get_or rom i 0 % 256) (sym (address v).2 ∙ ap (λ x. x % 2048) addr) in
+  let mem : in_ram a ≡ true → pad-byte v ≡ m (a % 128) % 256 =
+    λ hit. assemble v (m (cell v)) (h.1 (sym (chips v).2 ∙ ap in_ram addr ∙ hit)) ∙
+      ap (λ i. m i % 256) (sym (address v).1 ∙ ap (λ x. x % 128) addr) in
+  let byte : pad-byte v < 256 = grind_qf in
+  grind_qf only (cart,mem,byte)
+
+pub reading : (rom : List ℕ) (cpu : Pads) (initial : Ram) → Socket rom cpu initial →
+  (m : Ram) (t w a : ℕ) → m ≡ memory cpu initial t → Read cpu t w a →
+  (response rom m a (pin cpu (t + w + 1)) ≡ pad-byte (pin cpu (t + w + 1))) ×
+  (m ≡ memory cpu initial (t + w + 1))
+reading rom cpu initial socket m t w a old h =
+  let v = pin cpu (t + w + 1) in
+  let same = held cpu initial t w (λ j lt. (h.0 j lt).0) in
+  let wires = socket (t + w) h.1 h.2 in
+  (driven rom m v a (subst (λ x. Drives rom x v) (same ∙ sym old) wires) h.3,
+   old ∙ sym same ∙ sym (held cpu initial (t + w) 1 (λ j lt.
+     ap (λ k. pin cpu k 1156) (omega only lt) ∙ h.1)))
+
+abbrev pub samples : Pads → Inputs
+samples cpu = record {
+  external = λ t a. pad-byte (pin cpu (t + 1));
+  counter = λ t a byte. pad-byte (pin cpu (t + 1));
+}
+
+pub released : (rom : List ℕ) (cpu : Pads) (d : Machine) (a w : ℕ) → stall d.beam ≡ w →
+  (bus rom (samples cpu)).value d a ≡
+  response rom d.ram (a % 8192) (pin cpu (d.beam.now + w + 1))
+released rom cpu d a w eq =
+  let v = pin cpu (release d.beam + 1) in
+  let on : (bus rom (samples cpu)).value d a ≡ response rom d.ram (a % 8192) v = grind_qf only in
+  on ∙ ap (λ k. response rom d.ram (a % 8192) (pin cpu (d.beam.now + k + 1))) eq

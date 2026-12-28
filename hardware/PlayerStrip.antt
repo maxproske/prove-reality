@@ -1,0 +1,519 @@
+-- Both graphics registers are sampled on one uninterrupted half-clock
+-- axis. A bus write can keep the same decoder active for three samples.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  List, None, Some, [], Bool, ℕ, eqb, ltb, leb, length, cond, not, true, false, refl, inl, inr,
+  ◌∷◌, ◌++◌, ◌⊎◌, ◌&&◌, ◌||◌, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌≤◌, ◌<◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or, get_or-append, get_or-append_right, length-append
+from Rattle.dragster.types use video-Store as Store
+from Rattle.dragster.specs.Video use Face, Sequence, delta
+from Rattle.dragster.crate.proofs.Observe use History, port, schedule, allowed
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+from Rattle.dragster.crate.proofs.Scan use Latches, correct, stores
+from Rattle.dragster.crate.proofs.Graphics use
+  Wire, Cell, Net, Bank, cell0, cell1, bank0, bank1, normalize0, normalize1, high, Equations,
+  Held, Shows, bit, asNat, Signals, Controls, reduceControls, Drives, drive0, drive1
+from Rattle.dragster.crate.proofs.Pads use
+  Held as Saved, Byte, Keep, Edge, column, Bus, byte, strobes, retained, phase, Coupled, elapsed-at, Write
+from Rattle.dragster.crate.proofs.Tia use Retain
+from Rattle.dragster.crate.proofs.Retention use low
+from Rattle.dragster.crate.proofs.Coupling use Circuit, Gates, Wires, port as decoder
+from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.FreeClock use Clock, wave
+from Rattle.dragster.crate.proofs.Wsync use signals
+from Rattle.dragster.crate.proofs.Continuous use slice, bus, Machine, Inputs
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.Processor use Watch, System, At, Total, Monitor, projects, interval, pin
+from Rattle.dragster.crate.proofs.Sweep use Span, reads
+from Rattle.dragster.crate.proofs.Observe use empty, tap
+from Rattle.dragster.specs.Ntsc use stall
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.crate.proofs.StripBoard use Gaps
+from Rattle.dragster.crate.proofs.Glass use pad, historyAt, highAt, Strip
+
+-- The previous charge controls the feedback transistors on the live
+-- and delayed storage nodes. Both cells use the current shared bus.
+abbrev prior : Wire → Wire → Cell → Wire
+prior u v c n = cond (eqb n c.6 || eqb n c.9) (u n) (v n)
+
+abbrev pub Feedback : Wire → Wire → Cell → Net → Type 0
+Feedback u v c net =
+  let f = high (prior u v c) net c.4 in
+  (v c.5 ≡ f c.5) × (v c.8 ≡ f c.8)
+
+abbrev pub Storage : (ℕ → Wire) → Type 0
+Storage b =
+  ((t i : ℕ) → i < 8 → Bank (b t) (cell0 i) (bank0 i) × Bank (b t) (cell1 i) (bank1 i)) ×
+  ((t i : ℕ) → i < 8 → Feedback (b t) (b (t + 1)) (cell0 i) (bank0 i) ×
+    Feedback (b t) (b (t + 1)) (cell1 i) (bank1 i))
+
+abbrev Nodes : Wire → Wire → Cell → Type 0
+Nodes u v c =
+  (v c.5 ≡ not (v c.0 && not (v c.4) || v c.1 && u c.6)) ×
+  (v c.8 ≡ not (v c.2 && u c.6 || v c.3 && u c.9))
+
+feedback0 : (u v : Wire) (i : ℕ) → Feedback u v (cell0 i) (bank0 i) → Nodes u v (cell0 i)
+feedback0 u v zero h = h
+feedback0 u v (suc zero) h = h
+feedback0 u v (suc (suc zero)) h = h
+feedback0 u v (suc (suc (suc zero))) h = h
+feedback0 u v (suc (suc (suc (suc zero)))) h = h
+feedback0 u v (suc (suc (suc (suc (suc zero))))) h = h
+feedback0 u v (suc (suc (suc (suc (suc (suc zero)))))) h = h
+feedback0 u v (suc (suc (suc (suc (suc (suc (suc k))))))) h = h
+
+feedback1 : (u v : Wire) (i : ℕ) → Feedback u v (cell1 i) (bank1 i) → Nodes u v (cell1 i)
+feedback1 u v zero h = h
+feedback1 u v (suc zero) h = h
+feedback1 u v (suc (suc zero)) h = h
+feedback1 u v (suc (suc (suc zero))) h = h
+feedback1 u v (suc (suc (suc (suc zero)))) h = h
+feedback1 u v (suc (suc (suc (suc (suc zero))))) h = h
+feedback1 u v (suc (suc (suc (suc (suc (suc zero)))))) h = h
+feedback1 u v (suc (suc (suc (suc (suc (suc (suc k))))))) h = h
+
+abbrev pub Active : Wire → Bool
+Active v = v 2060 || v 902
+
+control : (v : Wire) → Controls v → Signals v (v 2060) (v 902)
+control v h =
+  let l = reduceControls v h in
+  (refl,l.2,grind_qf only (l.2,l.4),refl,l.3,grind_qf only (l.3,l.5))
+
+-- If a pulse remains asserted the written data must still be supplied
+-- by the same latched bus. A held copy simply resamples the live bit.
+abbrev Same : Wire → Wire → Cell → Type 0
+Same u v c = (v c.7 ≡ u c.7) × (v c.10 ≡ u c.10)
+
+move : (u v : Wire) (c : Cell) (a d p q : Bool) →
+  Equations u c → Equations v c → Nodes u v c → Drives u c a d → Drives v c p q →
+  Keep u v c × ((p ≡ true → a ≡ true) → (q ≡ true → d ≡ true) →
+    (p ≡ true → v c.4 ≡ u c.4) → Same u v c)
+move u v c a d p q s t h old next =
+  let live : u c.7 ≡ not (u c.6) = grind_qf only s.2 in
+  let delayed : u c.10 ≡ not (u c.9) = grind_qf only s.5 in
+  let left : v c.0 ≡ false → v c.5 ≡ u c.7 =
+    λ off. grind_qf only (live,off,next.0,next.1,h.0) in
+  let right : v c.2 ≡ false → v c.8 ≡ u c.10 =
+    λ off. grind_qf only (delayed,off,next.2,next.3,h.1) in
+  ((left,right),λ put copy bits.
+    let wr : v c.5 ≡ u c.7 = grind only (put,bits,old.0,old.1,next.0,next.1,
+      s.0,s.1,live,left,h.0) in
+    let cp : v c.8 ≡ u c.10 = grind only (copy,old.2,old.3,next.2,next.3,
+      s.3,s.4,delayed,right,h.1) in
+    (grind_qf only (wr,t.1,t.2),grind_qf only (cp,t.4,t.5)))
+
+abbrev Banks : Wire → Wire → ℕ → Type 0
+Banks u v i = Bank v (cell0 i) (bank0 i) × Bank v (cell1 i) (bank1 i) ×
+  Keep u v (cell0 i) × Keep u v (cell1 i)
+
+abbrev StableInput : Wire → Wire → Type 0
+StableInput u v = (v 2060 ≡ true → u 2060 ≡ true) ×
+  (v 902 ≡ true → u 902 ≡ true) × (Active v ≡ true → Bus v ≡ Bus u)
+
+pub transition : (b : ℕ → Wire) (t i : ℕ) → Circuit b → Storage b → i < 8 →
+  let u = b t in let v = b (t + 1) in
+  Banks u v i × (StableInput u v → Held u v i)
+transition b t i net mem lt =
+  let u = b t in let v = b (t + 1) in
+  let old = mem.0 t i lt in let here = mem.0 (t + 1) i lt in let fb = mem.1 t i lt in
+  let x = control u (net.0 t).3 in let y = control v (net.0 (t + 1)).3 in
+  let l = move u v (cell0 i) (u 2060) (u 902) (v 2060) (v 902)
+    (normalize0 i u old.0) (normalize0 i v here.0) (feedback0 u v i fb.0)
+    (drive0 i u (u 2060) (u 902) x) (drive0 i v (v 2060) (v 902) y) in
+  let r = move u v (cell1 i) (u 902) (u 2060) (v 902) (v 2060)
+    (normalize1 i u old.1) (normalize1 i v here.1) (feedback1 u v i fb.1)
+    (drive1 i u (u 2060) (u 902) x) (drive1 i v (v 2060) (v 902) y) in
+  ((here.0,here.1,l.0,r.0),λ h.
+    let same = λ (on : Active v ≡ true). ap (λ n. bit n i) (h.2 on) in
+    let a = l.1 h.0 h.1 (λ on. (column i v lt).0 ∙ same (grind_qf only on) ∙ sym (column i u lt).0) in
+    let d = r.1 h.1 h.0 (λ on. (column i v lt).1 ∙ same (grind_qf only on) ∙ sym (column i u lt).1) in
+    (a.0,a.1,d.0,d.1))
+
+-- Address, write flag and data all travel through the same successive
+-- low phases. Recover each phase from the one preceding high.
+abbrev SavedBus : Wire → Wire → Type 0
+SavedBus p v = Retain p v × Saved p v
+
+pub save : (b : ℕ → Wire) (i j : ℕ) → Circuit b → j ≡ i + 1 → b j 124 ≡ false →
+  SavedBus (b i) (b j)
+save b i j net eq lo =
+  let down = sym (ap (λ t. b t 124) eq) ∙ lo in
+  let fb = net.1 i down in
+  let u = net.0 i in
+  subst (SavedBus (b i)) (sym (ap b eq))
+    (low (b i) (b (i + 1)) u.0 fb.0,
+     retained (b i) (b (i + 1)) u.4 (net.0 (i + 1)).0 down fb.1)
+
+pub relay : (p u v : Wire) → SavedBus p u → SavedBus u v → SavedBus p v
+relay p u v a b = (
+  (b.0.0 ∙ a.0.0,b.0.1 ∙ a.0.1,b.0.2 ∙ a.0.2,b.0.3 ∙ a.0.3,b.0.4 ∙ a.0.4,
+   b.0.5 ∙ a.0.5,b.0.6 ∙ a.0.6),
+  (b.1.0 ∙ a.1.0,b.1.1 ∙ a.1.1,b.1.2 ∙ a.1.2,b.1.3 ∙ a.1.3,b.1.4 ∙ a.1.4,
+   b.1.5 ∙ a.1.5,b.1.6 ∙ a.1.6,b.1.7 ∙ a.1.7))
+
+abbrev Sample : Wire → Wire → Type 0
+Sample p v = Edge p v × (Bus v ≡ Byte p)
+
+pub sample : (p v : Wire) → Gates p → Gates v → p 124 ≡ true → v 124 ≡ false →
+  SavedBus p v → Sample p v
+sample p v g h hi lo saved =
+  let e : Edge p v = (g.0,h.0,hi,lo,saved.0,h.2,h.3) in
+  (e,byte p v e g.4 h.4 saved.1)
+
+again : (p u v : Wire) → Sample p u → Sample p v → StableInput u v
+again p u v a b =
+  let x = (strobes p u a.0).0 in let y = (strobes p v b.0).0 in
+  (λ h. x.0 ∙ sym y.0 ∙ h,λ h. x.1 ∙ sym y.1 ∙ h,λ _. b.1 ∙ sym a.1)
+
+quiet : (u v : Wire) → Active v ≡ false → StableInput u v
+quiet u v off =
+  (λ on. grind_qf only (on,off),λ on. grind_qf only (on,off),λ on. grind_qf only (on,off))
+
+closed : (v : Wire) → Gates v → v 124 ≡ true → Active v ≡ false
+closed v h up =
+  let e = reduceControls v h.3 in
+  grind_qf only (up,(phase v h.0).0,e.0,e.1)
+
+pub slot : (b c : ℕ → Wire) (n : ℕ) → Clock b → Cable b c → Circuit b →
+  let k = 6 * n in
+  (Active (b (k + 4)) ≡ false) × Sample (b (k + 4)) (b (k + 5)) ×
+  StableInput (b (k + 5)) (b (k + 6)) × StableInput (b (k + 6)) (b (k + 7)) ×
+  (Active (b (k + 8)) ≡ false) × (Active (b (k + 9)) ≡ false)
+slot b c n clk cable net =
+  let k = 6 * n in let p = b (k + 4) in
+  let u = b (k + 5) in let v = b (k + 6) in let w = b (k + 7) in
+  let h = signals b c n (wave b n clk) cable in
+  let a = save b (k + 4) (k + 5) net omega h.1 in
+  let d = relay p u v a (save b (k + 5) (k + 6) net omega h.2) in
+  let f = relay p v w d (save b (k + 6) (k + 7) net omega h.3) in
+  let g = net.0 (k + 4) in
+  let first = sample p u g (net.0 (k + 5)) h.0 h.1 a in
+  let middle = sample p v g (net.0 (k + 6)) h.0 h.2 d in
+  let last = sample p w g (net.0 (k + 7)) h.0 h.3 f in
+  (closed p g h.0,first,again p u v first middle,again p v w middle last,
+   closed (b (k + 8)) (net.0 (k + 8)) h.4,closed (b (k + 9)) (net.0 (k + 9)) h.5)
+
+-- Every possible change lies on the first low sample of a CPU clock.
+-- Neither of the two repeated low samples needs an extra log entry.
+pub steady : (b c : ℕ → Wire) (t i : ℕ) → Clock b → Cable b c → Circuit b → Storage b →
+  3 ≤ t → i < 8 → ((n : ℕ) → t + 1 ≡ 6 * n + 5 → Active (b (t + 1)) ≡ false) →
+  Held (b t) (b (t + 1)) i
+steady b c t i clk cable net mem start lt absent =
+  let n = (t - 3) / 6 in let k = 6 * n in let h = slot b c n clk cable net in
+  let split : (t ≡ k + 3) ⊎ ((t ≡ k + 4) ⊎ ((t ≡ k + 5) ⊎
+    ((t ≡ k + 6) ⊎ ((t ≡ k + 7) ⊎ (t ≡ k + 8))))) = omega only start in
+  let off = λ (j : ℕ) (eq : t + 1 ≡ j) (none : Active (b j) ≡ false).
+    quiet (b t) (b (t + 1)) (ap (λ r. Active (b r)) eq ∙ none) in
+  let repeat = λ (j l : ℕ) (eq : t ≡ j) (last : t + 1 ≡ l) (z : StableInput (b j) (b l)).
+    subst (StableInput (b t)) (sym (ap b last))
+      (subst (λ v. StableInput v (b l)) (sym (ap b eq)) z) in
+  (transition b t i net mem lt).1 (elim split [
+    inl e ↦ off (k + 4) (omega only e) h.0
+  | inr s ↦ elim s [
+      inl e ↦ quiet (b t) (b (t + 1)) (absent n (omega only e))
+    | inr s ↦ elim s [
+        inl e ↦ repeat (k + 5) (k + 6) e (omega only e) h.2
+      | inr s ↦ elim s [
+          inl e ↦ repeat (k + 6) (k + 7) e (omega only e) h.3
+        | inr s ↦ elim s [
+            inl e ↦ off (k + 8) (omega only e) h.4
+          | inr e ↦ off (k + 9) (omega only e) h.5 ] ] ] ] ])
+
+-- Completeness of the history in the other direction. A physical GRP
+-- select at a falling edge must occur in the log, even across a gap.
+abbrev blank : Store
+blank = record { tick = 0; port = 0; value = 0 }
+
+abbrev Listed : List Store → ℕ → Type 0
+Listed log t = (j : ℕ) × (j < length log) × ((get_or log j blank).tick ≡ t)
+
+extend : (xs : List Store) (w : Store) (t : ℕ) → Listed xs t → Listed (xs ++ [ w ]) t
+extend xs w t prev =
+  (prev.0,omega only (prev.1,length-append xs [ w ]),
+   ap (λ z. z.tick) (get_or-append xs [ w ] blank prev.0 prev.1) ∙ prev.2)
+
+latest : (xs : List Store) (w : Store) → Listed (xs ++ [ w ]) w.tick
+latest xs w =
+  let eq : get_or (xs ++ [ w ]) (length xs) blank ≡ w =
+    grind only (get_or-append_right xs [ w ] blank (length xs) omega) in
+  (length xs,omega only (length-append xs [ w ]),ap (λ z. z.tick) eq)
+
+abbrev tick : History → ℕ
+tick xs = (schedule 0 xs).tick
+
+pub reported : (p v : ℕ → Wire) (o : ℕ) (xs : History) →
+  Coupled p v xs → Gaps p v xs → (schedule o xs).ok ≡ true →
+  (i : ℕ) → i < tick xs → Active (v i) ≡ true → Listed (schedule o xs).log (o + (i + 1))
+reported p v o [] bound gaps ok i lt on = absurd (omega only lt)
+reported p v o (None ∷ xs) bound gaps ok i lt on =
+  let split : (i < tick xs) ⊎ (i ≡ tick xs) = omega only lt in
+  elim split [
+    inl earlier ↦ reported p v o xs bound.0 gaps.0 ok i earlier on
+  | inr same ↦
+      let hit = sym (ap (λ j. Active (v j)) same) ∙ on in
+      absurd (grind_qf only (hit,gaps.1.3,gaps.1.4)) ]
+reported p v o (Some (a,value) ∷ xs) bound gaps ok i lt on =
+  let prev : (schedule o xs).ok ≡ true = grind_qf only ok in
+  let legal : allowed a ≡ true = grind_qf only ok in
+  let s = schedule o xs in
+  let w : Store = record { tick = o + (s.tick + 1); port = a; value = value } in
+  let target = λ (log : List Store). Listed log (o + (i + 1)) in
+  let split : (i < tick xs) ⊎ ((i ≡ tick xs) ⊎ (tick xs < i)) = omega in
+  elim split [
+    inl earlier ↦
+      let old = reported p v o xs bound.0 gaps.0 prev i earlier on in
+      elim (either (port a)) [
+        inl hit ↦ subst target (sym (taken (port a) (s.log ++ [ w ]) s.log hit))
+          (extend s.log w (o + (i + 1)) old)
+      | inr away ↦ subst target (sym (skipped (port a) (s.log ++ [ w ]) s.log away)) old ]
+  | inr rest ↦ elim rest [
+      inl now ↦
+        let live = sym (ap (λ j. Active (v j)) now) ∙ on in
+        let match = (strobes (p (tick xs)) (v (tick xs)) bound.1.0).0 in
+        let grp : port a ≡ true = grind_qf only (legal,live,match.0,match.1,bound.1.5) in
+        let when : w.tick ≡ o + (i + 1) = omega only (now,elapsed-at o xs) in
+        subst target (sym (taken (port a) (s.log ++ [ w ]) s.log grp))
+          (subst (Listed (s.log ++ [ w ])) when (latest s.log w))
+    | inr later ↦
+        let skip = gaps.1 i later lt in
+        absurd (grind_qf only (on,skip.3,skip.4)) ] ]
+
+-- The schedule starts at CPU clock o+1. Before that first recorded
+-- access, the immediately preceding WSYNC is either still the last
+-- write or has already been followed by one or more unrecorded reads.
+abbrev Pending : (ℕ → Wire) → Machine → Watch → Type 0
+Pending c d w =
+  let o = release d.beam in
+  (schedule o w.history).ok ≡ true →
+  ((w.console ≡ d) × (w.history ≡ [])) ⊎
+  Span c (λ v. v 1156 ≡ true) d.beam.now o
+
+pending : (rom : List ℕ) (keys : Inputs) (c : ℕ → Wire) (d : Machine) →
+  Monitor (tap Machine (bus rom keys)) c (Pending c d)
+pending rom keys c d =
+  (λ w a prev h ok. elim (prev ok) [
+      inl init ↦
+        let r = reads c w.console.beam.now (stall w.console.beam) (a % 8192) h in
+        let now = ap (λ z. z.beam.now) init.0 in
+        let end = ap (λ z. release z.beam) init.0 in
+        inr (λ j lo hi. r j (omega only (lo,now)) (omega only (hi,end)))
+    | inr done ↦ inr done ],
+   λ w a value prev h ok. elim (prev (grind_qf only ok)) [
+      inl init ↦
+        let first : (schedule (release d.beam) w.history).sync ≡ true =
+          ap (λ xs. (schedule (release d.beam) xs).sync) init.1 in
+        absurd (grind_qf only (first,ok))
+    | inr done ↦ inr done ])
+
+pub lead : (rom : List ℕ) (keys : Inputs) (b c : ℕ → Wire) (sys : System rom keys c)
+  (x : Cpu) (d : Machine) (value n : ℕ) → At sys x d → Total rom keys x d →
+  let o = release d.beam in
+  let xs = (run Watch (tap Machine (bus rom keys)) n x (empty d)).1.history in
+  Clock b → Cable b c → Circuit b → Wires b c →
+  Write (b (6 * d.beam.now + 4)) (b (6 * d.beam.now + 5)) 2 value →
+  (schedule o xs).ok ≡ true → 0 < (schedule o xs).tick → Active (b (6 * o + 5)) ≡ false
+lead rom keys b c sys x d value n at total clk cable net wire ws ok used =
+  let o = release d.beam in
+  let split : (o ≡ d.beam.now) ⊎ (d.beam.now < o) = omega in
+  elim split [
+    inl same ↦
+      let e = (strobes (b (6 * d.beam.now + 4)) (b (6 * d.beam.now + 5)) ws.0).0 in
+      ap (λ j. Active (b (6 * j + 5))) same ∙ grind_qf only (e.0,e.1,ws.5)
+  | inr held ↦
+      let m = tap Machine (bus rom keys) in
+      let seed : Pending c d (empty d) = λ _. inl (refl,refl) in
+      let h = (interval rom keys c sys x d at total m (projects rom keys) (Pending c d)
+        (pending rom keys c d) seed n).0 ok in
+      let rd : pin c o 1156 ≡ true = elim h [
+        inl idle ↦
+          let empty-log = ap (λ z. (schedule o z).tick) idle.1 in
+          absurd (omega only (used,empty-log))
+      | inr done ↦ done o held omega ] in
+      let e = (strobes (b (6 * o + 4)) (b (6 * o + 5)) (slot b c o clk cable net).1.0).0 in
+      let a = decoder b c o 27 clk cable wire in
+      let d = decoder b c o 28 clk cable wire in
+      grind_qf only (e.0,e.1,a,d,rd) ]
+
+abbrev pub HistoryOK : (ℕ → Wire) → ℕ → History → Face → List ℕ → Type 0
+HistoryOK b o xs face rom =
+  let w = slice b o in let s = schedule o xs in
+  (face.origin ≡ o) × Sequence face s.log rom × (s.ok ≡ true) × (s.tick ≡ 593) ×
+  Coupled (pad w 4) (pad w 5) xs × Gaps (pad w 4) (pad w 5) xs ×
+  (Active (b (6 * o + 5)) ≡ false)
+
+abbrev stamp : ℕ → ℕ
+stamp j = 6 * delta j + 5
+
+abbrev Events : (ℕ → Wire) → ℕ → Type 0
+Events b base = (t n : ℕ) → base ≤ t → t ≤ base + 248 → t ≡ 6 * n + 5 →
+  Active (b t) ≡ true → (j : ℕ) × (j < 7) × (t ≡ base + stamp j)
+
+pub events : (b : ℕ → Wire) (o : ℕ) (xs : History) (face : Face) (rom : List ℕ) →
+  HistoryOK b o xs face rom → (y : ℕ) → y < 8 → Events b (6 * o + 456 * y)
+events b o xs face rom h y row t n left right fall on =
+  let w = slice b o in let s = schedule o xs in
+  let split : (n ≡ o) ⊎ (o < n) = omega only (left,fall) in
+  let pos : o < n = elim split [
+    inl first ↦
+      let off : Active (b t) ≡ false = ap (λ j. Active (b j)) (omega only (first,fall)) ∙ h.6 in
+      absurd (grind_qf only (on,off))
+  | inr next ↦ next ] in
+  let i = n - o - 1 in
+  let bound : i < tick xs = omega only (pos,right,fall,row,h.3,elapsed-at o xs) in
+  let at : pad w 5 i ≡ b t = ap b (omega only (pos,fall)) in
+  let r = reported (pad w 4) (pad w 5) o xs h.4 h.5 h.2 i bound (ap Active at ∙ on) in
+  let l = r.0 / 7 in let j = r.0 % 7 in
+  let hst = correct face s.log rom h.1 l j (omega only (h.1.0,r.1)) omega in
+  let hit : (stores s.log l j).tick ≡ o + (i + 1) =
+    ap (λ k. (get_or s.log k blank).tick) omega ∙ r.2 in
+  let eq : o + (i + 1) ≡ o + 76 * l + delta j =
+    sym hit ∙ ap (λ z. z.tick) hst ∙ grind_qf only h.0 in
+  let span : (10 ≤ delta j) × (delta j ≤ 48) = (grind_qf,grind_qf) in
+  (j,omega,omega only (span.0,span.1,left,right,eq,pos,fall))
+
+abbrev Free : (ℕ → Wire) → ℕ → ℕ → Type 0
+Free b a z = (t n : ℕ) → a < t → t ≤ z → t ≡ 6 * n + 5 → Active (b t) ≡ false
+
+walk : (b c : ℕ → Wire) (i a count : ℕ) → Clock b → Cable b c → Circuit b → Storage b →
+  i < 8 → 3 ≤ a → Free b a (a + count) → Held (b a) (b (a + count)) i
+walk b c i a zero clk cable net mem lt start gap =
+  subst (λ j. Held (b a) (b j) i) (let e : a ≡ a + 0 = omega in e) (refl,refl,refl,refl)
+walk b c i a (suc count) clk cable net mem lt start gap =
+  let p = walk b c i a count clk cable net mem lt start (λ t n l r. gap t n l (omega only r)) in
+  let q = steady b c (a + count) i clk cable net mem (omega only start) lt
+    (λ n. gap (a + count + 1) n omega omega) in
+  let e : a + count + 1 ≡ a + suc count = omega in
+  subst (λ j. Held (b a) (b j) i) e (q.0 ∙ p.0,q.1 ∙ p.1,q.2 ∙ p.2,q.3 ∙ p.3)
+
+retain : (b c : ℕ → Wire) (i a z : ℕ) → Clock b → Cable b c → Circuit b → Storage b →
+  i < 8 → 3 ≤ a → a ≤ z → Free b a z → Held (b a) (b z) i
+retain b c i a z clk cable net mem lt start le gap =
+  let e : a + (z - a) ≡ z = omega only le in
+  subst (λ j. Held (b a) (b j) i) e
+    (walk b c i a (z - a) clk cable net mem lt start (subst (Free b a) (sym e) gap))
+
+arrive : (b c : ℕ → Wire) (i a z : ℕ) → Clock b → Cable b c → Circuit b → Storage b →
+  i < 8 → 3 ≤ a → a < z → Free b a (z - 1) → Banks (b a) (b z) i
+arrive b c i a z clk cable net mem lt start before gap =
+  let p = retain b c i a (z - 1) clk cable net mem lt start (omega only before) gap in
+  let e : z - 1 + 1 ≡ z = omega only before in
+  let q = subst (λ j. Banks (b (z - 1)) (b j) i) e (transition b (z - 1) i net mem lt).0 in
+  (q.0,q.1,(λ off. q.2.0 off ∙ p.0,λ off. q.2.1 off ∙ p.1),
+     (λ off. q.3.0 off ∙ p.2,λ off. q.3.1 off ∙ p.3))
+
+-- Read the unknown row-entry values from the physical buffers. No
+-- agreement with an initial register file or preceding byte log is needed.
+abbrev pack : (ℕ → Bool) → ℕ
+pack a =
+  128 * asNat (a 0) + 64 * asNat (a 1) + 32 * asNat (a 2) + 16 * asNat (a 3) +
+    8 * asNat (a 4) + 4 * asNat (a 5) + 2 * asNat (a 6) + asNat (a 7)
+
+unpack : (a : ℕ → Bool) (i : ℕ) → i < 8 → a i ≡ bit (pack a) i
+unpack a zero lt = grind_qf
+unpack a (suc zero) lt = grind_qf
+unpack a (suc (suc zero)) lt = grind_qf
+unpack a (suc (suc (suc zero))) lt = grind_qf
+unpack a (suc (suc (suc (suc zero)))) lt = grind_qf
+unpack a (suc (suc (suc (suc (suc zero))))) lt = grind_qf
+unpack a (suc (suc (suc (suc (suc (suc zero)))))) lt = grind_qf
+unpack a (suc (suc (suc (suc (suc (suc (suc zero))))))) lt = grind_qf
+unpack a (suc (suc (suc (suc (suc (suc (suc (suc j)))))))) lt = absurd (omega only lt)
+
+abbrev pub before : (ℕ → ℕ → Wire) → ℕ → Latches
+before w y =
+  let v = w y 0 in
+  record { p = pack (λ i. v (cell0 i).7); q = pack (λ i. v (cell1 i).7);
+           delayed0 = pack (λ i. v (cell0 i).10); delayed1 = pack (λ i. v (cell1 i).10) }
+
+pub initial : (w : ℕ → ℕ → Wire) (y i : ℕ) → i < 8 → Shows (w y 0) i (before w y)
+initial w y i lt =
+  let v = w y 0 in
+  (unpack (λ k. v (cell0 k).7) i lt,unpack (λ k. v (cell0 k).10) i lt,
+   unpack (λ k. v (cell1 k).7) i lt,unpack (λ k. v (cell1 k).10) i lt)
+
+abbrev limit : ℕ → ℕ → ℕ
+limit pixel j =
+  let t = stamp (j - 1) in cond (eqb j 0) 0 (cond (ltb t pixel) t pixel)
+
+-- Once clipped to the current pixel, two consecutive samples have
+-- no intervening graphics update. The right endpoint can itself fire.
+ordered : (p j : ℕ) → j < 7 →
+  (limit p j ≤ limit p (j + 1)) × (limit p (j + 1) ≤ p) ×
+  (limit p (j + 1) ≤ stamp j) × (limit p j < stamp j) ×
+  (leb (stamp j) p ≡ true → limit p (j + 1) ≡ stamp j)
+ordered p j lt = (grind_qf only lt,grind_qf,grind_qf,grind_qf only lt,λ yes. grind_qf only yes)
+
+skip : (p i j : ℕ) → i < 7 → j < 7 → limit p j < stamp i → stamp i ≤ p →
+  stamp j ≤ stamp i
+skip p i j l r a z = grind_qf only (l,r,a,z)
+
+gap : (b : ℕ → Wire) (base p j z : ℕ) → Events b base → p ≤ 248 → j < 7 →
+  z ≤ base + p → z < base + stamp j → Free b (base + limit p j) z
+gap b base p j z listed visible small hi end t n lo le eq =
+  elim (either (Active (b t))) [
+    inl on ↦
+      let event = listed t n (omega only lo) (omega only (le,hi,visible)) eq on in
+      let bound = skip p event.0 j event.1 small (omega only (lo,event.2))
+        (omega only (le,hi,event.2)) in
+      absurd (omega only (bound,event.2,le,end))
+  | inr off ↦ off ]
+
+abbrev pub Samples : (ℕ → ℕ → Wire) → ℕ → ℕ → ℕ → Type 0
+Samples w x y i =
+  let h = historyAt w (2 * x) y i in
+  Shows (h 0) i (before w y) × ((j : ℕ) → j < 7 →
+    let due = leb (stamp j) (2 * x + 2 * i) in
+    (due ≡ true → Banks (h j) (h (j + 1)) i) ×
+    (due ≡ false → Held (h j) (h (j + 1)) i))
+
+pub samples : (b c : ℕ → Wire) (o x y i : ℕ) → Clock b → Cable b c → Circuit b → Storage b →
+  0 < o → Events b (6 * o + 456 * y) → x ≤ 117 → i < 8 → Samples (slice b o) x y i
+samples b c o x y i clk cable net mem started listed right col =
+  let base = 6 * o + 456 * y in let p = 2 * x + 2 * i in
+  let fit : p ≤ 248 = omega only (right,col) in
+  (initial (slice b o) y i col,λ j small.
+    let h = ordered p j small in
+    let a = base + limit p j in let z = base + limit p (j + 1) in
+    let start : 3 ≤ a = omega only started in
+    let free = gap b base p j (z - 1) listed fit small (omega only h.1)
+      (omega only (h.2,h.3,started)) in
+    (λ on. arrive b c i a z clk cable net mem col start (omega only (h.3,h.4 on)) free,
+     λ off. retain b c i a z clk cable net mem col start (omega only h.0)
+       (gap b base p j z listed fit small (omega only h.1) (grind_qf only (off,h.1)))))
+
+-- Sample 7 is the pixel itself. The seventh graphics write is later
+-- than every digit, including the rightmost pixel of the fourth one.
+pub last : (w : ℕ → ℕ → Wire) (x y i : ℕ) → x ≤ 117 → i < 8 →
+  historyAt w (2 * x) y i 7 ≡ w y (2 * x + 2 * i)
+last w x y i right col = ap (w y) (grind_qf only (right,col))
+
+abbrev pub Windows : (ℕ → ℕ → Wire) → ℕ → (Wire → Type 0) → ℕ →
+  ((ℕ → Wire) → (ℕ → Wire) → Type 0) → Type 0
+Windows w x select node sweep = (y : ℕ) → y < 8 →
+  sweep (λ i. historyAt w (2 * x) y i 7) (highAt w (2 * x - 1) y) ×
+  ((i : ℕ) → i < 8 → let v = w y (2 * x + 2 * i) in select v × (v node ≡ true))
+
+abbrev pub Continuous : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
+Continuous b c o = Clock b × Cable b c × Circuit b × Storage b × (0 < o) ×
+  ((y : ℕ) → y < 8 → Events b (6 * o + 456 * y))
+
+pub continuous : (b c : ℕ → Wire) (o : ℕ) (xs : History) (face : Face) (rom : List ℕ) →
+  Clock b → Cable b c → Circuit b → Storage b → 0 < o →
+  HistoryOK b o xs face rom → Continuous b c o
+continuous b c o xs face rom clk cable net mem start h =
+  (clk,cable,net,mem,start,events b o xs face rom h)
+
+pub strip : (b c : ℕ → Wire) (o x : ℕ) (select : Wire → Type 0) (node : ℕ)
+  (sweep : (ℕ → Wire) → (ℕ → Wire) → Type 0) → Continuous b c o → x ≤ 117 →
+  let w = slice b o in
+  Windows w x select node sweep →
+  Strip select node sweep (before w) x (historyAt w (2 * x)) (highAt w (2 * x - 1))
+strip b c o x select node sweep h right active y row =
+  let w = slice b o in let r = active y row in
+  (r.0,λ i col.
+    let at = last w x y i right col in
+    (samples b c o x y i h.0 h.1 h.2 h.3 h.4 (h.5 y row) right col,
+     subst select (sym at) (r.1 i col).0,ap (λ v. v node) at ∙ (r.1 i col).1))

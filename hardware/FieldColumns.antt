@@ -1,0 +1,146 @@
+-- PF0, PF1 and PF2 share two dynamic transfer gates. Every open
+-- sample follows its driver. A disconnected capacitor keeps its last
+-- charge. These local laws are independent of row and pixel number.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, not, cond, refl, inl, inr,
+  ◌⊎◌, ◌≡◌, ◌<◌, ◌≤◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌&&◌, ◌||◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire, high
+from Rattle.dragster.crate.proofs.Tia use Color, color, divider-low
+from Rattle.dragster.crate.proofs.Positioning use Setup, Row, horizontal
+from Rattle.dragster.crate.proofs.Playfield use
+  paths0, paths1, paths2, combine, white0, white1, white2, Zero, Retained, stored, clocks, Strip
+from Rattle.dragster.crate.proofs.Continuous use slice
+from Rattle.dragster.crate.proofs.Processor use Pads
+
+abbrev pub Mux : Wire → Type 0
+Mux v =
+  (v 2039 ≡ high v paths0 9999 2039) × (v 2030 ≡ high v paths1 9999 2030) ×
+  (v 1474 ≡ high v paths2 9999 1474) ×
+  (v 123 ≡ high v combine 9999 123) × (v 2444 ≡ high v combine 9999 2444) ×
+  (v 664 ≡ high v combine 9999 664) × (v 1009 ≡ high v combine 9999 1009) ×
+  (v 215 ≡ high v combine 9999 215)
+
+-- Device 3849 connects 1009 to 549, and device 585 connects 215
+-- to 662. These are the only channels incident to the two nodes.
+abbrev pub Pass : Wire → Wire → Type 0
+Pass u v =
+  (v 549 ≡ cond (v 2057) (v 1009) (u 549)) ×
+  (v 662 ≡ cond (v 693) (v 215) (u 662))
+
+abbrev pub Circuit : Pads → Type 0
+Circuit b = ((t : ℕ) → 0 < t → Mux (b t)) × ((t : ℕ) → 0 < t → Pass (b t) (b (t + 1)))
+
+quiet : (v : Wire) → Mux v → Zero v → v 1009 ≡ true
+quiet v p z =
+  let a = white0 v z.0 p.0 in let b = white1 v z.1 p.1 in let c = white2 v z.2 p.2 in
+  grind_qf only (a,b,c,p.3,p.4,p.5,p.6)
+
+-- Both samples of each colour clock expose the same divider
+-- outputs. This includes the first half of the next slave pulse.
+pair : (a b c : Wire) → Color a b c →
+  (b 2057 ≡ c 2057) × (b 693 ≡ c 693)
+pair a b c h =
+  let d = h.1 in
+  let x : b 56 ≡ not (b 615 && b 1132 || b 1043) = d.3 in
+  let y : b 1043 ≡ not (b 56 || b 826 || b 597 && b 1132) = d.4 in
+  let z : b 398 ≡ not (b 567 || b 487 && b 1132) = d.5 in
+  let u : b 567 ≡ not (b 398 || b 826 || b 575 && b 1132) = d.6 in
+  let f : b 615 ≡ not (b 826 || b 597 || b 1642) = d.7 in
+  let g : b 487 ≡ not (b 826 || b 2012 || b 575) = d.9 in
+  let i : b 1642 ≡ not (b 1132 || b 567) = d.11 in
+  let j : b 2012 ≡ not (b 56 || b 1132) = d.13 in
+  let s : b 693 ≡ not (b 56 || b 398) = d.17 in
+  let m : b 2057 ≡ not (b 1043 || b 567) = d.18 in
+  let ck : b 1132 ≡ true = grind_qf only (d.0,d.2,h.2) in
+  let low = divider-low c h.8 in
+  (grind_qf only (x,y,z,u,f,g,i,j,m,ck,h.3,h.6,h.7,low.3),
+   grind_qf only (s,h.6,h.7,low.2))
+
+-- Retained ends at 241. The final master sample there is sufficient
+-- through 245, and the slave then holds through the last pixel at 248.
+tail : (s : Setup) (y : ℕ) (w : Pads) → Row s y w →
+  ((k : ℕ) → 241 < k → k ≤ 245 → w k 2057 ≡ false) ×
+  ((k : ℕ) → 245 < k → k ≤ 248 → w k 693 ≡ false)
+tail s y w row =
+  let scan = horizontal s y w row in
+  let a : Color (w 241) (w 242) (w 243) = (scan.1 29 omega).2 in
+  let b : Color (w 243) (w 244) (w 245) = (scan.1 29 omega).3 in
+  let c : Color (w 245) (w 246) (w 247) = (scan.1 30 omega).0 in
+  let d : Color (w 247) (w 248) (w 249) = (scan.1 30 omega).1 in
+  let p = color (w 241) (w 242) (w 243) a in
+
+  let r = color (w 245) (w 246) (w 247) c in
+  let f = color (w 247) (w 248) (w 249) d in
+  let st = clocks s y w row 30 omega omega in
+  let e : w 243 2057 ≡ false =
+    grind_qf only ((divider-low (w 241) a.0).3,(divider-low (w 243) a.8).3,p.1,st.0) in
+  let g : w 245 2057 ≡ false =
+    grind_qf only ((divider-low (w 245) b.8).2,(divider-low (w 245) b.8).3,st.1) in
+  let x : w 247 693 ≡ false =
+    grind_qf only ((divider-low (w 245) c.0).2,(divider-low (w 247) c.8).2,r.1,st.1) in
+  let z : w 249 693 ≡ false =
+    grind_qf only ((divider-low (w 245) c.0).2,(divider-low (w 249) d.8).2,r.1,f.0,st.1) in
+  (λ k lo hi. grind only (lo,hi,e,g,(pair (w 241) (w 242) (w 243) a).0,
+    (pair (w 243) (w 244) (w 245) b).0),
+   λ k lo hi. grind only (lo,hi,x,z,(pair (w 245) (w 246) (w 247) c).1,
+    (pair (w 247) (w 248) (w 249) d).1))
+
+-- A capacitor may be driven more than once during this interval.
+-- It suffices that every enabled sample presents the same value.
+track : (w : Pads) (gate src dst lo hi : ℕ) (value : Bool) → 1 < lo →
+  w lo gate ≡ true →
+  ((t : ℕ) → 0 < t → w (suc t) dst ≡ cond (w (suc t) gate) (w (suc t) src) (w t dst)) →
+  ((t : ℕ) → lo ≤ t → t ≤ hi → w t gate ≡ true → w t src ≡ value) →
+  (t : ℕ) → lo ≤ t → t ≤ hi → w t dst ≡ value
+track w gate src dst lo hi value start on step enable zero early late = absurd (omega only (start,early))
+track w gate src dst lo hi value start on step enable (suc t) early late =
+  let old : w (suc t) gate ≡ false → w t dst ≡ value = λ shut.
+    track w gate src dst lo hi value start on step enable t
+      (grind only (early,shut,on)) (omega only late) in
+  grind_qf only (old,step t (omega only (early,start)),enable (suc t) early late)
+
+abbrev pub Charged : Pads → Type 0
+Charged w =
+  ((t : ℕ) → 161 ≤ t → t ≤ 245 → w t 549 ≡ true) ×
+  ((t : ℕ) → 165 ≤ t → t ≤ 248 → w t 662 ≡ false)
+
+pub levels : (s : Setup) (y : ℕ) (w : Pads) → Row s y w → Circuit w →
+  ((t : ℕ) → t ≤ 241 → Zero (w t)) → Charged w
+levels s y w row net zeroes =
+  let f = tail s y w row in
+  let start = clocks s y w row 20 omega omega in
+  let step : (t : ℕ) → 0 < t → Pass (w t) (w (suc t)) = λ t pos.
+    subst (λ i. Pass (w t) (w i)) omega (net.1 t pos) in
+  let a = track w 2057 1009 549 161 245 true omega start.0 (λ t pos. (step t pos).0)
+    (λ t lo hi on. quiet (w t) (net.0 t (omega only lo)) (zeroes t (grind only (f.0 t,hi,on)))) in
+  let b = track w 693 215 662 165 248 false omega start.1 (λ t pos. (step t pos).1)
+    (λ t lo hi on.
+      let driven = a t (omega only lo) (grind only (f.1 t,hi,on)) in
+      grind_qf only ((net.0 t (omega only lo)).7,driven)) in
+  (a,b)
+
+pub strip : (b : Pads) (o : ℕ) (s : Setup) →
+  ((y : ℕ) → y < 8 → Row s y (slice b o y)) →
+  Retained (slice b o 0) → Circuit b → Strip (slice b o)
+strip b o s rows saved circuit =
+  (saved,λ y k row lo hi.
+    let w = slice b o y in let base = 6 * o + 456 * y in
+    let net : Circuit w =
+      (λ j pos. circuit.0 (base + j) (omega only pos),λ j pos.
+       subst (λ n. Pass (w j) (b n)) omega (circuit.1 (base + j) (omega only pos))) in
+    let zeroes : (t : ℕ) → t ≤ 241 → Zero (w t) = λ t le.
+      subst (λ n. Zero (b n)) omega (stored (slice b o 0) saved (456 * y + t) (omega only (row,le))) in
+    let hold = levels s y w (rows y row) net zeroes in
+    let g = (k - 5) / 8 in let i = 8 * g + 1 in let j = 8 * g + 5 in
+    let left : 20 ≤ g = omega only lo in let right : g ≤ 30 = omega only hi in
+    let clk = clocks s y w (rows y row) g left right in
+    let mux = net.0 i (omega only left) in
+    let a = hold.0 i (omega only left) (omega only right) in
+    let m = hold.0 j (omega only left) (omega only right) in
+    let z = hold.1 j (omega only left) (omega only right) in
+    let out = hold.1 k (omega only lo) hi in
+    let entry = quiet (w i) mux (zeroes i (omega only right)) in
+    (mux.0,mux.1,mux.2,mux.3,mux.4,mux.5,mux.6,
+     grind_qf only (a,clk.0,entry),m ∙ sym a,grind_qf only (m,z,clk.1),out ∙ sym z))

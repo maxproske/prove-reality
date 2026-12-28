@@ -172,7 +172,7 @@ Storage s v u =
   Idle (λ i. scan s 2 (368 + 8 * i)) (λ i. scan s 2 (372 + 8 * i)) ×
   Slots (phi m) (psi m) v u (scan s 3 23) (scan s 3 24) (scan s 3 28)
 
-prepare : (s : Setup) (p v q u : Wire) → Located s → Write p v 32 96 → Write q u 33 224 →
+pub prepare : (s : Setup) (p v q u : Wire) → Located s → Write p v 32 96 → Write q u 33 224 →
   Storage s v u →
   Port (scan s 0 172) (scan s 0 175) 16 × Port (scan s 2 172) (scan s 2 175) 17 × Moving s
 prepare s p v q u pins left right hold =
@@ -407,12 +407,31 @@ Digital rom keys c d j n x h =
     (y i : ℕ) → y < 8 → i < 8 →
       ink (light w 202) y i ≡ asNat ((eqb i 3 || eqb i 4) && level false y))
 
-pub digital : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+-- The physical row timing and strip bus do not depend on a background
+-- level, a visible transmission, or any decision by a receiver.
+pub feed : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
   Bound rom → c.pc ≡ vector rom → Wired c → DelayCode rom → (j n x : ℕ) →
-  (h : Installed rom keys c d j n x) → Digital rom keys c d j n x h
-digital rom keys c d bound reset wired code j n x h clean over beam links events storage config before l m r u input evidence =
-  let contact : Contact rom keys c d beam = elim links [ inl direct ↦ direct | inr pins ↦
-    link-contact rom keys c d beam pins.0 pins.1 pins.2 pins.3 ] in
+  (h : Installed rom keys c d j n x) →
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let entry = run Machine b (h.0.3 clean over).0 s.0 s.1 in
+  let o = release entry.1.beam in
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  let t = λ (i : ℕ). tick rom keys c d (j + (h.0.0.0 + i)) in
+  (beam : ℕ → Wire) → Contact rom keys c d beam →
+  let lines = distance first o in
+  let setup = origin beam first lines in
+  let w = slice beam o in
+  let hist = (run (Observed Machine) (tap Machine b) 151 entry.0 (empty entry.1)).1.history in
+  Storage setup (beam (t 225 + 5)) (beam (t 267 + 5)) →
+  ((y : ℕ) → y < 8 → CircuitRow (Retained0 (beam (t 293 + 5))) (Retained1 (beam (t 295 + 5)))
+    setup y (scan setup (suc (lines + y)))) →
+  ((y : ℕ) → y < 8 → Row setup y (w y)) ×
+  ((cpu : ℕ → Wire) → Aligned beam (6 * first + 5) × Cable beam cpu × BusSamples beam cpu o hist →
+    Coupled (pad w 4) (pad w 5) hist × Gaps (pad w 4) (pad w 5) hist)
+feed rom keys c d bound reset wired code j n x h clean over beam contact storage config =
   let b = bus rom keys in
   let s = run Machine b j c d in
   let view = h.0.3 clean over in
@@ -445,6 +464,28 @@ digital rom keys c d bound reset wired code j n x h clean over beam links events
       let start : 6 * first + 5 + 456 * suc lines ≡ 6 * o + 5 = omega only count.1 in
       let phase = subst (Aligned beam) start (later-line beam (6 * first + 5) (suc lines) wires.0) in
       connect-strip beam cpu o hist phase wires.1 (selected beam cpu o hist image.3 wires.2) in
+  (rows,bus-proof)
+
+pub digital : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → DelayCode rom → (j n x : ℕ) →
+  (h : Installed rom keys c d j n x) → Digital rom keys c d j n x h
+digital rom keys c d bound reset wired code j n x h clean over beam links events storage config before l m r u input evidence =
+  let contact : Contact rom keys c d beam = elim links [ inl direct ↦ direct | inr pins ↦
+    link-contact rom keys c d beam pins.0 pins.1 pins.2 pins.3 ] in
+  let b = bus rom keys in
+  let s = run Machine b j c d in
+  let view = h.0.3 clean over in
+  let entry = run Machine b view.0 s.0 s.1 in
+  let o = release entry.1.beam in
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  let setup = origin beam first (distance first o) in
+  let t = λ (i : ℕ). tick rom keys c d (j + (h.0.0.0 + i)) in
+  let image = (view.2.4 beam).1 in
+  let hist = (run (Observed Machine) (tap Machine b) 151 entry.0 (empty entry.1)).1.history in
+  let w = slice beam o in
+  let supplied = feed rom keys c d bound reset wired code j n x h clean over beam contact storage config in
+  let rows = supplied.0 in
+  let bus-proof = supplied.1 in
   let coupled : Coupled (pad w 4) (pad w 5) hist = elim events [
     inl ready ↦ ready | inr raw ↦ (bus-proof raw.0 raw.1).0 ] in
   let pixels = (image.1 coupled).1 before setup rows l m r u in

@@ -65,11 +65,65 @@ It checks the selected node equations at the specified samples. It does
 not integrate charges, delays, glitches or clock overlap. Initial horizontal
 nodes 56 and 398 are low, the count is zero, node 406 is high, and PH0
 divider nodes 846 and 1968 start high and low respectively. There is no
-power-up convergence proof. The WSYNC write theorem additionally assumes
+power-up argument in `silicon-line` itself. The WSYNC write theorem additionally assumes
 retention of seven input storage nodes on CLK2 falling. The latch update
 uses the stated order, because a static hold has two fixed points.
 CPU recognition of RDY, bus coupling, reset behavior, other TIA functions
 and complete console execution remain outside the claim.
+
+## Power-up and RSYNC
+
+[GatedClock](GatedClock.antt) supplies the missing alignment for
+[Broadcast](Broadcast.antt). Its `Gate u h v` relates a low, a high and
+the next low on CLK0. Write `x = u[846]`, `y = u[1968]` and
+`z = !(x || y)`. The checked `gated` equations are
+
+```
+h[846]  = z                       h[1968] = x && !h[1849]
+u[1123] = !x                      h[1123] = !(x || z)
+v[846]  = h[846] || v[1849]       v[1968] = h[1968] && !v[1849]
+```
+
+Node 1849 is active when 56, 398 and 1899 are all low. Transistors
+2799 and 4217 then pull 1465 and 1968 to ground. On CLK0 high, 174 can
+still pull 846 down through the clocked series path. On CLK0 low that
+path closes and 846 rises. The closed theorem `correction` constructs
+such a terminal transition with no RSYNC, the two CLK2 delays and all
+three samples satisfying the switch laws. Here `(x,y) = (0,1)` and
+846 changes from 0 to 1 across the falling edge. The former unconditional
+`CpuEdge` hold gives a contradiction on these wires.
+
+The sampled cold history starts with CLK0 low at index 1. For a normal
+horizontal reference, node 826 must stay inactive from index 3 through
+the selected group. The first terminal group sets the CPU pair to
+`(1,0)` and clears the counter.
+From this point `state` tracks both the three-color CPU period and the
+four-color counter transfers. The next normal pulse occurs after 57
+groups, a multiple of three colors. An RSYNC can interrupt a group.
+The 1123 and delayed 1817 pulldowns in the 826 decoder restrict when
+this happens, and node 58 forces a clear into the next slave transfer.
+The proof covers a strobe on either half of a color and a new strobe
+on the low sample that would otherwise retain 1849. `FreeClock.unmasked`
+recovers the old pulse persistence when no RSYNC masks that sample.
+
+For CPU clock acquisition alone, `converge` examines samples 3 through
+513 inclusive. If the decoder stays inactive, the normal reference
+argument applies. Otherwise a strobe on the low or high forces the
+CPU pair at the corresponding low to `(1,0)`. The immediately preceding
+transfer excludes `(1,1)`. The following low begins the same induction
+as an ordinary clear. Either way, a full PH0 waveform begins at an
+odd sample no later than 517. `Broadcast.power-on` applies this result
+without an RSYNC inactivity premise.
+
+The CPU waveform is derived forward from the reference pulse. The
+counter may start in any of its 64 words, and no initial horizontal
+or CPU divider phase is prescribed. Closed-latch charge retention,
+settled switch values, oscillator alternation and the one-sample
+PHI2-to-CLK2 cable delay remain physical laws. [ResetHold](ResetHold.antt)
+follows the CPU reset latch at each half-clock through the normalized
+RES interval specified in [the board proof](README.md#what-the-top-level-proof-requires).
+The isolated transition witness and the captured run do not establish
+simultaneous realizability of the entire console theorem.
 
 ## Negative controls
 
@@ -82,4 +136,7 @@ the zero-based transistor index in the pinned pickle.
 | 4185 | 2142 to 423 | terminal decode into 1899 |
 | 3297 | 693 to 2057 | node 406 |
 | 1814 | 1471 to 2049 | PH0 pad 1123 |
+| 2799 | 1849 to ground 2229 | CPU divider slave 1465 |
+| 4217 | 1849 to ground 2229 | CPU divider slave 1968 |
+| 3657 in Pads | 1123 to ground 2229 | RSYNC decoder 826 |
 | 3099 | 332 to 406 | WSYNC feedback 1907 |

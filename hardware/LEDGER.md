@@ -1,0 +1,1030 @@
+# Dragster proof ledger
+
+## Premises left after deriving the index and zero-page circuits
+
+**21 open hardware and reception families** in [cold-television](Broadcast.antt)
+and the full two-lane result. Count each family once across both lanes
+and both decoders. The 27 outer proof arguments break down as follows.
+
+| Outer arguments | Count | Names in declaration order |
+| --- | ---: | --- |
+| Checked on the original cartridge | 7 | `Bound`, `Lift`, `Fastest 167`, `Stages × Kernel`, `Font`, `Program`, `Hardware` |
+| Clock and reset | 6 | `ColdStart`, `Laws`, `Cable`, `ResetTrace`, `Networks`, `VectorLaws` |
+| Startup through the clearing loop | 5 | `First`, `EntryCells`, `IndexedCells`, `CpuCircuit`, `LoopWires` |
+| Running bus and CPU | 6 | `ReadCircuit`, `Responses`, `HeldCircuit`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
+| Beam and receiver | 3 | `PadSwitches`, `Harness`, `Bounds` |
+
+The remaining **20 outer** inputs need justification. The choice of
+`R` is data. Its three proof obligations count separately. The **one nested** family in `Screen`
+is `RegisterSwitches`, with colour and decimal-point probes selected
+only for the corresponding branches. The net reduction from 19c28ce
+is 20 of 41 (48.8%).
+`ResetTrace` weakens the old `Warm` and `ResetWires` requirements.
+`Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
+`StoreContacts` is now derived. One rule on the register switches
+replaces `ColourCells`, `MissileBanks`, `FieldCells`, `FieldCircuit`, `Mixer`,
+`BallWires`, `Players` and `PositionCircuit`. The clearing loop and last
+ball launch now supply `BallSeed`. The register rule also derives
+`ColourCircuit` and `BallCell`. The pad switch rule derives `Gates`, `Video` and the
+internal WSYNC feedback. The physical RDY contact remains in `Harness`.
+The entry bus cycles and previous read pins give the initial quiet
+interval and both waits, including the boundary where a strobe is
+masked at the first low sample. One bounded CPU switch law now supplies
+`IndexHold` and `ZeroCells`. The operand still needs `IndexedCells` for
+its address and store path.
+
+The conditions `k ≤ n`, `pc k ≡ TOP`, `pc n ≡ 0xF226` select a frame.
+`clean` and `over` qualify the lane. An arbitrary legitimate observed
+finish must still be related to that frame and lane. The older decoder
+also uses `Active`, the calibrated decoder does not. Both visible branches
+derive `Recorded`. The calibrated blank branch excludes it. `First` occurs again inside `Frame`.
+These conditions cannot be discarded by hiding them under a definition.
+The physical interpretation of the switch data, pins and received signal
+and the identity of the dump remain external.
+
+### Order of attack, 2026-12-28 05:14 UTC
+
+Estimated net families per hour, including acceptance. Recompute after
+each confirmed reduction. A replacement must be weaker or closer to the
+switch law. A replay or a change of grouping earns zero.
+
+| Work | Potential net reduction | Estimate per hour |
+| --- | ---: | ---: |
+| Derive the remaining indexed address, register and store paths | 1 | 1–2 |
+| Derive the first fetch and remaining startup cells | 1–2 | 0.4–0.8 |
+| Derive reset and bus records from the same law | 1 or more | 0.2–0.5 |
+| Close the running CPU relation and its startup seed | 3 | below 0.2 |
+| Derive remaining TIA and pad laws from the full netlist | 1 or more | below 0.2 |
+
+In parallel, falsify the switch law on boot, race and arbitrary stalls
+and check for a joint history. Neither is a substitute for a proof.
+
+The target is a lower bound of 557 hundredths for a **displayed finish**
+of the same lane that crossed the line without disqualification. A timer
+during the race, an isolated digit mask, or a reconstruction from a tape
+does not establish that claim.
+
+## Dependency audit
+
+Baseline `3dfbfdd`, 2026-12-27 05:03 UTC. Read the arrows inside
+[television and Screen](Broadcast.antt) as well as the outer arguments.
+A certificate computed by the verified checker is distinct from a law
+still required of the chip histories.
+
+| Boundary | Evidence and remaining obligations |
+| --- | --- |
+| Cartridge | [screen](../src/scope.rt) checks the length, program, font, `Bound`, `Lift`, `Fastest 167`, stages, kernel and `Hardware`. Its inputs are the very same bytes in the machine bus, vector and glyphs. Identity of the dump against [the recorded digest](../PROOF.md) is external. |
+| Start of clocks | [GatedClock](GatedClock.antt) takes adjacent switch and retention laws and alternating CLK0. [Cable](ClockRun.antt) connects the chip clocks. `Warm` takes reset pin and cell laws, WSYNC and held-cycle wiring. The frame still requires inactive RSYNC over the initial reference interval and normalized RES release. |
+| Reset to vector | `ResetWires` supplies reset cycles and bus direction. [Networks and VectorLaws](../tools/reset-start.py) require the settled switch, precharge, retention and bus laws on the prefix, including cartridge responses. They give a reset PC and byte registers. The `First → ... Mask` result is a separate conditional branch. It does not imply the later CPU trace. |
+| Processor and board | [Processor](Processor.antt) derives `CpuOutput`. The general entry point takes a live fetch and device relation. On the cold route [FetchWait](FetchWait.antt) derives the wait function, `Instruction` and device relation. [HeldFetch.core](HeldFetch.antt) derives `FetchCycle.Core` from its timing circuit. `Retain` and `Active` for one chosen data relation, and that relation at count 1,028, are still premises. The startup inputs include `EntryCells`, `IndexedCells`, `ZeroCells`, `LoopWires` and the [direction circuit](BranchPad.antt). [Coupling](Coupling.antt) derives `Transfer` from circuit, pad and retention laws. |
+| Horizontal timing | [Sweep](Sweep.antt) excludes physical RSYNC after the second pulse by covering every intervening clock. [GatedClock](GatedClock.antt) supplies local resets, finite scan groups and both timing traces. The finite startup scans still require inactive RSYNC. |
+| Device state | [Release](Release.antt) derives the cold device simulation. [SocketBus](SocketBus.antt) takes data pins for selected ROM and RAM reads with RDY high. Every other return value, including INTIM, can vary arbitrarily. [Continuous.timed](Continuous.antt) keeps the deterministic timer instance. |
+| Frame and lane | A TOP and a later draw endpoint select the latest TOP and first subsequent endpoint. Each lane uses that TOP's RAM. `clean` and `over` are the qualification tests. A visible score alone cannot establish those tests. Need to relate any qualifying observation to its actual frame and lane. |
+| Strip bus | [StripSelect](StripSelect.antt) derives both write pads and read directions including the WSYNC slots for the 151 instructions. It uses the same processor and board relations. |
+| Player positions | [RasterCommands](RasterCommands.antt) supplies the position writes. [RasterEntry](RasterEntry.antt) recovers both comparator latches from the preceding HMOVE, so nodes 1774 and 66 are no longer inputs. `RasterEntry.Switches` still assumes switch, feedback and retention laws. [PlayerClear](PlayerClear.antt) builds both serializers' windows from configuration cells, storage and divider circuits. The four sampled histories follow. |
+| Video | [PaintSupply](PaintSupply.antt), [MissileCells](MissileCells.antt) and [FieldColumns](FieldColumns.antt) derive `Paint`, field stores, missile retention and columns. [DigitCircuit](DigitCircuit.antt) and [BallCircuit](BallCircuit.antt) derive the digit gaps, output drivers, decoder and ball counter from switch paths. [BallSeed](BallSeed.antt) proves the nine initial levels of the ball from the same run. [BallEnable](BallEnable.antt) derives the ENABL cells and their history for the decimal point from five additional register switch paths. |
+| Reception | [Bounds](Filter.antt) restricts gain and noise. [Transmitter](Transmitter.antt) supplies both sync signals to [Acquisition](Acquisition.antt) using the clear, 16 boundary slots and continuous sync circuitry. [Calibration](Calibration.antt) handles all cartridge palettes using [Carrier.Circuit](Carrier.antt), now obtained from the register switch rule. Only the older receiver needs `Active`. The switch equations and physical NTSC justification remain. |
+| Result | Under these premises, both lanes have separate implications yielding `Recorded`, positive stop flag, glyph correspondence, timing, and `score z ≡ time a / 100` with `557 ≤ score z`. There is no end-to-end unconditional result yet. |
+
+## Architecture trials
+
+1. Use one inductive set for a monitor across **all frames**. This follows
+   the program-invariant approach of [Moore's machine-code verification
+   survey](https://www.cs.utexas.edu/~moore/publications/rs-verif-draft-5.pdf).
+   Have the search propose states and have a separate checker establish
+   closure, membership and safety. Reuse `step-sound` and `walk-in`.
+   Strengthen the set when a new monitor needs address or opcode facts.
+2. Factor the 6507 into control and datapath obligations, following
+   [symbolic circuit simulation](https://www.cs.cmu.edu/~bryant/pubdir/tableaux99.pdf)
+   and [pipeline refinement](https://www.cs.cmu.edu/~bryant/pubdir/CMU-CS-18-122.pdf).
+   Reject a table of control bits indexed just by opcode, elapsed cycle
+   and RDY. Across 38,764 sampled cycle pairs in 231 classes, 12 of the
+   tested node/phase combinations varied inside a class. Node 644 differed
+   at samples 705 and 771. Decimal mode also varies. A sufficient relation
+   needs data and prior controls or a checked symbolic cone.
+3. Start from board events and reconstruct the behavioral device state.
+   A wrong initial phase already breaks the correspondence on the first
+   WSYNC. For the 64-extra-clock capture, only phase 0 of 76 reproduced
+   all 256 clearing stores with the initial hold clear. The other 75 first
+   diverged at store 3. With hold set they failed at store 0 except at
+   phase 0. These are falsification tests, not a proof of the inferred
+   phase or a witness to all the television premises.
+
+## Experiments and acceptance
+
+* Baseline generation took 2.31 s. All 178 generated and copied source
+  inputs matched the previous complete build by SHA-256. Native AnTT
+  checks elaborated proof bodies with source-derived data declarations.
+  Only stock Rattle checks the executable contracts and complete project.
+* The first closed-set pilot needed two graphs of 36,761 and 91,413 states
+  and a special path joining them. Direct absolute timer stores initially
+  failed because absolute addresses were not handled by `store_ok`.
+  The low byte suffices for both RSYNC aliases.
+* A split on the decoded AND with a fitted immediate 1 at $F228 permits
+  a single closed graph. The first version discarded precision on known
+  inputs and refused the original in `screen`, even though `raster`
+  accepted it. Keep the split only for an unknown A. The sentinel PC zero
+  cannot be reached because each graph member must lie in $F000–$F7FD.
+  Every read, both modifying writes and both JSR pushes are covered by
+  the instruction proof. No successful sample sequence is needed.
+
+### Unbounded RSYNC exclusion
+
+* The new [raster check](../src/scope.rt) closes a 33,048-state graph
+  starting at the successor of the second reset. The size is a diagnostic.
+  [Quiet](../proofs/Quiet.antt) lifts the checked closure through arbitrary
+  console replies. [RasterLock.no-reset](RasterLock.antt) excludes an
+  RSYNC write at every modeled instruction from 273 onwards. This removes
+  `SyncOutputs` from `television` for **all** CPU wire histories. It does
+  not prove that the physical CPU follows the model.
+* The stock build checked all targets in 796.2 s. The manifest of 179
+  compiler inputs matched inside and outside the container. The resulting
+  executable accepted `screen` on the original 2,048 bytes in 564.0 s
+  with other jobs active. The word `proved` in that command refers to the
+  cartridge obligations in [screen](../src/scope.rt). It says nothing
+  about the remaining chip and receiver premises.
+* With the same binary, `raster` accepted the original on both sides of
+  five refusals. Change $224 to 3, $2C6 to 67, $229 to 3, $512 to 3 or
+  $517 to 2, one at a time. Changing the AND proof to use remainder modulo
+  3 also failed in `immediate-sound`.
+* Hyperfine wall times, mean ± sample standard deviation. Identical native
+  AnTT input with 8,966 declarations in 255 modules took 0.169 ± 0.009 s
+  warm (8 runs) and 18.058 ± 0.626 s without cache (3 runs). Ten original
+  `raster` queries per batch through Docker took 2.859 ± 0.616 s with
+  the unproved candidate and 1.411 ± 0.096 s with the optimized checked
+  executable (5 batches each). These are query times. Neither measurement
+  includes verification of the Rattle contracts.
+
+### All modeled TIA writes
+
+* Add the A7 check to the same closure. [FinalWrite](../proofs/FinalWrite.antt)
+  proves a property of an arbitrary bus monitor. It covers all opcodes,
+  both writes in read-modify-write instructions and both stack writes in
+  JSR. [WriteStream](WriteStream.antt) applies it to an arbitrary interval
+  after instruction 272. A fresh interval log and the whole execution
+  agree on the bus clock. A separate argument proves that each qualifying
+  strip lies in this part of the execution.
+* `Screen` supplies `StripWrites` from `CpuOutput` before accepting
+  `StripReads`. There is no further demand for the value, address or
+  time of a score write. Physical bus completeness and read direction
+  during the normal and stalled cycles remain open.
+* Seven negative controls failed in the expected declarations. They move
+  the RAM or stack boundary by one, change the mask, change X after reset,
+  select the wrong register, shift a pad sample, or alter write data.
+  A fresh native check took 17.7 s, then both kernels checked 20,050 items
+  in 2.7 s. The stock trial took 67.3 s. The stock build checked all
+  targets in 412.8 s with 181 matching source inputs.
+* For each of $0F8, $20E, $29B and $4AD change the zero-page operand to
+  2, 3, 27 or 28. The RSYNC checker refused four of the 16 variants.
+  The stronger checker refused all 16. Both accepted the original before
+  and after the mutations. The stock executable also accepted the full
+  `screen` check in 750.9 s while another build was running.
+
+## Hourly review
+
+**06:03 UTC**. The long feedback loop is the stock build plus running
+the cartridge search under emulation. A native edit can be checked in
+under a second with a warm cache. Check changes there first, then check
+the whole graph and its executable separately. The closed graph removed
+one family of obligations and proved the write monitor. Keep that
+approach for program facts. The control table based only on opcode and
+cycle still has counterexamples. The next major target is the *inverse*
+bus relation. Every physical TIA write needs a matching modeled event.
+It would let the RSYNC proof justify continuous scanning, exclude stray
+writes between score stores and support the receiver's vertical sync
+argument. Continue testing the actual switch equations through the two
+startup resets. An exact timestamp on a logged instruction cannot by
+itself rule out an extra write on a stall.
+
+### Cold-start correspondence
+
+* [StartupMatch](StartupMatch.antt) proves that for all 76 initial phases
+  a zero release delay and the phase `(extra + 12) % 76` are necessary
+  and sufficient for the 256 store timestamps to agree with the startup
+  schedule. [Broadcast.from-cold](Broadcast.antt) obtains these conditions
+  from the common clock, initial divider and clear latch. It proves
+  correspondence for stores, retries and subsequent fetches without
+  reading a trace. The reset vector and first six bytes are checked in
+  [position](../src/position.rt). The next six bytes are projections of
+  the physical loop path premises and should move into the ROM check.
+* The new cold theorem invokes the general theorem on this same state.
+  Its remaining output obligation starts at $F00C after 1,028 instructions,
+  2,823 active CPU cycles and the two WSYNC delays. Phase is 21, A and X
+  are zero and the hold bit is clear. The startup paths still contain
+  opcode, direction, control and timing assumptions. The CPU divider
+  holds on a synchronising pulse also need verification from power-on.
+* A diagnostic compared all 2,934 cold cycles through the next fetch,
+  including 256 writes and 110 retries. Shifting either way by one cycle
+  produced 512 direction errors. An independent phase sweep checked
+  19,456 scheduled stores. No joint witness for the entire theorem yet.
+* Native AnTT accepted 9,059 declarations, then both kernels checked
+  20,186 items. Changing the startup phase, exit phase, PC, store time,
+  RDY at read release, fetch address, cycle count or instruction
+  cut failed. The stock trial took 72.8 s and the full build 624.7 s,
+  with all 182 compiler inputs matched. The original passed `screen` in
+  469.1 s. Each single low-bit flip at offsets 0 through 5, $7FC and
+  $7FD failed `position`. The unchanged input passed on either side.
+
+### Continuous receiver
+
+* [Acquisition.reading](Acquisition.antt) clocks one scalar stream from
+  sample zero. It keeps the latest 3,648 samples. At the readout instant
+  proved for either lane, every emitted number is that lane's qualified
+  recorded time in hundredths and is at least 557. This conclusion needs
+  no evidence of a correct decimal point. To prove emission for a visible
+  picture, the separator circuitry is still required. Blanking gives
+  `None`. Both results are conditional on the other inputs to `Screen`.
+* `Horizontal` uses nine scans and local gate and retention equations.
+  `Vertical` uses the last VSYNC write before release with D1 low, sync
+  circuits and the two preceding and fourteen following CPU slots around
+  the 593 monitored slots. These are explicit physical obligations.
+  `Timing`, `Anchor` and `Visible` are no longer premises of `Screen`.
+* The decoder can distinguish neighbouring readings at least 3,604
+  samples apart. The tight example attains this. A separate schematic
+  stream carries 557 and 554 readings 97 lines apart. Neither example
+  establishes reachability by the cartridge. The proof still needs the
+  transmitter to identify the finished lane.
+* A fresh check of 9,172 declarations took 19.7 s. Both kernels checked
+  20,456 items in 2.4 s. Eight controls failed, including changing lane,
+  readout time, buffer length, blank result, number, sync edge, VSYNC
+  data and glyph location. The original rechecked. Stock Rattle checked
+  the project in 325.5 s, with 183 matching compiler inputs. Its executable
+  was byte-identical to the one that passed the cold-start `screen` test.
+
+### Shared retrace and VSYNC clearance
+
+* The cartridge graph now follows the timer poll at $F285 and retains
+  the accumulator through $F298. [VerticalFlow](VerticalFlow.antt)
+  uses the fact that both cars start at distance zero to obtain an earlier
+  drawing endpoint. The graph checks every exit from the retrace region
+  and every entry into it. The last exit before the selected TOP is the
+  zero store to VSYNC. Arbitrary responses and both lanes are covered.
+* [VerticalSync](VerticalSync.antt) excludes **all** later VSYNC accesses
+  that write through release plus 607 clocks, including buried writes,
+  aliases and instructions straddling the endpoint. The clear is at
+  least 231 clocks before release. [VerticalMargins](VerticalMargins.antt)
+  supplies the histories at the two preceding and fourteen following
+  clocks. The pin correspondence and retention of the VSYNC cell are
+  separate obligations.
+* Fresh native elaboration took 11.36 s for 9,224 declarations. Both
+  kernels checked 20,576 items in 1.58 s. Eight proof mutations failed
+  in the expected declarations. One earlier control moved the allowed
+  exit to $F299, outside the region, so the implication still passed
+  with an impossible exit. Moving the exit inside to $F296 failed.
+  The original proof rechecked.
+* Stock Rattle checked all 186 matched inputs in 227.45 s after a
+  52.02 s trial. The original 2,048-byte image passed `screen` in
+  378.08 s. Nine changes to the clear opcode, destination and ordinary
+  writes aimed at the two aliases passed the previous `raster` and
+  failed the new check. The original passed before and after.
+
+### Continuous bus, counter and sync
+
+* [Refine](Refine.antt) transports a single instruction, including
+  provisional and duplicate accesses, across a relation that need only
+  hold at addresses visited. The port consumes actual pin bytes. The
+  new instruction law requires the address on release, R/W and RDY on
+  retries and release, all write pads and preservation of a live fetch
+  relation. The board law requires stall and read data agreement at each
+  presented address and preservation of the device relation. These are
+  substantive assumptions. Neither the fetch relation nor the device
+  relation has been established on a full pair of chip histories.
+* Both television entry points now derive output, read direction and
+  uninterrupted scanning. The cold route uses the startup prefix up to
+  and including the last untaken branch, then starts the two simulations
+  at instruction count 1,028. Its extra branch hypotheses cover seven
+  control transfers and the last six read paths. Neither route takes
+  a list of matching writes, an anticollision condition on physical
+  resets, a synchronized scan, or a receiver anchor.
+* Physical tests covered 57,781,320 individual gate, charge and wire
+  predicates in a late recording. The two sync latches had 1,086 and
+  1,087 mismatches when advanced one sample. The horizontal equations
+  also held across both startup pulses. A late recording starts on the
+  opposite clock parity to the boot recording. Using the file index
+  in place of the absolute sample number made every divider comparison
+  fail. The last branch passed the path checks. Moving it back a full
+  cycle caught a write and a wrong control condition. Moving it forward
+  one cycle still passed. These checks cannot identify the branch or
+  supply any universal premise.
+* On the same 9,299-declaration input, hyperfine measured 148.2 ± 1.8 ms
+  warm (6 runs) and 15.77 ± 0.32 s uncached (3 runs). A separate fresh
+  elaboration took 16.79 s and both kernels checked 20,758 items in
+  2.38 s. Fifteen altered proofs failed and the original rechecked.
+  Stock Rattle took 62.80 s for the trial and 271.08 s for the build.
+  All 192 compiler inputs matched. The executable was byte-identical
+  to the one that passed the preceding full cartridge check.
+
+### Cold device simulation
+
+* [Quiet.resume](../proofs/Quiet.antt) carries a reached graph state
+  and its reference RAM across a change of bus. [Untimed](Untimed.antt)
+  runs the suffix with arbitrary delays and arbitrary non-memory data.
+  The proof counts retries, advances by at least a fetch and covers every
+  clock. After the last clearing group there is no physical RSYNC and
+  the clock after every TIA write is a read. No horizontal or device
+  timing premise is needed for this step.
+* [Erase](Erase.antt) proves agreement with the RAM defined by the
+  physical writes, including every alias. The CPU starts the suffix
+  2,073 clocks after the horizontal origin. [Wsync](Wsync.antt) derives
+  the four relevant node 406 levels, six latch updates and RDY.
+  [Release](Release.antt) counts the retries to the actual release.
+  At a phase-75 WSYNC the model sets hold while the physical latch
+  clears. Allowing another write at phase zero would break agreement.
+  The graph guarantees a read, which takes zero extra clocks.
+* The cold proof now constructs the device simulation and picks the
+  open peripheral inputs. There is no assumption about RIOT timer
+  accuracy. The instruction law and initial fetch relation at the cut
+  are still inputs. The remaining memory assumptions are the cartridge
+  and RAM data pads at selected, ready reads.
+* A private constructive test built unbounded clock, cable, coupling
+  and WSYNC feedback histories with a single strobe at an arbitrary
+  clock. Both kernels checked 21,063 items. Forcing a positive hold
+  at every phase failed. This witnesses only that electrical interface.
+  The boot and late captures agreed on 28,948 ready cartridge reads,
+  3,627 RAM reads with known prior writes, 278,184 latch transitions
+  and 227 wait lengths. The late window had 457 more RAM reads with
+  unknown contents. Flipping the stored bit, shifting the ROM address
+  or moving the phase broke agreement. Restoring them passed.
+* Fresh native elaboration took 12.10 s for 9,382 declarations and
+  both kernels checked 20,948 items in 1.82 s. All 17 changed proofs
+  failed, including wrong RAM, hold, RDY, successor, transfer and cut
+  laws. The original passed again. The stock trial took 61.99 s and
+  the full build 221.73 s. The 197 inputs regenerated from the staged
+  tree matched individually. The executable was byte-identical to
+  the one checked on the original image.
+
+### Review at 07:03 UTC
+
+The graph and inverse bus argument now remove the global output and
+device assumptions on the cold route. The slowest unresolved proof is
+instruction refinement. An immediate register comparison at the fetch
+boundary is suspect because of late writeback. Separate pending results
+from committed registers. Test a switch evaluator with unknown nodes
+against the pinned switch graph and actual sink and pullup rules. A
+private pilot found a candidate pattern with definite control for 120
+of 151 opcodes. It skips branches and indexed reads and has no checked
+soundness result. Its scheduling also differs from synchronous rounds.
+Use [symbolic trajectory evaluation](https://www.cs.cmu.edu/~bryant/pubdir/tcad99.pdf)
+to test shared control and separate datapath obligations. Abandon this
+route if a necessary definite node has a concrete counterexample.
+In parallel, investigate palette alternatives at the receiver, player
+position and continuous graphics storage. The scalar channel still
+needs calibration and the full set of chip premises still lacks a
+joint witness.
+
+### Continuous player storage
+
+Both television paths derive the four `Strip` proofs from one history.
+`Glass.Image` exports the game's store sequence. [PlayerStrip](PlayerStrip.antt)
+proves that each graphics update has a matching log entry, including
+the case of an unrecorded retry at the start of a row. Repeated low
+strobes preserve all four live and delayed bits of a column. The
+initial bytes come directly from the physical buffers. Selectors,
+VDEL, serializer drive and local electrical laws remain conditional.
+
+* Independently enumerated the 128 devices incident on the 96 cell
+  nodes in the pinned TIA data. The two recordings passed all 278,846
+  adjacent transitions. Disabling copy missed 3,424 changes and
+  inverting the input bus missed 38,880. These are falsification tests.
+* Native AnTT checked 9,438 declarations in 12.30 s. Both kernels
+  checked 21,084 items in 1.75 s. Eight mutations failed at feedback,
+  timestamp, coverage, gap, buffer, width, player and WSYNC obligations.
+  The restored source passed.
+* Stock trial 34.03 s, build 287.84 s, 198 generated input files.
+  The executable matched the previously checked screen binary.
+  Input manifest SHA-256
+  `e92331936ed05d3c3e8d8a5c4a88c0dfc6e78c0b59e63c24532fb8e8cf2f9e93`.
+
+### Clock acquisition and reset
+
+* The closed witness `GatedClock.correction` refutes unconditional
+  slave retention on an active correcting edge. Neither television
+  theorem requires `Before`, `Edges`, startup `Groups` or a separate
+  `Deflection.Network`. Both use the same adjacent gated switch laws,
+  including on the two startup RSYNCs. The later quiet interval is
+  derived. The finite initial intervals are still inputs.
+* Allowing arbitrary RSYNC activity, `Broadcast.power-on` proves the
+  repeating PH0 high by sample 517 and loaded reset and read mode by
+  sample 527 under held RES, switch laws and clock wiring. This bound
+  alone does not put an arbitrary release in the required vector slot.
+* Independently walked the pinned channels and checked the retention
+  and divider equations on 139,422 colour transitions, including both
+  reset writes. Checked the adjacent CPU cells through sample 602.
+  Neither recording exercises the exceptional transition in the
+  closed witness. Nine proof mutations failed, including unrestricted
+  retention, early acquisition, shifted release and a wrong RSYNC cut.
+* Clean native AnTT checked 9,549 declarations in 16.44 s. Both
+  kernels accepted 21,401 items in 1.72 s. Stock trial 57.28 s,
+  build 240.74 s. The screen binary was unchanged. The 200-file
+  input manifest SHA-256 was
+  `51f5a61343be4fd68472f2578b59520570030111a940b3eea964eadf8a85b6c0`.
+
+### Palette over the entire run
+
+* Both television entries now conclude [Choice](TopPalette.antt) for
+  the same RAM pair as the finished car and the colour writes. Rebase
+  two abstract RAM cells at each instruction outside the builder and
+  use the checked successor relation for all exits. A qualifying car
+  cannot be at the initial TOP. No limit on time since the finish.
+* Trying to derive `Active` from the finish tests fails. In a timed
+  instruction-level control with fixed colour switch and idle input
+  after VSYNC 508, lane 0 kept distance $61, status $00 and BCD
+  $05/$57/$78 while the pair changed to $00/$F7 at VSYNC 29,952 and
+  $02/$F7 at 30,208. Attract mode requires different signal analysis.
+  This control supplies no premise to the proof.
+* Seven proof mutations failed. The previous `raster` accepted 36 ROM
+  changes including 16 mirrored RAM stores. The new one rejected them
+  all. Both accepted the original before and after. Hyperfine, one
+  warmup and five runs of ten checks each, measured 1.126 ± 0.011 s
+  before and 1.217 ± 0.015 s after, including container entry.
+* Fresh native AnTT checked 9,578 declarations in 12.03 s. Both
+  kernels checked 21,470 items in 1.88 s. Stock trial 28.50 s, build
+  309.98 s, 201 files, input manifest SHA-256
+  `8c629d78e16e04ec07f3d23fcef692345aa2f526d28cff5013ca1668ebae851d`.
+  The same executable proved `screen` on the original in 411.61 s.
+
+### Review at 08:03 UTC
+
+* The CPU bottleneck is a simulation on legal pin sequences. A
+  synthetic page-crossing indexed read on the pinned perfect6502
+  changed from $1210 to $1310 while RDY was low. With one or two
+  holds the resumed address differed from the provisional one.
+  Without a hold the cycle sequence matched. Rebuilt the simulator
+  and repeated the test. This defeats a blanket claim about stalls on
+  any read. It supplies no cartridge counterexample.
+* Focus the CPU proof on fetch stalls. Use the checked final-write
+  invariant and the WSYNC latch to show that all other reads in the
+  predicted schedule are ready. A forward argument must use only the
+  prefix of pin responses, so it cannot appeal to absence of future
+  RSYNCs derived from a completed CPU simulation. A proposed 195-node
+  fetch abstraction still needs an inductive preservation proof.
+* On the output side, recovering relative contrast within the line
+  bypasses a false fixed-contrast invariant for parked cars. The next
+  target is simultaneous player and colour register history from the
+  graph and continuous cell feedback. Stock Rattle and the full ROM
+  check remain the long loop. Exercise candidate monitors on the
+  original cartridge early, separately from checking their proofs.
+
+### Calibrated reception for all cartridge palettes
+
+* Both television entries prove the four glyphs, blank or recorded
+  result, and the same-lane lower bound through a causal receiver
+  without a palette or contrast premise. Under the decimal point
+  circuit laws a recorded result has a located emission. The reference
+  is recovered from sync and a checked property of all eleven glyphs.
+  The new circuit premise covers settled colour taps, DEL and closed
+  luminance and blanking latches on the following half-cycle.
+* Independently enumerated the 514 byte pairs and 113,358 possible
+  pairs of ADC values with the previous mix allowed to range from
+  52 to 168. Same-colour differences were at most 10, opposite ones
+  at least 14. Thresholds 9 and 14 both fail. In 256 palettes ink
+  is brighter than the background.
+* Checked 49 nets and 108 additional devices on the pinned switch
+  data. All 9,341,341 tests on 139,423 phase pairs passed. Using the
+  earlier phase caused 76,651 misses. In a separate late recording,
+  four of 506 sync windows had the marker and nonblank digits, with
+  554, 554, 557 and 554 and no glyph bit errors. Moving the reference
+  one sample lost every marker. These readings include live timers.
+* Thirteen independent proof mutations failed. Fresh native AnTT
+  checked 9,695 declarations in 15.16 s and both kernels checked
+  21,665 items in 2.07 s. Stock trial 49.93 s, build 218.22 s.
+  The original passed `screen` in about 394 s. The 204-file manifest
+  SHA-256 was
+  `f93528c94f586c0fd5451aa5b665974f9643dcf275ce43ea3b7e2d50818d1043`.
+
+### Seven register histories from the bus
+
+* Both television paths derive `Colour.Stores` and `PfStore.Stores`.
+  One rule converts each asserted select, including those between
+  nominal samples, to the corresponding CPU write. The relative
+  instruction checks forbid later writes through the strip. This
+  removes supplied selection histories and data stability. Local
+  cell feedback, decoded port switch laws and board coupling remain.
+* Independently checked incident channels of the colour, playfield
+  and player configuration banks against the pinned data. For 42
+  cells and 13 port selects, 285 distinct transistors, the decoded
+  selects, writes, feedback and inverter outputs matched across
+  278,846 recorded transitions. Reversing the write select caused
+  4,241,237 mismatches. Substituting the preceding bus value was an
+  ineffective negative control because data were already stable.
+* Nine proof mutations failed including an alias, setup index, wrong
+  port, late sample and an extension past the guaranteed interval.
+  Fresh native AnTT checked 9,731 declarations in 16.49 s. Both
+  kernels accepted 21,746 items in 2.32 s. Stock trial 37.04 s,
+  build 314.49 s. The original passed `screen` in 520.40 s with a
+  parallel proof build running. Manifest of the 210 inputs
+  `4745f3f73892db77cf654168052bbb6d8ed0014cf81192e29a671743093fbf48`.
+
+### Player configuration, motion and obstacles on the same bus
+
+* Both TV paths derive the startup mirror intervals for all 61
+  registers from 3 to 63. [PlayerPrefix](PlayerPrefix.antt) uses
+  the checked loop bytes, the final-write theorem and coverage of
+  every clock. The cold path covers the gaps through the final wrap.
+  [StartupPad](StartupPad.antt) also derives two pre-loop read steps
+  from the direction driver and latch feedback.
+* The first graph guard failed on the original cartridge. The two
+  $F2EB edges to $F004 are soft resets with X = $B9. They cannot
+  select a TIA register in the clearing loop. Eight returns from
+  $F569 reach $F17A after a detour which changes NUSIZ and skips the
+  score. The corrected guard excludes $F177 through $F180, retains
+  the loop at $F1FE, and checks every entry and protected write.
+  A separate graph walk saw 33,100 states and 34,870 edges.
+* Removed supplied size, orientation and serializer windows, the
+  six position command histories, missile retention and playfield
+  columns from `Screen`. The position circuit still needs local
+  gates and the initial comparator states. A quiet interval cannot
+  discharge those states if the count is parked at zero.
+* Rechecked all 45 configuration, field, colour and enable/delay
+  cells and 16 selects against 324 pinned devices. Across 278,846
+  recorded transitions the local equations had zero misses.
+  Inverting the write select caused 4,443,766 mismatches. This
+  checks consistency of these laws on the sample only.
+* All 15 proof mutations failed, including a lane swap, three
+  motion offsets, two mirror indices and a column polarity change.
+  The old raster check accepted all 20 modified register writes
+  and the new one rejected all 20. Both position checks rejected
+  six changed loop bytes. All genuine controls passed. Hyperfine
+  on batches of ten raster checks, five runs after warmup, measured
+  1.446 ± 0.041 s before and 1.660 ± 0.141 s after under build load.
+* Fresh native AnTT checked 10,348 declarations in 18.10 s. Both
+  kernels checked 23,020 items in 2.35 s. Stock trial 43.80 s,
+  build 250.54 s. The byte-identical executable passed `screen`
+  on the original in 453.95 s. The 222 staged and accepted inputs
+  regenerated to the same manifest SHA-256
+  `48bf6d1e2dbd064e6c593b998766e3fbddd79308b97437100505706fd867d17d`.
+
+### Deriving stalls and CPU timing
+
+* The cold theorem now constructs the wait function and the
+  [processor instruction relation](Processor.antt). It no longer
+  asks for either. [Refine.operand](Refine.antt) proves that every
+  decoded operation reads PC+1, even if it discards the byte.
+  [FetchCycle](FetchCycle.antt) recovers both cartridge bytes from
+  the socket using just earlier bus accesses and the current RDY.
+  The final-write guard and WSYNC propagate RDY up to the last
+  access. Intermediate stack and read-modify-write stores have A7
+  high. A whole instruction can therefore run after one ready fetch.
+* Prove RSYNC quiet up to any finite horizon by consuming one held
+  fetch or one accepted instruction. This works even for infinitely
+  many holds. Only then use horizontal progress and the decreasing
+  release delay to prove retries terminate. [FetchWait](FetchWait.antt)
+  relates the two logs with a wait on the first read alone.
+* Removed the final branch path and per-attempt read controls from
+  the loop inputs. [ChipPad](ChipPad.antt) and [BranchPad](BranchPad.antt)
+  derive direction, stall and the six final reads, including the
+  untaken BNE, from continuous local switch and latch laws. The
+  startup loop still needs retry buffers and held cell laws.
+  Independently matched 233 nets and 429 devices to pinned channel
+  data. All 216 clauses exercised, 9,882,156 enabled checks at
+  46,365 transitions including 8,502 held, zero misses. Sampling
+  the middle phase two ticks early caused 213,271 misses.
+* The remaining CPU obligation is substantial. At instruction 1,028
+  supply a live relation B. Prove that a held fetch asserts node 248
+  and preserves B for the next clock. For an accepted fetch prove
+  the clockwise addresses, directions and write data from valid
+  prefixes, and B at the next boundary on a valid ordinary step.
+  No model of the chip currently discharges this contract.
+* All 21 proof mutations failed at their intended declarations and
+  both clean controls passed. Fresh native AnTT checked 10,738
+  declarations in 12.42 s. Both kernels accepted 23,587 items in
+  2.002 s. Stock trial 37.91 s and build 231.56 s. Identical
+  executable to the preceding original-cartridge run. The 227
+  staged and checked inputs regenerated to the same manifest
+  SHA-256 `ef34db2737c3d60f4d831d6662f2bb2c5b6939c3a9b0b2aa7b9fd5f1afc7b473`.
+
+### Review at 09:03 UTC
+
+* Fetch-only retries survived the timing proof. The slowest
+  unresolved step is now choosing a small inductive CPU relation.
+  Compare a cut just after opcode fetch, when delayed register writes
+  have landed, with the proposed 195-node prefetch cut. Test
+  preservation with unknown past charges and arbitrary inputs before
+  generating proofs. A correlation on recorded runs cannot justify
+  forgetting a node.
+* For positions use the earlier cartridge HMOVE and consequent
+  circuit recovery to remove the two comparator initial conditions.
+  For video use the gap in each player's serial output to rule out
+  its contribution to the other player's pixels. Keep new monitor
+  checks in small native trials before the full stock acceptance.
+
+### All startup read directions from one circuit
+
+* [LoopControl](LoopControl.antt) follows the two delayed write
+  causes and the instruction latch across the indexed store, any
+  number of retries, TXS, INX and BNE. The same argument gives the
+  first six reads of both branch cases. The taken case adds the next
+  four. The live induction in [Broadcast](Broadcast.antt) supplies
+  the accepted opcodes and RDY from the earlier execution.
+* On the cold route removed the entry and following indexed-store
+  direction, driver and read-decode bundles and the per-gap
+  `QuietPaths`. The new `StoreContacts` still needs the chip edge
+  from 75 to 76 and ordinary-store TIA wiring. Startup address,
+  register, timing, held-cell and bus laws remain.
+* Independent cold checks found 11 entry reads, 256 stores, 366
+  attempts including 110 holds, 1,536 reads in the common six and
+  2,550 in the ten-slot taken gaps. The two read counts overlap.
+  Extending each gap by one failed 255 times, skipping the initial
+  retries failed twice, and assuming another indexed store failed on
+  the wrap. Ten proof mutations failed at the intended declarations.
+* Fresh native AnTT checked 10,795 declarations in 12.77 s and both
+  kernels checked 23,707 items in 1.97 s. Stock trial 57.13 s, build
+  279.42 s with the cartridge check running concurrently. Same
+  executable as the previous CPU milestone. Regenerated and checked
+  manifests agree on 228 files, SHA-256
+  `8448365c5011d9c29a5cf7d9437778d4b940d813e218efae4d0f3dd14ad8a101`.
+
+### Player and ball circuits on the strip
+
+* `Screen` drops the two comparator seeds, `Digits`, `Output`,
+  `Pixel`, `Dot`, `Between`, `Raster`, `Channels`, `Store` and
+  `Decoder`. New inputs are the local switch, feedback and retention
+  laws `Mixer` and `BallWires`, the revised `PositionCircuit` and
+  `BallSeed` at each strip origin. The ENABL cells `FirstBall` and
+  `StoredBall` and the history `Carry` remain for the decimal point.
+* `BallSeed` is not a constant of the run. A recorded soft reset
+  passes through another ball launch and disturbs it for one line.
+  A power-on argument alone cannot supply it. Search back for the
+  last launch before each strip instead.
+* The startup HMOVE through mirror $6A overlaps HMCLR. Two feedback
+  equations fail there, and their domains exclude it.
+* New checks refuse RESBL writes at $0525 (operands 20 and 84) that
+  the preceding checker accepted.
+* The next candidate also derived `Carry` and the ENABL cells and
+  passed the stock build, but its executable **refused the original
+  cartridge**. The guard forbids any ENABL write on the suffix from
+  $F1BF, and that check also walks later rows through the store at
+  $F1FA. The theorem then says nothing about Dragster. It is not in
+  this tree. A passing build must be followed by `screen` on the
+  original bytes before a milestone counts.
+
+### Held fetches at any instruction
+
+* [HeldFetch.core](HeldFetch.antt) reduces `FetchCycle.Core` to two
+  duties. `Retain` preserves the chosen data relation on a frozen
+  fetch. `Active` runs one ready instruction and returns to SYNC.
+  Node 248, the read direction, the opcode and the return to a clean
+  fetch follow from an invariant on the timing latches, for all
+  opcodes and arbitrary RDY, including stalls inside an instruction.
+* `cold-television` now uses it. In place of the whole `Core` it takes
+  the switch laws `HeldFetch.Circuit`, the two duties for one data
+  relation, and that relation at instruction 1,028. `Tracks`, the
+  first clean return (cycle 9) and SYNC at instruction 1,028 are
+  derived on the cold CPU history.
+* `Inputs` in that circuit assumes the RES, IRQ and NMI pins stay
+  released on the running CPU. All other clauses are local switch laws.
+  Every clause held on 11,994 settled windows of random stalled
+  programs, and its tables match the pinned channel data.
+* Three mutations of the connection failed at their intended places.
+  Native AnTT checked 11,100 declarations in 16.58 s. The stock build
+  took 561.56 s and its executable, unchanged at SHA-256
+  `745580c2fe52bf2ad80d8dfe0d7d658edb48554c3c9133b0a081997d7b347854`,
+  proved `screen` on the original in 546 s. The 243 inputs have
+  manifest SHA-256 `66ef20aa433a7ad14f3e510b4fbb0ef4fbdb3366d208405cd763af0d963509f3`.
+* Five proof mutations failed in `HeldFetch` and the clean version
+  passed.
+* Fresh native AnTT checked 11,100 declarations in 13.26 s on this
+  tree. The stock build in an empty directory took 314.05 s with the
+  cartridge check running. That executable proved `screen` on the
+  original in 427.93 s.
+  The 243 staged and accepted inputs regenerated to the same manifest
+  SHA-256 `62344511855d2b28fc940034216d304886a4a49f0d23d4a9ff4b95572f0f66a8`.
+
+### ENABL cells from the cartridge and one cell law
+
+* `Screen` drops `Carry`, `FirstBall` and `StoredBall`. The decimal
+  point conclusions no longer take them or `Recorded` as hypotheses.
+  [BallEnable](BallEnable.antt) derives all three from the checked
+  cartridge graph and the new local law `BallCell`, which is
+  [BallStorage.Circuit](BallStorage.antt): the ENABL select decode at
+  node 682 and the cell 2574 / 1683 / 2078 with its hold gate 91, at
+  every sample. `BallSeed` at each strip origin is still a premise.
+* The parked candidate refused the cartridge because its suffix guard
+  forbade ENABL on the walk from $F1BF, which also covers rows 6
+  through 0 and their store at $F1FA. The guard now forbids $F200 on
+  that walk instead. The graph monitor adds `row_edges`: an edge from
+  the score loop to $F1DC needs a known Y below 7. `Install.Ordered`
+  records Y = 7 at each row entry. [BallPath.entering](BallPath.antt)
+  then shows no ENABL access between the setup and the entry of the
+  top row, and [BallHistory](BallHistory.antt) uses it for the first
+  row only. Later rows may store at $F1FA.
+* The checked branch leaves the numerical report independent of
+  `BallCell`. Only the shape and decimal display conclusions need it.
+  The calibrated decoder supplies a blank or a visible result. The
+  latter includes the lane qualification, value and lower bound.
+* The incident channels on 2574 are the write gate from 361 and
+  feedback from 2078. There are eight pull-downs on 682, one on 91,
+  one on 1683 and two incident channels on 2078. Independent reduction
+  on the pinned TIA agreed on 30,654 boot transitions and 248,192 race
+  transitions. Substituting node 360 for 361 failed on 48 race samples.
+  These are diagnostics. The cell equations are still a premise.
+* The native checker rejected eight mutations at their intended
+  declarations. These changed the row threshold, row edge, clear guard,
+  entry Y, data pin, write offset, saved interval and ENABL selection.
+  The stock executable accepted the original with `raster` on both sides
+  of six refusals at offsets $184 (two mirrors), $15B, $1DB, $1FB and $208.
+* The clean stock build passed all six targets in 428 s. The original
+  2,048-byte cartridge returned `screen: proved` in 505 s. The 248
+  generated and source inputs matched the stock workspace, manifest
+  SHA-256 `6b643b206ccad4056ab581f6c8560f4bc1397747464bfe0aad6b73a17fe9aaf9`.
+  Executable SHA-256 `8a7d6f147a089479b7a97d14de0f6a53b8ba01585642c7012b9f6f2bb6c316d6`.
+
+### Deriving the contacts for every clear-loop store
+
+* `board-edge` derives each TIA latch transition after sample 3 from
+  the board clock, cable, decoder, pad retention and RDY feedback.
+  `store-window` takes the address bit on writes and RDY at the actual
+  pin sample. Every intervening latch step is still required and proved.
+  `store-contacts` transports these facts to all 256 iterations.
+* The return window obtains its five clear equations from `Stable`.
+  The remaining `ReturnTiming` premise is weaker than `ReturnScan`.
+  The reset generator also reconstructs the repeated 357–728 contact
+  from its first occurrence. Neither earns an extra family.
+* Six mutations broke the expected proof step, covering the pin,
+  address, latch edge, retry phase, decoder and retention indices.
+  Restoring the source passed. A fresh stock build took 433 s and
+  the original cartridge gave `screen: proved` in 514 s. Manifest
+  SHA-256 `c05f7e6b8119624e5ba1a3af44f07105fea527fafecad82cd6cf620ff71ade57`
+  covers the 248 source and generated files. The executable hash
+  was unchanged from the ENABL check.
+
+* Both startup waits now get the latch transitions and clear gates
+  from the board. RDY is used only at the sampled pin in each six,
+  while the TIA still steps through all six. The adjacent high-clock
+  samples of 1899 agree by the horizontal clock and decoder proof.
+  The two timing inputs retain `Idle` and the sense of 406 on the low
+  samples of the clear and, for phase one, the final high sample.
+  No net family removed here. Mutations to the clock pair, ready index,
+  preceding edge, two clear phases and board edge all failed in their
+  respective derivations. The restored proof checked. A separate stock
+  build took 408 s and the original cartridge passed `screen` in 454 s.
+  The 248 generated and source inputs matched manifest SHA-256
+  `1b79e0cdf84852eb80d4c324f0ea6101898f61eca80b30a58dbc437e6a563908`.
+
+### Colour, playfield and missile registers
+
+* [The register generator](../tools/registers.py) finds each feedback
+  contact, the bus pass device, inverter pair, hold gate and decoder
+  at the pinned TIA outputs. The one switch rule ranges over the 120
+  observed nodes of 34 cells. Colour, missile and playfield storage
+  follow from discharge paths on these channels. The preceding inverter
+  controls the feedback discharge. No stored data bit or address pulse
+  is an input. This removes the storage equation on the first transition.
+* A separate native comparison proved the previous three contracts imply
+  the new rule on every wire history, including sample zero. The reverse
+  comparison module checked 127 declarations. The in-tree proofs now
+  need only transfers after sample one. ENABL is still separate so the
+  numeral result does not depend on the decimal point.
+* All 104 matching switch patterns passed a diagnostic on 420,654 boot
+  and 248,192 late transitions. Every selected bank saw a write. Eleven
+  mutations of inputs, gate, phase, scope or clock failed and the clean
+  form checked again. Stock Rattle passed all six targets in 363 s.
+  The original cartridge returned `screen: proved` in 465 s. All 249
+  inputs matched the regenerated manifest SHA-256
+  `fb2ce8ff14fe38f00bc2f381d84182e593dce76b8def6c20f1b6ab4609d00722`.
+
+### Second WSYNC wait
+
+* The clearing loop now carries the earlier addresses and read directions
+  in `Trail`. Each retry uses only the preceding prefix of the tenth line.
+  Pin 773 on the last retry is a read, so the WSYNC decoder is quiet
+  throughout release. This supplies all 68 retries and removes
+  `ReturnTiming`. The first wait can release during a write.
+* Ten mutations to the prefix, pins, phase, count, locations and release
+  proof failed at their intended checks. The restored native proof passed.
+  All six stock targets passed in 354 s. The original cartridge returned
+  `screen: proved` in 467 s. All 249 regenerated and source inputs matched
+  SHA-256 `191eb526f446fa9c5cbd1e0fdf6b4eda53eef2ce22af257f3506d43ba5fdb24c`.
+
+### Playfield column circuit
+
+* The register rule now follows the two passes into 549 and 662.
+  A floating terminal without a pull keeps its preceding charge. The
+  eight multiplexer outputs use the same discharge rule as the register
+  banks. The proof uses neither the initial mux sample nor the first
+  transfer. A separate 138-declaration native check proved the previous
+  three storage contracts and column circuit imply this switch rule.
+* All ten outputs agreed across 420,654 boot and 248,192 race transitions.
+  Driving either pass with its previous gate gave 89 boot and 1,064 race
+  mismatches. Nine proof mutations failed at the intended declarations.
+  After restoration, all six stock targets passed in 361 s and the real
+  cartridge returned `screen: proved` in 435 s. All 249 proof inputs
+  matched the regenerated manifest SHA-256
+  `071aa4f36237d4b3a40730b187d28f195d293352d594b71cc5e1c19054ed62b6`.
+
+### Display mixer and width controls
+
+* The same switch rule now covers 272 probes. The proof follows the
+  two discharges in each cross-coupled pair, using the preceding level
+  on the first pass. Only the seven master loops need the existing
+  active and unblanked guard. The seven slave and four light loops
+  hold independently of it. Initial combinational mixer outputs and an
+  unused control at 1189 are unnecessary. A separate native implication
+  check derived the new rule from the former circuit and storage inputs.
+* The 125 gate checks passed on 668,846 boot and race transitions.
+  Removing the activation guard gave seven failures, six at 1122 and
+  one at 239. Twelve proof mutations failed. Stock Rattle passed in
+  345 s and the original cartridge returned `screen: proved` in 474 s.
+  The 249 regenerated inputs matched SHA-256
+  `0b099d0bf6ff3cc678042bd656a2a2988c3b1198996faa1ba706f7b97f095062`.
+
+### Initial horizontal reset interval
+
+* The proof now carries the address bit on both dummy reads through
+  the entry and derives the pins for cycles 1 through 34. Only the
+  first two stores are used. No result about the first WSYNC stall
+  is needed. The quiet interval covers every initial phase and every
+  full line before the first wait, with no upper bound on reset delay.
+* `ColdStart` extends the inactive RSYNC prefix by one sample, through
+  `start-index + 12`. The old premises imply this extra sample for
+  every history by `cold-start`, using the first full line when one
+  exists and the first partial line otherwise. It remains an input.
+* Eleven mutations failed, including omitted reads, shifted pins,
+  longer intervals and errors in the reverse implication. Stock Rattle
+  passed in 399 s and the real cartridge returned `screen: proved` in
+  443 s. All 249 regenerated inputs matched SHA-256
+  `ffa0766ba6d3bf6ea5d8059343b4d644bba4efbd21505dc8e807b87e0515c61c`.
+
+### First WSYNC wait
+
+* `first-stops` inducts only on the number of previous unsuccessful
+  retries. Their read pins extend the RSYNC-free prefix through the
+  next sample. Even when node 406 masks the write at offset 77, the
+  address is still live at 79. A clear at the release sample overrides
+  intervening strobes. Phase zero uses that clear directly.
+* The first wait needs no new node-406 law or restriction on the reset
+  delay. `WaitTiming` is now an intermediate result. The proof uses the
+  same physical board and latch inputs for the first and second waits.
+* All 13 mutations failed, including early and late reads, the clock
+  polarity, address retention, release and wrap. Stock Rattle passed in
+  334 s and the original cartridge returned `screen: proved` in 444 s.
+  The 249 regenerated inputs matched SHA-256
+  `acaeb1ed2abcc0ddac41cd0ffb236e2adb39e6ab6683b21bc63f9a0419e500e0`.
+
+### Ball reset, divider and relays
+
+* The switch lookup now includes 337 terminals. This adds the local
+  reset and motion paths, a driver pair, the gated divider and both
+  banks of the serial counter. A native check of the converse derives
+  every entry from the previous 272-terminal rule and `BallWires`. The pad switch rule derives `Gates` and `Video`.
+  The phase seed and the decimal-point enable remain separate.
+* Across boot and race the 50 discharge equations, one positive rail,
+  15 pass contacts and five guarded feedback paths agreed. Forcing
+  feedback without the divider guard gave 22 failures on the short
+  boot capture. Thirteen proof mutations failed, including changes
+  to the clock, rail, endpoints and feedback path. Stock Rattle passed
+  in 319 s. The original cartridge returned `screen: proved` in 443 s.
+  The 249 regenerated inputs matched SHA-256
+  `1a80081ac42044c1e6ab5bd55383c28226ab9d2bed1d363bcf61dab1afd11710`.
+
+### Input pads and sync circuits
+
+* The topology in `tools/ports.py` follows incident transistors to a
+  rail, data bus or storage terminal. It checks the drivers on both
+  rails and uses previous inverter levels while the input is closed.
+  The longest path to ground has four devices. The 141 outputs give
+  both the pad circuit and the horizontal and vertical sync circuits.
+  An uncached native implication check also recovered the lookup from
+  the former two inputs.
+* There were no differences on 59,312,341 boot and 34,995,199 race
+  observations. Delaying the storage gates produced 9,240 and 5,440
+  differences respectively. Fifteen proof mutations failed. Removing
+  the phase mask at 2509 was equivalent because 801 is inactive during
+  that phase and was excluded from the fifteen. Stock Rattle passed
+  in 331 s. The original cartridge returned `screen: proved` in 439 s.
+  The 250 regenerated inputs matched SHA-256
+  `de9e15486542bd96a2a638f1b7740ea638a345fffd6d4f55ca45a0811ad46480`.
+
+### Ready feedback and board contacts
+
+* The feedback path from 1482 through 1907 to 1482 follows from the
+  pad switches from sample four onward. Earlier samples are unchanged.
+  The physical harness has twenty contacts. The CPU samples RDY on
+  the same row. The TIA receives the selected data on the following
+  row. A12 is immaterial where A7 already masks the write.
+* The previous board and ready assumptions suffice for the new ones
+  in a separate native implication check. All 16 proof mutations failed.
+  Sampling RDY on the same row agreed on all 668,848 rows. Delaying
+  RDY one row gave 446 differences on the race trace alone.
+  Stock Rattle passed in 363 s. The original cartridge returned
+  `screen: proved` in 470 s. The 250 regenerated inputs matched SHA-256
+  `5632db9f803e9d88898838a36498adabf4b211382b7c395cf23c88922f8bba73`.
+
+### Reset contacts
+
+* One timeline now spans reset and release for every extra hold
+  length, including zero. Only six of the sixty stable clauses at
+  sample 15 are needed. The cable supplies both clocks throughout.
+  The proof discards two RDY contacts per extra hold cycle and
+  derives the first two direction transitions from reset and inhibition.
+  Seven direction transitions are still sampled.
+* A separate uncached implication check recovered the new input
+  from the previous assumptions, for arbitrary extra hold length.
+  All 15 proof mutations failed. Stock Rattle passed in 336 s.
+  The original cartridge returned `screen: proved` in 473 s.
+  The 250 regenerated inputs matched SHA-256
+  `437853e43041737e4b909bfe3f3f609014cf7f1bb52756d899ba9bb3a4c51caa`.
+
+### Both player circuits
+
+* The register switch rule now covers 643 outputs. The additional 306
+  cover the two stages of the graphics registers, their configuration,
+  spacing and serialization. Complementary address rails 30 and 1917
+  exclude writing and copying together. A separate uncached implication
+  check recovered the revised rule from the old rule, pads and players.
+  All 18 proof mutations failed and the original passed again.
+* Starting the rule at raw power-on would be wrong. At sample 8,
+  nodes 695 and 1641 disagree with the delayed values required even
+  by the old player circuit. The rule starts at the beam origin.
+  A single history starting at raw sample 654 passed 39,702,155,583
+  register checks through sample 61,745,841. This tests consistency
+  on that interval only.
+* Stock Rattle passed in 360 s. The original cartridge returned
+  `screen: proved` in 430 s. The 250 regenerated inputs matched SHA-256
+  `4e8b8ae863a6770a8afb566d0391bcdbdcb6c6ef7360b5c23540f42e9b2cc77e`.
+
+### Positioning both players
+
+* The same switch rule applies to 868 distinct TIA outputs. Six divider
+  outputs have both a static equation and a feedback observation after
+  reset. The latter uses the old level only when its clock sources
+  allow it. The request, comparators and rows use the original intervals.
+  The rule does not assume a position, write time or entering state.
+* In a separate uncached check, the old register rule and position
+  circuit imply the new rule for every beam, epoch, first line and
+  line count. The forward check included both decoder branches.
+  All 22 mutations failed. On one history, 53,594,822,730 checks of the
+  868 outputs passed. The six static equations were also tested in the
+  earlier run. This cannot establish the rule for arbitrary histories.
+* Stock Rattle passed in 261 s. The original cartridge returned
+  `screen: proved` in 476 s. The 250 regenerated inputs matched SHA-256
+  `ad9f2056bbd1c9b19df1b4c78d767a568b7b274a9bf7caf70466044ff25253d8`.
+
+### Ball state from the last launch
+
+* [BallSeed](BallSeed.antt) derives all nine levels at the strip
+  release for the selected lane. The cartridge checker follows the
+  initial launch and proves that subsequent paths preserve the launch
+  conditions. [BallPass](BallPass.antt) locates the last one. The two
+  releases have phase 53 and lie 76 clocks apart. HMBL, RESBL and HMOVE
+  come from that run. The extra early read interval follows from reset.
+* A single scan does not suffice. The counter can miss the comparison
+  if it starts at the wrong value. [BallPrior](BallPrior.antt) supplies
+  the preceding quiet interval, including the scan across instruction
+  1,028. [BallAny](BallAny.antt) covers all 16 motion values.
+  [BallScans](BallScans.antt) carries the result to the selected strip.
+* The register rule now covers 887 distinct outputs. The extra 19
+  expose switch and storage behavior, with no initial divider value
+  supplied. One history passed 54,767,981,314 register checks. All 26
+  mutations were rejected and the restored proof passed.
+* Stock Rattle passed in 288 s. The original cartridge returned
+  `screen: proved` in 508 s. The 271 regenerated inputs matched SHA-256
+  `86a2e5cedd5dfa2acc26ab71cad3dbcd505759efbd47313f27ab11421aca8af9`.
+
+### Colour and decimal point
+
+* [RegisterNet generator](../tools/registers.py) derives the ENABL
+  select, inverter, write and feedback paths from the channel list and
+  applies the same switch rule to the colour network. DEL at node 37
+  uses the external board pull. Ground wins on the ratioed delay taps.
+  The board pull, sampled levels and delay rule still need physical
+  justification. The rule now covers 942 distinct outputs.
+* [Screen](Broadcast.antt) uses the extra probes for the decimal point
+  only when requested, and for calibration only on the calibrated
+  branch. A separate uncached implication check recovered the previous
+  `Screen` from the new one. Both lanes, stopped status, visible digits
+  and the bound are unchanged. All 14 mutations were rejected.
+* On one history, 58,163,966,600 register checks passed. An independent
+  ENABL test covered 9,146 writes and 2,033 inverter changes. The colour
+  audit covered 147 devices and 124 paths. These are consistency tests.
+* Stock Rattle passed in 288 s. The original cartridge returned
+  `screen: proved` in 584 s. The 271 regenerated inputs matched SHA-256
+  `0337bd3d69edb0db61def3646ef12df25c7118ee91d7aeb0a21a40152bb62415`.
+
+### Index retention and zero-page addressing
+
+* [CpuConduction](CpuConduction.antt) uses every incident channel at
+  each node. A path to ground wins. With no path to ground, a path to a
+  pull or supply gives a high. Otherwise a floating component retains
+  a unanimous previous charge only when all its members store charge.
+  Separate conditional retention rules cover selected latches. The
+  [generator](../tools/cpu-cells.py) normalizes 3,510 devices to 3,220
+  channels. This instance has 61 storage nodes and 366 retention rules.
+* `CpuCircuit` covers the 37 consecutive pairs from running sample 38
+  through sample 75, relative to each cold start. [CpuBoundary](CpuBoundary.antt)
+  gets the enables from the earlier accepted fetches and projected
+  clock. The operand comes from the read at offset 7. Its address
+  and the store path still use `IndexedCells`. The checker derives
+  720 requested values and their dependencies in 2,672 terms.
+* A separate channel census and trace comparison checked all terms.
+  On one boot and race, 61,745,841 pairs passed, with 602,088 distinct
+  pairs and two unused retention rules. The arbitrary-stall and other
+  test programs covered 247,986 adjacent pairs including 307 touching
+  the simulator iteration cap. Settled-window checks found no failure.
+  Some unresolved oscillations violate the candidate continuation of
+  this law beyond the required window. They remain open. No controller,
+  initial charge or stall was excluded from the theorem on this basis.
+* All 15 negative checks failed and the restored proof passed.
+  Stock Rattle passed in 287 s. The original cartridge returned
+  `screen: proved` in 559 s. All 277 regenerated inputs matched SHA-256
+  `af3aa0286283cfb1acd48aa7c754199daac8d100912a42659f4c78c517214c60`.

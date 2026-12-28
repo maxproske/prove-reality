@@ -1,5 +1,8 @@
 # Switch-level checks
 
+The [proof ledger](LEDGER.md) tracks the outer and nested premises of
+`Broadcast.television`, failed approaches, controls and measurements.
+
 The generated proofs use pinned local copies of
 [Visual6502](https://github.com/trebonian/visual6502/tree/d8ecc129b34e0eaf320e0400fcf33329475bdb1e)
 and [Sim2600](https://github.com/gregjames/Sim2600/tree/af3bc453e253172503967ffb826377517b95a62a).
@@ -8,6 +11,13 @@ checkout on this branch, with both paths absolute, run
 
     bash hardware/generate.sh /path/to/visual6502 /path/to/Sim2600
     bazel build //...
+
+For repeated edits in that generated checkout, use
+`bazel run //:dragster.dev`. Edit the copies under `proofs/` there
+or copy each changed hardware module into that directory before
+running the trial. Rattle reuses previously checked work. A trial
+doesn't link proofs or issue a verdict. Put the changes back in
+`hardware/` and regenerate in a clean checkout for the full build.
 
 Generation adds the modules to the proof target. No cartridge is needed.
 The build checks the generated networks. The extraction, netlist identity,
@@ -50,13 +60,114 @@ The four 8-bit registers and the six status bits are read from storage
 nodes. The tick count starts at zero. The initial RIOT model state,
 RAM and beam phase are arbitrary.
 
-* [FreeClock](FreeClock.antt) starts from the TIA divider equations,
-  alternating clock, retained pulses and a reference pulse at sample 70.
-  It works back eleven cycles to the first CPU phase. `Broadcast.drive`
-  and `vectors` use the PH0 connection to derive the 24 reset samples
-  and the six clock levels in the vector cycles. The same source at
-  offset 66 clocks the running beam. No horizontal latch hold is
-  imposed across the two startup RSYNC writes.
+[Broadcast.cold-television](Broadcast.antt) reaches the same `Frame`
+conclusion using the startup circuit path. It derives the beam phase
+from the reset interval and samples the hold bit on the running TIA.
+[StartupMatch](StartupMatch.antt) links the first four instructions,
+256 iterations of the clearing loop and the next fetch to the actual
+behavioral bus. Both branches use the same ROM, CPU history and beam.
+Both entry points derive `CpuOutput`, all read directions on the strip,
+and the absence of any physical RSYNC after the second one. They use
+[Processor.System](Processor.antt). The general entry point takes a
+live fetch and device relation. The cold entry point constructs the
+device relation and the instruction simulation with retries. It still
+requires the startup gate, timing and data laws in `EntryCells`,
+`IndexedCells`, `ZeroCells`, `LoopWires`, `StoreContacts` and the other
+arguments to `from-cold`.
+The cartridge check includes all twelve startup bytes. [StartupPad](StartupPad.antt)
+uses the read driver and WSYNC feedback for the two pre-loop steps.
+[ReadDirection](ReadDirection.antt) and [ChipPad](ChipPad.antt)
+use the direction request, phase transfers and instruction decoder.
+They supply the read direction, held control and two opcode lines in
+the stack path. [LoopControl](LoopControl.antt) uses the same continuous
+circuit to derive the entry reads and all the read slots between
+stores. The proof follows the held fetches, TXS, INX and the branch
+through both the taken and final untaken cases. Its input timing and
+opcode constraints are proved as part of the startup walk.
+
+The order of the proofs matters.
+
+1. [Erase](Erase.antt) uses the 128 RAM stores in the second half of
+   the clearing loop. The CPU simulation starts at instruction 1,028.
+   [HeldFetch](HeldFetch.antt) supplies the hold at node 248 and the
+   clean fetch boundary. What stays open is a data relation `R` at
+   that boundary, its preservation on a stalled fetch (`Retain`), and
+   local output and successor laws for an instruction beginning with
+   RDY high (`Active`). Each output law may use only successful
+   earlier accesses and RDY on its own clock.
+2. [FetchCycle](FetchCycle.antt) recovers the opcode and the PC+1
+   read, even for discarded operands. The checked graph puts every
+   intermediate write outside the TIA. [Wsync](Wsync.antt) therefore
+   keeps RDY high after every nonfinal access. No stall on a
+   provisional page-crossing read has to be simulated.
+3. [Untimed.certified](Untimed.antt) carries the graph and RAM
+   relation through the resulting instruction. A held fetch consumes
+   one clock and preserves RAM. Induction on the requested interval
+   proves that RSYNC remains quiet, even without a bound on retry
+   length. This is enough to derive the free-running scan.
+4. [FetchWait](FetchWait.antt) uses that scan to count down the
+   actual hold latch. It derives `Processor.Instruction` and its
+   wait function. [Release](Release.antt) derives the device
+   simulation. At phase 75 a WSYNC does not hold RDY low. The model
+   sets its hold flag but assigns zero delay at phase zero. The next
+   read reconciles the two.
+
+* `Broadcast.power-on` needs only the gated switch and retention laws,
+  the common clock cable, and CPU reset cells with RES low through
+  sample 527. With any RSYNC activity allowed by those switches, the
+  first high of a repeating PH0 waveform occurs by sample 517 and
+  the CPU has loaded reset and inhibited writes by 527. These are
+  sufficient bounds. The frame proof also needs a horizontal origin.
+* [FreeClock](FreeClock.antt) computes an even origin `O` from the
+  horizontal divider and counter. All four phases and all 64 words
+  reach a terminal count within 62 shifts after phase acquisition.
+  [GatedClock](GatedClock.antt) assumes alternating CLK0 with sample 1
+  low and switch and retention laws at each low/high/low transfer.
+  For this origin node 826 must be inactive from sample 3 through
+  `O + 11`. The first CPU divider phase is arbitrary.
+  `Broadcast.first-pulse` proves a high
+  pulse at `O + 10 ≤ 512` and a synchronized low at `O + 11`.
+  [The gated update](TIA.md#power-up-and-rsync) carries the running
+  clock forward through later RSYNC writes.
+* [ResetHold](ResetHold.antt) uses the pin and adjacent CPU switch
+  samples. Relative to `O`, the proof samples a PH0 high at
+  `k = 1` if node 846 at sample 3 is high, otherwise `k = 3`.
+  PH0 is low at `k + 3`, high at `k + 6`, low at 12 and high at 13.
+  Reset node 1036 is high and direction node 402 low from 13 through
+  the last asserted RES sample. `Broadcast.settle` clears WSYNC at 15.
+  The three-half-clock CPU offset applies to the reset sequencer.
+* `Broadcast.common-clock` takes one clock cable from cold sample zero.
+  It derives the reset PH0 links and the running PH0 and PHI2 links
+  from it. CPU and TIA samples now use the same absolute index.
+  At running sample zero the CPU offset is 3 + 54 + 9, exactly the
+  TIA offset of 66. The clock pad equations and the one-sample delay
+  from PHI2 to CLK2 are still physical assumptions.
+* Any number of additional reset cycles may follow. `unblocked`
+  propagates the clear through each of them. The final reset window
+  uses the same two histories shifted by `6 * (extra + 2)` half-clocks.
+  `Broadcast.release-slot` exposes the normalization. RES must be low
+  from `O + 1` through `O + 32 + 6 * extra`, then high one sample
+  later. Both samples bracketing the release have PH0 high. An
+  arbitrary asynchronous release is outside this result.
+  `Broadcast.drive` and `vectors` use PH0 to derive the 24 reset samples
+  and the six vector clock levels. The first opcode fetch reuses the
+  final cycle and takes the next falling clock, ground and inverter
+  equations from the running cable. The running beam begins at offset
+  66 in this window. No horizontal latch hold is imposed across the
+  two startup RSYNC writes.
+* `Broadcast.released` derives eleven reset RDY samples and the first
+  opcode RDY sample. `ResetStart.read1` through `read11` derive the
+  direction latch at node 402 from the reset sequencer using only
+  earlier RDY samples. They derive node 926 for the first ten reads
+  and node 1131 for the last. The two vector reads reuse the direction
+  driver and retention equations in `VectorLaws`.
+* Each call to `Broadcast.six` follows PHI2 to CLK2 one half-clock
+  later. The final high captures R/W. Three low samples retain it
+  and two more highs block WSYNC regardless of R/W. This needs no
+  initial value for the TIA write latch (1813) or R/W levels before
+  the first capture. [The cold check](replay/startup.py) tests a
+  trace with TIA origin 186, CPU origin 189 and 64 extra cycles.
+  The final reset window starts at TIA sample 582, CPU sample 585.
 * [ResetStart](../tools/reset-start.py) uses the RES waveform, RDY high
   at sampling edges, ground, switching and charge retention to derive
   the forced BRK sequence. [ResetVector](../tools/reset-vector.py)
@@ -64,34 +175,464 @@ RAM and beam phase are arbitrary.
   cartridge response. With the additional `First` switch and data
   equations, `Broadcast.first-read` proves that the latched opcode is
   the byte at that PC. Cartridge selection follows from `Bound` at
-  instruction zero. Execution of the opcode is still modeled by Step.
-* [StartupBus](StartupBus.antt) requires actual address, data and
-  direction on instruction-final TIA writes. [Horizontal](Horizontal.antt)
+  instruction zero. The fetch premises are unchanged by the flag proof.
+* `Broadcast.Mask` compares the first instruction's full CPU register
+  record with `Step`. It uses the ROM byte at the reset PC, the same clock cable and
+  the additional `FlagPath` switch and charge retention equations. For
+  SEI ($78) and CLI ($58), SYNC is low during the dummy cycle. Node
+  1292 decodes the instruction at running sample 15. At sample 17 the
+  select signal on 1662 is high and the I latch on 1553 equals opcode
+  bit 5. The original ROM starts with SEI. The reset trace already has I
+  set, so just observing an unchanged flag would miss a broken write.
+  For any entry PC in the startup range $F000–$F7FD, the theorem
+  uses `PcPath` and two `NextPc.Counter` instances to prove the
+  16-bit PC advances once and holds through the dummy cycle. The PC
+  at sample 17 agrees with `Step`. With the address latches, buffers,
+  direction driver and cartridge pin laws, the dummy cycle reads the
+  byte at PC + 1 ($1001 on the original 13-bit bus). The counter
+  controls follow from the switch equations. `NextPc.count-pc-general`
+  covers both increment and hold for all 16-bit inputs, including wraparound. The equations themselves
+  are premises.
+  With `BytePath` and two instances of `Cells`, A, X, Y and the stack
+  pointer at sample 17 also agree with `Step`. The input bytes are
+  symbolic. Decoder outputs disable writes to A, X and Y and select
+  stack feedback in both cycles. The proof assumes the cell switch
+  and charge retention equations.
+  `StatusPath` adds switch and retention laws for carry, zero, decimal,
+  overflow and negative, plus two inactive SO samples (node 1672).
+  It derives preservation of those five flags. With the dummy read
+  laws, the resulting `Step` triple contains the registers at sample
+  17, the abstract device state after reads at the pin addresses from
+  samples 9 and 15, and a count of two CPU cycles.
+  [RiotPair.mask-pair](RiotPair.antt) derives RIOT deselection and
+  agreement between pin data and bus reads at both samples. In the
+  device model RAM is unchanged, the beam advances to release + 2,
+  and the timer ticks twice without acknowledgement after any stall.
+  This result is a conditional conclusion of `television`. Agreement of
+  every physical register and timer with the device after these reads
+  is a separate question.
+* `Broadcast.NextFetch` follows the same clock cable into the next
+  instruction. `released` supplies the inactive WSYNC latch at beam
+  sample 9 as a conclusion of `television`. Two more `Six` intervals
+  and the direction and driver equations give RDY at samples 15 and
+  21 and show that the latch stays clear through sample 21.
+  `NextPath` takes the switch and retention equations and inactive
+  RES, IRQ and NMI pin samples. It derives SYNC at 21 and the load
+  strobe at 23. With the address, data and cartridge pin laws, the
+  instruction register at 23 equals the model's bus value at the PC
+  returned by `Step`. On the original cartridge both reads at samples
+  15 and 21 see $D8 at $1001. Only the latter loads the next opcode.
+  With the additional `Resume` and `DecimalPath` switch laws, the
+  same load leads to SYNC low and decoder 1419 high at 27. At 29,
+  select 1492 is high and decimal latch 348 agrees with the second
+  `Step`. CLD ($D8) clears it and SED ($F8) sets it.
+  `DecimalCounter` and two more `Counter` instances give the PC at
+  29, including the carry from $F001 to $F002. With the latch,
+  buffer, direction and cartridge laws, the dummy read at 27 sees
+  $1002 on the original cartridge. `RiotPair.read-pair` gives the
+  two pin reads at 21 and 27 and their device effects starting from
+  the first step's result. Two more `Six` intervals give RDY high
+  and WSYNC clear at 27 and 33.
+  With the first instruction's register laws, `DecimalBytes`,
+  `DecimalStatus` and two more instances of `Cells`, all registers
+  at 29 equal the CPU returned by two successive calls to `Step`.
+  The first result supplies the second step's CPU and device state.
+  The old instruction bits still drive the first half of the second
+  instruction. On the second half the decimal write replaces the
+  interrupt-mask write, so the I latch has to feed back through
+  334 and 1078 with the BRK signal low. The switch laws and inactive
+  SO samples are inputs.
+* `Broadcast.Third` follows those same wires to the fetch after
+  the two flag instructions. Both boundaries use the same
+  `ResetStart.Refetch` proof. It carries forward the timing and
+  interrupt latches without fixing bit 7 of the old opcode. That bit
+  changes between SEI and CLD. With the next instance of `NextPath`
+  and the latch, driver and cartridge laws, sample 33 is a read
+  with SYNC high. The instruction register at 35 loads the byte
+  addressed by the PC after two steps, $A2 at $1002 on the original
+  cartridge.
+* When that byte is $A2 (LDX immediate), another `Resume` and
+  `ImmediatePath` derive SYNC low, PLA output 985 high at 39 and
+  X write enable 1186 high at 41. The eight data pins at 39 feed
+  the data latches, internal data bus and special bus through the
+  switch and retention laws. They determine all eight X bits at 41.
+  The operand is symbolic. With `Counter` and the read wiring laws,
+  this read is at PC + 1 ($1003 on the original cartridge).
+  [RiotPair.load-pair](RiotPair.antt) relates both reads to the
+  third `Step`, starting from the CPU and device state after two
+  steps. The X register at 41 equals the X field of that result.
+  Under `NzPath`, the same internal bus supplies both result flags
+  at 41. Node 627 is high exactly for a zero operand and node 69
+  carries bit 7. Both agree with the third `Step`.
+* LDX consumes two bytes. On the operand read neither 862 nor
+  273 is high in the replay. `AdvancePath` derives the alternate
+  route through 1286 and 646. The two `Counter` instances give
+  the full PC at 41 ($F004 for this cartridge) and its low 13 bits.
+  `HoldPath` and two instances of `Cells` preserve A, Y and the
+  stack pointer. `CidvPath` preserves carry, interrupt mask, decimal
+  and overflow. Together these give equality of the entire CPU
+  register record at 41 with the third `Step`. The proof still
+  takes switch and retention equations and inactive SO samples.
+  Two more `Six` intervals carry the clear WSYNC latch at 33
+  through both reads. With the same clock and direction signals
+  they give RDY high and WSYNC clear at 39 and 45.
+* `Broadcast.Fourth` follows the next fetch from that PC and the
+  model's device state after LDX. `ReturnPath` supplies the switch
+  and retention equations for the decoder and two delayed controls.
+  `ResetStart.reenter` uses the same timing and interrupt proof
+  after both implied and immediate instructions. Different PLA
+  inputs pull the same rows low. The LDX case uses nodes 194, 996,
+  1182 and 1328. At 45 the CPU reads with SYNC high. At 47 the
+  IR equals both the bus value and the selected cartridge byte
+  ($A9 at $1004 on the original cartridge). `CartridgeRead` rules
+  out RIOT selection and gives the model timer tick for that read.
+* For $A9 (LDA immediate), `Broadcast.Fourth` continues through samples
+  51 and 53. The opcode comes from the preceding fetch. The operand
+  read has SYNC low and uses the next address. `AccumulatorPath` gives
+  switch and retention laws. `ResetStart.accumulator` derives the write
+  enable and follows the byte through the data bus. Bits 0 and 4 go
+  straight to A. For the other six the proof shows that the decimal
+  adjustment gates pass the bit unchanged. `RiotPair.load-a` relates
+  both reads to one model step. With the flag and counter laws the
+  sampled A, Z, N and PC agree with that step.
+* Starting with WSYNC clear at 45 from the two LDX reads, two more
+  `Six` intervals give RDY high and WSYNC clear at 51 and 57.
+  `Broadcast.Fifth` takes the PC and device state after LDA. With the
+  return, bus and cartridge laws it gives a read with SYNC high at
+  57 and the corresponding cartridge byte in the IR at 59 ($95 at
+  $1006 on the original cartridge).
+* For $95 (STA zp,X), `Broadcast.StoreCycle` follows the operand
+  address at 63 from the PC counter and derives RDY at 63 and 69.
+  `ResetStart.store-pins` follows the retained instruction bits into
+  the store decoder at 69. Gate 1331 connects the accumulator to the
+  internal data bus at 71. The eight output stages drive the byte at
+  75 with R/W low. The accumulator comes from LDA through three
+  refresh cycles. For a TIA address, the board transfer laws then
+  give a write at 76–77 with that byte.
+
+  `ResetStart.x-idle` derives the four disabled X writes after LDX.
+  The X storage cells carry that byte from 41 to 65. The processor
+  puts the operand on the low address bus and grounds the high bits
+  for the dummy read at 69. `ResetVector.binary` proves addition
+  modulo 256 from the sum and carry gates with carry-in and decimal
+  adjustment disabled. `ResetVector.zero-page` follows the result
+  through the low address latches while the high latches retain zero.
+  Thus even a carry out of bit seven leaves the write in page zero.
+
+  `RiotPair.indexed` now gets both addresses and the read direction
+  from those paths. One more `Six` interval yields RDY high and WSYNC
+  clear at 75. The proof still needs the switch, storage and control
+  conditions in `IndexHold`, `IndexedPath`, `StorePath` and `ZeroSelect`,
+  including the bus enables, adder mode and read control at 65.
+  The write is timed relative
+  to the physical fetch. The model gives four ticks after release.
+  The cold entry point derives the absence of a pending WSYNC and
+  matches these time origins. Establishing the complete device and
+  register state from transistor operation remains open.
+* For $9A (TXS), the same `StoreCycle` gives `StackResult` under
+  `StackPath`. The two inverted instruction bits from STA at sample
+  69 keep X writeback disabled at 71, 77 and 83. The cartridge drives
+  the opcode at 81. SYNC and RDY let it enter the instruction register
+  at 83. The two-cycle decoder drops SYNC for the dummy read at 87.
+  The TXS decoder opens the X-to-bus and bus-to-stack switches, blocks
+  stack refresh and leaves X alone. At 89 both X and S equal the X
+  used to index the store.
+
+  `StorePc` follows the PC from the STA operand through the write.
+  While the address buses carry the zero-page accesses, the counter
+  feeds its result back through switches 898 and 741. The same carry
+  chain advances the PC once and holds it through the dummy read and
+  write. The address latches then drive the TXS address at 81.
+  `ImpliedPc` follows each fetch and dummy read pair, giving the INX
+  address at 93 and BNE address at 105. All three addresses are
+  conclusions on the same wires as the register transfers.
+
+  The proof uses the unstalled timing, counter controls including
+  increment inhibition, bus selection and latch laws, ROM range and
+  cartridge response, opcode bytes, SYNC and RDY at 81, interrupt and
+  reset inhibits, timing nodes 596 and 959 at 83, and the specified
+  switch and storage equations.
+
+  `StoreCycle` also gives `ResumedStack` under `DelayedStack` for
+  any number m of held reads. The first attempt is at 81, the
+  accepted read at 81 + 6m. For a positive wait, `WaitPort` supplies
+  board transfer, chip selection and address modulo 64 equal to 2.
+  This covers both $02 and $42. The same store that drives the data
+  pins gives the captured write at 76–77. If horizontal clear masks
+  the first strobe sample, the port also needs the retained write,
+  stable gates, low PHI2 and inactive terminal bit at 78.
+
+  `WaitInputs` supplies the latch and cable equations, no horizontal
+  clear from 78 up to but excluding 77 + 6m, a clear there for a
+  positive wait and no new strobe from that clear through acceptance.
+  For zero waits the latch must already be clear or clear at 77.
+  `wait-pulse` derives either a set latch at 77 or a strobe at 78.
+  Both precede the first CPU read. The induction starts at 78.
+
+  For a held read, `scanned-wait` constructs `WaitInputs` from a
+  horizontal scan and CPU phase p in 1 through 75. It gives m = 76 − p.
+  `Tia.scan-quiet` follows the 57 groups of four colour clocks. After
+  the initial pulse, clear stays low from half-clock 8 through 455.
+  On the next low sample, 456, the terminal latch and the colour clock
+  together clear WSYNC. Node 406 alone can rise a half-clock earlier.
+
+  This route replaces the two clear timing premises with the counter
+  seed and circuit laws in `Tia.Scan`, alignment of the store window
+  with that scan and five gate equations. It still needs the board,
+  latch and strobe conditions above.
+
+  `first-alignment` starts at the terminal word found by
+  `FreeClock.found`. The first reference group seeds the counter at
+  offset 11. With RSYNC idle across the intervening scans, the $02 strobe
+  slot after two unstalled iterations has phase (extra + 46) mod 76.
+  Here `extra` counts reset cycles beyond the first two. The replay
+  has extra = 64, hence phase 34. The lemma locates the slot and
+  derives its line seed. It does not require the counter to keep
+  scanning past a later RSYNC or establish that the CPU writes there.
+
+  `first-wait` uses that alignment on the cold histories shared by
+  the two chips. At phase 0, `zero-wait` uses just the first group.
+  The terminal bit masks all five samples through the first read,
+  which proceeds immediately. At phase 1, `seventh` derives the
+  falling terminal bit on the high sample between offsets 6 and 8.
+  The decoder sees the retained write at 78 and holds 75 reads.
+  Phases 2 through 75 use the original falling-edge write.
+
+  The result supplies `WaitInputs` and proves RDY low for exactly
+  the held attempts and high on the next. `unique-wait` rules out
+  two distinct such counts on one CPU trace. The proof still takes
+  the $02 write at the expected slot, the clock and transfer laws,
+  finite RSYNC inactivity and `WaitCircuit`.
+
+  For both positive waits, `release-mask` takes the seed proved
+  at the end of the scan and reuses the phase-zero argument. The
+  first group of the next line and the clear and write gates force
+  node 332 low from release through the accepted read. This removes
+  the separate no-strobe premise from `first-wait` and `second-wait`.
+
+  For the second window, `second-wait` takes two CPU writes ($03 and
+  $42) 693 CPU cycles apart on the same wires. It derives RSYNC from
+  the first write and the counter seed six half-clocks later. Nine
+  complete lines consume 4,104 of the 4,152 half-clocks from that seed
+  to the WSYNC pulse. The remaining 48 give phase 8, so RDY is low
+  for 68 read attempts and high on the next. The proof needs the
+  board and clock laws, RSYNC inactivity for ten lines and the first
+  group of the following line, clear gates, latch and RDY links.
+  The local reset, line seeds and counter steps are derived.
+
+  On each blocked read, the CPU keeps reading, inhibits opcode
+  loading and holds all 13 address bits. Under `RetryPc`, the
+  internal PC advances once on the first attempt. The old stop
+  decision survives at the next low phase even if RDY has risen.
+  The retained address still selects TXS. On release the CPU loads
+  $9A with A preserved, then copies X to S while retaining X.
+  This uses register write inhibits, switch and storage equations,
+  the first read direction, opcode and ROM response, SYNC, timing
+  and interrupt controls. The proof ends at the TXS dummy cycle.
+
+* For $E8 (INX), `IncrementResult` follows that X value through
+  the adder. The internal data bus precharges at 99 and stays
+  isolated at 101. Its complement supplies zero. With binary carry-in
+  set, `ResetVector.binary-carry` gives (X + 1) modulo 256. The
+  instruction decoder enables X writeback at 107. The negative and
+  zero flags sample the same byte through the circuit used for LDX.
+  Under `BranchRead`, the $D0 (BNE) fetched at 105 reaches the
+  instruction register at 107. `Pla.branch-switches` gives node 1544
+  high exactly when the increment wraps, so BNE exits on that value.
+
+  This uses the counter paths above, cartridge and load laws, fetch
+  strobes and interrupt inhibits, X write inhibit at 95, internal
+  timing, bus isolation, ALU controls and settled branch gates.
+
+* For $D0 (BNE), `BranchCycles` continues from the same PC at 101.
+  Both outcomes put the operand address on the pins at 111 and the
+  sequential address at 117. The SYNC pad at 117 follows node 1544
+  through the 1085, 596 and 666 path. Only the wrap fetches an
+  instruction there.
+
+  When X does not wrap, `Backward` supplies the cartridge response
+  and $FA displacement, same-page range, switch equations, retained
+  values and control levels for the taken path. `ResetVector.relative`
+  follows the byte through IDB and SB to the adder. Adding $FA to
+  the low address byte subtracts six modulo 256. The high latches
+  hold. The result at 123 is the original STA address with SYNC high.
+
+  Under `ReturnBus`, the low 13 bits of the stored PC are back at
+  the STA address at 119. Nodes 832 and 899 are both high. The
+  bypass lets the counter advance as the CPU accepts $95 at 125.
+  The operand address appears on the pins at 129.
+
+  Under `NextStore`, including register retention and the $00
+  operand, `next-write` follows the incremented X and unchanged A
+  through the next STA. At 141 the CPU drives X as the address,
+  A as the data and R/W low. With board transfer and TIA selection,
+  the TIA takes the write at 142–143.
+
+  `following-stack` moves the clock and cable forward eleven cycles
+  on the same streams. It uses the PC at 125, X at 131, A at 137
+  and write at 141 to invoke `resume-stack` again. This allows a
+  wait after the next store without assuming the LDA that precedes
+  only the first iteration. The updated record supplies PC, X and A
+  only. The other CPU fields are outside this result.
+
+  `delayed-next` starts with the PC after the accepted read. This
+  avoids counting the first increment twice. It takes the TXS
+  dummy cycle and reuses the INX and branch proofs at the shifted
+  times. `clear-loop` then proves by induction that every index i
+  from 0 through 255 writes zero to address i. At $F00C the SYNC
+  pin is high only on the wrap. All 255 earlier branches return
+  to $F006 with SYNC high. These are 13-bit pin addresses.
+
+  The induction starts with `StoreCycle` at $F006, X and A zero,
+  operand $00 and the first indexed access paths. Each subsequent
+  window advances by eleven CPU cycles plus that iteration's waits.
+  `ClearInputs` requires the read, register, timing, bus and switch
+  laws for those windows. In particular it supplies the horizontal
+  clear conditions for each wait, directly or via `scanned-wait`.
+  The cold trace gives 42 and 68 waits at $02 and $42 respectively
+  and zero elsewhere. `ordinary-store` excludes any other delay
+  under the loop's port conditions, including at $82 and $C2.
+  `middle-gap` converts this restriction into the 693-cycle offset
+  from $03 to $42.
+
+  `startup-loop` derives the timing for all 256 iterations. It
+  takes the reset duration and circuit conditions on the two
+  continuous chip histories. It returns the same write and branch
+  results as `clear-loop`, plus RDY at every held and accepted
+  read. The caller supplies neither a wait function nor the later
+  write addresses. At each step `timed-walk` proves the store pins
+  before it uses the timing proof. It saves the $03 pins for the
+  $42 case.
+
+  `timed-walk` carries the cleared WSYNC latch from each accepted
+  TXS read into the next iteration. Sample 81 plus the wait becomes
+  sample 15 there. `through-store` follows ten read cycles to sample
+  75 and proves the latch is still clear at 76. The first iteration
+  starts at sample 69 from the entry proof and needs just one read.
+  `startup-loop` also returns RDY high at each following cycle boundary.
+
+  This removes 254 separate initial latch assumptions. The same
+  read chain supplies RDY at sample 69, which is sample 135 in the
+  preceding window after its waits. `startup-loop` uses this before
+  proving the next store's pins. That removes 255 RDY premises from
+  the startup path. The separate `clear-loop` still takes them.
+
+  `ResetStart.loop-read` derives CPU node 1131 for the two entry
+  reads and the ten reads between consecutive stores. It follows
+  the three control latches, the decode rows feeding 1352 and the
+  pass transistor t1203. The opcode alone would be insufficient.
+  The same $95 must allow a read and then a write. `ReadDecode`
+  requires the instruction register to hold one of $A9, $95, $9A,
+  $E8 or $D0, with 1357 or 644 high for $95. It also needs the two
+  timing conditions inhibiting T4 and T5 and the switch and storage
+  laws.
+
+  `startup-loop` derives the levels on 1039, 1438 and 56 from one
+  initial high on 24 at sample 51. `ResetStart.loop-carry` follows
+  the pull-downs and transfers through the next low phase, then
+  restores 24 for the following high. `Broadcast.controls` repeats
+  this on the original CPU clock through every intervening cycle,
+  including held reads. `frame-sample` translates each local offset
+  back to that clock, adding eleven cycles per completed iteration
+  and every wait. The last required low is sample 59 in iteration
+  255. The cold trace covers 2,917 transitions.
+
+  This still requires the instruction register to stay in the five
+  opcode family on each high, including stalls. Deriving the initial
+  latch, instruction bits and timing conditions remains open.
+
+  `GapReads` also needs direction and driver laws, TIA gate behavior
+  and pin connections. For each ordinary store, `ordinary-wait`
+  uses the captured address and chip
+  select for three low samples. PHI2 inhibits the decoder for the
+  next two. The other two stores use `first-wait` and `second-wait`.
+
+  `LoopPaths` specifies CPU paths at offsets computed from reset
+  duration, including TXS after the derived wait. Deriving those
+  paths and the first store's prerequisites from chip operation
+  remains open. The prefix establishes the clearing writes. Relating
+  CPU registers and pending writeback at the next fetch remains open.
+
+* `ResetStart.read-a`, `read-x` and `read-y` cover the final read
+  of all twelve LDA, LDX and LDY forms in the cartridge. The opcode
+  in the instruction register selects the destination. The proof
+  follows the byte on the data pins through the internal buses and
+  gives the register write enable, stored byte, zero and negative
+  flags. It uses the switch and retention laws, clock phases, timing
+  node 732 and, for A, decimal adjust inputs 725 and 1499. Reaching
+  that phase with the right opcode, effective address and memory
+  response remains a separate obligation for each addressing mode.
+* [Refine](Refine.antt) transports an instruction across two buses
+  using agreement only on its ordered accesses. [Processor](Processor.antt)
+  applies this to a port reading input pads at release. It checks each
+  retry, read and write and obtains instruction-final TIA writes.
+  [Coupling](Coupling.antt) derives `Transfer` at all falling edges
+  from the running clock, R/W and pad connections, switch equations
+  and low-phase feedback. Only selected writes need the data bus
+  to propagate from the CPU to the TIA.
+  The cold check tests direction, address retention and the decoder
+  at 5,001 falling edges, including 140 selected writes. Requiring data
+  agreement throughout a write fails at 33 other samples in that capture.
+  [Horizontal](Horizontal.antt)
   derives both startup RSYNC pulses at instruction indices 16 and 272.
   [StartupLock](StartupLock.antt) establishes the counter reset.
-* [RasterLock](RasterLock.antt) derives the initial counter state
-  for each strip. It needs normal scanning after the second reset and
-  pin agreement for any subsequent RSYNC access, including intermediate
-  stack and read-modify-write accesses. Its history records all writes.
-  A conflicting reset would interrupt that scan.
+* [RasterLock.no-reset](RasterLock.antt) rules out every modeled RSYNC
+  after instruction 272. The [raster checker](../src/scope.rt) computes
+  a closed set starting at $F008 with A=0 and X=67. [Position](../proofs/Position.antt)
+  proves that entry state from reset. [Quiet](../proofs/Quiet.antt)
+  lifts closure to arbitrary run lengths. [BeamPins](../proofs/BeamPins.antt)
+  covers all the bus accesses of a step, including stack and dummy writes.
+  [Sweep](Sweep.antt) covers every physical slot after the cut, including
+  retries. [Coupling.quiet](Coupling.antt) then rules out every later
+  physical RSYNC. [GatedClock.origin](GatedClock.antt) derives the
+  local reset and both timing traces using the same switch laws
+  that govern power-up.
+* [FinalWrite](../proofs/FinalWrite.antt) uses the same graph to check
+  both writes of modifying instructions and both JSR pushes. After
+  instruction 272 all intermediate writes have A7 high. Every TIA write
+  is the final bus cycle of its instruction. [WriteStream](WriteStream.antt)
+  proves this for an arbitrary interval with its own log and the same
+  continuous device clock. [StripSelect](StripSelect.antt) recovers the
+  score write pads and times from `CpuOutput` and the checked schedule.
+  `Screen` returns those writes and the direction for all ordinary
+  and extra read cycles. The shared transfer equations give the TIA
+  samples.
+* [PlayerPrefix](PlayerPrefix.antt) traces every mirrored clear from
+  register 3 through 63 to its own last write in the loop. The cold
+  path uses the actual intervals between those stores, including the
+  final wrap. [PlayerGuard](PlayerGuard.antt) protects both aliases of
+  REFP, VDELP, VDELBL and ENAM after startup. [PlayerSources](PlayerSources.antt)
+  checks all entries into the score code for the two NUSIZ writes.
+  The excursion from $F177 changes NUSIZ but skips the score.
+* [RasterCommands](RasterCommands.antt) recovers the position and
+  motion writes and their timing from the same execution.
+  [RasterCircuit](RasterCircuit.antt) builds the counter and motion
+  histories. It still needs the two disarmed comparator latches at
+  setup sample 4. [PlayerClear](PlayerClear.antt) uses the configuration
+  cells, divider feedback and serializers to construct all four
+  player windows for the lane.
 * [IoSelect](IoSelect.antt) decodes 13 address pads and supplies
   the cartridge interface. Its `read` and `write` lemmas check against
   the behavioral RAM and timer. Other peripheral responses remain
   inputs. The finite playback model misses some input mirrors.
-* `Screen` requires a clean completed race and the receiver's own
-  nonblank test. It uses the lane's actual schedule, causal filter,
-  sync search and four ROM glyphs. It returns the lane's recorded
-  time, lower bound and active finish flag, plus the deadline for
-  **every** row. The dot conclusion also needs clear retention,
-  network and ball timing. [Missile](Missile.antt) uses initial
-  enable-cell states, no further selects and circuit samples to
-  exclude the two missiles from the priority decision.
+* For a clean completed race, `Screen` uses the lane's actual schedule,
+  causal filter, free-running decoder and four ROM glyphs. It proves
+  that every number emitted at that lane's readout is the recorded
+  time with a positive finish flag and at least 557 hundredths. It
+  distinguishes blanking from a visible picture, with a deadline for
+  **every** visible row. Showing that the decimal point is present
+  and the decoder will emit a number also needs clear retention,
+  network and ball timing. [MissileCells](MissileCells.antt) derives
+  both enable states and the absence of later selects from the same
+  bus and continuous storage laws.
 * [FieldWrite](FieldWrite.antt) traces the three zero stores to PF0,
   PF1 and PF2. [PfStore](PfStore.antt) and [Playfield](Playfield.antt)
   use storage and column transfer equations to exclude playfield ink.
-* CPU drive during the strip, row and latch
-  equations, register retention, palette mode, priority, output
-  gates and vertical anchor are still conditional. In particular the
+  [FieldColumns](FieldColumns.antt) obtains the column values from
+  the pass gates and retained bits over the eight rows.
+* The local processor law, memory pin responses, row and latch equations, register
+  feedback, priority, output gates and sync circuitry
+  are still conditional. In particular the
   proof does not inductively derive every instruction from CPU
   switches, every chip drive from reset, or the scalar filter from
   an analog NTSC circuit. The nonblank condition alone cannot
@@ -153,46 +694,93 @@ supplies neither a quiet history nor a line count. The previous
 Changing only the operand at $F529 from $02 to $03 or $43 makes
 `pointers` refuse the altered dump. The earlier checker accepted the
 $43 variant. This comparison concerns the pointer contract alone.
-In particular the following physical conditions remain inputs.
+The following table separates the intermediate interfaces from the
+remaining physical conditions in `Broadcast.Screen`.
 
 | Condition | Where used |
 |---|---|
-| Instruction-final writes on TIA pins | `Contact` |
-| Pad agreement for every access of the actual strip, including reads | `Coupled` |
-| Low-phase feedback, motion settling and gates, HMP storage | `Storage` |
-| Counter transfers, raster, decode gates and retained size bits | `CircuitRow` |
-| Latch state, held graphics, selectors and serializer drive | `Strip` |
+| Instruction-final writes on TIA pins | `Contact`, derived from the board |
+| Pad agreement for every access of the actual strip, including reads | `Coupled`, derived from the board |
+| Low-phase feedback, motion gates and HMP storage | [RasterEntry.Switches](RasterEntry.antt) |
+| Counter transfers, local raster gates and divider feedback | `RasterEntry.Switches` and [PlayerSpacing.Switches](PlayerSpacing.antt) |
+| Continuous live, delayed and configuration storage, selector and serializer circuits | [PlayerClear.Electrical](PlayerClear.antt) |
 | Competing objects, palette, gaps, blanking and output switch conditions | `Cell` |
-| Decimal storage, phases, counter seeds, isolation, decoder gates and player gaps | `Network`, `Raster`, `Channels`, `Store`, `Decoder`, `Between` |
+| Output mixer, player gaps and ball decoder | [DigitCircuit.Circuit](DigitCircuit.antt) |
+| Ball counter, divider and motion switches | [BallCircuit.Circuit](BallCircuit.antt) |
+| Nine ball levels at each strip origin | [BallCircuit.Seed](BallCircuit.antt) |
+| ENABL select decode and live cell at every sample | [BallStorage.Circuit](BallStorage.antt) |
 | Sync transfer phases, latch settling and retention, inactive vertical sync, driver switches | `Sync.Continuous` |
-| Settled inverter and output driver equations at each sampled pin | `Ports.Output`, `Ports.Pixel` |
+
+The four `Glass.Strip` histories are now conclusions. Each uses the
+same physical register bank and bus for every pixel on a line.
+[Graphics storage](GRAPHICS.md) describes the exact feedback boundary.
 
 [Composite](Composite.antt) models a scalar signal from the output
 pins. [Filter](Filter.antt) weights the preceding sample by 2/128 and
 the current sample by 125/128 to 127/128, with up to three counts of
-additive error after rounding. [ReceiverLock](ReceiverLock.antt)
-searches 456 samples for a horizontal edge given an anchor in the
-first row. Deriving that vertical location, the analog waveform and
-the response of a physical television remains open.
+additive error after rounding. [ReceiverLock](ReceiverLock.antt) retains
+the earlier anchored search. [Acquisition](Acquisition.antt) supplies the
+receiver used by `Broadcast`. It clocks every input sample into a delay
+line of length 3,648. The decoder checks the eight sync patterns, the
+separator and the four characters. No lane number or start time enters
+the decoder. The transmitter proof identifies when the receiver sees
+this particular lane. A blank readout gives `None`. The same scalar
+stream can contain another lane with a different value.
+
+[Calibration](Calibration.antt) adds a causal contrast stage for all
+cartridge palettes. The checker inspects all 88 glyph rows for a clear
+left edge. At sample n, the stage finds the preceding sync edge at or
+before n−1 by looking back at most 208 steps. For a glyph sample, the
+edge is at offset 44 and the background reference is at offset 174 of
+the same scanline. A difference exceeding 11 counts indicates ink.
+The receiver consumes this normalized stream with one sample of delay.
+No palette, phase or row information is passed to the algorithm.
+
+[Spectrum](Spectrum.antt) derives the light and blanking pins for ink
+and paper. [Carrier](Carrier.antt) follows those outputs through the
+next latch phase. It uses a high DEL input and settled switch laws
+for the delay taps, the colour selector and the feedback paths.
+The resulting levels differ by at least 24 counts. After the channel
+each reading can be six counts low or five high. These are bounds in
+the normalized signal model. Neither physical settling times nor the
+response of a particular NTSC receiver have been established.
+
+[VerticalFlow](VerticalFlow.antt) follows the last retrace before a
+qualified TOP. [VerticalSync.both](VerticalSync.antt) proves that the
+cartridge wrote zero to VSYNC at least 231 CPU clocks before release.
+When both lanes qualify, their clear is the very same instruction.
+Every later instruction through release plus 607 clocks misses VSYNC
+on every access. [VerticalMargins](VerticalMargins.antt) locates each
+of the 16 clocks immediately outside the strip in an instruction and
+checks all writes in those instructions. [Transmitter](Transmitter.antt)
+relates this region to the physical writes and both sync signals using
+the same clock and continuous video circuit equations. The sync timing
+and receiver lock are available before the player position proof.
 
 The cartridge checker `screen` supplies `Bound`, `Lift`, `Fastest 167`,
 `Stages`, `Kernel`, `Font` and `Program` for accepted bytes. Its
 [contract](../src/scope.rt) also returns `Screen` and `Hardware`.
-The theorem uses the position, delay, initialization and palette
-certificates in `Hardware`. [Continuous.display](Continuous.antt) still provides
+The theorem uses the position, delay, initialization, palette and raster
+certificates in `Hardware`. The `raster` argument checks the closed
+graph alone. [Continuous.display](Continuous.antt) still provides
 the strip result without that certificate. The cartridge identity is checked
 outside Rattle. The local 2,048-byte dump with the SHA-1 in the
-[main README](../README.md) was accepted. A 2,047-byte prefix was refused.
+[proof notes](../PROOF.md) was accepted. A 2,047-byte prefix was refused.
 
 The CPU starts with byte registers at the ROM reset vector. Flags, RAM,
 timer state and horizontal phase are arbitrary. `power` gives one
 normalized instance. `device` fixes the cartridge, decodes memory,
 advances the tick timer during WSYNC waits and acknowledges INTIM at
-release. Other peripheral reads may return any byte as a function
-of time and address. There is no replay length or input tape bound.
+release. `Continuous.timed` gives the instance with this timer's
+replies. The general proof allows any reply even at INTIM.
+[SocketBus](SocketBus.antt) instantiates all peripheral replies with
+the sampled data pins at release. Only the cartridge and RIOT RAM
+need explicit data-pin laws on ready reads. RAM contents are defined
+by preceding writes to any mirror. There is no replay length or input
+tape bound.
 The proof constructs the wiring, WSYNC and clock laws for this device.
 The CPU still executes [Step](../cpu/specs/Step.antt). The reset
-proof reaches the initial PC. The RIOT switches and the subsequent
+proof reaches the initial PC. The memory wiring and the subsequent
 6507 execution producing all these accesses remain open.
 
 Given a TOP and a subsequent draw endpoint, the theorem picks the
@@ -441,11 +1029,22 @@ For the alternative path through `Readout.Source`, the caller supplies
 follows twelve storage cells through offset 250 of the eighth row.
 Each unpulled node samples either the current data bus or the preceding
 half-clock's output. Both inverter stages use the generated channels.
-The decoder is checked at the write and may remain selected for
-two further half-clocks if the three data lines remain stable. The
-switch equations, data stability and subsequent isolation remain
-assumptions. The direct paths through `Cell`
-and `Network` remain available.
+The decoder can remain selected for two more half-clocks.
+[PortHold](PortHold.antt) locates every asserted select within a CPU
+write and proves identical data at all three low samples. The direct
+paths through `Cell` and `Network` remain available.
+
+[PaintSupply](PaintSupply.antt) derives all four colour histories
+and the three playfield histories. The checker tracks the instruction
+index on each path starting at $F10C. For the suffix starting at
+$F1BF, all seven stores are already protected. It checks both low-byte
+aliases of each register after its store. [PaintHistory](PaintHistory.antt)
+extends the test to all accesses, including stack writes and the first
+write of a read-modify-write instruction. [PaintFlow](PaintFlow.antt)
+covers the intervening clocks and the complete score strip. The
+television theorems take continuous local decoder and cell equations
+in [ColourAccess](ColourAccess.antt) and [FieldAccess](FieldAccess.antt).
+They derive isolation from later writes, even with WSYNC retries.
 
 [Broadcast.Screen](Broadcast.antt) derives the three colour bytes
 for the selected lane before asking for any pixel observations. At
@@ -464,10 +1063,20 @@ The checker can also be run separately with the `palette` argument.
 For ink luminance 0 and background 6, bits 2 and 3 of `flip` must
 be clear, bits 2 and 3 of `mask` must be set and bit 1 cannot be set
 in both operands. This holds for $00/$FF and $00/$0F. The initial
-$00/$00 and any mask with bit 3 cleared fail the test. The receiver
-still requires this palette condition. It is separate from the
-receiver's nonblank check and the car's finish and disqualification
-tests. No proof yet establishes it for every readable finish.
+$00/$00 and any mask with bit 3 cleared fail the test.
+
+[TopPalette.choices](TopPalette.antt) classifies the actual pair at
+the TOP that supplies both strips. The distance test excludes the
+initial TOP. The last VSYNC clear starts the proof. The checker tracks
+every exit from the palette builder ($F298 through $F2BF) and checks
+every other instruction with RAM cells 4 and 5 marked relative to
+their current values. The other cells retain their meanings, including
+stack bytes read by RTS. The proof admits both normal pairs and
+arbitrary phase with mask $07 or $F7. The latter two masks occur in
+attract mode. Only the fixed threshold branch requires the normal
+contrast condition. The calibrated branch in both television theorems
+uses all four masks and handles reversed contrast. Both branches keep
+the nonblank check and the car's finish and disqualification tests.
 
 On both captured lanes the loads were $00, $CC and $00 in execution
 order. The switch check matched 154,188 cell transitions. Flipping
@@ -519,7 +1128,8 @@ direct path. The alternative uses the same colour stores as the digits.
 The mask covers all eight rows and columns 99 through 106.
 The original result expresses row zero in terms of node 1683.
 The additional pin result uses the preceding CPU clear and
-`Ball.Carry` to prove a clear top row. Its only ink pixels are
+`Ball.Carry`, now derived in [BallEnable](BallEnable.antt), to prove
+a clear top row. Its only ink pixels are
 at x = 102 and 103 on rows 5, 6 and 7.
 
 [Previous.prior](Previous.antt) searches the same run from reset.

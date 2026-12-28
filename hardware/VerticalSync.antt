@@ -1,0 +1,330 @@
+-- The VSYNC write seen by the passive bus tap, with the tick of its
+-- final access. Silence refers to *all* thirteen-bit writes, including
+-- intermediate accesses. The absolute clock includes every WSYNC hold.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  List, [], ◌∷◌, Option, Some, None, eqb, ltb, cond, true, false, refl, inl, inr, ℕ,
+  ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ◌&&◌
+from native.List use get_or
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use
+  Cpu, Instr, ReadImm, ReadMem, Store, ModifyMem, ModifyA, OneByte, Branch, Pha, Php, Pla, Plp,
+  Jmp, JmpInd, Jsr, Rts, Rti, Brk, Mode, Zp, ZpX, ZpY, Abs, AbsX, AbsY, IndX, IndY
+from Rattle.cpu.specs.Step use Bus, pins13, step, run, exec, ahead, find
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.types use lift-State as State, position-Pulse as Pulse
+from Rattle.dragster.specs.Abstract use Fits, Holds
+from Rattle.dragster.specs.Ntsc use tia
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.specs.Scope use RasterSafe, Hardware, Stages, Kernel
+from Rattle.dragster.specs.Position use Initialized, DelayCode, Ready
+from Rattle.dragster.specs.BeamTime use retrace, vertical_op, offset_ok, store_ok, quiet, checked_op
+from Rattle.dragster.specs.Bound use Bound, Lift, Draws, Wired, vector, TOP, DRAWN
+from Rattle.dragster.specs.Rules use Fastest
+from Rattle.dragster.specs.Video use Program, Font
+from Rattle.dragster.crate.proofs.Quiet use Checked
+from Rattle.dragster.crate.proofs.FinalWrite use Laws, monitor
+from Rattle.dragster.crate.proofs.Position use emit
+from Rattle.dragster.crate.proofs.Observe use Observed, tap, empty, History
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring, forward
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Console use console-bound
+from Rattle.dragster.crate.proofs.Contact use events, recorded, tick
+from Rattle.dragster.crate.proofs.Readout use Lane, room, finish
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.VerticalFlow use path, epoch
+from Rattle.dragster.crate.proofs.Provenance use last as latest-index
+
+abbrev pub Off : ℕ → Type 0
+Off a = (tia a && eqb (a % 64) 0) ≡ false
+
+abbrev pub Silent : History → Type 0
+Silent [] = true ≡ true
+Silent (None ∷ xs) = Silent xs
+Silent (Some (a,v) ∷ xs) = Silent xs × Off a
+
+abbrev Last : History → Type 0
+Last [] = true ≡ true
+Last (None ∷ xs) = true ≡ true
+Last (Some (a,v) ∷ xs) = Off a
+
+pub last : (h : History) (a v : ℕ) (xs : History) → Silent h → h ≡ Some (a,v) ∷ xs → Off a
+last h a v xs silent hit = (subst Silent hit silent).1
+
+-- The shifted test on the low byte suffices even when an absolute
+-- index carries into the next page. Unsupported cases are rejected.
+offset : (v : ℕ) (x : Option ℕ) (i : ℕ) → Fits x i → offset_ok ((v + 3) % 256) x ≡ true →
+  ((v + i) % 256 ≡ 0 → ⊥) × ((v + i) % 256 ≡ 64 → ⊥)
+offset v None i fit ok = absurd (grind_qf only ok)
+offset v (Some x) i fit ok = (λ bad. grind only (fit,ok,bad), λ bad. grind only (fit,ok,bad))
+
+away : {D : Type 0} (b : Bus D) (m : Mode) (c : Cpu) (d : D) (s : State) → Holds s c →
+  store_ok m ((b.value d (ahead c.pc 1) + 3) % 256) s.x s.y ≡ true →
+  Off ((find b true m c d).addr % 8192)
+away b Zp c d s h ok = grind only ok
+away b ZpX c d s h ok = grind only (offset (b.value d (ahead c.pc 1)) s.x c.x h.2 ok)
+away b ZpY c d s h ok = absurd (grind_qf only ok)
+away b Abs c d s h ok = grind only ok
+away b AbsX c d s h ok = absurd (grind_qf only ok)
+away b AbsY c d s h ok = grind only (offset (b.value d (ahead c.pc 1)) s.y c.y h.3 ok)
+away b IndX c d s h ok = absurd (grind_qf only ok)
+away b IndY c d s h ok = absurd (grind_qf only ok)
+
+abbrev Watch : Type 0
+Watch = Observed Machine
+
+abbrev observed : List ℕ → Inputs → Bus Watch
+observed rom keys = pins13 Watch (tap Machine (device rom keys))
+
+terminal : (rom : List ℕ) (keys : Inputs) (i : Instr) (c : Cpu) (d : Watch) (s : State) →
+  let b = observed rom keys in
+  Holds s c → quiet i ((b.value d (ahead c.pc 1) + 3) % 256) s.x s.y s.s ≡ true →
+  Last (exec b i c d).bus.history
+terminal rom keys (ReadImm op) c d s h ok = refl
+terminal rom keys (ReadMem op m) c d s h ok = refl
+terminal rom keys (Store reg m) c d s h ok = away (observed rom keys) m c d s h ok
+terminal rom keys (ModifyMem op m) c d s h ok = away (observed rom keys) m c d s h ok
+terminal rom keys (ModifyA op) c d s h ok = refl
+terminal rom keys (OneByte op) c d s h ok = refl
+terminal rom keys (Branch cond) c d s h ok = grind only
+terminal rom keys Pha c d s h ok = absurd (grind_qf only ok)
+terminal rom keys Php c d s h ok = absurd (grind_qf only ok)
+terminal rom keys Pla c d s h ok = refl
+terminal rom keys Plp c d s h ok = refl
+terminal rom keys Jmp c d s h ok = refl
+terminal rom keys JmpInd c d s h ok = refl
+terminal rom keys Jsr c d s h ok = refl
+terminal rom keys Rts c d s h ok = refl
+terminal rom keys Rti c d s h ok = refl
+terminal rom keys Brk c d s h ok = absurd (grind_qf only ok)
+
+-- FinalWrite supplies both internal writes on RMW and both stack
+-- pushes on JSR. A final write uses the checked effective address.
+pub silent : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Checked rom c → retrace c.pc ≡ false → Silent (events rom keys c d)
+silent rom keys c d h outside =
+  let b = observed rom keys in let s = h.0 in let p = empty d in let f = b.after_read p c.pc in
+  let positions = h.2.0 in
+  let op : b.value p c.pc ≡ get_or rom (s.pc % 2048) 0 % 256 =
+    grind_qf only (h.1.0,positions.0,positions.1) in
+  let arg : b.value f (ahead c.pc 1) ≡ get_or rom (s.pc % 2048 + 1) 0 % 256 =
+    grind_qf only (h.1.0,positions.0,positions.1) in
+  let ok : checked_op (b.value p c.pc) ((b.value f (ahead c.pc 1) + 3) % 256) s ≡ true =
+    grind only (op,arg,h.1.0,h.2.2,outside) in
+  let P = λ (r : Watch). Silent r.history in let L = λ (r : Watch). Last r.history in
+  let laws : Laws b P L =
+    (λ r a old. old, λ r a v old ram. (old,grind only ram), λ r a v old end. (old,end)) in
+  monitor b P L laws rom c p s h.1 op arg h.2.1 refl (cases (decode (b.value p c.pc)) ok)
+  where
+    cases : (o : Option Instr) →
+      let b = observed rom keys in let f = b.after_read (empty d) c.pc in
+      let r : Cpu × Watch × Option ℕ = elim o [
+        None ↦ (c, f, None)
+      | Some i ↦ let z = exec b i c f in (z.cpu, z.bus, Some z.cycles)
+      ] in
+      elim o [ None ↦ false | Some i ↦ quiet i ((b.value f (ahead c.pc 1) + 3) % 256) h.0.x h.0.y h.0.s ] ≡ true →
+      Last r.1.history
+    cases None ok = absurd (grind_qf only ok)
+    cases (Some i) ok = terminal rom keys i c ((observed rom keys).after_read (empty d) c.pc) h.0 h.1 ok
+
+abbrev pub stamp : List ℕ → Inputs → Cpu → Machine → ℕ → ℕ
+stamp rom keys c d i =
+  let b = bus rom keys in let r = run Machine b i c d in
+  (step Machine b r.0 r.1).1.beam.now
+
+pub sampled : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (i : ℕ) →
+  tick rom keys c d i ≡ 6 * stamp rom keys c d i
+sampled rom keys c d i = refl
+
+known-zero : (a : Option ℕ) (v : ℕ) → Fits a v →
+  elim a [ None ↦ false | Some k ↦ eqb k 0 ] ≡ true → v ≡ 0
+known-zero None v fits zero = absurd (grind_qf only zero)
+known-zero (Some k) v fits zero = grind only (fits,zero)
+
+-- The checked graph has retained A=0 from the exit of the second
+-- timer poll through the WSYNC strobes. Fetch, operand and data are
+-- on the running device. Only the first access can have a pending hold.
+clear : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Checked rom c → c.pc ≡ 0xF298 →
+  (events rom keys c d ≡ [ Some (0,0), None, None ]) ×
+  ((step Machine (bus rom keys) c d).1.beam.now ≡ release d.beam + 3)
+clear rom keys c d h pc =
+  let s = h.0 in let k = s.pc % 2048 in
+  let op = get_or rom k 0 % 256 in let v = get_or rom (k + 1) 0 % 256 in
+  let site : s.pc ≡ 0xF298 = sym h.1.0 ∙ pc in
+  let ok : vertical_op op v s ≡ true = grind_qf only h.2.2 in
+  let a = known-zero s.a c.a h.1.1 (grind only (site,ok)) in
+  let p : Pulse = record { pc = 0xF298; indexed = false; base = 0; value = 0; x = c.x; y = c.y } in
+  let ready : Ready rom p c =
+    ((omega,omega,grind only (site,ok),grind only (site,ok)),pc,a,refl,λ _. refl) in
+  let store = emit Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) c d p ready in
+  (recorded rom keys c d p ready, ap (λ z. z.0.beam.now) store.4 ∙ omega)
+
+-- Use instruction *completion* times. The real device advances on
+-- reads and writes, and any clocks inserted by a hold occur on reads.
+abbrev pub Times : List ℕ → Inputs → Cpu → Machine → Type 0
+Times rom keys c d =
+  let now = λ (i : ℕ). (run Machine (bus rom keys) i c d).1.beam.now in
+  ((i : ℕ) → stamp rom keys c d i ≡ now (suc i)) ×
+  ((i j : ℕ) → i ≤ j → now i ≤ now j)
+
+pub times : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Times rom keys c d
+times rom keys c d bound reset wired =
+  let b = bus rom keys in let r = λ (i : ℕ). run Machine b i c d in
+  let fine = λ (i : ℕ). (console-bound Machine rom (device rom keys) (λ z. z.ram)
+    (wiring rom keys) bound d c reset wired i).0 in
+  (λ i.
+    let one : (run Machine b 1 (r i).0 (r i).1).1 ≡ (step Machine b (r i).0 (r i).1).1 = grind only in
+    ap (λ z. z.beam.now) (sym ((join Machine b i 1 (suc i) c d omega (fine i)).1 ∙ one)),
+   λ i j le.
+    let split = join Machine b i (j - i) j c d (omega only le) (fine i) in
+    omega only (forward rom keys (j - i) (r i).0 (r i).1,ap (λ z. z.beam.now) split.1))
+
+-- This covers even an instruction that starts in the last margin
+-- and completes beyond it. No upper bound on a WSYNC stall is used.
+abbrev pub Window : List ℕ → Inputs → Cpu → Machine → ℕ → ℕ → ℕ → Type 0
+Window rom keys c d j m o =
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  let log = λ (i : ℕ). events rom keys (r i).0 (r i).1 in
+  let at = stamp rom keys c d in
+  (k : ℕ) × (1056 ≤ k) × (k < j) × ((r k).0.pc ≡ 0xF298) ×
+  (log k ≡ [ Some (0,0), None, None ]) × (at k ≡ release (r k).1.beam + 3) ×
+  (at k ≡ (r (suc k)).1.beam.now) × (at k + 231 ≤ o) × (o + 610 ≤ (r m).1.beam.now) ×
+  ((i : ℕ) → k < i → i < m → Silent (log i)) ×
+  ((i : ℕ) → at k < at i → (r i).1.beam.now ≤ o + 607 → Silent (log i)) ×
+  ((i : ℕ) → at k < at i → at i ≤ o + 607 → Silent (log i))
+
+abbrev pub Model : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ) →
+  Lane rom keys c d j n x → Type 0
+Model rom keys c d j n x lane =
+  let b = bus rom keys in let s = run Machine b j c d in let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let entry = run Machine b (lane.0.0.3 clean over).0 s.0 s.1 in
+  Window rom keys c d j (j + n) (release entry.1.beam)
+
+pub model : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ)
+  (lane : Lane rom keys c d j n x) →
+  Bound rom → Lift rom → c.pc ≡ vector rom → Wired c →
+  Draws rom → DelayCode rom → Initialized rom → RasterSafe rom →
+  let pc = λ (i : ℕ). (run Machine (bus rom keys) i c d).0.pc in
+  pc j ≡ TOP → ((i : ℕ) → j ≤ i → pc i ≡ DRAWN → j + n ≤ i) →
+  Model rom keys c d j n x lane
+model rom keys c d j n x lane bound lift reset wired draws code init graph top first clean over =
+  let b = bus rom keys in let r = λ (i : ℕ). run Machine b i c d in let s = r j in
+  let h = lane.0 in let entry = run Machine b (h.0.3 clean over).0 s.0 s.1 in
+  let o = release entry.1.beam in let m = j + n in
+  let at = stamp rom keys c d in
+  let valid = path rom keys c d bound reset wired init graph in
+  let p = epoch rom keys c d j m x lift draws init reset wired valid top first (h.0.7 clean).3 over in
+  let k = p.0 in
+  let hit = clear rom keys (r k).0 (r k).1 (valid k (omega only p.1)).0 p.3 in
+  let clock = times rom keys c d bound reset wired in
+  let space = (room rom keys c d bound reset wired code j n x h clean over).0 in
+  let start = forward rom keys (h.0.0.0 + 227) s.0 s.1 in
+  let early : at k + 231 ≤ o =
+    omega only (space,start,clock.0 k,clock.1 (suc k) j (omega only p.2)) in
+  let through = (lane.2 clean over).0 in
+  let log = λ (i : ℕ). events rom keys (r i).0 (r i).1 in
+  let all : (i : ℕ) → k < i → i < m → Silent (log i) =
+    λ i lo hi. silent rom keys (r i).0 (r i).1 (valid i (omega only (lo,p.1))).0 (p.4 i lo hi) in
+  let covered : (i : ℕ) → at k < at i → (r i).1.beam.now ≤ o + 607 → Silent (log i) =
+    λ i lo hi.
+      let left : k < i = grind only (clock.0 i,clock.0 k,clock.1 (suc i) (suc k),lo) in
+      let right : i < m = grind only (clock.1 m i,hi,through) in
+      all i left right in
+  (k,p.1,p.2,p.3,hit.0,hit.1,clock.0 k,early,through,all,covered,
+   λ i lo hi. covered i lo (omega only (hi,clock.0 i,clock.1 i (suc i) omega)))
+
+-- Every CPU slot after the clear lies in an actual instruction. The
+-- interval is open at the previous completion, closed at the current
+-- one, so it also accounts for the clocks spent waiting for RDY.
+pub unique : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Times rom keys c d →
+  let now = λ (i : ℕ). (run Machine (bus rom keys) i c d).1.beam.now in let at = stamp rom keys c d in
+  (n i k : ℕ) → now i < n → n ≤ at i → now k < n → n ≤ at k → k ≡ i
+unique rom keys c d clock n i k lo hi start stop =
+  grind only (start,stop,lo,hi,clock.0 i,clock.0 k,clock.1 (suc k) i,clock.1 (suc i) k)
+
+pub slot : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j m o : ℕ) →
+  Bound rom → c.pc ≡ vector rom → Wired c → (w : Window rom keys c d j m o) →
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in let at = stamp rom keys c d in
+  (n : ℕ) → at w.0 < n → n ≤ o + 607 →
+  (i : ℕ) × (w.0 < i) × (i < m) × ((r i).1.beam.now < n) × (n ≤ at i) ×
+  Silent (events rom keys (r i).0 (r i).1) ×
+  ((k : ℕ) → (r k).1.beam.now < n → n ≤ at k → k ≡ i)
+slot rom keys c d j m o bound reset wired w n lo hi =
+  let clock = times rom keys c d bound reset wired in
+  let now = λ (i : ℕ). (run Machine (bus rom keys) i c d).1.beam.now in
+  let before = λ (i : ℕ). cond (ltb (now i) n) 1 0 in
+  let le : suc w.0 ≤ m = grind only (clock.1 m (suc w.0),w.6,lo,hi,w.8) in
+  let h = latest-index before 1 (suc w.0) m le (grind only (lo,w.6)) in
+  let i = h.0 in
+  let left : w.0 < i = omega only (h.3 (suc w.0) le (grind only (lo,w.6))) in
+  let start : now i < n = grind only h.2 in
+  let right : i < m = grind only (start,hi,w.8,h.1) in
+  let stop : n ≤ stamp rom keys c d i =
+    grind only (clock.0 i,h.3 (suc i) (omega only right)) in
+  (i,left,right,start,stop,w.9 i left right,λ k. unique rom keys c d clock n i k start stop)
+
+-- An instruction-final write selecting any VSYNC alias through the
+-- last margin was strictly earlier or is exactly the witnessed clear.
+pub latest : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j m o : ℕ) →
+  Bound rom → c.pc ≡ vector rom → Wired c → (w : Window rom keys c d j m o) →
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in let at = stamp rom keys c d in
+  (i a v : ℕ) (xs : History) → events rom keys (r i).0 (r i).1 ≡ Some (a,v) ∷ xs →
+  tia a ≡ true → a % 64 ≡ 0 → at i ≤ o + 607 →
+  ((i < w.0) × (at i < at w.0)) ⊎ ((i ≡ w.0) × (a ≡ 0) × (v ≡ 0))
+latest rom keys c d j m o bound reset wired w i a v xs hit select alias hi =
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  let clock = times rom keys c d bound reset wired in
+  let right : i < m = grind only (hi,w.8,clock.0 i,clock.1 m (suc i)) in
+  let no : w.0 < i → ⊥ = λ lt.
+    let off = last (events rom keys (r i).0 (r i).1) a v xs (w.9 i lt right) hit in
+    absurd (grind only (off,select,alias)) in
+  let cases : (i < w.0) ⊎ (i ≡ w.0) = grind only no in
+  elim cases [
+    inl old ↦ inl (old,omega only (w.5,clock.0 i,clock.1 (suc i) w.0 (omega only old)))
+  | inr eq ↦ inr (eq,grind only (eq,hit,w.4),grind only (eq,hit,w.4))
+  ]
+
+-- The two releases need not be equal. If both lanes qualify, their
+-- last clear is nevertheless one and the same instruction.
+pub same : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n o p : ℕ)
+  (u : Window rom keys c d j (j + n) o) (v : Window rom keys c d j (j + n) p) → u.0 ≡ v.0
+same rom keys c d j n o p u v =
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  let log = λ (i : ℕ). events rom keys (r i).0 (r i).1 in
+  let earlier : u.0 < v.0 → ⊥ = λ lt.
+    let off = last (log v.0) 0 0 [ None, None ] (u.9 v.0 lt (omega only v.2)) v.4 in
+    absurd (grind_qf only off) in
+  let later : v.0 < u.0 → ⊥ = λ lt.
+    let off = last (log u.0) 0 0 [ None, None ] (v.9 u.0 lt (omega only u.2)) u.4 in
+    absurd (grind_qf only off) in
+  grind only (earlier,later)
+
+-- Use exactly the latest TOP and first following drawing endpoint
+-- chosen by Readout.finish, even if the caller spans many pictures.
+pub both : (rom : List ℕ) (bound : Bound rom) (lift : Lift rom) (fastest : Fastest 167)
+  (checks : Stages rom × Kernel rom) (font : Font rom) (program : Program rom) (hw : Hardware rom)
+  (keys : Inputs) (d : Machine) (c : Cpu) (reset : c.pc ≡ vector rom) (wired : Wired c) (k n : ℕ) →
+  let pc = λ (i : ℕ). (run Machine (bus rom keys) i c d).0.pc in
+  (le : k ≤ n) (top : pc k ≡ TOP) (end : pc n ≡ DRAWN) →
+  let selected = finish rom bound lift fastest checks font program hw keys d c reset wired k n le top end in
+  let j = selected.0 in let len = selected.1 - j in let s = run Machine (bus rom keys) j c d in
+  let a = car s.1.ram 0 in let b = car s.1.ram 1 in
+  (left : Model rom keys c d j len 0 selected.8.1) × (right : Model rom keys c d j len 1 selected.8.2) ×
+  ((clean : a.out ≡ 0) (over : 0x61 ≤ a.far) (clean' : b.out ≡ 0) (over' : 0x61 ≤ b.far) →
+    (left clean over).0 ≡ (right clean' over').0)
+both rom bound lift fastest checks font program hw keys d c reset wired k n le top end =
+  let selected = finish rom bound lift fastest checks font program hw keys d c reset wired k n le top end in
+  let j = selected.0 in let len = selected.1 - j in let b = bus rom keys in let s = run Machine b j c d in
+  let first : (i : ℕ) → j ≤ i → (run Machine b i c d).0.pc ≡ DRAWN → j + len ≤ i =
+    λ i lo hit. omega only (selected.2,selected.7 i lo hit) in
+  let proof = λ (x : ℕ) (lane : Lane rom keys c d j len x).
+    model rom keys c d j len x lane bound lift reset wired hw.0.2 hw.1.1 hw.1.2 hw.1.4 selected.4 first in
+  let l = selected.8.1 in let r = selected.8.2 in
+  let left = proof 0 l in let right = proof 1 r in
+  let time = λ (i : ℕ). release (run Machine b i s.0 s.1).1.beam in
+  (left,right,λ clean over clean' over'.
+    same rom keys c d j len (time (l.0.0.3 clean over).0) (time (r.0.0.3 clean' over').0)
+      (left clean over) (right clean' over'))

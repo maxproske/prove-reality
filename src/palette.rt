@@ -1,6 +1,84 @@
-//! Check preservation of the three score colours between the end of
-//! the indexed palette loop and the start of game logic.
-use crate::lift::{search, starts, top_state, Cell, Goal, State, DRAWN, TOP};
+//! Check the palette inputs across frames and the three score colours
+//! between the end of the indexed loop and the start of game logic.
+use crate::lift::{a_step, search, starts, top_state, Cell, Goal, Next, State, DRAWN, TOP};
+ghost { from native.List use get_or, set };
+ghost { from Rattle.dragster.specs.Palette use initial_clear, building, selected_pair, mark_pair, kept_pair };
+ghost { from Rattle.dragster.specs.Palette use palette_edge, palette_edges, palette_at };
+
+#[total]
+pub fn initial_clear(s: &State, fallback: u8) -> bool
+    ensures { result ≡ initial_clear s.now fallback }
+{
+    let x = match s.x { Some(x) => x, None => fallback };
+    0xF006 <= s.pc && s.pc <= 0xF00A && 1 <= x && x <= 0x85
+}
+
+#[total]
+fn building(pc: u16) -> bool
+    ensures { result ≡ building pc }
+{
+    0xF298 <= pc && pc <= 0xF2BF
+}
+
+#[total]
+fn selected_pair(t: &State) -> bool
+    ensures { result ≡ selected_pair t.now }
+{
+    match t.ram[5] {
+        Cell::Byte(v) => v == 7 || v == 247 || ((v == 15 || v == 255)
+            && match t.ram[4] { Cell::Byte(u) => u == 0, _ => false }),
+        _ => false,
+    }
+}
+
+#[total]
+fn mark_pair(s: State) -> State
+    ensures { result ≡ mark_pair s }
+{
+    let mut t = s;
+    t.ram[4] = Cell::Kept;
+    t.ram[5] = Cell::Kept;
+    t
+}
+
+#[total]
+fn kept_pair(t: &State) -> bool
+    ensures { result ≡ kept_pair t.now }
+{
+    match (t.ram[4], t.ram[5]) {
+        (Cell::Kept, Cell::Kept) => true,
+        _ => false,
+    }
+}
+
+#[total]
+fn palette_edge(inside: bool, t: &State) -> bool
+    ensures { result ≡ palette_edge inside t.now }
+{
+    !initial_clear(t, 1) && if inside { building(t.pc) || selected_pair(t) } else { kept_pair(t) }
+}
+
+#[total]
+fn palette_edges(inside: bool, next: Next) -> bool
+    ensures { result ≡ palette_edges inside next }
+{
+    match next {
+        Next::Stuck => false,
+        Next::One(t) => palette_edge(inside, &t),
+        Next::Two(t, u) => palette_edge(inside, &t) && palette_edge(inside, &u),
+    }
+}
+
+// Check both successors, including the effective writes in a_step.
+// Only the cold-start part of the clear loop can skip this check.
+#[total]
+pub fn palette_at(rom: &[u8], s: &State) -> bool
+    ensures { result ≡ palette_at rom.now s.now }
+{
+    let inside = building(s.pc);
+    let t = if inside { *s } else { mark_pair(*s) };
+    initial_clear(s, 0) || palette_edges(inside, a_step(rom, t))
+}
 
 #[total]
 fn kept(s: &State) -> bool

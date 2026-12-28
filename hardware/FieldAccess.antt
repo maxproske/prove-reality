@@ -1,0 +1,60 @@
+-- Playfield storage on the same bus as the colour registers. The
+-- decoder is derived from the local port FETs even between samples.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use ℕ, false, true, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from std.Path use ap, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.PfStore use Ports, select, Cells0, Cells1, Cells2, Store, Stores
+from Rattle.dragster.crate.proofs.Coupling use Circuit, Wires
+from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.FreeClock use Clock
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.PortHold use Decoder, NoLater, Repeats, repeats
+
+abbrev pub Storage : Pads → Type 0
+Storage b =
+  ((j : ℕ) → Ports (b j)) ×
+  ((j : ℕ) → 0 < j → let u = b j in let v = b (j + 1) in Cells0 u v × Cells1 u v × Cells2 u v)
+
+abbrev pub Protected : Pads → (ℕ → ℕ) → ℕ → Type 0
+Protected cpu at end =
+  NoLater cpu 13 (at 187) end × NoLater cpu 14 (at 188) end × NoLater cpu 15 (at 189) end
+
+one : (b : Pads) (cells : Wire → Wire → Type 0) (sel t start end : ℕ) →
+  ((j : ℕ) → Ports (b j)) → ((j : ℕ) → 0 < j → cells (b j) (b (j + 1))) →
+  Repeats b sel t end → t + 7 ≤ start → start + 456 * 7 + 241 ≤ end →
+  Store cells sel b t start × ((i : ℕ) → i < 456 * 7 + 241 →
+    let v = b (start + suc i) in (v sel ≡ false) × cells (b (start + i)) v)
+one b cells sel t start end ports mem repeat early late =
+  let step = λ (i j : ℕ) (next : i + 1 ≡ j) (pos : 0 < i). subst (λ k. cells (b i) (b k)) next (mem i pos) in
+  ((ports (t + 5),step (t + 4) (t + 5) omega omega,λ i hi.
+    (step (t + 5 + i) (t + 5 + suc i) omega omega,repeat i (omega only (hi,late)))),
+   λ i lt.
+    let k = start + i - (t + 5) in
+    let none : b (start + suc i) sel ≡ true → ⊥ = λ on.
+      let hit = repeat k (omega only (lt,early,late)) (ap (λ j. b j sel) (omega only early) ∙ on) in
+      absurd (omega only (early,hit.0)) in
+    (grind_qf only none,step (start + i) (start + suc i) omega (omega only early)))
+
+pub stores : (b cpu : Pads) (at : ℕ → ℕ) (start end : ℕ) →
+  Clock b → Cable b cpu → Circuit b → Wires b cpu → Storage b → Protected cpu at end →
+  ((i : ℕ) → 187 ≤ i → i ≤ 189 → 6 * at i + 7 ≤ start) → start + 456 * 7 + 241 ≤ end →
+  Stores b (λ i. 6 * at i) start
+stores b cpu at start end clk cable net wires h safe early late =
+  let dec0 : Decoder b 1180 13 =
+    (λ j up. grind_qf only (up,(h.0 j).0),λ j p e. (select p (b j) e (h.0 j)).0) in
+  let dec1 : Decoder b 1872 14 =
+    (λ j up. grind_qf only (up,(h.0 j).1),λ j p e. (select p (b j) e (h.0 j)).1) in
+  let dec2 : Decoder b 1954 15 =
+    (λ j up. grind_qf only (up,(h.0 j).2),λ j p e. (select p (b j) e (h.0 j)).2) in
+  let a = one b Cells0 1180 (6 * at 187) start end h.0 (λ j pos. (h.1 j pos).0)
+    (repeats b cpu 1180 13 (at 187) end clk cable net wires dec0 safe.0) (early 187 omega omega) late in
+  let d = one b Cells1 1872 (6 * at 188) start end h.0 (λ j pos. (h.1 j pos).1)
+    (repeats b cpu 1872 14 (at 188) end clk cable net wires dec1 safe.1) (early 188 omega omega) late in
+  let f = one b Cells2 1954 (6 * at 189) start end h.0 (λ j pos. (h.1 j pos).2)
+    (repeats b cpu 1954 15 (at 189) end clk cable net wires dec2 safe.2) (early 189 omega omega) late in
+  (a.0,d.0,f.0,λ i lt.
+    let x = a.1 i lt in let y = d.1 i lt in let z = f.1 i lt in
+    ((x.0,x.1.0.0,x.1.1.0,x.1.2.0,x.1.3.0),
+     (y.0,y.1.0.0,y.1.1.0,y.1.2.0,y.1.3.0,y.1.4.0,y.1.5.0,y.1.6.0,y.1.7.0),
+     (z.0,z.1.0.0,z.1.1.0,z.1.2.0,z.1.3.0,z.1.4.0,z.1.5.0,z.1.6.0,z.1.7.0)))

@@ -1,0 +1,88 @@
+-- DotStore gives each of the eight positive ENABL receipts. Prove
+-- the converse from the same observed accesses. In particular, a
+-- repeated CPU read while waiting for WSYNC cannot be another write.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+  List, ℕ, None, Some, [], length, eqb, true, false, refl, inl, inr,
+  ◌∷◌, ◌⊎◌, ◌&&◌, ◌+◌, ◌-◌, ◌*◌, ◌≡◌, ◌≤◌, ◌<◌
+from native.List use get_or
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.specs.Video use Face
+from Rattle.dragster.crate.proofs.Observe use History, schedule, allowed
+from Rattle.dragster.crate.proofs.Strip use marks, ticks
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+from Rattle.dragster.crate.proofs.Tia use Wire, writing
+from Rattle.dragster.crate.proofs.Pads use Address, Coupled, elapsed-at
+from Rattle.dragster.crate.proofs.StripBoard use Gaps
+from Rattle.dragster.crate.proofs.Glass use pad
+from Rattle.dragster.crate.proofs.Continuous use slice
+from Rattle.dragster.crate.proofs.Processor use Pads, pin
+from Rattle.dragster.crate.proofs.Coupling use port, strobe
+from Rattle.dragster.crate.proofs.PlayerConfig use Board
+from Rattle.dragster.crate.proofs.PlayerStrip use HistoryOK
+from Rattle.dragster.crate.proofs.PortHold use NoLater
+
+abbrev tick : History → ℕ
+tick xs = (schedule 0 xs).tick
+
+abbrev Present : ℕ → List ℕ → Type 0
+Present i xs = (j : ℕ) × (j < length xs) × (get_or xs j 0 ≡ i)
+
+abbrev On : Wire → Type 0
+On p = (writing p && eqb (Address p) 31) ≡ true
+
+extend : (i a : ℕ) (xs : History) (o z : ℕ) →
+  Present i (marks o xs) → Present i (marks o (Some (a,z) ∷ xs))
+extend i a xs o z old =
+  let ts = marks o xs in let next = (schedule o xs).tick ∷ ts in
+  elim (either (eqb a 31)) [
+    inl hit ↦ subst (Present i) (sym (taken (eqb a 31) next ts hit))
+      (suc old.0,omega only old.1,old.2)
+  | inr miss ↦ subst (Present i) (sym (skipped (eqb a 31) next ts miss)) old ]
+
+listed : (p v : Pads) (o : ℕ) (xs : History) →
+  Coupled p v xs → Gaps p v xs → (schedule o xs).ok ≡ true →
+  (i : ℕ) → i < tick xs → On (p i) → Present i (marks o xs)
+listed p v o [] bound gaps ok i lt hit = absurd (omega only lt)
+listed p v o (None ∷ xs) bound gaps ok i lt hit =
+  let split : (i < tick xs) ⊎ (i ≡ tick xs) = omega only lt in
+  elim split [
+    inl earlier ↦ listed p v o xs bound.0 gaps.0 ok i earlier hit
+  | inr same ↦ absurd (grind only (hit,same,gaps.1.1)) ]
+listed p v o (Some (a,z) ∷ xs) bound gaps ok i lt hit =
+  let prev : (schedule o xs).ok ≡ true = grind_qf only ok in
+  let legal : allowed a ≡ true = grind_qf only ok in
+  let split : (i < tick xs) ⊎ ((i ≡ tick xs) ⊎ (tick xs < i)) = omega in
+  elim split [
+    inl earlier ↦ extend i a xs o z
+      (listed p v o xs bound.0 gaps.0 prev i earlier hit)
+  | inr rest ↦ elim rest [
+      inl now ↦
+        let yes : eqb a 31 ≡ true = grind only (hit,now,legal,bound.1.5) in
+        let ts = marks o xs in let next = (schedule o xs).tick ∷ ts in
+        subst (Present i) (sym (taken (eqb a 31) next ts yes))
+          (0,omega,sym (elapsed-at o xs) ∙ sym now)
+    | inr later ↦ absurd (grind_qf only (hit,(gaps.1 i later lt).1)) ] ]
+
+abbrev pub Slots : Pads → ℕ → Type 0
+Slots cpu o = (n : ℕ) → o < n → n ≤ o + 593 → strobe 31 (pin cpu n) ≡ true →
+  (y : ℕ) × (y < 8) × (n ≡ o + 76 * y + 55)
+
+pub slots : (b cpu : Pads) (o : ℕ) (xs : History) (face : Face) (rom : List ℕ) →
+  Board b cpu → HistoryOK b o xs face rom → marks o xs ≡ ticks 7 0 [] → Slots cpu o
+slots b cpu o xs face rom board h times n lo hi select =
+  let w = slice b o in let i = n - o - 1 in
+  let lt : i < tick xs = omega only (lo,hi,elapsed-at o xs,h.3) in
+  let on : On (pad w 4 i) = subst On (ap b (omega only lo))
+    (port b cpu n 31 board.0 board.1 board.3 ∙ select) in
+  let p = subst (Present i) times (listed (pad w 4) (pad w 5) o xs h.4 h.5 h.2 i lt on) in
+  let eq : i ≡ 76 * (7 - p.0) + 54 = grind only (p.1,p.2) in
+  (7 - p.0,omega,omega only (lo,eq))
+
+pub between : (cpu : Pads) (o y : ℕ) → Slots cpu o → y < 7 →
+  let n = o + 76 * y + 55 in NoLater cpu 31 n (6 * n + 5 + 337)
+between cpu o y seen row n lo hi =
+  let miss : strobe 31 (pin cpu n) ≡ true → ⊥ = λ hit.
+    let which = seen n (omega only lo) (omega only (hi,row)) hit in
+    omega only (lo,hi,which.2) in
+  grind_qf only miss

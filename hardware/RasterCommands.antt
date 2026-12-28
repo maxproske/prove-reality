@@ -1,0 +1,275 @@
+-- Derive the TIA command window from the very execution that supplied
+-- the setup receipts. Include all repeated reads, the HMOVE instruction
+-- itself, the complete observed strip and the terminal INY and four STYs.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  List, [], ◌∷◌, ℕ, true, false, refl, inl, inr,
+  ◌⊎◌, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌≡◌, ◌≤◌, ◌<◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run, step
+from Rattle.dragster.types use lift-State as State
+from Rattle.dragster.specs.Bound use Bound, vector, Wired
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.specs.Position use DelayCode
+from Rattle.dragster.specs.Scope use Guarded
+from Rattle.dragster.specs.Video use Program
+from Rattle.dragster.specs.BeamTime use paint_at, avoids, motion_at
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.Contact use events, tick
+from Rattle.dragster.crate.proofs.Coupling use strobe
+from Rattle.dragster.crate.proofs.Install use Installed
+from Rattle.dragster.crate.proofs.Observe use History, empty
+from Rattle.dragster.crate.proofs.PaintHistory use Silent, avoiding
+from Rattle.dragster.crate.proofs.PaintFlow use Idle, Outside, before, through
+from Rattle.dragster.crate.proofs.Processor use
+  Pads, System, From, At, total, continue, pin, marked, marks, one, Watch, Monitor
+from Rattle.dragster.crate.proofs.Readout use Lane, room, release-phase, distance
+from Rattle.dragster.crate.proofs.Spacing use releases
+from Rattle.dragster.crate.proofs.SpacingMove use following
+from Rattle.dragster.crate.proofs.StartupLock use elapsed
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.Sweep use Span, Rule, Cover, observe
+from Rattle.dragster.crate.proofs.Tape use step-same
+from Rattle.dragster.crate.proofs.VerticalMargins use Back, edges
+from Rattle.dragster.crate.proofs.VerticalSync use Times, stamp, times
+from Rattle.dragster.crate.proofs.RasterCircuit use Commands, QuietHmp
+
+-- Relative instruction in the $F10C setup, register address.
+abbrev pub Target : ℕ → ℕ → Type 0
+Target i k =
+  ((i ≡ 191) × (k ≡ 10)) ⊎ (((i ≡ 199) × (k ≡ 36)) ⊎ (((i ≡ 199) × (k ≡ 43)) ⊎
+  (((i ≡ 287) × (k ≡ 42)) ⊎ (((i ≡ 225) × (k ≡ 32)) ⊎ (((i ≡ 267) × (k ≡ 33)) ⊎
+  (((i ≡ 237) × (k ≡ 16)) ⊎ (((i ≡ 279) × (k ≡ 17)) ⊎ ((i ≡ 199) × (k ≡ 20)))))))))
+
+checked : (rom : List ℕ) (s : State) (i j k : ℕ) →
+  Target i k → i < j → paint_at rom s j ≡ true → avoids rom s k ≡ true
+checked rom s i j k target after ok =
+  let guard : motion_at rom s j ≡ true = grind_qf only ok in
+  elim target [
+    inl hit ↦ grind_qf only (hit,after,guard)
+  | inr (inl hit) ↦ grind_qf only (hit,after,guard)
+  | inr (inr (inl hit)) ↦ grind_qf only (hit,after,guard)
+  | inr (inr (inr (inl hit))) ↦ grind_qf only (hit,after,guard)
+  | inr (inr (inr (inr (inl hit)))) ↦ grind_qf only (hit,after,guard)
+  | inr (inr (inr (inr (inr (inl hit))))) ↦ grind_qf only (hit,after,guard)
+  | inr (inr (inr (inr (inr (inr (inl hit)))))) ↦ grind_qf only (hit,after,guard)
+  | inr (inr (inr (inr (inr (inr (inr (inl hit))))))) ↦ grind_qf only (hit,after,guard)
+  | inr (inr (inr (inr (inr (inr (inr (inr hit))))))) ↦ grind_qf only (hit,after,guard) ]
+
+outside : (i k : ℕ) → Target i k → Outside k
+outside i k h = (λ eq. omega only (h,eq),λ eq. omega only (h,eq),
+  λ eq. omega only (h,eq),λ eq. omega only (h,eq))
+
+-- At +607 the final low samples may extend to +3649, still before
+-- the end of the position scan. The next select starts at +3653.
+back : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) (p o k : ℕ) → From sys c d 1028 → 1028 < p →
+  Times rom keys c d → Back rom keys c d p o → Outside k →
+  Span cpu (Idle k) (o + 593) (o + 607)
+back rom keys cpu sys c d p o k live late clock tail out =
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  let now = λ (i : ℕ). (r i).1.beam.now in
+  let next : suc (p - 1) ≡ p = omega only late in
+  let left = clock.0 (p - 1) ∙ ap now next ∙ tail.0 in
+
+  let same : p + 5 ≡ suc (p + 4) = omega in
+  let finish = ap now same ∙ sym (clock.0 (p + 4)) ∙ tail.5.0 in
+  let quiet : (l : ℕ) → p - 1 < l → l < p + 5 → Silent k (events rom keys (r l).0 (r l).1) =
+    λ l lo hi.
+      let at = λ (i : ℕ). Silent k (events rom keys (r i).0 (r i).1) in
+      let cases : (l ≡ p) ⊎ ((l ≡ p + 1) ⊎ ((l ≡ p + 2) ⊎ ((l ≡ p + 3) ⊎ (l ≡ p + 4)))) =
+        omega only (late,lo,hi) in
+      elim cases [
+        inl e ↦ subst at (sym e) (subst (Silent k) (sym tail.1.1) refl)
+      | inr (inl e) ↦ subst at (sym e) (subst (Silent k) (sym tail.2.1) (refl,grind_qf only out.1))
+      | inr (inr (inl e)) ↦ subst at (sym e) (subst (Silent k) (sym tail.3.1) (refl,grind_qf only out.2))
+      | inr (inr (inr (inl e))) ↦ subst at (sym e) (subst (Silent k) (sym tail.4.1) (refl,grind_qf only out.1))
+      | inr (inr (inr (inr e))) ↦ subst at (sym e) (subst (Silent k) (sym tail.5.1) (refl,grind_qf only out.3)) ] in
+  let all = before rom keys cpu sys c d (p - 1) (p + 5) k 1028 live (omega only late) clock quiet in
+  λ n lo hi. all n (omega only (lo,left)) (omega only (hi,finish))
+
+abbrev pub After : Pads → (ℕ → ℕ) → ℕ → Type 0
+After cpu at o = (i k : ℕ) → Target i k → Span cpu (Idle k) (at i) (o + 607)
+
+pub protected : (rom : List ℕ) (keys : Inputs) (beam cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) (j n x : ℕ) (lane : Lane rom keys c d j n x) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Program rom → DelayCode rom →
+  From sys c d 1028 → 1028 ≤ j →
+  let h = lane.0 in let b = bus rom keys in let s = run Machine b j c d in let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let o = release (run Machine b (h.0.3 clean over).0 s.0 s.1).1.beam in
+  After cpu (λ i. stamp rom keys c d (j + (h.0.0.0 + i))) o
+protected rom keys beam cpu sys c d j n x lane bound reset wired program code live late clean over i k target =
+  let h = lane.0 in let s = run Machine (bus rom keys) j c d in let v = h.0.3 clean over in
+  let o = release (run Machine (bus rom keys) v.0 s.0 s.1).1.beam in
+  let out = outside i k target in
+  let start = through rom keys beam cpu sys c d j n x h bound reset wired program live late clean over i k out
+    (λ u w l g lt. avoiding rom keys u w l k g (omega only target) (checked rom g.0.0 i l k target lt g.2)) in
+  let tail = (edges rom keys c d j n x lane bound reset wired program code clean over).1 in
+  let end = back rom keys cpu sys c d (j + (v.0 + 151)) o k live (omega only late)
+    (times rom keys c d bound reset wired) tail out in
+  λ t lo hi.
+    let cases : (t ≤ o + 593) ⊎ (o + 593 < t) = omega in
+    elim cases [ inl l ↦ start t lo l | inr r ↦ end t r hi ]
+
+-- The histories are newest first. Silence of the tail rules out writes
+-- strictly before the last CPU slot, even if a read was held by WSYNC.
+abbrev pub Older : ℕ → History → Type 0
+Older k [] = true ≡ true
+Older k (v ∷ xs) = Silent k xs
+
+pub prior : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) (k : ℕ) → At sys c d → Older k (events rom keys c d) →
+  (n : ℕ) → d.beam.now < n → n < (step Machine (bus rom keys) c d).1.beam.now → Idle k (pin cpu n)
+prior rom keys cpu sys c d k at history n lo hi =
+  let m = marked rom keys in let proj = marks rom keys in let t = d.beam.now in
+  let law : Rule (Idle k) (Silent k) (λ a. a % 8192) =
+    (λ v rd. grind_qf only rd,λ xs ok. ok,λ xs a v p ok set. (ok.0,grind_qf only (ok.1,set.0))) in
+  let h = observe rom keys cpu (Idle k) (Silent k) t m (λ a. a % 8192) law
+    (λ w a. refl) (λ w a v. refl) (λ w a. refl) (λ w a v. refl) in
+  let P = λ (w : Watch). Cover cpu (Idle k) (Silent k) t w ×
+    (Older k w.history → n < w.console.beam.now → Idle k (pin cpu n)) in
+  let study : Monitor m cpu P =
+    (λ w a prev rd.
+      let all = h.0 w a prev.0 rd in
+      (all,λ good lt. all good n lo (omega only lt)),
+     λ w a v prev wr.
+      (h.1 w a v prev.0 wr,λ good lt. prev.0 good n lo (omega only lt))) in
+  let seed : P (empty d) =
+    (λ _ i l r. absurd (omega only (l,r)),λ _ lt. absurd (omega only (lo,lt))) in
+  let eq = step-same Watch Machine m (bus rom keys) (λ w. w.console) proj c (empty d) in
+  let all = one rom keys cpu sys m proj P study c (empty d) at seed in
+  all.0.1 history (omega only (hi,ap (λ z. z.beam.now) eq.1))
+
+-- The one allowed HMOVE store is the last access of instruction 287.
+-- Before it the guard covers all complete instructions since HMCLR.
+pub early : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) (j n x : ℕ) (h : Installed rom keys c d j n x) →
+  Bound rom → c.pc ≡ vector rom → Wired c → From sys c d 1028 → 1028 ≤ j →
+  let r = λ (l : ℕ). run Machine (bus rom keys) l c d in let a = car (r j).1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let at = λ (i : ℕ). stamp rom keys c d (j + (h.0.0.0 + i)) in
+  (t : ℕ) → at 199 < t → t < at 287 → Idle 42 (pin cpu t)
+early rom keys cpu sys c d j n x h bound reset wired live late clean over t lo hi =
+  let b = bus rom keys in let r = λ (l : ℕ). run Machine b l c d in
+  let row = h.0.5 clean over in let u = h.0.0.0 in
+  let start = j + (u + 199) in let stop = j + (u + 287) in
+  let fine = total rom keys c d bound reset wired in
+  let quiet : (l : ℕ) → start < l → l < stop → Silent 42 (events rom keys (r l).0 (r l).1) =
+    λ l left right.
+      let m = l - j in let cut = join Machine b j m l c d (omega only left) (fine j) in
+      let g = subst (Guarded rom (m - u)) (sym cut.0) (row.5 m (omega only left)
+        (omega only (row.3,h.0.4 clean over,left,right))) in
+      let guard : motion_at rom g.0.0 (m - u) ≡ true = grind_qf only g.2 in
+      avoiding rom keys (r l).0 (r l).1 (m - u) 42 g omega (grind_qf only (left,right,guard)) in
+  let all = before rom keys cpu sys c d start stop 42 1028 live (omega only late)
+    (times rom keys c d bound reset wired) quiet in
+  let move = h.1 287 omega (record { pc = 0xF524; indexed = false; base = 42; value = 23; x = 2; y = 255 }) refl in
+  let split : (t ≤ (r stop).1.beam.now) ⊎ ((r stop).1.beam.now < t) = omega in
+  elim split [
+    inl left ↦ all t lo left
+  | inr right ↦ prior rom keys cpu sys (r stop).0 (r stop).1 42 (live stop (omega only late))
+      (subst (Older 42) (sym move.1.0) refl) t right hi ]
+
+-- Instruction distance is a lower bound on elapsed slots. This allows
+-- arbitrary delay in the commands preceding the synchronized sequence.
+pub advance : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → (i l : ℕ) → suc i ≤ l →
+  stamp rom keys c d i + (l - suc i) ≤ (run Machine (bus rom keys) l c d).1.beam.now
+advance rom keys c d bound reset wired i l le =
+  let b = bus rom keys in let s = run Machine b (suc i) c d in
+  let fine = total rom keys c d bound reset wired in
+  let h = join Machine b (suc i) (l - suc i) l c d (omega only le) (fine (suc i)) in
+  let left = (times rom keys c d bound reset wired).0 i in
+  let span = elapsed rom keys s.0 s.1 (continue rom keys c d fine (suc i)) (l - suc i) in
+  omega only (left,span,ap (λ z. z.beam.now) h.1)
+
+abbrev pub Timing : (ℕ → ℕ) → ℕ → Type 0
+Timing at first =
+  (at 199 + 27 ≤ first) × (at 199 < at 225) × (at 199 < at 267) ×
+  (at 237 ≡ first + 28) × (at 279 ≡ first + 180) × (at 287 ≡ first + 231)
+
+pub timing : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → DelayCode rom →
+  (j n x : ℕ) (h : Installed rom keys c d j n x) →
+  let b = bus rom keys in let s = run Machine b j c d in let u = h.0.0.0 in
+  Timing (λ i. stamp rom keys c d (j + (u + i))) (release (run Machine b (u + 227) s.0 s.1).1.beam)
+timing rom keys c d bound reset wired code j n x h =
+  let b = bus rom keys in let s = run Machine b j c d in let u = h.0.0.0 in
+  let fine = total rom keys c d bound reset wired in
+  let clock = times rom keys c d bound reset wired in
+  let p = λ (i : ℕ). j + (u + i) in
+  let time : (i l : ℕ) → i + 1 ≡ l →
+      stamp rom keys c d (p i) ≡ (run Machine b (u + l) s.0 s.1).1.beam.now =
+    λ i l eq. clock.0 (p i) ∙
+      ap (λ z. z.beam.now) (join Machine b j (u + l) (suc (p i)) c d (omega only eq) (fine j)).1 in
+  let earlier = advance rom keys c d bound reset wired (p 199) in
+  let r = join Machine b j (u + 227) (p 227) c d refl (fine j) in
+  let middle = releases rom keys code s.0 s.1 n x h.0.0 in
+  let last = following rom keys code s.0 s.1 n x h.0.0 h.0.1 in
+  (omega only (earlier (p 227) omega,ap (λ z. z.beam.now) r.1),
+   omega only (earlier (suc (p 225)) omega,clock.0 (p 225)),
+   omega only (earlier (suc (p 267)) omega,clock.0 (p 267)),
+   omega only (time 237 238 omega,h.0.1.0.1),
+   omega only (time 279 280 omega,h.0.1.1.1,middle),
+   omega only (time 287 288 omega,h.0.1.2.1,middle,last))
+
+-- A low select at either of the two repeated samples still refers
+-- to the same CPU slot. No unselected data or bus value is needed.
+quiet : (cpu : Pads) (at : ℕ → ℕ) (o first i k : ℕ) →
+  After cpu at o → Target i k → first ≤ o → at 199 < at i →
+  QuietHmp cpu k (6 * at i + 5) (6 * first + 1513)
+quiet cpu at o first i k after target le earlier n lo hi =
+  let end : n ≤ o + 607 = omega only (le,hi) in
+  let since : at i ≤ n = omega only lo in
+  (λ hit.
+    let cases : (at i ≡ n) ⊎ (at i < n) = omega only since in
+    elim cases [
+      inl equal ↦ omega only equal
+    | inr later ↦ absurd (grind_qf only (hit,after i k target n later end)) ],
+   after 199 43 (inr (inr (inl (refl,refl)))) n (omega only (since,earlier)) end)
+
+derive : (cpu : Pads) (at : ℕ → ℕ) (o first m : ℕ) →
+  o ≡ first + 76 * suc m → Timing at first → After cpu at o →
+  ((t : ℕ) → at 199 < t → t < at 287 → Idle 42 (pin cpu t)) →
+  Commands cpu first m (λ i. 6 * at i)
+derive cpu at o first m gap time after before =
+  (quiet cpu at o first 225 32 after omega (omega only gap) time.1,
+   quiet cpu at o first 267 33 after omega (omega only gap) time.2,
+   λ j lo hi.
+     let end : j ≤ o + 607 = omega only (gap,hi) in
+     let limit : (i k : ℕ) → Target i k → strobe k (pin cpu j) ≡ true → j ≤ at i =
+       λ i k target hit.
+         let split : (j ≤ at i) ⊎ (at i < j) = omega in
+         elim split [
+           inl ok ↦ ok
+         | inr late ↦ absurd (grind_qf only (hit,after i k target j late end)) ] in
+     (λ hit. omega only (time.3,limit 237 16 omega hit),
+      λ hit. omega only (time.4,limit 279 17 omega hit),
+      λ hit.
+        let split : (j ≡ at 287) ⊎ (j < at 287) = omega only (limit 287 42 omega hit) in
+        elim split [
+          inl here ↦ here ∙ time.5
+        | inr prev ↦ absurd (grind_qf only (hit,before j (omega only (time.0,lo)) prev)) ]))
+
+pub commands : (rom : List ℕ) (keys : Inputs) (beam cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) (j n x : ℕ) (lane : Lane rom keys c d j n x) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Program rom → DelayCode rom →
+  From sys c d 1028 → 1028 ≤ j →
+  let h = lane.0 in let b = bus rom keys in let s = run Machine b j c d in let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let o = release (run Machine b (h.0.3 clean over).0 s.0 s.1).1.beam in
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  Commands cpu first (distance first o) (λ i. tick rom keys c d (j + (h.0.0.0 + i)))
+commands rom keys beam cpu sys c d j n x lane bound reset wired program code live late clean over =
+  let h = lane.0 in let b = bus rom keys in let s = run Machine b j c d in
+  let o = release (run Machine b (h.0.3 clean over).0 s.0 s.1).1.beam in
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  let at = λ (i : ℕ). stamp rom keys c d (j + (h.0.0.0 + i)) in
+  let phase = release-phase rom keys c d code j n x h clean over in
+  let gap = (room rom keys c d bound reset wired code j n x h clean over).1 phase in
+  derive cpu at o first (distance first o) gap.1 (timing rom keys c d bound reset wired code j n x h)
+    (protected rom keys beam cpu sys c d j n x lane bound reset wired program code live late clean over)
+    (early rom keys cpu sys c d j n x h bound reset wired live late clean over)

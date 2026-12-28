@@ -1,0 +1,283 @@
+-- Reuse the checked palette invariant to exclude the early part of
+-- the clear loop even when the console reset switch is pressed.
+-- At every later site both aliases miss or the fixed initializer
+-- writes one. The test is on abstract instruction states, not pins.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, Option, Some, None, [], true, false, cond, eqb, leb, not, refl, inl, inr, ℕ,
+  ◌∷◌, ◌&&◌, ◌||◌, ◌≡◌, ◌⊎◌, ◌+◌, ◌-◌, ◌%◌, ◌<◌, ◌≤◌
+from native.List use get_or, get_elem?
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use
+  Cpu, Instr, ReadImm, ReadMem, Store, ModifyMem, ModifyA, OneByte, Branch, Pha, Php, Pla, Plp,
+  Jmp, JmpInd, Jsr, Rts, Rti, Brk, Mode, Zp, ZpX, ZpY, Abs, AbsX, AbsY, IndX, IndY, RegA
+from Rattle.cpu.specs.Step use Bus, run, step, exec, ahead, find
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.types use lift-State as State, lift-Next as Next, One, Two, Stuck
+from Rattle.dragster.specs.Abstract use a_step, Fits, Holds, Keeps
+from Rattle.dragster.specs.BeamTime use quiet, checked_op, offset_ok, store_ok
+from Rattle.dragster.specs.Bound use Bound, vector, Wired, machine
+from Rattle.dragster.specs.Position use Initialized
+from Rattle.dragster.specs.Scope use RasterSafe, Monitored
+from Rattle.dragster.specs.Ntsc use tia
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.VerticalSync use stamp
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring
+from Rattle.dragster.crate.proofs.Observe use History, empty, tap, unchanged
+from Rattle.dragster.crate.proofs.Processor use Pads, Watch, pin, System, From, Total, total, continue
+from Rattle.dragster.crate.proofs.StartupMatch use Code, exit, index
+from Rattle.dragster.crate.proofs.Ready use pad-byte
+from Rattle.dragster.crate.proofs.Coupling use strobe
+from Rattle.dragster.crate.proofs.Sweep use Rule, unbounded
+from Rattle.dragster.crate.proofs.Position use after-reset
+from Rattle.dragster.crate.proofs.Bound use Fine, join
+from Rattle.dragster.crate.proofs.Console use replay-step
+from Rattle.dragster.crate.proofs.Quiet use reach, induction
+from Rattle.dragster.crate.proofs.FinalWrite use Laws, monitor
+from Rattle.dragster.crate.proofs.Sound use Steps, step-sound
+from Rattle.dragster.crate.proofs.Pick use either
+
+from Rattle.dragster.specs.BeamTime use one, tested, player_at as check
+from Rattle.dragster.specs.Palette use initial_clear, clearing
+from Rattle.dragster.crate.proofs.TopPalette use progress
+
+abbrev pub Verified : (rom : List ℕ) → RasterSafe rom → Type 0
+Verified rom graph = (i : ℕ) (s : State) → get_elem? graph.0 i ≡ Some s → check rom s ≡ true
+
+abbrev pub Target : ℕ → Type 0
+Target k = (k ≡ 11) ⊎ ((k ≡ 12) ⊎ ((k ≡ 37) ⊎
+  ((k ≡ 38) ⊎ ((k ≡ 29) ⊎ ((k ≡ 30) ⊎ (k ≡ 39))))))
+
+abbrev pub Command : ℕ → ℕ → ℕ → Type 0
+Command k a v = (tia (a % 8192) && eqb (a % 64) k) ≡ true → (37 ≤ k) × (v ≡ 1) × (k ≤ 38)
+
+abbrev pub Allowed : ℕ → History → Type 0
+Allowed k [] = true ≡ true
+Allowed k (None ∷ xs) = Allowed k xs
+Allowed k (Some (a,v) ∷ xs) = Allowed k xs × Command k a v
+
+abbrev Last : ℕ → History → Type 0
+Last k [] = true ≡ true
+Last k (None ∷ xs) = true ≡ true
+Last k (Some (a,v) ∷ xs) = Command k a v
+
+abbrev pub Protected : ℕ → Wire → Type 0
+Protected k p = strobe k p ≡ true → (37 ≤ k) × (pad-byte p ≡ 1) × (k ≤ 38)
+
+pub rule : (k : ℕ) → Rule (Protected k) (Allowed k) (λ a. a)
+rule k =
+  (λ v read hit. absurd (grind_qf only (read,hit)),
+   λ xs old. old, λ xs a v p h sent.
+     (h.0,λ hit. let good = h.1 (grind only (sent.0,hit)) in (good.0,sent.1 ∙ good.1,good.2)))
+
+offset : (k v : ℕ) (x : Option ℕ) (i : ℕ) → k < 64 → Fits x i →
+  offset_ok ((v + 259 - k) % 256) x ≡ true →
+  ((v + i) % 256 ≡ k → ⊥) × ((v + i) % 256 ≡ k + 64 → ⊥)
+offset k v None i small fit ok = absurd (grind_qf only ok)
+offset k v (Some x) i small fit ok =
+  (λ bad. grind only (fit,ok,small,bad),λ bad. grind only (fit,ok,small,bad))
+
+away : {D : Type 0} (b : Bus D) (m : Mode) (c : Cpu) (d : D) (s : State) (k v : ℕ) →
+  k < 64 → Holds s c → store_ok m ((b.value d (ahead c.pc 1) + 259 - k) % 256) s.x s.y ≡ true →
+  Command k (find b true m c d).addr v
+away b Zp c d s k v small h ok hit = absurd (grind only (small,ok,hit))
+away b ZpX c d s k v small h ok hit =
+  absurd (grind only (small,hit,offset k (b.value d (ahead c.pc 1)) s.x c.x small h.2 ok))
+away b ZpY c d s k v small h ok hit = absurd (grind_qf only ok)
+away b Abs c d s k v small h ok hit = absurd (grind only (small,ok,hit))
+away b AbsX c d s k v small h ok hit = absurd (grind_qf only ok)
+away b AbsY c d s k v small h ok hit =
+  absurd (grind only (small,hit,offset k (b.value d (ahead c.pc 1)) s.y c.y small h.3 ok))
+away b IndX c d s k v small h ok hit = absurd (grind_qf only ok)
+away b IndY c d s k v small h ok hit = absurd (grind_qf only ok)
+
+abbrev observe : List ℕ → Inputs → Bus Watch
+observe rom keys = tap Machine (bus rom keys)
+
+terminal : (rom : List ℕ) (keys : Inputs) (i : Instr) (c : Cpu) (d : Watch) (s : State) (k : ℕ) →
+  let b = observe rom keys in k < 64 → Holds s c →
+  quiet i ((b.value d (ahead c.pc 1) + 259 - k) % 256) s.x s.y s.s ≡ true →
+  Last k (exec b i c d).bus.history
+terminal rom keys (ReadImm op) c d s k small h ok = refl
+terminal rom keys (ReadMem op m) c d s k small h ok = refl
+terminal rom keys (Store reg m) c d s k small h ok = away (observe rom keys) m c d s k _ small h ok
+terminal rom keys (ModifyMem op m) c d s k small h ok = away (observe rom keys) m c d s k _ small h ok
+terminal rom keys (ModifyA op) c d s k small h ok = refl
+terminal rom keys (OneByte op) c d s k small h ok = refl
+terminal rom keys (Branch cond) c d s k small h ok = grind only
+terminal rom keys Pha c d s k small h ok = absurd (grind_qf only ok)
+terminal rom keys Php c d s k small h ok = absurd (grind_qf only ok)
+terminal rom keys Pla c d s k small h ok = refl
+terminal rom keys Plp c d s k small h ok = refl
+terminal rom keys Jmp c d s k small h ok = refl
+terminal rom keys JmpInd c d s k small h ok = refl
+terminal rom keys Jsr c d s k small h ok = refl
+terminal rom keys Rts c d s k small h ok = refl
+terminal rom keys Rti c d s k small h ok = refl
+terminal rom keys Brk c d s k small h ok = absurd (grind_qf only ok)
+
+known : (a : Option ℕ) (v : ℕ) → Fits a v → one a ≡ true → v ≡ 1
+known None v h eq = absurd (grind_qf only eq)
+known (Some a) v h eq = grind only (h,eq)
+
+abbrev final : Bus Watch → Cpu → Watch → ℕ → Option Instr → Type 0
+final b c f k None = Last k f.history
+final b c f k (Some i) = Last k (exec b i c f).bus.history
+
+finish : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Watch) (s : State) (k : ℕ) →
+  let b = observe rom keys in let f = b.after_read d c.pc in
+  k < 64 → Holds s c → tested rom s k ≡ true →
+  b.value d c.pc ≡ get_or rom (s.pc % 2048) 0 % 256 →
+  b.value f (ahead c.pc 1) ≡ get_or rom (s.pc % 2048 + 1) 0 % 256 →
+  Last k (step Watch b c d).1.history
+finish rom keys c d s k small h test op arg =
+  let b = observe rom keys in let f = b.after_read d c.pc in let code = b.value d c.pc in
+  let shifted = (b.value f (ahead c.pc 1) + 259 - k) % 256 in
+  let valid : final b c f k (decode code) = elim (either (checked_op code shifted s)) [
+    inl ok ↦ cases (decode code) ok
+  | inr miss ↦
+      let except : (37 ≤ k) × (code ≡ 0x95) × (one s.a ≡ true) × (k ≤ 38) =
+        grind only (test,op,arg,miss) in
+      let dec : decode code ≡ Some (Store RegA ZpX) = ap decode except.1 in
+      subst (final b c f k) (sym dec) (λ _. (except.0,known s.a c.a h.1 except.2,except.3)) ] in
+  convert (decode code) valid
+  where
+    cases : (o : Option Instr) →
+      let b = observe rom keys in let f = b.after_read d c.pc in
+      elim o [ None ↦ false | Some i ↦ quiet i ((b.value f (ahead c.pc 1) + 259 - k) % 256) s.x s.y s.s ] ≡ true →
+      final b c f k o
+    cases None ok = absurd (grind_qf only ok)
+    cases (Some i) ok = terminal rom keys i c ((observe rom keys).after_read d c.pc) s k small h ok
+    convert : (o : Option Instr) →
+      let b = observe rom keys in let f = b.after_read d c.pc in
+      let r : Cpu × Watch × Option ℕ = elim o [
+        None ↦ (c, f, None)
+      | Some i ↦ let z = exec b i c f in (z.cpu, z.bus, Some z.cycles)
+      ] in
+      final b c f k o → Last k r.1.history
+    convert None x = x
+    convert (Some i) x = x
+
+-- The final-write check on the raster graph already excludes both
+-- RMW strobes and both JSR pushes from TIA address space.
+pub instruction : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Watch) (s : State) (k : ℕ) →
+  k < 64 → Holds s c → Monitored rom s → tested rom s k ≡ true → Allowed k d.history →
+  Allowed k (step Watch (observe rom keys) c d).1.history
+instruction rom keys c d s k small h ok test prev =
+  let b = observe rom keys in let f = b.after_read d c.pc in
+  let op : b.value d c.pc ≡ get_or rom (s.pc % 2048) 0 % 256 =
+    grind_qf only (h.0,ok.0.0,ok.0.1) in
+  let arg : b.value f (ahead c.pc 1) ≡ get_or rom (s.pc % 2048 + 1) 0 % 256 =
+    grind_qf only (h.0,ok.0.0,ok.0.1) in
+  let P = λ (r : Watch). Allowed k r.history in let L = λ (r : Watch). Last k r.history in
+  let laws : Laws b P L =
+    (λ r a old. old, λ r a v old ram. (old,λ sel. absurd (grind only (sel,ram))),
+     λ r a v old end. (old,end)) in
+  monitor b P L laws rom c d s h op arg ok.1 prev (finish rom keys c d s k small h test op arg)
+
+abbrev Late : Cpu → Type 0
+Late c = clearing c.pc c.x ≡ false
+
+abbrev VerifiedAt : List ℕ → Inputs → Cpu → Machine → Type 0
+VerifiedAt rom keys c d =
+  (s : State) × Holds s c × Monitored rom s × (check rom s ≡ true) ×
+  (Late c → (initial_clear s 0 ≡ false) × Late (step Machine (bus rom keys) c d).0)
+
+verified : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom →
+  (graph : RasterSafe rom) → Verified rom graph → (i : ℕ) → 273 ≤ i →
+  let r = run Machine (bus rom keys) i c d in VerifiedAt rom keys r.0 r.1
+verified rom keys c d bound reset wired init graph tests i late =
+  let b = bus rom keys in let dev = device rom keys in let ram = λ (z : Machine). z.ram in
+  let wire = wiring rom keys in let t = run Machine b 273 c d in let r = run Machine b i c d in
+  let fine = total rom keys c d bound reset wired in
+  let start = after-reset Machine rom dev ram wire init bound d c reset wired in
+  let mem = (reach Machine rom dev ram wire graph t.0 t.1 start (i - 273)).0 in
+  let same = join Machine b 273 (i - 273) i c d (omega only late) (fine 273) in
+  let s = mem.1 in let h = subst (Holds s) (sym same.0) mem.3 in
+  let keep = subst (λ z. Keeps t.1.ram s z.ram) (sym same.1) mem.4 in
+  let ok = tests mem.0 s mem.2 in
+  let seen = graph.3 mem.0 s mem.2 in
+  (s,h,seen,ok,λ late.
+    let p = progress rom keys r.0 r.1 t.1.ram (s,h,seen) keep late in
+    (p.0,p.1.0))
+
+abbrev Valid : List ℕ → Inputs → Cpu → Machine → Type 0
+Valid rom keys c d =
+  (i : ℕ) → let r = run Machine (bus rom keys) i c d in VerifiedAt rom keys r.0 r.1
+
+past : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Total rom keys c d → Valid rom keys c d → Late c →
+  (i : ℕ) → Late (run Machine (bus rom keys) i c d).0
+past rom keys c d fine all start zero = start
+past rom keys c d fine all start (suc i) =
+  let b = bus rom keys in let r = run Machine b i c d in
+  let h = all i in let prev = past rom keys c d fine all start i in
+  let same : (run Machine b 1 r.0 r.1).0 ≡ (step Machine b r.0 r.1).0 = grind only in
+  subst Late (sym ((join Machine b i 1 (suc i) c d omega (fine i)).0 ∙ same)) (h.4 prev).1
+
+get : (rom : List ℕ) (s : State) (k : ℕ) → check rom s ≡ true → initial_clear s 0 ≡ false →
+  Target k → tested rom s k ≡ true
+get rom s k ok late target =
+  elim target [
+    inl a ↦ ap (tested rom s) a ∙ grind_qf only (ok,late)
+  | inr more ↦ elim more [
+      inl a ↦ ap (tested rom s) a ∙ grind_qf only (ok,late)
+    | inr tail ↦ elim tail [
+        inl a ↦ ap (tested rom s) a ∙ grind_qf only (ok,late)
+      | inr t ↦ elim t [
+          inl a ↦ ap (tested rom s) a ∙ grind_qf only (ok,late)
+        | inr t ↦ elim t [
+            inl a ↦ ap (tested rom s) a ∙ grind_qf only (ok,late)
+          | inr t ↦ elim t [
+              inl a ↦ ap (tested rom s) a ∙ grind_qf only (ok,late)
+            | inr a ↦ ap (tested rom s) a ∙ grind_qf only (ok,late) ] ] ] ] ] ]
+
+history : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Total rom keys c d → Valid rom keys c d → Late c → (k : ℕ) → Target k →
+  (i : ℕ) → Allowed k (run Watch (observe rom keys) i c (empty d)).1.history
+history rom keys c d fine all start k target =
+  let b = bus rom keys in let m = observe rom keys in
+  let small : k < 64 = grind only target in
+  let ok = past rom keys c d fine all start in
+  induction Watch m (λ w. Allowed k w.history) c (empty d) refl (λ i.
+    let r = run Watch m i c (empty d) in
+    let h = all i in let same = unchanged Machine b i c d in
+    let test = get rom h.0 k h.3 (h.4 (ok i)).0 target in
+    (subst Fine same.2 (fine i),instruction rom keys r.0 r.1 h.0 k small
+      (subst (Holds h.0) same.0 h.1) h.2 test))
+
+abbrev pub Safe : Pads → ℕ → Type 0
+Safe cpu t = (k : ℕ) → Target k → (j : ℕ) → t < j → Protected k (pin cpu j)
+
+-- All physical clocks, including retries, after the final BNE of
+-- the zero-page clear. There is no assumed correspondence at a store.
+pub suffix : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (cpu : Pads) (sys : System rom keys cpu) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom →
+  (graph : RasterSafe rom) → Verified rom graph → From sys c d 1028 →
+  Code rom → c.pc ≡ 0xF000 → Safe cpu (run Machine (bus rom keys) 1028 c d).1.beam.now
+suffix rom keys c d cpu sys bound reset wired init graph tests from-live code entry k target =
+  let b = bus rom keys in let r = run Machine b 1028 c d in
+  let fine = total rom keys c d bound reset wired in
+  let valid : Valid rom keys r.0 r.1 = λ i.
+    let s = run Machine b (1028 + i) c d in
+    let same = join Machine b 1028 i (1028 + i) c d refl (fine 1028) in
+    let h = verified rom keys c d bound reset wired init graph tests (1028 + i) omega in
+    subst (VerifiedAt rom keys (run Machine b i r.0 r.1).0) same.1
+      (subst (λ x. VerifiedAt rom keys x s.1) same.0 h) in
+  let start = (exit rom keys c d code entry).0 in
+  let good = continue rom keys c d fine 1028 in
+  unbounded rom keys cpu sys r.0 r.1 (from-live 1028 omega) good
+    (Protected k) (Allowed k) (rule k)
+    (history rom keys r.0 r.1 good valid (grind only start) k target)
+
+-- The mirrored clear is the last possible select before the cut
+-- for every TIA address from RSYNC through $3F.
+abbrev pub Prefix : List ℕ → Inputs → Cpu → Machine → Pads → Type 0
+Prefix rom keys c d cpu =
+  let stop = (run Machine (bus rom keys) 1028 c d).1.beam.now in
+  (k : ℕ) → 3 ≤ k → k < 64 →
+  (n : ℕ) → stamp rom keys c d (index (k + 64)) < n → n ≤ stop →
+  strobe k (pin cpu n) ≡ false
