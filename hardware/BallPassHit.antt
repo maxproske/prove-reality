@@ -1,0 +1,174 @@
+-- The last launch's RESBL store reaches node 387. BallPass.strip
+-- gives the launch q for a strip and BallPass.timed gives its clock:
+-- instruction q+38 completes at stamp second+33, where second is the
+-- release after instruction q+26. At q+38 the PC is $F516 and X = 4
+-- (BallLaunch path3), DelayCode gives opcode $95 and base 16 at
+-- $F516/$F517, so the store address is (16+4)%256 = 20. The physical
+-- pin store is Processor.output rebased at that instruction, and
+-- Ball387.at205 turns it into node 387 high at 6*second+205.
+-- The same launch's HMBL store at q+24 is hmbl50 below.
+from RattleGenerated.Prelude use
+  List, ℕ, true, refl, [], ◌∷◌, Some, None, ◌+◌, ◌*◌, ◌≡◌, ◌≤◌
+from std.Path use ap, subst, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.specs.Bound use Bound, vector, Wired
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.specs.Position use DelayCode, Initialized, Ready, BootCode
+from Rattle.dragster.specs.Scope use RasterSafe
+from Rattle.dragster.types use position-Pulse as Pulse
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.VerticalSync use stamp, sampled
+from Rattle.dragster.crate.proofs.Contact use recorded, events, tick, address
+from Rattle.dragster.crate.proofs.Processor use
+  Pads, pin, System, From, total, continue, output as all-writes
+from Rattle.dragster.crate.proofs.StartupBus use Store, route as busRoute, capture as busCapture
+from Rattle.dragster.crate.proofs.Pads use Write
+from Rattle.dragster.crate.proofs.Coupling use transfer as wireTransfer
+from Rattle.dragster.crate.proofs.FreeClock use levels as clockLevels
+from Rattle.dragster.crate.proofs.PlayerConfig use Board
+from Rattle.dragster.crate.proofs.Readout use Lane
+from Rattle.dragster.crate.proofs.BallLaunch use Flow
+from Rattle.dragster.crate.proofs.BallPass use strip as passStrip, timed as passTimed
+from Rattle.dragster.crate.proofs.BallCircuit use Circuit as BallNet
+from Rattle.dragster.crate.proofs.Ball387 use at205 as at387
+
+-- The second WSYNC release of the launch at q, as in BallLaunchCycle.
+abbrev pub Second : List ℕ → Inputs → Cpu → Machine → ℕ → ℕ
+Second rom keys c d q =
+  release (run Machine (bus rom keys) (q + 26) c d).1.beam
+
+-- The first WSYNC release of the launch at q, as in BallLaunchCycle.
+abbrev pub First : List ℕ → Inputs → Cpu → Machine → ℕ → ℕ
+First rom keys c d q =
+  release (run Machine (bus rom keys) (q + 3) c d).1.beam
+
+-- BallLaunch.Flow assembled from the Broadcast premises Bound, the
+-- reset vector, Wired, Initialized, RasterSafe and BootCode (whose
+-- Prologue and LoopBytes are exactly StartupMatch.Code, and whose
+-- vector part gives c.pc = $F000).
+pub flowOf : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom →
+  BootCode rom → Flow rom keys c d
+flowOf rom keys c d bound reset wired initial graph boot =
+  (bound, reset, wired, initial, graph,
+   (boot.1.0, boot.1.1, boot.1.2, boot.1.3, boot.1.4, boot.1.5,
+    boot.2.0, boot.2.1, boot.2.2, boot.2.3, boot.2.4, boot.2.5),
+   reset ∙ boot.0)
+
+-- Core: from the BallPass premises (Flow, DelayCode, the strip's
+-- Installed lane, clean and over) plus the physical Board, the
+-- BallCircuit circuit and System/From, the RESBL pin store at q+38
+-- and node 387 at 6*second+205.
+pub hit205 : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (b cpu : Pads)
+  (sys : System rom keys cpu) (f : Flow rom keys c d) (code : DelayCode rom)
+  (live : From sys c d 1028) (board : Board b cpu) (net : BallNet b)
+  (j n x : ℕ) (lane : Lane rom keys c d j n x) →
+  let s = run Machine (bus rom keys) j c d in let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let p = passStrip rom keys c d f j n x lane.0 clean over in
+  let q = p.0 in
+  let second = Second rom keys c d q in
+  let v = (run Machine (bus rom keys) (q + 38) c d).0.a in
+  Store (pin cpu (stamp rom keys c d (q + 38))) 20 v ×
+    Store (pin cpu (second + 33)) 20 v × (b (6 * second + 205) 387 ≡ true)
+hit205 rom keys c d b cpu sys f code live board net j n x lane clean over =
+  let p = passStrip rom keys c d f j n x lane.0 clean over in
+  let q = p.0 in
+  let cyc = passTimed rom keys c d f code j n x lane.0 clean over in
+  let r38 = run Machine (bus rom keys) (q + 38) c d in
+  let c38 = r38.0 in
+  let d38 = r38.1 in
+  let seen = p.7.2 0 omega in
+  let pc38 : c38.pc ≡ 0xF516 = ap (λ i. (run Machine (bus rom keys) i c d).0.pc) omega ∙ seen.0 in
+  let x38 : c38.x ≡ 4 = ap (λ i. (run Machine (bus rom keys) i c d).0.x) omega ∙ seen.1 refl in
+  let pulse : Pulse =
+    record { pc = 0xF516; indexed = true; base = 16; value = c38.a; x = c38.x; y = c38.y } in
+  let ready : Ready rom pulse c38 =
+    ((omega, omega, code.5, code.6), pc38, refl, refl, λ _. refl) in
+  let log = recorded rom keys c38 d38 pulse ready in
+  let addr : address pulse ≡ 20 = omega only x38 in
+  let logged : events rom keys c38 d38 ≡ Some (20, c38.a) ∷ [ None, None, None ] =
+    log ∙ ap (λ a. Some (a, c38.a) ∷ [ None, None, None ]) addr in
+  let totalAll = total rom keys c d f.0 f.1 f.2 in
+  let total38 = continue rom keys c d totalAll (q + 38) in
+  let at38 = live (q + 38) (omega only p.2) in
+  let out = all-writes rom keys cpu sys c38 d38 at38 total38
+    0 20 c38.a [ None, None, None ] logged grind_qf in
+  let second = Second rom keys c d q in
+  let stampEq : stamp rom keys c d (q + 38) ≡ second + 33 = cyc.6 in
+  let tick0 : tick rom keys c38 d38 0 ≡ 6 * stamp rom keys c d (q + 38) =
+    sampled rom keys c38 d38 0 in
+  let storeStamp : Store (pin cpu (stamp rom keys c d (q + 38))) 20 c38.a =
+    subst (λ t. Store (cpu t) 20 c38.a) (omega only tick0) out in
+  let indexEq : tick rom keys c38 d38 0 + 3 ≡ 6 * second + 201 =
+    omega only (tick0, stampEq) in
+  let store205 : Store (cpu (6 * second + 201)) 20 c38.a =
+    subst (λ t. Store (cpu t) 20 c38.a) indexEq out in
+  let storePin : Store (pin cpu (second + 33)) 20 c38.a =
+    subst (λ t. Store (cpu t) 20 c38.a) omega store205 in
+  let hit : b (6 * second + 205) 387 ≡ true =
+    at387 b cpu second c38.a board net.0 store205 in
+  (storeStamp, storePin, hit)
+
+-- The HMBL store of the same launch, from the same premises as
+-- hit205 (Board and BallNet are kept for a drop-in signature; the
+-- pin store itself does not need them). Instruction q+24 is at
+-- $F50F with X = 4 (BallLaunch path2) and A = 16 (BallLaunch Launch,
+-- p.7.4), DelayCode gives opcode $95 and base 32 at $F50F/$F510, so
+-- the store address is (32+4)%256 = 36 and the exact value is 16:
+-- high nibble 1. BallLaunchCycle.Cycle gives its stamp as the first
+-- release + 50. Cycle alone carries neither the address nor the
+-- value; both come from the strip's Launch and DelayCode above.
+pub hmbl50 : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (b cpu : Pads)
+  (sys : System rom keys cpu) (f : Flow rom keys c d) (code : DelayCode rom)
+  (live : From sys c d 1028) (board : Board b cpu) (net : BallNet b)
+  (j n x : ℕ) (lane : Lane rom keys c d j n x) →
+  let s = run Machine (bus rom keys) j c d in let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let p = passStrip rom keys c d f j n x lane.0 clean over in
+  let q = p.0 in
+  let first = First rom keys c d q in
+  Store (pin cpu (stamp rom keys c d (q + 24))) 36 16 ×
+    Store (pin cpu (first + 50)) 36 16
+hmbl50 rom keys c d b cpu sys f code live board net j n x lane clean over =
+  let p = passStrip rom keys c d f j n x lane.0 clean over in
+  let q = p.0 in
+  let cyc = passTimed rom keys c d f code j n x lane.0 clean over in
+  let r24 = run Machine (bus rom keys) (q + 24) c d in
+  let c24 = r24.0 in
+  let d24 = r24.1 in
+  let seen = p.7.1 0 omega in
+  let pc24 : c24.pc ≡ 0xF50F = ap (λ i. (run Machine (bus rom keys) i c d).0.pc) omega ∙ seen.0 in
+  let x24 : c24.x ≡ 4 = ap (λ i. (run Machine (bus rom keys) i c d).0.x) omega ∙ seen.1 refl in
+  let a24 : c24.a ≡ 16 = p.7.4 in
+  let pulse : Pulse =
+    record { pc = 0xF50F; indexed = true; base = 32; value = c24.a; x = c24.x; y = c24.y } in
+  let ready : Ready rom pulse c24 =
+    ((omega, omega, code.57, code.58), pc24, refl, refl, λ _. refl) in
+  let log = recorded rom keys c24 d24 pulse ready in
+  let addr : address pulse ≡ 36 = omega only x24 in
+  let logged : events rom keys c24 d24 ≡ Some (36, c24.a) ∷ [ None, None, None ] =
+    log ∙ ap (λ a. Some (a, c24.a) ∷ [ None, None, None ]) addr in
+  let totalAll = total rom keys c d f.0 f.1 f.2 in
+  let total24 = continue rom keys c d totalAll (q + 24) in
+  let at24 = live (q + 24) (omega only p.2) in
+  let out = all-writes rom keys cpu sys c24 d24 at24 total24
+    0 36 c24.a [ None, None, None ] logged grind_qf in
+  let first = First rom keys c d q in
+  let stampEq : stamp rom keys c d (q + 24) ≡ first + 50 = cyc.1 in
+  let tick0 : tick rom keys c24 d24 0 ≡ 6 * stamp rom keys c d (q + 24) =
+    sampled rom keys c24 d24 0 in
+  let storeStampA : Store (pin cpu (stamp rom keys c d (q + 24))) 36 c24.a =
+    subst (λ t. Store (cpu t) 36 c24.a) (omega only tick0) out in
+  let storeStamp : Store (pin cpu (stamp rom keys c d (q + 24))) 36 16 =
+    subst (λ v. Store (pin cpu (stamp rom keys c d (q + 24))) 36 v) a24 storeStampA in
+  let indexEq : tick rom keys c24 d24 0 + 3 ≡ 6 * first + 303 =
+    omega only (tick0, stampEq) in
+  let store303 : Store (cpu (6 * first + 303)) 36 16 =
+    subst (λ v. Store (cpu (6 * first + 303)) 36 v) a24
+      (subst (λ t. Store (cpu t) 36 c24.a) indexEq out) in
+  let storePin : Store (pin cpu (first + 50)) 36 16 =
+    subst (λ t. Store (cpu t) 36 16) omega store303 in
+  (storeStamp, storePin)

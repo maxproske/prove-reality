@@ -1,0 +1,283 @@
+-- The cold run starts the ball positioning pass at instruction 1069:
+-- HMCLR at $F4E9 with X = 4 and A = $23, on the first call of the
+-- initialization at $F6D3. No row entry at $F1DC precedes it, so
+-- every strip of either lane has a launch start before it. The last
+-- such start before the strip then exists by a bounded search.
+--
+-- The first_launch check starts from abstract state and verifies
+-- fourteen a_step hops from the last initialization store. Each
+-- hop is carried to the machine by the soundness of a_step.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, Option, Some, None, [], ◌∷◌, true, false, cond, eqb, leb, ltb, not, inl, inr, refl,
+  ◌+◌, ◌-◌, ◌%◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌<◌, ◌⊎◌, ◌&&◌, ◌||◌
+from std.Path use ap, subst, sym, ◌∙◌
+from native.List use get_or, get_or-replicate, length-replicate, length
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run, step
+from Rattle.dragster.types use
+  lift-State as State, lift-Next as Next, One, Two, Stuck, Kept, Lost, position-Pulse as Pulse
+from Rattle.dragster.specs.Bound use Bound, Wired, vector, machine
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.specs.Position use Initialized
+from Rattle.dragster.specs.Abstract use a_step, Fits, Holds, Keeps, Agrees
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Scope use RasterSafe
+from Rattle.dragster.specs.BeamTime use
+  known, single, hop, first_start, leg0, arrived, first_launch, pointed, launch_edges, settles,
+  cleared, launch_marks, launch_stores
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Console use replay-step, replay-all
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring
+from Rattle.dragster.crate.proofs.Sound use Steps, step-sound
+from Rattle.dragster.crate.proofs.Position use boot-ready
+from Rattle.dragster.crate.proofs.Processor use total
+from Rattle.dragster.crate.proofs.Install use Installed
+from Rattle.dragster.crate.proofs.StartupLock use prefix
+from Rattle.dragster.crate.proofs.BallLaunch use Route, Seen
+from Rattle.dragster.crate.proofs.VerticalFlow use member
+
+-- One instruction on the continuous machine against any abstract
+-- state that holds of it. These follow BallLaunch, where they are
+-- private.
+only : (rom : List ℕ) (keys : Inputs) (a : Cpu) (z : Machine) (before : ℕ → ℕ) (s t : State) →
+  Holds s a → Keeps before s z.ram → a_step rom s ≡ One t →
+  let r = step Machine (bus rom keys) a z in Holds t r.0 × Keeps before t r.1.ram
+only rom keys a z before s t holds kept eq =
+  let w = replay-step Machine rom (device rom keys) (λ m. m.ram) (wiring rom keys) a z in
+  let b : Atari = record { ram = z.ram; heard = 0 } in
+  let q = step Atari (machine rom w.0) a b in
+  let m = (subst (λ n. Steps before n q) eq (step-sound rom w.0 before s a b holds kept)).0 in
+  (subst (Holds t) w.1.0 m.0,subst (Keeps before t) w.1.1 m.1)
+
+abbrev trail : List ℕ → Option State → Route → Option State
+trail rom o [] = o
+trail rom o (e ∷ es) = trail rom (hop rom o e.0 e.1) es
+
+none : (rom : List ℕ) (es : Route) → trail rom None es ≡ None
+none rom [] = refl
+none rom (e ∷ es) = none rom es
+
+alive : (rom : List ℕ) (o : Option State) (es : Route) (t : State) →
+  trail rom o es ≡ Some t → (u : State) × (o ≡ Some u)
+alive rom None es t h = absurd (grind_qf only (h,none rom es))
+alive rom (Some u) es t h = (u,refl)
+
+unhop : (next : Next) (t : State) → single next ≡ Some t → next ≡ One t
+unhop Stuck t h = absurd (grind_qf only h)
+unhop (One u) t h = grind only h
+unhop (Two u v) t h = absurd (grind_qf only h)
+
+gate : (b : Bool) (x : Option State) (t : State) → cond b x None ≡ Some t →
+  (b ≡ true) × (x ≡ Some t)
+gate true x t h = (refl,h)
+gate false x t h = absurd (grind_qf only h)
+
+abbrev Run : List ℕ → (ℕ → Cpu) → (ℕ → ℕ → ℕ) → (ℕ → ℕ) → Type 0
+Run rom cpu ram before = (i : ℕ) (s t : State) → Holds s (cpu i) → Keeps before s (ram i) →
+  a_step rom s ≡ One t → Holds t (cpu (suc i)) × Keeps before t (ram (suc i))
+
+fits : (a : Option ℕ) (x v : ℕ) → Fits a x → known a v ≡ true → x ≡ v
+fits None x v fit ok = absurd (grind_qf only ok)
+fits (Some a) x v fit ok = grind only (fit,ok)
+
+grow : (cpu : ℕ → Cpu) (n : ℕ) (e : ℕ × Bool) (es : Route) →
+  ((cpu n).pc ≡ e.0) × (e.1 ≡ true → (cpu n).x ≡ 4) → Seen cpu (suc n) es → Seen cpu n (e ∷ es)
+grow cpu n e es head tail zero lt =
+  (ap (λ i. (cpu i).pc) omega ∙ head.0,λ on. ap (λ i. (cpu i).x) omega ∙ head.1 on)
+grow cpu n e es head tail (suc i) lt =
+  subst (λ m. ((cpu m).pc ≡ (get_or es i (0,false)).0) ×
+    ((get_or es i (0,false)).1 ≡ true → (cpu m).x ≡ 4)) omega (tail i (omega only lt))
+
+along : (rom : List ℕ) (cpu : ℕ → Cpu) (ram : ℕ → ℕ → ℕ) (before : ℕ → ℕ) →
+  Run rom cpu ram before → (es : Route) (n : ℕ) (s t : State) →
+  Holds s (cpu n) → Keeps before s (ram n) → trail rom (Some s) es ≡ Some t →
+  Holds t (cpu (n + length es)) × Keeps before t (ram (n + length es)) × Seen cpu n es
+along rom cpu ram before go [] n s t h k eq =
+  let same : s ≡ t = grind only eq in
+  (subst (λ u. Holds u (cpu (n + 0))) same (subst (λ j. Holds s (cpu j)) omega h),
+   subst (λ u. Keeps before u (ram (n + 0))) same (subst (λ j. Keeps before s (ram j)) omega k),
+   λ j lt. absurd (omega only lt))
+along rom cpu ram before go (e ∷ es) n s t h k eq =
+  let test = eqb s.pc e.0 && (not e.1 || known s.x 4) in
+  let u = alive rom (hop rom (Some s) e.0 e.1) es t eq in
+  let g = gate test (single (a_step rom s)) u.0 u.1 in
+  let next = go n s u.0 h k (unhop (a_step rom s) u.0 g.1) in
+  let rest = along rom cpu ram before go es (suc n) u.0 t next.0 next.1
+    (subst (λ o. trail rom o es ≡ Some t) u.1 eq) in
+  (subst (λ j. Holds t (cpu j)) omega rest.0,
+   subst (λ j. Keeps before t (ram j)) omega rest.1,
+   grow cpu n e es (h.0 ∙ grind only g.0,λ on. fits s.x (cpu n).x 4 h.2 (grind_qf only (g.0,on))) rest.2)
+
+moves : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (before : ℕ → ℕ) →
+  Bound rom → c.pc ≡ vector rom → Wired c →
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  Run rom (λ i. (r i).0) (λ i. (r i).1.ram) before
+moves rom keys c d before bound reset wired i s t h k eq =
+  let b = bus rom keys in let r = λ (j : ℕ). run Machine b j c d in
+  let a = (r i).0 in let z = (r i).1 in
+  let j = join Machine b i 1 (suc i) c d omega (total rom keys c d bound reset wired i) in
+  let cpu : (run Machine b 1 a z).0 ≡ (step Machine b a z).0 = grind only in
+  let dev : (run Machine b 1 a z).1 ≡ (step Machine b a z).1 = grind only in
+  let m = only rom keys a z before s t h k eq in
+  (subst (Holds t) (sym (j.0 ∙ cpu)) m.0,
+   subst (λ q. Keeps before t q.ram) (sym (j.1 ∙ dev)) m.1)
+
+-- Bounds on every address of a path, by evaluation of the literal list.
+abbrev ranged : Route → ℕ → ℕ → Bool
+ranged [] lo hi = true
+ranged (e ∷ es) lo hi = leb lo e.0 && leb e.0 hi && ranged es lo hi
+
+within : (es : Route) (lo hi k : ℕ) → ranged es lo hi ≡ true → k < length es →
+  let p = (get_or es k (0,false)).0 in (lo ≤ p) × (p ≤ hi)
+within [] lo hi k ok len = absurd (omega only len)
+within (e ∷ es) lo hi zero ok len = (grind only ok,grind only ok)
+within (e ∷ es) lo hi (suc k) ok len = within es lo hi k (grind_qf only ok) (omega only len)
+
+-- The addresses that first_launch asks of its fourteen hops. They are
+-- the arguments of leg0, in order.
+abbrev pub path0 : Route
+path0 = [(0xF6DB,false), (0xF6DD,false), (0xF6DF,false), (0xF6E1,false), (0xF6E3,false), (0xF6E5,false), (0xF6E7,false), (0xF6E9,false), (0xF6EB,false), (0xF6ED,false), (0xF6EE,false), (0xF6F0,false), (0xF6F1,false), (0xF6F3,false)]
+
+-- The registers are bytes throughout the checked reset prefix.
+bytes : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  c.pc ≡ vector rom → Wired c → Initialized rom → (i : ℕ) → i < 1056 →
+  Wired (run Machine (bus rom keys) i c d).0
+bytes rom keys c d reset wired init i lt =
+  let along = replay-all Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) 1056 c d in
+  let b : Atari = record { ram = d.ram; heard = 0 } in
+  let ok = init.1 along.0 c b
+    (reset,tt,tt,tt,tt,tt,tt,tt,tt,tt,wired.0,wired.1,wired.2,wired.3)
+    (length-replicate 128 Kept,λ j small. subst (λ cell. Agrees cell (b.ram j) (b.ram j))
+      (sym (get_or-replicate Kept Lost 128 small)) refl) in
+  subst Wired (along.1 i (omega only lt)).0 (ok.8 i lt)
+
+land : (o : Option State) → arrived o ≡ true →
+  (t : State) × (o ≡ Some t) × (t.pc ≡ 0xF4E9) × (known t.x 4 ≡ true) × (known t.a 0x23 ≡ true)
+land None h = absurd (grind_qf only h)
+land (Some t) h = (t,refl,grind only h,grind_qf only h,grind_qf only h)
+
+abbrev pub Start : (ℕ → Cpu) → ℕ → Type 0
+Start cpu j = ((cpu j).pc ≡ 0xF4E9) × ((cpu j).x ≡ 4)
+
+-- Instruction 1069 of every cold run is HMCLR at $F4E9 with X = 4
+-- and A = $23. No instruction from 1056 through 1069 is at $F1DC.
+pub first : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → first_launch rom ≡ true →
+  let cpu = λ (i : ℕ). (run Machine (bus rom keys) i c d).0 in
+  Start cpu 1069 × ((cpu 1069).a ≡ 0x23) ×
+  ((m : ℕ) → 1056 ≤ m → m ≤ 1069 → (cpu m).pc ≢ 0xF1DC)
+first rom keys c d bound reset wired init check =
+  let b = bus rom keys in let r = λ (i : ℕ). run Machine b i c d in
+  let cpu = λ (i : ℕ). (r i).0 in let ram = λ (i : ℕ). (r i).1.ram in
+  let v : Pulse = record { pc = 0xF6DB; indexed = true; base = 37; value = 1; x = 0; y = 1 } in
+  let ready = boot-ready Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) init d c
+    reset wired 1055 omega v refl in
+  let w = bytes rom keys c d reset wired init 1055 omega in
+  let start : Holds first_start (cpu 1055) =
+    (ready.1,ready.2,ready.3,tt,tt,tt,tt,tt,tt,tt,w.0,w.1,w.2,w.3) in
+  let keeps : Keeps (ram 1055) first_start (ram 1055) =
+    (length-replicate 128 Kept,λ i lt. subst (λ cell. Agrees cell (ram 1055 i) (ram 1055 i))
+      (sym (get_or-replicate Kept Lost 128 lt)) refl) in
+  let go = moves rom keys c d (ram 1055) bound reset wired in
+  let l = land (leg0 rom) check in
+  let e : trail rom (Some first_start) path0 ≡ Some l.0 = l.1 in
+  let a = along rom cpu ram (ram 1055) go path0 1055 first_start l.0 start keeps e in
+  let sum : 1055 + length path0 ≡ 1069 = refl in
+  let end : Holds l.0 (cpu 1069) = subst (λ i. Holds l.0 (cpu i)) sum a.0 in
+  ((end.0 ∙ l.2,fits l.0.x (cpu 1069).x 4 end.2 l.3),fits l.0.a (cpu 1069).a 0x23 end.1 l.4,
+   λ m lo hi at.
+     let split : (m ≤ 1068) ⊎ (m ≡ 1069) = omega only hi in
+     elim split [
+       inl early ↦
+         let k = m - 1055 in
+         let same : 1055 + k ≡ m = omega only lo in
+         let p = ap (λ i. (cpu i).pc) (sym same) ∙ (a.2 k (omega only (lo,early))).0 in
+         let q = within path0 0xF6DB 0xF6F3 k refl (omega only (lo,early)) in
+         omega only (at,p,q.0)
+     | inr last ↦ omega only (ap (λ i. (cpu i).pc) (sym last) ∙ at,end.0,l.2) ])
+
+-- The row entry of the strip follows $F1DC, which the cold run first
+-- reaches after instruction 1069.
+pub before : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → first_launch rom ≡ true →
+  (j n x : ℕ) (h : Installed rom keys c d j n x) →
+  let b = bus rom keys in let s = run Machine b j c d in let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let cpu = λ (i : ℕ). (run Machine b i c d).0 in
+  (1070 < j + (h.0.3 clean over).0) × Start cpu 1069 × ((cpu 1069).a ≡ 0x23)
+before rom keys c d bound reset wired init check j n x h clean over =
+  let b = bus rom keys in
+  let row = h.0.5 clean over in let k = row.2 in
+  let call = join Machine b j k (j + k) c d refl (total rom keys c d bound reset wired j) in
+  let at : (run Machine b (j + k) c d).0.pc ≡ 0xF1DC = ap (λ z. z.pc) call.0 ∙ row.4 in
+  let start = prefix rom keys c d reset wired init (j + k) at in
+  let f = first rom keys c d bound reset wired init check in
+  let split : (1069 < j + k) ⊎ (j + k ≤ 1069) = omega in
+  elim split [
+    inl late ↦ (omega only (late,row.3),f.0,f.1)
+  | inr early ↦ absurd (f.2 (j + k) start early at) ]
+
+-- The last start of a positioning pass with X = 4 in a closed range.
+abbrev pub Latest : (ℕ → Cpu) → ℕ → ℕ → Type 0
+Latest cpu lo hi =
+  (q : ℕ) × (lo ≤ q) × (q ≤ hi) × Start cpu q × ((m : ℕ) → q < m → m ≤ hi → Start cpu m → ⊥)
+
+search : (cpu : ℕ → Cpu) (lo n : ℕ) → Start cpu lo → Latest cpu lo (lo + n)
+search cpu lo zero h = (lo,omega,omega,h,λ m a b s. absurd (omega only (a,b)))
+search cpu lo (suc n) h =
+  let e = lo + suc n in
+  let o = search cpu lo n h in
+  let keep : (Start cpu e → ⊥) → Latest cpu lo e = λ no.
+    (o.0,o.1,omega only o.2,o.3,λ m a b s.
+      let split : (m ≤ lo + n) ⊎ (m ≡ e) = omega only b in
+      elim split [
+        inl early ↦ o.4 m a early s
+      | inr here ↦ no (subst (Start cpu) here s) ]) in
+  let pcs : ((cpu e).pc ≡ 0xF4E9) ⊎ ((cpu e).pc ≢ 0xF4E9) = omega in
+  let xs : ((cpu e).x ≡ 4) ⊎ ((cpu e).x ≢ 4) = omega in
+  elim pcs [
+    inl p ↦ elim xs [
+      inl x ↦ (e,omega,omega,(p,x),λ m a b s. absurd (omega only (a,b)))
+    | inr other ↦ keep (λ s. other s.1) ]
+  | inr other ↦ keep (λ s. other s.0) ]
+
+-- For each strip of either lane, under the clean and over premises of
+-- its frame: the last HMCLR at $F4E9 with X = 4 before the row entry.
+-- It is no earlier than instruction 1069 and none follows it there.
+pub latest : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → first_launch rom ≡ true →
+  (j n x : ℕ) (h : Installed rom keys c d j n x) →
+  let b = bus rom keys in let s = run Machine b j c d in let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let cpu = λ (i : ℕ). (run Machine b i c d).0 in
+  let i = (h.0.3 clean over).0 in
+  (q : ℕ) × (1069 ≤ q) × (q < j + i) × Start cpu q ×
+    ((m : ℕ) → q < m → m < j + i → Start cpu m → ⊥)
+latest rom keys c d bound reset wired init check j n x h clean over =
+  let cpu = λ (i : ℕ). (run Machine (bus rom keys) i c d).0 in
+  let i = (h.0.3 clean over).0 in
+  let f = before rom keys c d bound reset wired init check j n x h clean over in
+  let gap = j + i - 1070 in
+  let o = search cpu 1069 gap f.1 in
+  (o.0,o.1,omega only (o.2,f.0),o.3,λ m lo hi. o.4 m lo (omega only (hi,f.0)))
+
+-- The raster monitor already makes this check. Its member for
+-- instruction 1055 stands at $F6DB, where launch_at asks first_launch.
+pick : (p : ℕ) (a b c d e path : Bool) → p ≡ 0xF6DB →
+  (a && b && c && d && e && (not (eqb p 0xF6DB) || path)) ≡ true → path ≡ true
+pick p a b c d e path at ok = grind only (at,ok)
+
+pub checked : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom →
+  first_launch rom ≡ true
+checked rom keys c d bound reset wired init safe =
+  let g = (member rom keys c d bound reset wired init safe 1055 omega).0 in
+  let s = g.0 in
+  let v : Pulse = record { pc = 0xF6DB; indexed = true; base = 37; value = 1; x = 0; y = 1 } in
+  let ready = boot-ready Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) init d c
+    reset wired 1055 omega v refl in
+  let here : s.pc ≡ 0xF6DB = sym g.1.0 ∙ ready.1 in
+  pick s.pc (pointed s) (launch_edges s.pc (known s.x 4) (a_step rom s))
+    (settles (a_step rom (cleared s))) (launch_marks rom s) (launch_stores rom s)
+    (first_launch rom) here g.2.8

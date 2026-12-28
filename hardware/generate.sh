@@ -14,6 +14,9 @@ modules+=(PlayerPrefix RasterCircuit RasterCommands StartupPad ReadDirection Bra
 modules+=(RasterHistory RasterEntry Opponents DisplayAccess DisplayCells BallShape VideoMixer DigitCircuit)
 modules+=(BallReset BallMotion BallWheel BallRelays BallCircuit HeldInstruction HeldFetch)
 modules+=(BallWrites BallStorage BallPath BallHistory BallEnable RegisterNet PadNet)
+modules+=(BallLaunch BallLaunchCycle BallBefore BallPass Ball387 BallPassHit BallSeedTiming)
+modules+=(BallCarry BallCompare BallHmbl BallLows BallWave BallBus BallAny BallEarly)
+modules+=(BallRaster BallLoad BallScans BallPrior BallWarm BallSeed)
 for module in "${modules[@]}"; do
     if [[ -e proofs/$module.antt ]] || grep -qx "pub mod $module" proofs/Lib.antt; then
         echo "Use a clean checkout. Found $module" >&2

@@ -1,0 +1,160 @@
+-- The ball line waveform from two adjacent Blank rows and the raster
+-- clock. Coordinates are relative to the first sample of the ball
+-- line b(a+t), 0 <= t <= 456:
+--   previous Blank row  w  u = b(a-452+u)   (its tail u = 452+t is t < 4)
+--   current  Blank row  w' u = b(a+4+u)     (u = t-4 is t >= 4)
+-- The previous row may be late or not: at u >= 452 both releases
+-- (17 and 19, i.e. thresholds 68 and 76 at u/2) have passed.
+-- The current row decides 2286: not late gives BallCarry's signal
+-- (threshold 140), late gives its later form (threshold 156).
+--
+-- 2057 and 693 come from RasterCircuit.Clock at the shifted origin
+-- T = t+8, where s.beam(t+8) = b(a+t) and the raster phase index is
+-- T-4 = t+4. No other timing or physical fact is assumed.
+--
+-- The remaining components are the expected inputs, used directly:
+--   387 low on the line (Plain, Rest), 387 low after 205 (Struck),
+--   and the 420 window 28 <= t < 36 (Line).
+-- The 420-off fact needed for BallCarry Phase at t%8 = 1 is not
+-- assumed for Plain/Struck: it is the sample point of Blank.Group
+-- (u = 8i+5), which is false on a not-late current row and at
+-- group 56 of the previous row regardless of its lateness.
+-- Line needs no Blank row, and Rest needs no clock.
+from RattleGenerated.Prelude use
+  Bool, ℕ, false, true, eqb, leb, ltb, inl, inr,
+  ◌⊎◌, ◌&&◌, ◌||◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌≤◌, ◌<◌, ◌≡◌
+from std.Path use ap, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Blank use Row as BlankRow, waveform
+from Rattle.dragster.crate.proofs.Positioning use Setup
+from Rattle.dragster.crate.proofs.RasterCircuit use
+  Clock as RasterClock, Phase as RasterPhase
+from Rattle.dragster.crate.proofs.BallCarry use Plain as CarryPlain, Struck as CarryStruck
+from Rattle.dragster.crate.proofs.BallCompare use Line as CompareLine
+
+-- BallCompare's Rest, restated (it is not exported there).
+abbrev pub Rest : Pads → ℕ → Type 0
+Rest b a = (t : ℕ) → t ≤ 456 → let v = b (a + t) in
+  (v 2286 ≡ ((ltb t 4 || leb 156 t) && eqb (t % 2) 1)) × (v 387 ≡ false)
+
+-- BallCarry's Phase, restated (it is not exported there).
+abbrev pub Phase : Wire → ℕ → Type 0
+Phase v t = (v 2057 ≡ eqb (t % 8 / 2) 0) ×
+  (v 2057 ≡ true → v 693 ≡ false) × (t % 8 ≡ 1 → v 420 ≡ false)
+
+-- 2286 on a not-late current row is BallCarry's signal.
+pub waveSignal : (b : Pads) (a : ℕ) (latePrev : Bool) → 452 ≤ a →
+  BlankRow latePrev (λ t. b (a - 452 + t)) → BlankRow false (λ t. b (a + 4 + t)) →
+  (t : ℕ) → t ≤ 456 → b (a + t) 2286 ≡ ((ltb t 4 || leb 140 t) && eqb (t % 2) 1)
+waveSignal b a latePrev lo prev curr t hi =
+  let cases : (t < 4) ⊎ (4 ≤ t) = omega in
+  elim cases [
+    inl early ↦
+      let eq : b (a + t) ≡ b (a - 452 + (452 + t)) =
+        ap b (omega only (lo, early)) in
+      let clk = waveform latePrev (λ u. b (a - 452 + u)) prev (452 + t)
+        (omega only early) in
+      grind only (eq, clk, early)
+  | inr late ↦
+      let eq : b (a + t) ≡ b (a + 4 + (t - 4)) =
+        ap b (omega only late) in
+      let clk = waveform false (λ u. b (a + 4 + u)) curr (t - 4) (omega only hi) in
+      grind only (eq, clk, late) ]
+
+-- 2286 on a late current row is BallCarry's later form.
+pub waveLater : (b : Pads) (a : ℕ) (latePrev : Bool) → 452 ≤ a →
+  BlankRow latePrev (λ t. b (a - 452 + t)) → BlankRow true (λ t. b (a + 4 + t)) →
+  (t : ℕ) → t ≤ 456 → b (a + t) 2286 ≡ ((ltb t 4 || leb 156 t) && eqb (t % 2) 1)
+waveLater b a latePrev lo prev curr t hi =
+  let cases : (t < 4) ⊎ (4 ≤ t) = omega in
+  elim cases [
+    inl early ↦
+      let eq : b (a + t) ≡ b (a - 452 + (452 + t)) =
+        ap b (omega only (lo, early)) in
+      let clk = waveform latePrev (λ u. b (a - 452 + u)) prev (452 + t)
+        (omega only early) in
+      grind only (eq, clk, early)
+  | inr late ↦
+      let eq : b (a + t) ≡ b (a + 4 + (t - 4)) =
+        ap b (omega only late) in
+      let clk = waveform true (λ u. b (a + 4 + u)) curr (t - 4) (omega only hi) in
+      grind only (eq, clk, late) ]
+
+-- The raster phase at a ball sample, from the clock at T = t+8.
+pub raster : (b : Pads) (a : ℕ) (s : Setup) → RasterClock s →
+  ((t : ℕ) → s.beam (t + 8) ≡ b (a + t)) →
+  (t : ℕ) → RasterPhase (b (a + t)) (t + 4)
+raster b a s clk at t =
+  let e : t + 8 - 4 ≡ t + 4 = omega in
+  subst (λ v. RasterPhase v (t + 4)) (at t)
+    (subst (λ k. RasterPhase (s.beam (t + 8)) k) e (clk (t + 8) omega))
+
+-- BallCarry's Phase from the raster clock and the expected
+-- 420-off input at t%8 = 1. The 2057 and 693 components are the
+-- raster phase at t+4: 2057 at t%8 in {0,1}, 693 at t%8 in {4,5}.
+pub phase : (b : Pads) (a : ℕ) (s : Setup) → RasterClock s →
+  ((t : ℕ) → s.beam (t + 8) ≡ b (a + t)) →
+  ((t : ℕ) → t ≤ 456 → t % 8 ≡ 1 → b (a + t) 420 ≡ false) →
+  (t : ℕ) → t ≤ 456 → Phase (b (a + t)) t
+phase b a s clk at off t hi =
+  let p = raster b a s clk at t in
+  (grind only p.2, λ on. grind only (p.2, p.3, on), λ e. off t hi e)
+
+-- That 420-off fact is already in the two Blank rows when the
+-- current row is not late: t%8 = 1 is a group sample u = 8i+5
+-- (i = 56 of the previous row for t = 1, i = (t-4)/8 of the
+-- current row for t >= 9), and Group gives 420 = late && i = 3.
+pub off420 : (b : Pads) (a : ℕ) (latePrev : Bool) → 452 ≤ a →
+  BlankRow latePrev (λ t. b (a - 452 + t)) → BlankRow false (λ t. b (a + 4 + t)) →
+  (t : ℕ) → t ≤ 456 → t % 8 ≡ 1 → b (a + t) 420 ≡ false
+off420 b a latePrev lo prev curr t hi e =
+  let cases : (t < 4) ⊎ (4 ≤ t) = omega in
+  elim cases [
+    inl early ↦
+      let g = (prev.0.1 56 omega).2 in
+      ap (λ j. b j 420) (omega only (lo, early, e)) ∙ g ∙ grind
+  | inr late ↦
+      let g = (curr.0.1 ((t - 4) / 8) (omega only (late, hi, e))).2 in
+      ap (λ j. b j 420) (omega only (late, hi, e)) ∙ g ∙ grind ]
+
+-- Plain: signal, phase, and 387 low on the whole line.
+pub plain : (b : Pads) (a : ℕ) (latePrev : Bool) → 452 ≤ a →
+  BlankRow latePrev (λ t. b (a - 452 + t)) → BlankRow false (λ t. b (a + 4 + t)) →
+  (s : Setup) → RasterClock s → ((t : ℕ) → s.beam (t + 8) ≡ b (a + t)) →
+  ((t : ℕ) → t ≤ 456 → b (a + t) 387 ≡ false) →
+  CarryPlain b a
+plain b a latePrev lo prev curr s clk at off387 t hi =
+  (phase b a s clk at (off420 b a latePrev lo prev curr) t hi,
+   waveSignal b a latePrev lo prev curr t hi,
+   off387 t hi)
+
+-- Struck: signal, phase, and 387 low after the stroke sample 205.
+pub struck : (b : Pads) (a : ℕ) (latePrev : Bool) → 452 ≤ a →
+  BlankRow latePrev (λ t. b (a - 452 + t)) → BlankRow false (λ t. b (a + 4 + t)) →
+  (s : Setup) → RasterClock s → ((t : ℕ) → s.beam (t + 8) ≡ b (a + t)) →
+  ((t : ℕ) → t ≤ 456 → 205 < t → b (a + t) 387 ≡ false) →
+  CarryStruck b a
+struck b a latePrev lo prev curr s clk at off387 t hi =
+  (phase b a s clk at (off420 b a latePrev lo prev curr) t hi,
+   waveSignal b a latePrev lo prev curr t hi,
+   λ gt. off387 t hi gt)
+
+-- Line: the two raster phases and the expected 420 window.
+-- No Blank row is needed.
+pub line : (b : Pads) (a : ℕ) (s : Setup) → RasterClock s →
+  ((t : ℕ) → s.beam (t + 8) ≡ b (a + t)) →
+  ((t : ℕ) → t ≤ 456 → b (a + t) 420 ≡ (leb 28 t && ltb t 36)) →
+  CompareLine b a
+line b a s clk at win t hi =
+  let p = raster b a s clk at t in
+  (grind only p.2, grind only p.3, win t hi)
+
+-- Rest: the later 2286 form and 387 low on the whole line.
+-- No raster clock is needed.
+pub rest : (b : Pads) (a : ℕ) (latePrev : Bool) → 452 ≤ a →
+  BlankRow latePrev (λ t. b (a - 452 + t)) → BlankRow true (λ t. b (a + 4 + t)) →
+  ((t : ℕ) → t ≤ 456 → b (a + t) 387 ≡ false) →
+  Rest b a
+rest b a latePrev lo prev curr off387 t hi =
+  (waveLater b a latePrev lo prev curr t hi, off387 t hi)

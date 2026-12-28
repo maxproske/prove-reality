@@ -1,0 +1,186 @@
+-- The clock of the ball launch. From any HMCLR at $F4E9 with X = 4,
+-- whatever the phase on entry, STY WSYNC at $F4ED holds the processor.
+-- Everything after its release is a fixed number of cycles: the second
+-- WSYNC write ends 53 cycles later, RESBL 33 cycles after the second
+-- release and HMOVE 79 cycles after it.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use Bool, List, ℕ, true, false, refl, ◌+◌, ◌≤◌, ◌≡◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use Bus, run
+from Rattle.dragster.specs.Position use DelayCode
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Overlay use fixed, same
+from Rattle.dragster.crate.proofs.Processor use total
+from Rattle.dragster.crate.proofs.VerticalSync use stamp, times
+from Rattle.dragster.crate.proofs.BallLaunch use Flow, launch
+
+abbrev route : List ℕ → Inputs → Bus Machine
+route rom keys = fixed Machine (bus rom keys)
+
+-- Evaluate a stretch on the certified bytes with the given registers
+-- and clock, then return to the cartridge bus and the actual state.
+pin : (rom : List ℕ) (keys : Inputs) (code : DelayCode rom) (c : Cpu) (d : Machine)
+  (pc x y phase : ℕ) (hold : Bool) (R : Bus Machine → Cpu → Machine → Type 0) →
+  c.pc ≡ pc → c.x ≡ x → c.y ≡ y → d.beam.phase ≡ phase → d.beam.hold ≡ hold →
+  R (route rom keys) (record c { pc = pc; x = x; y = y })
+    (record d { beam = record d.beam { phase = phase; hold = hold } }) →
+  R (bus rom keys) c d
+pin rom keys code c d pc x y phase hold R op index count at stop h =
+  let cpu : record c { pc = pc; x = x; y = y } ≡ c =
+    ap (λ k. record c { pc = k; x = x; y = y }) (sym op) ∙
+    ap (λ k. record c { x = k; y = y }) (sym index) ∙ ap (λ k. record c { y = k }) (sym count) in
+  let machine : record d { beam = record d.beam { phase = phase; hold = hold } } ≡ d =
+    ap (λ k. record d { beam = record d.beam { phase = k; hold = hold } }) (sym at) ∙
+    ap (λ k. record d { beam = record d.beam { hold = k } }) (sym stop) in
+  let overlay = same Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) code in
+  subst (λ b. R b c d) overlay
+    (subst (R (route rom keys) c) machine
+      (subst (λ u. R (route rom keys) u (record d { beam = record d.beam { phase = phase; hold = hold } })) cpu h))
+
+-- STY WSYNC at $F4ED, from any phase and with or without a pending hold.
+abbrev Sync : Bus Machine → Cpu → Machine → Type 0
+Sync b c d = (run Machine b 1 c d).1.beam.hold ≡ true
+
+sync : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Sync (route rom keys) (record c { pc = 0xF4ED; x = 4 }) d
+sync rom keys c d = refl
+
+-- STY COLUBK at $F4EF waits for the line boundary. Its three cycles
+-- end at phase 3, whatever the phase of the hold.
+abbrev Wake : Bus Machine → Cpu → Machine → Type 0
+Wake b c d =
+  let r = run Machine b 1 c d in
+  (r.1.beam.phase ≡ 3) × (r.1.beam.hold ≡ false) × (r.1.beam.now ≡ release d.beam + 3)
+
+wake : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Wake (route rom keys) (record c { pc = 0xF4EF; x = 4 })
+    (record d { beam = record d.beam { hold = true } })
+wake rom keys c d = (omega, refl, omega)
+
+-- CLC at $F4F1 through CMP #$0F: 14 instructions and 30 cycles, for
+-- any accumulator and either decimal flag.
+abbrev Head : Bus Machine → Cpu → Machine → Type 0
+Head b c d =
+  let r = run Machine b 14 c d in
+  (r.1.beam.phase ≡ 33) × (r.1.beam.hold ≡ false) × (r.1.beam.now ≡ d.beam.now + 30)
+
+head : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (dec : Bool) →
+  Head (route rom keys) (record c { pc = 0xF4F1; x = 4; decimal = dec })
+    (record d { beam = record d.beam { phase = 3; hold = false } })
+head rom keys c d true = (refl, refl, omega)
+head rom keys c d false = (refl, refl, omega)
+
+-- The branch at $F504 is taken on the launch. A fall-through would be
+-- at $F506 after one instruction.
+abbrev Tail : Bus Machine → Cpu → Machine → Type 0
+Tail b c d =
+  let r = run Machine b 6 c d in
+  (run Machine b 1 c d).0.pc ≡ 0xF509 →
+  (r.1.beam.phase ≡ 46) × (r.1.beam.hold ≡ false) × (r.1.beam.now ≡ d.beam.now + 13)
+
+tail : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Tail (route rom keys) (record c { pc = 0xF504; x = 4 })
+    (record d { beam = record d.beam { phase = 33; hold = false } })
+tail rom keys c d = go c.carry
+  where
+    go : (carry : Bool) →
+      Tail (route rom keys) (record c { pc = 0xF504; x = 4; carry = carry })
+        (record d { beam = record d.beam { phase = 33; hold = false } })
+    go true pc = let bad : 0xF506 ≡ 0xF509 = pc in absurd (omega only bad)
+    go false pc = (refl, refl, omega)
+
+-- From the HMBL store with Y = 5: the WSYNC write ends at phase 53,
+-- the six passes of the loop and the RESBL store take 33 cycles from
+-- its release, and HMOVE ends 79 cycles from it.
+abbrev Pass : Bus Machine → Cpu → Machine → Type 0
+Pass b c d =
+  let one = (run Machine b 1 c d).1.beam in
+  let two = (run Machine b 2 c d).1.beam in
+  (one.now ≡ d.beam.now + 4) × (two.now ≡ d.beam.now + 7) ×
+  (two.hold ≡ true) × (two.phase ≡ 53) ×
+  ((run Machine b 15 c d).1.beam.now ≡ release two + 33) ×
+  ((run Machine b 22 c d).1.beam.now ≡ release two + 49) ×
+  ((run Machine b 23 c d).1.beam.now ≡ release two + 79)
+
+pass : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (dec : Bool) →
+  Pass (route rom keys) (record c { pc = 0xF50F; x = 4; y = 5; decimal = dec })
+    (record d { beam = record d.beam { phase = 46; hold = false } })
+pass rom keys c d true = (omega, omega, refl, refl, omega, omega, omega)
+pass rom keys c d false = (omega, omega, refl, refl, omega, omega, omega)
+
+abbrev pub Cycle : List ℕ → Inputs → Cpu → Machine → ℕ → Type 0
+Cycle rom keys c d j =
+  let beam = λ (i : ℕ). (run Machine (bus rom keys) i c d).1.beam in
+  let at = stamp rom keys c d in
+  let first = release (beam (j + 3)) in
+  let second = release (beam (j + 26)) in
+  ((beam (j + 3)).hold ≡ true) ×
+  (at (j + 24) ≡ first + 50) × (at (j + 25) ≡ first + 53) ×
+  ((beam (j + 26)).hold ≡ true) × ((beam (j + 26)).phase ≡ 53) ×
+  (second ≡ first + 76) ×
+  (at (j + 38) ≡ second + 33) × (at (j + 45) ≡ second + 49) × (at (j + 46) ≡ second + 79)
+
+-- Every launch has the same clock from its first release onward.
+pub cycle : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Flow rom keys c d →
+  DelayCode rom →
+  let cpu = λ (i : ℕ). (run Machine (bus rom keys) i c d).0 in
+  (j : ℕ) → 1028 ≤ j → (cpu j).pc ≡ 0xF4E9 → (cpu j).x ≡ 4 → Cycle rom keys c d j
+cycle rom keys c d f code j late at ball =
+  let b = bus rom keys in let r = λ (i : ℕ). run Machine b i c d in
+  let l = (launch rom keys c d f j late at ball).0 in
+  let fine = total rom keys c d f.0 f.1 f.2 in
+  let t = (times rom keys c d f.0 f.1 f.2).0 in
+  let go = pin rom keys code in
+  let shift = λ (i k n : ℕ). join Machine b (j + i) k (j + n) c d in
+  let s2 = l.0 2 omega in let s3 = l.0 3 omega in let s4 = l.0 4 omega in
+  let s18 = l.0 18 omega in let s19 = l.0 19 omega in
+  let s24 : ((r (j + 24)).0.pc ≡ 0xF50F) × ((r (j + 24)).0.x ≡ 4) =
+    (ap (λ i. (r i).0.pc) omega ∙ (l.1 0 omega).0, ap (λ i. (r i).0.x) omega ∙ (l.1 0 omega).1 refl) in
+  let a = go (r (j + 2)).0 (r (j + 2)).1 0xF4ED 4 (r (j + 2)).0.y
+    (r (j + 2)).1.beam.phase (r (j + 2)).1.beam.hold Sync s2.0 (s2.1 refl) refl refl refl
+    (sync rom keys (r (j + 2)).0 (r (j + 2)).1) in
+  let j3 = shift 2 1 3 omega (fine (j + 2)) in
+  let held : (r (j + 3)).1.beam.hold ≡ true = ap (λ z. z.beam.hold) j3.1 ∙ a in
+  let w = go (r (j + 3)).0 (r (j + 3)).1 0xF4EF 4 (r (j + 3)).0.y
+    (r (j + 3)).1.beam.phase true Wake s3.0 (s3.1 refl) refl refl held
+    (wake rom keys (r (j + 3)).0 (r (j + 3)).1) in
+  let j4 = shift 3 1 4 omega (fine (j + 3)) in
+  let h = go (r (j + 4)).0 (r (j + 4)).1 0xF4F1 4 (r (j + 4)).0.y 3 false Head
+    s4.0 (s4.1 refl) refl (ap (λ z. z.beam.phase) j4.1 ∙ w.0) (ap (λ z. z.beam.hold) j4.1 ∙ w.1)
+    (head rom keys (r (j + 4)).0 (r (j + 4)).1 (r (j + 4)).0.decimal) in
+  let j18 = shift 4 14 18 omega (fine (j + 4)) in
+  let j19 = shift 18 1 19 omega (fine (j + 18)) in
+  let e = go (r (j + 18)).0 (r (j + 18)).1 0xF504 4 (r (j + 18)).0.y 33 false Tail
+    s18.0 (s18.1 refl) refl (ap (λ z. z.beam.phase) j18.1 ∙ h.0) (ap (λ z. z.beam.hold) j18.1 ∙ h.1)
+    (tail rom keys (r (j + 18)).0 (r (j + 18)).1) (sym (ap (λ v. v.pc) j19.0) ∙ s19.0) in
+  let j24 = shift 18 6 24 omega (fine (j + 18)) in
+  let p = go (r (j + 24)).0 (r (j + 24)).1 0xF50F 4 5 46 false Pass
+    s24.0 s24.1 l.5 (ap (λ z. z.beam.phase) j24.1 ∙ e.0) (ap (λ z. z.beam.hold) j24.1 ∙ e.1)
+    (pass rom keys (r (j + 24)).0 (r (j + 24)).1 (r (j + 24)).0.decimal) in
+  let j25 = ap (λ z. z.beam) (shift 24 1 25 omega (fine (j + 24))).1 in
+  let j26 = ap (λ z. z.beam) (shift 24 2 26 omega (fine (j + 24))).1 in
+  let j39 = ap (λ z. z.beam.now) (shift 24 15 39 omega (fine (j + 24))).1 in
+  let j46 = ap (λ z. z.beam.now) (shift 24 22 46 omega (fine (j + 24))).1 in
+  let j47 = ap (λ z. z.beam.now) (shift 24 23 47 omega (fine (j + 24))).1 in
+  let n4 = ap (λ z. z.beam.now) j4.1 ∙ w.2 in
+  let n18 = ap (λ z. z.beam.now) j18.1 ∙ h.2 in
+  let n24 = ap (λ z. z.beam.now) j24.1 ∙ e.2 in
+  let n25 = ap (λ z. z.now) j25 ∙ p.0 in
+  let n26 = ap (λ z. z.now) j26 ∙ p.1 in
+  let hold26 : (r (j + 26)).1.beam.hold ≡ true = ap (λ z. z.hold) j26 ∙ p.2 in
+  let phase26 : (r (j + 26)).1.beam.phase ≡ 53 = ap (λ z. z.phase) j26 ∙ p.3 in
+  let second = ap release j26 in
+  let line : release (r (j + 26)).1.beam ≡ (r (j + 26)).1.beam.now + 23 =
+    grind only (hold26, phase26) in
+  let hop = λ (i k : ℕ) (e : suc (j + i) ≡ j + k). t (j + i) ∙ ap (λ n. (r n).1.beam.now) e in
+  (held,
+   hop 24 25 omega ∙ omega only (n4, n18, n24, n25),
+   hop 25 26 omega ∙ omega only (n4, n18, n24, n26),
+   hold26, phase26,
+   omega only (line, n4, n18, n24, n26),
+   hop 38 39 omega ∙ j39 ∙ p.4 ∙ sym (ap (λ v. v + 33) second),
+   hop 45 46 omega ∙ j46 ∙ p.5 ∙ sym (ap (λ v. v + 49) second),
+   hop 46 47 omega ∙ j47 ∙ p.6 ∙ sym (ap (λ v. v + 79) second))

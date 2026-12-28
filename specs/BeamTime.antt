@@ -330,6 +330,202 @@ ball_at rom s =
   (not (eqb s.pc 0xF200) || known s.y 255) &&
   score_edges s.pc (a_step rom s) && row_edges s.pc (a_step rom s)
 
+-- Decimal mode is on only from the SED at $F348 through the CLD at
+-- $F35C. Assume a clear flag outside and require it of every successor
+-- that is outside, whatever else the search has forgotten.
+abbrev pub binary : ℕ → Bool
+binary p = not (leb 0xF349 p && leb p 0xF35C)
+
+abbrev pub settled : ℕ → Option Bool → Bool
+settled q None = not (binary q)
+settled q (Some d) = not (binary q) || not d
+
+abbrev pub settles : Next → Bool
+settles Stuck = false
+settles (One t) = settled t.pc t.decimal
+settles (Two t u) = settled t.pc t.decimal && settled u.pc u.decimal
+
+abbrev pub cleared : State → State
+cleared s = cond (binary s.pc) (record s { decimal = Some false }) s
+
+-- The positioning pass with X = 4 is the ball launch. Its states from
+-- LDY $8C through the RESBL store are entered only from HMCLR at
+-- $F4E9 with X = 4, and the pass through HMOVE only from $F4E9.
+abbrev pub aiming : ℕ → Bool → Bool
+aiming p ball = ball && leb 0xF4EB p && leb p 0xF516
+
+abbrev pub placing : ℕ → Bool
+placing p = leb 0xF4EB p && leb p 0xF524
+
+abbrev pub pointed : State → Bool
+pointed s = not (leb 0xF4E9 s.pc && leb s.pc 0xF516) ||
+  elim s.x [ None ↦ false | Some v ↦ true ]
+
+abbrev pub launch_edge : ℕ → Bool → State → Bool
+launch_edge p ball t =
+  pointed t &&
+  (not (aiming t.pc (known t.x 4)) || aiming p ball || (eqb p 0xF4E9 && ball)) &&
+  (not (placing t.pc) || placing p || eqb p 0xF4E9)
+
+abbrev pub launch_edges : ℕ → Bool → Next → Bool
+launch_edges p ball Stuck = false
+launch_edges p ball (One t) = launch_edge p ball t
+launch_edges p ball (Two t u) = launch_edge p ball t && launch_edge p ball u
+
+-- One instruction of a fixed path. The state must stand at the given
+-- PC, with X = 4 where asked, and have exactly one successor.
+abbrev pub single : Next → Option State
+single Stuck = None
+single (One t) = Some t
+single (Two t u) = None
+
+abbrev pub hop : List ℕ → Option State → ℕ → Bool → Option State
+hop rom None p ball = None
+hop rom (Some s) p ball =
+  cond (eqb s.pc p && (not ball || known s.x 4)) (single (a_step rom s)) None
+
+-- Entry from $F6F3 with A = $23 and X = 4 in binary mode. Nothing
+-- else is known. The three legs end at the HMBL store at $F50F, the
+-- RESBL store at $F516 and the instruction after HMOVE at $F526.
+abbrev pub launch_start : State
+launch_start = record (blank 0xF4E9) { a = Some 0x23; x = Some 4; decimal = Some false }
+
+abbrev pub leg1 : List ℕ → Option State
+leg1 rom =
+  let s0 : Option State = Some launch_start in
+  let s1 = hop rom s0 0xF4E9 true in
+  let s2 = hop rom s1 0xF4EB true in
+  let s3 = hop rom s2 0xF4ED true in
+  let s4 = hop rom s3 0xF4EF true in
+  let s5 = hop rom s4 0xF4F1 true in
+  let s6 = hop rom s5 0xF4F2 true in
+  let s7 = hop rom s6 0xF4F4 true in
+  let s8 = hop rom s7 0xF4F5 true in
+  let s9 = hop rom s8 0xF4F7 true in
+  let s10 = hop rom s9 0xF4F9 true in
+  let s11 = hop rom s10 0xF4FA true in
+  let s12 = hop rom s11 0xF4FB true in
+  let s13 = hop rom s12 0xF4FC true in
+  let s14 = hop rom s13 0xF4FD true in
+  let s15 = hop rom s14 0xF4FE true in
+  let s16 = hop rom s15 0xF4FF true in
+  let s17 = hop rom s16 0xF500 true in
+  let s18 = hop rom s17 0xF502 true in
+  let s19 = hop rom s18 0xF504 true in
+  let s20 = hop rom s19 0xF509 true in
+  let s21 = hop rom s20 0xF50B true in
+  let s22 = hop rom s21 0xF50C true in
+  let s23 = hop rom s22 0xF50D true in
+  let s24 = hop rom s23 0xF50E true in
+  s24
+
+abbrev pub leg2 : List ℕ → Option State
+leg2 rom =
+  let s0 : Option State = leg1 rom in
+  let s1 = hop rom s0 0xF50F true in
+  let s2 = hop rom s1 0xF511 true in
+  let s3 = hop rom s2 0xF513 true in
+  let s4 = hop rom s3 0xF514 true in
+  let s5 = hop rom s4 0xF513 true in
+  let s6 = hop rom s5 0xF514 true in
+  let s7 = hop rom s6 0xF513 true in
+  let s8 = hop rom s7 0xF514 true in
+  let s9 = hop rom s8 0xF513 true in
+  let s10 = hop rom s9 0xF514 true in
+  let s11 = hop rom s10 0xF513 true in
+  let s12 = hop rom s11 0xF514 true in
+  let s13 = hop rom s12 0xF513 true in
+  let s14 = hop rom s13 0xF514 true in
+  s14
+
+abbrev pub leg3 : List ℕ → Option State
+leg3 rom =
+  let s0 : Option State = leg2 rom in
+  let s1 = hop rom s0 0xF516 true in
+  let s2 = hop rom s1 0xF518 false in
+  let s3 = hop rom s2 0xF51A false in
+  let s4 = hop rom s3 0xF51B false in
+  let s5 = hop rom s4 0xF51D false in
+  let s6 = hop rom s5 0xF51E false in
+  let s7 = hop rom s6 0xF520 false in
+  let s8 = hop rom s7 0xF522 false in
+  let s9 = hop rom s8 0xF524 false in
+  s9
+
+abbrev pub loaded : Option State → Bool
+loaded None = false
+loaded (Some t) = eqb t.pc 0xF50F && known t.a 16 && known t.y 5
+
+abbrev pub landed : Option State → Bool
+landed None = false
+landed (Some t) = eqb t.pc 0xF526
+
+abbrev pub launched : List ℕ → Bool
+launched rom = loaded (leg1 rom) && landed (leg3 rom)
+
+-- Outside the reset clear, HMBL is written only at $F50F and RESBL
+-- only at $F516, both with X = 4. HMOVE is already confined to $F524.
+abbrev pub launch_marks : List ℕ → State → Bool
+launch_marks rom s =
+  let k = s.pc % 2048 in
+  let op = get_or rom k 0 % 256 in let v = get_or rom (k + 1) 0 % 256 in
+  let ball = known s.x 4 in
+  (not (eqb s.pc 0xF4E9) ||
+    (eqb op 0x85 && eqb v 43 && (not ball || (known s.a 0x23 && launched rom)))) &&
+  (not (eqb s.pc 0xF50F) || (eqb op 0x95 && eqb v 32)) &&
+  (not (eqb s.pc 0xF516) || (eqb op 0x95 && eqb v 16))
+
+abbrev pub launch_stores : List ℕ → State → Bool
+launch_stores rom s =
+  let ball = known s.x 4 in
+  initial_clear s 0 ||
+    ((avoids rom s 36 || (eqb s.pc 0xF50F && ball)) &&
+     (avoids rom s 20 || (eqb s.pc 0xF516 && ball)))
+
+-- The cold run comes to its first launch from the second STA $25,X
+-- of the initialization loop, at $F6DB with A = 1 and X = 0. Nothing
+-- else is known there. Fourteen instructions with one successor each
+-- end at HMCLR with X = 4 and A = $23, and none of them is at $F1DC.
+abbrev pub first_start : State
+first_start = record (blank 0xF6DB) { a = Some 1; x = Some 0 }
+
+abbrev pub leg0 : List ℕ → Option State
+leg0 rom =
+  let s0 : Option State = Some first_start in
+  let s1 = hop rom s0 0xF6DB false in
+  let s2 = hop rom s1 0xF6DD false in
+  let s3 = hop rom s2 0xF6DF false in
+  let s4 = hop rom s3 0xF6E1 false in
+  let s5 = hop rom s4 0xF6E3 false in
+  let s6 = hop rom s5 0xF6E5 false in
+  let s7 = hop rom s6 0xF6E7 false in
+  let s8 = hop rom s7 0xF6E9 false in
+  let s9 = hop rom s8 0xF6EB false in
+  let s10 = hop rom s9 0xF6ED false in
+  let s11 = hop rom s10 0xF6EE false in
+  let s12 = hop rom s11 0xF6F0 false in
+  let s13 = hop rom s12 0xF6F1 false in
+  let s14 = hop rom s13 0xF6F3 false in
+  s14
+
+abbrev pub arrived : Option State → Bool
+arrived None = false
+arrived (Some t) = eqb t.pc 0xF4E9 && known t.x 4 && known t.a 0x23
+
+abbrev pub first_launch : List ℕ → Bool
+first_launch rom = arrived (leg0 rom)
+
+-- Any member at the last initialization store carries the check of
+-- the first launch. The cold run is there at instruction 1055.
+abbrev pub launch_first : List ℕ → State → Bool
+launch_first rom s = not (eqb s.pc 0xF6DB) || first_launch rom
+
+abbrev pub launch_at : List ℕ → State → Bool
+launch_at rom s =
+  let ball = known s.x 4 in
+  pointed s && launch_edges s.pc ball (a_step rom s) && settles (a_step rom (cleared s)) &&
+  launch_marks rom s && launch_stores rom s && launch_first rom s
+
 abbrev pub Label : List ℕ → List State → List ℕ → ℕ → State → Type 0
 Label rom seen ds i s =
   let d = get_or ds i 0 in

@@ -1,0 +1,201 @@
+-- HMBL transfer from the pin sample to the four motion cells.
+-- A write in CPU slot n (pin sample 6*n+3, pads%64 = 36, a TIA write)
+-- forces the HMBL strobe 1537 high on all three low samples of that
+-- slot, 6*n+5, 6*n+6 and 6*n+7, and BallCompare's cells then store
+-- the written nibble at each of those samples.
+--
+-- The 1537 select net below is extracted from the pinned Sim2600
+-- TIA netlist (af3bc453, sha256 of chips/net_TIA.pkl as asserted in
+-- tools/registers.py). Node 1537 is pulled up and has exactly eight
+-- channels to VSS (2229): FETs 1307 (gate 947), 1428 (658),
+-- 1714 (30), 2052 (2554), 2372 (1817), 2774 (2454), 3628 (465) and
+-- 3917 (850). Through MissileCells.lines those gates are
+-- not(writing), not(A2), A0, A1, clock, A3, A4 and not(A5) of the
+-- preceding high sample, so the strobe is on exactly for a write
+-- with Address = 36 (binary 100100: A5 and A2 set, the rest clear).
+--
+-- Data: BoardContact.decode, fed by the Coupling transfer at the
+-- pin sample, gives Byte of the high sample = pad-byte of the pin
+-- sample = the Store value. The three low samples share that Byte
+-- (PlayerStrip.sample, as in Ball387.edges; here both components
+-- are kept). Columns 3,2,1,0 of Bus are the bus nodes
+-- 2223,889,718,1091 (value bits 4,5,6,7), which are exactly the
+-- BallCompare cell inputs in that order. Hence bit hypotheses on
+-- the value (MSB-first bit numbering of standing Graphics.bit).
+--
+-- HMCLR absence: RasterCircuit.Clear says 931 follows the buffered
+-- gate 1417 (931 = 1417 from Driven.1, as in clear-select). The
+-- 1417 net includes channel (2304,2229,1417); MissileCells.lines
+-- gives the complementary A2 rails 2304 = A2 and 658 = not(A2).
+-- Address 36 sets A2, so 658 is off (1537 on) while its complement
+-- 2304 is on, pulling 1417 and therefore 931 low at the same
+-- samples. No simultaneous HMCLR is assumed.
+
+from RattleGenerated.Prelude use
+  ℕ, true, false, eqb, [], ◌∷◌, ◌≡◌, ◌+◌, ◌*◌, ◌%◌, ◌&&◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.specs.Ntsc use tia
+from Rattle.dragster.crate.proofs.Tia use Wire, writing
+from Rattle.dragster.crate.proofs.Graphics use Net, high, bit
+from Rattle.dragster.crate.proofs.Pads use Edge, Bus, Byte, Address, column
+from Rattle.dragster.crate.proofs.Processor use Pads, pin
+from Rattle.dragster.crate.proofs.StartupBus use Store, sample as bus-sample
+from Rattle.dragster.crate.proofs.Coupling use transfer
+from Rattle.dragster.crate.proofs.Ready use pads
+from Rattle.dragster.crate.proofs.BoardContact use decode as pins
+from Rattle.dragster.crate.proofs.FreeClock use wave
+from Rattle.dragster.crate.proofs.Wsync use signals
+from Rattle.dragster.crate.proofs.PlayerStrip use save, relay, sample
+from Rattle.dragster.crate.proofs.PlayerConfig use Board
+from Rattle.dragster.crate.proofs.PortHold use Decoder
+from Rattle.dragster.crate.proofs.MissileCells use lines
+from Rattle.dragster.crate.proofs.BallCompare use
+  Circuit as Compare, Cells, Stored, written
+from Rattle.dragster.crate.proofs.RasterCircuit use Clear
+
+-- The extracted HMBL select net (see header for FET numbers).
+abbrev pub select1537 : Net
+select1537 = [
+  (947, 1537, 2229),   -- 1307
+  (658, 1537, 2229),   -- 1428
+  (30, 1537, 2229),    -- 1714
+  (2554, 1537, 2229),  -- 2052
+  (1817, 1537, 2229),  -- 2372
+  (2454, 1537, 2229),  -- 2774
+  (465, 1537, 2229),   -- 3628
+  (850, 1537, 2229)    -- 3917
+  ]
+
+abbrev pub Sel1537 : Pads → Type 0
+Sel1537 b = (t : ℕ) → b t 1537 ≡ high (b t) select1537 9999 1537
+
+-- The 1537 decoder, BallReset.port rebuilt for this net (its select
+-- list is the eight gates above, in MissileCells.lines order
+-- 1817, 947, 30, 2554, 658, 2454, 465, 850).
+decode1537 : (b : Pads) → Sel1537 b → Decoder b 1537 36
+decode1537 b h = (λ j up. grind_qf only (up,h j), λ j p e.
+  let l = lines p (b j) e in
+  grind only (h j,l.0,l.1,l.2,l.4,l.7,l.8,l.10,l.13))
+
+-- Edge and bus equality from the preceding high sample to each low
+-- (PlayerConfig.Sample, rebuilt here as that type is not exported).
+abbrev Link : Wire → Wire → Type 0
+Link p v = Edge p v × (Bus v ≡ Byte p)
+
+pub samples : (b cpu : Pads) (n : ℕ) → Board b cpu →
+  Link (b (6 * n + 4)) (b (6 * n + 5)) × Link (b (6 * n + 4)) (b (6 * n + 6)) ×
+    Link (b (6 * n + 4)) (b (6 * n + 7))
+samples b cpu n board =
+  let k = 6 * n in let p = b (k + 4) in let u = b (k + 5) in
+  let v = b (k + 6) in let w = b (k + 7) in
+  let h = signals b cpu n (wave b n board.0) board.1 in
+  let a = save b (k + 4) (k + 5) board.2 omega h.1 in
+  let d = relay p u v a (save b (k + 5) (k + 6) board.2 omega h.2) in
+  let f = relay p v w d (save b (k + 6) (k + 7) board.2 omega h.3) in
+  let g = board.2.0 (k + 4) in
+  (sample p u g (board.2.0 (k + 5)) h.0 h.1 a,
+   sample p v g (board.2.0 (k + 6)) h.0 h.2 d,
+   sample p w g (board.2.0 (k + 7)) h.0 h.3 f)
+
+-- The pin write reaches the high sample: writing, Address 36 and
+-- Byte = the stored value, all from the board transfer at 6*n+3.
+drive-of : (b cpu : Pads) (n a v : ℕ) → Board b cpu →
+  Store (pin cpu n) a v → tia a ≡ true → a % 64 ≡ 36 →
+  (writing (b (6 * n + 4)) ≡ true) × (Address (b (6 * n + 4)) ≡ 36) ×
+    (Byte (b (6 * n + 4)) ≡ v)
+drive-of b cpu n a v board store tiaa addr =
+  let i = 6 * n + 3 in
+  let good : tia (pads (pin cpu n)) ≡ true = ap tia store.0 ∙ tiaa in
+  let chip = bus-sample b cpu n board.0 board.1
+    (transfer b cpu board.1 board.2 board.3) in
+  let d = pins (pin cpu n) (b (i + 1)) (chip.3 store.2 good).3 good store.2 in
+  (ap (λ j. writing (b j)) omega ∙ d.0,
+   ap (λ j. Address (b j)) omega ∙ d.1 ∙ ap (λ x. x % 64) store.0 ∙ addr,
+   ap (λ j. Byte (b j)) omega ∙ d.2 ∙ store.1)
+
+-- Cells between consecutive samples, reindexed (BallCompare.link).
+step-cells : (b : Pads) → Compare b → (i j : ℕ) → j ≡ i + 1 → Cells (b i) (b j)
+step-cells b net i j e =
+  subst (λ w. Cells (b i) w) (ap b (sym e)) (net.1 i).2
+
+-- One HMBL sample stores the four bus columns of the write. The
+-- Cells step is from the preceding sample u into the target w;
+-- the bus equality is back to the high sample p of the write.
+at : (p u w : Wire) (v : ℕ) → Cells u w → w 1537 ≡ true →
+  Bus w ≡ Byte p → Byte p ≡ v →
+  bit v 3 ≡ true → bit v 2 ≡ false → bit v 1 ≡ false → bit v 0 ≡ false →
+  Stored w true false false false
+at p u w v cells on bus byte b3 b2 b1 b0 =
+  let raw = written u w cells on in
+  let c3 : w 2223 ≡ true =
+    (column 3 w omega).0 ∙ ap (λ z. bit z 3) (bus ∙ byte) ∙ b3 in
+  let c2 : w 889 ≡ false =
+    (column 2 w omega).0 ∙ ap (λ z. bit z 2) (bus ∙ byte) ∙ b2 in
+  let c1 : w 718 ≡ false =
+    (column 1 w omega).0 ∙ ap (λ z. bit z 1) (bus ∙ byte) ∙ b1 in
+  let c0 : w 1091 ≡ false =
+    (column 0 w omega).0 ∙ ap (λ z. bit z 0) (bus ∙ byte) ∙ b0 in
+  (raw.0 ∙ c3, grind_qf only (raw.1,c3), raw.2 ∙ c2, grind_qf only (raw.3,c2),
+   raw.4 ∙ c1, grind_qf only (raw.5,c1), raw.6 ∙ c0, grind_qf only (raw.7,c0))
+
+-- No HMCLR at an Address-36 low sample: the A2 rail 2304 is on.
+quiet : (p u : Wire) → Edge p u → Clear u → Address p ≡ 36 → u 931 ≡ false
+quiet p u e clr addr =
+  let l = lines p u e in
+  let eq : u 931 ≡ u 1417 = grind_qf only clr.2.1 in
+  let off : u 1417 ≡ false = grind only (clr.0,l.6,addr) in
+  grind_qf only (eq,off)
+
+-- The strobe itself, on all three low samples (Ball387.hit analogue).
+pub hit1537 : (b cpu : Pads) (n a v : ℕ) → Board b cpu → Sel1537 b →
+  Store (pin cpu n) a v → tia a ≡ true → a % 64 ≡ 36 →
+  (b (6 * n + 5) 1537 ≡ true) × (b (6 * n + 6) 1537 ≡ true) ×
+    (b (6 * n + 7) 1537 ≡ true)
+hit1537 b cpu n a v board sel store tiaa addr =
+  let k = 6 * n in let p = b (k + 4) in
+  let dec = decode1537 b sel in
+  let s = samples b cpu n board in
+  let d = drive-of b cpu n a v board store tiaa addr in
+  let on : (writing p && eqb (Address p) 36) ≡ true = grind only (d.0,d.1) in
+  (grind only (dec.1 (k + 5) p s.0.0,on),
+   grind only (dec.1 (k + 6) p s.1.0,on),
+   grind only (dec.1 (k + 7) p s.2.0,on))
+
+-- One HMBL write stores its nibble at three samples, with no HMCLR.
+pub hit : (b cpu : Pads) (n a v : ℕ) → Board b cpu → Sel1537 b →
+  Compare b → ((t : ℕ) → Clear (b t)) →
+  Store (pin cpu n) a v → tia a ≡ true → a % 64 ≡ 36 →
+  bit v 3 ≡ true → bit v 2 ≡ false → bit v 1 ≡ false → bit v 0 ≡ false →
+  (Stored (b (6 * n + 5)) true false false false × (b (6 * n + 5) 931 ≡ false)) ×
+  (Stored (b (6 * n + 6)) true false false false × (b (6 * n + 6) 931 ≡ false)) ×
+  (Stored (b (6 * n + 7)) true false false false × (b (6 * n + 7) 931 ≡ false))
+hit b cpu n a v board sel net clear store tiaa addr b3 b2 b1 b0 =
+  let k = 6 * n in let p = b (k + 4) in
+  let dec = decode1537 b sel in
+  let s = samples b cpu n board in
+  let d = drive-of b cpu n a v board store tiaa addr in
+  let on : (writing p && eqb (Address p) 36) ≡ true = grind only (d.0,d.1) in
+  let sel5 : b (k + 5) 1537 ≡ true = grind only (dec.1 (k + 5) p s.0.0,on) in
+  let sel6 : b (k + 6) 1537 ≡ true = grind only (dec.1 (k + 6) p s.1.0,on) in
+  let sel7 : b (k + 7) 1537 ≡ true = grind only (dec.1 (k + 7) p s.2.0,on) in
+  let st5 = at p p (b (k + 5)) v (step-cells b net (k + 4) (k + 5) omega)
+    sel5 s.0.1 d.2 b3 b2 b1 b0 in
+  let st6 = at p (b (k + 5)) (b (k + 6)) v (step-cells b net (k + 5) (k + 6) omega)
+    sel6 s.1.1 d.2 b3 b2 b1 b0 in
+  let st7 = at p (b (k + 6)) (b (k + 7)) v (step-cells b net (k + 6) (k + 7) omega)
+    sel7 s.2.1 d.2 b3 b2 b1 b0 in
+  let q5 = quiet p (b (k + 5)) s.0.0 (clear (k + 5)) d.1 in
+  let q6 = quiet p (b (k + 6)) s.1.0 (clear (k + 6)) d.1 in
+  let q7 = quiet p (b (k + 7)) s.2.0 (clear (k + 7)) d.1 in
+  ((st5,q5),(st6,q6),(st7,q7))
+
+-- The launch value: data 16 has high nibble 1 and low nibble 0.
+pub hit16 : (b cpu : Pads) (n a : ℕ) → Board b cpu → Sel1537 b →
+  Compare b → ((t : ℕ) → Clear (b t)) →
+  Store (pin cpu n) a 16 → tia a ≡ true → a % 64 ≡ 36 →
+  (Stored (b (6 * n + 5)) true false false false × (b (6 * n + 5) 931 ≡ false)) ×
+  (Stored (b (6 * n + 6)) true false false false × (b (6 * n + 6) 931 ≡ false)) ×
+  (Stored (b (6 * n + 7)) true false false false × (b (6 * n + 7) 931 ≡ false))
+hit16 b cpu n a board sel net clear store tiaa addr =
+  hit b cpu n a 16 board sel net clear store tiaa addr
+    grind_qf grind_qf grind_qf grind_qf

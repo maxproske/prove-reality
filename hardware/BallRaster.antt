@@ -1,0 +1,107 @@
+-- Reconstruct each physical scan from its CPU strobes. The request latch
+-- may start with arbitrary charge. The quiet prefix disarms it before the
+-- only possible HMOVE strobe on the scan.
+from RattleGenerated.Prelude use
+  Bool, false, true, eqb, ltb, leb, refl, ℕ,
+  ◌&&◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌≡◌
+from std.Path use fun_ext, ap, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads, pin
+from Rattle.dragster.crate.proofs.Pads use strobes
+from Rattle.dragster.crate.proofs.Coupling use strobe, transfer
+from Rattle.dragster.crate.proofs.StartupBus use Store, route, capture
+from Rattle.dragster.crate.proofs.FreeClock use levels
+from Rattle.dragster.crate.proofs.PlayerConfig use Board
+from Rattle.dragster.crate.proofs.PhaseLock use Origin, lock
+from Rattle.dragster.crate.proofs.RasterLock use aligned
+from Rattle.dragster.crate.proofs.Readout use origin
+from Rattle.dragster.crate.proofs.Blank use Row
+from Rattle.dragster.crate.proofs.Positioning use Setup
+from Rattle.dragster.crate.proofs.RasterCircuit use
+  Phase, Clock, clock, horizontal, entering, timing, RequestCell, request-window-late,
+  ports, selected, stop, BlankInputs, recover-blank, blank-row, RowPulse
+from Rattle.dragster.crate.proofs.RasterEntry use Switches
+
+abbrev pub Move : Pads → ℕ → Bool → Type 0
+Move cpu u late =
+  ((n : ℕ) → u ≤ n + 6 → n ≤ u + 75 → strobe 42 (pin cpu n) ≡ true →
+    (n ≡ u + 3) × (late ≡ true)) ×
+  (late ≡ true → (v : ℕ) × Store (pin cpu (u + 3)) 42 v)
+
+abbrev pub Reach : ℕ → ℕ → ℕ → ℕ → Type 0
+Reach e f l u =
+  (e + 229 ≤ u) × (u % 76 ≡ e % 76) × (u ≤ f + 76 * (l + 1))
+
+abbrev pub Fire : Pads → ℕ → Bool → Type 0
+Fire b u late = (t : ℕ) → t ≤ 459 →
+  b (6 * u + t) 420 ≡ late && (leb 28 t && ltb t 36)
+
+pub clocks : (b : Pads) (e u : ℕ) → Origin b e → e + 229 ≤ u → u % 76 ≡ e % 76 →
+  Clock (origin b (u - 228) 0)
+clocks b e u prior lo phase =
+  let g = u - 228 in
+  let a = aligned b e g prior (omega only lo) (omega only (lo,phase)) in
+  clock (origin b g 0) (timing (origin b g 0) (horizontal b g 0 a)
+    (entering b e g 0 (lock b e prior) (omega only lo)))
+
+pub fire : (b cpu : Pads) (e f l u : ℕ) (late : Bool) → Origin b e → Board b cpu →
+  Switches b e f l → Reach e f l u → Move cpu u late → Fire b u late
+fire b cpu e f l u late prior board sw reach move =
+  let g = u - 228 in let s = origin b g 0 in
+  let clk = clocks b e u prior reach.0 reach.1 in
+  let cells : (t : ℕ) → 1338 ≤ t → t ≤ 1827 → RequestCell (s.beam (t - 1)) (s.beam t) =
+    λ t lo hi. subst (λ j. RequestCell (b j) (s.beam t)) (omega only lo)
+      (sw.1 (6 * g + t) (omega only (lo,reach.0)) (omega only (reach.0,reach.2,hi))).0 in
+  let active : (t : ℕ) → 1338 ≤ t → t ≤ 1827 → s.beam t 984 ≡ true →
+      (1391 ≤ t) × (t ≤ 1393) × (late ≡ true) =
+    λ t lo hi on.
+      let p = selected b cpu (6 * g + t) 984 42 board (omega only lo)
+        (λ j. (ports (b j) (sw.0 j).0).2) on in
+      let slot = move.0 p.0 (omega only (reach.0,lo,p.2)) (omega only (reach.0,hi,p.1)) p.3 in
+      (omega only (slot.0,reach.0,p.1),omega only (slot.0,reach.0,p.2),slot.1) in
+  let hit : late ≡ true → s.beam 1391 984 ≡ true = λ yes.
+    let v = move.1 yes in let n = u + 3 in
+    let wire = transfer b cpu board.1 board.2 board.3 in
+    let pins = route b cpu n 42 v.0 board.0 board.1 wire grind_qf v.1 in
+    let w = capture b cpu (6 * n) 42 v.0 board.1 (levels b n board.0) grind_qf pins in
+    let x = 6 * n + 4 in let y = 6 * n + 5 in
+    let on : b y 984 ≡ true = grind only (((strobes (b x) (b y) w.0).3 (sw.0 y).0).2,w.4,w.5) in
+    ap (λ j. b j 984) (omega only reach.0) ∙ on in
+  let start : s.beam 1391 984 ≡ late = grind_qf only (hit, active 1391 omega omega) in
+  let h = request-window-late s late 1827 omega clk cells active start in
+  λ t hi. ap (λ j. b j 420) (omega only reach.0) ∙ h (1368 + t) omega (omega only hi) ∙ grind only hi
+
+abbrev pub Gate : Pads → ℕ → Bool → Type 0
+Gate b u late = Row late (λ t. b (6 * u + 4 + t))
+
+pub gate : (b cpu : Pads) (e u : ℕ) (late : Bool) → Origin b e → Board b cpu →
+  e + 229 ≤ u → u % 76 ≡ e % 76 → BlankInputs (origin b (u - 228) 0) →
+  Fire b u late → Gate b u late
+gate b cpu e u late prior board lo phase blank pulse =
+  let g = u - 228 in let s = origin b g 0 in
+  let phase0 : g % 76 ≡ e % 76 = omega only (lo,phase) in
+  let clk = clocks b e u prior lo phase in
+  let scan = horizontal b g 0 (aligned b e g prior (omega only lo) phase0) in
+  let p = recover-blank b cpu e g 0 board prior (omega only lo) phase0 clk blank in
+  let trigger : RowPulse s 3 late = λ i t small l h.
+    ap (λ j. b j 420) (omega only (lo,l)) ∙ pulse (t - 1368) (omega only (small,h)) ∙
+    grind only (l,h,small) in
+  let eq : (λ (t : ℕ). s.beam (456 * 3 + (t + 4))) ≡ (λ (t : ℕ). b (6 * u + 4 + t)) =
+    fun_ext (λ t. ap b (omega only lo)) in
+  subst (Row late) eq (blank-row s scan clk p 3 omega late trigger)
+
+abbrev pub Shift : Pads → ℕ → Setup
+Shift b u = record { beam = λ t. b (6 * u - 8 + t); n = 0 }
+
+pub at : (b : Pads) (u : ℕ) → 2 ≤ u → (t : ℕ) → (Shift b u).beam (t + 8) ≡ b (6 * u + t)
+at b u lo t = ap b (omega only lo)
+
+pub shifted : (b : Pads) (e u : ℕ) → Origin b e → e + 229 ≤ u → u % 76 ≡ e % 76 →
+  Clock (Shift b u)
+shifted b e u prior lo phase t l =
+  let s = origin b (u - 228) 0 in
+  let q = clocks b e u prior lo phase (1360 + t) omega in
+  let v = s.beam (1360 + t) in
+  let p : (v 2461 ≡ eqb ((t - 4) % 2) 0) × (v 2057 ≡ eqb ((t - 4) % 8 / 2) 2) ×
+          (v 693 ≡ eqb ((t - 4) % 8 / 2) 0) =
+    (grind only (q.1,l),grind only (q.2,l),grind only (q.3,l)) in
+  subst (λ w. Phase w (t - 4)) (ap b (omega only lo)) (q.0,p.0,p.1,p.2)

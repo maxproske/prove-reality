@@ -581,6 +581,81 @@ request-window s end size clk net active start t lo hi =
               let on = active k (omega only l) high hit in (on.0,omega only on.1))
             (λ e. ap (λ j. s.beam j 984) e ∙ start) r.4 r.5 r.6 ]
 
+-- The same latch with the 1391 strobe conditional on `late`. The
+-- window premise carries `late`, so a lone true at 1392 or 1393
+-- cannot fire the latch when late is false.
+abbrev RequestStateLate : Bool → Wire → ℕ → Type 0
+RequestStateLate late v t =
+  (v 1044 ≡ late && between 1391 1400 t) × (v 2106 ≡ late && between 1400 1408 t) ×
+  (v 1738 ≡ late && between 1392 1400 t) × (4 ≤ t → v 2324 ≡ not (late && between 1396 1404 t))
+
+request-step-late : (late : Bool) → (a v : Wire) → (t : ℕ) → 4 ≤ t → Phase v (t - 4) →
+  RequestStateLate late a (t - 1) →
+  Request v → SampleMove v → StartMove v →
+  Loop a v 1044 node1044 498 node498 →
+  (v 984 ≡ true → (1391 ≤ t) × (t < 1408)) →
+  (v 984 ≡ true → late ≡ true) →
+  (t ≡ 1391 → v 984 ≡ late) →
+  (v 1738 ≡ cond (v 2057) (v 1044) (a 1738)) →
+  (v 2106 ≡ cond (v 2057) (v 420) (a 2106)) →
+  (v 2324 ≡ cond (v 693) (v 1557) (a 2324)) →
+  RequestStateLate late v t
+request-step-late late a v t lo ph prev r u w keep quiet when-true hit l m n =
+  let sample = reduceSampleMove v u in
+  let start = reduceStartMove v w in
+  let alt : v 693 ≡ true → v 2057 ≡ false = grind only (ph.2,ph.3) in
+  let flip : v 2324 ≡ cond (v 693) (not (a 1738)) (a 2324) =
+    grind_qf only (alt,sample,l,n) in
+  let out : v 2324 ≡ not (late && between 1396 1404 t) =
+    grind only (lo,flip,prev.2,prev.3,ph.3) in
+  let clear : v 2106 ≡ late && between 1400 1408 t = grind only (lo,start,m,out,ph.2,prev.1) in
+  let set : v 1044 ≡ (not (v 2106) && (v 984 || a 1044)) =
+    grind_qf only (keep,r.0,r.1) in
+  let q : v 1044 ≡ late && between 1391 1400 t = grind only (set,clear,quiet,when-true,hit,prev.0,lo) in
+  (q,clear,grind only (lo,q,l,ph.2,prev.2),λ _. out)
+
+-- Line-relative form, with the line starting at 1368: 984 may be
+-- true only at 1391..1393, and there only when late, and it is
+-- exactly late at 1391. Then 420 is late && 28 ≤ t - 1368 < 36.
+pub request-window-late : (s : Setup) (late : Bool) (end : ℕ) → 1824 ≤ end → Clock s →
+  ((t : ℕ) → 1338 ≤ t → t ≤ end → RequestCell (s.beam (t - 1)) (s.beam t)) →
+  ((t : ℕ) → 1338 ≤ t → t ≤ end → s.beam t 984 ≡ true → (1391 ≤ t) × (t ≤ 1393) × (late ≡ true)) →
+  s.beam 1391 984 ≡ late →
+  (t : ℕ) → 1368 ≤ t → t ≤ end → s.beam t 420 ≡ late && between 1396 1404 t
+request-window-late s late end size clk net active start t lo hi =
+  let w = λ (i : ℕ). s.beam (1344 + i) in
+  let wires : Tail w = λ i l r.
+    let z = 1344 + i in
+    let f = net z (omega only l) (omega only (r,size)) in
+    let e : RequestCell (w (i - 1)) (w i) =
+      subst (λ a. RequestCell a (w i)) (ap s.beam (omega only l)) f in
+    (grind only (active z (omega only l) (omega only (r,size)),r),e.3,e.1,e.2,e.4,e.5,e.6) in
+  let phase = λ (i : ℕ) (l : 1 ≤ i) (r : i ≤ 19).
+    let p = clk (1344 + i) omega in
+    clear-step w wires i l r (p.0,grind only p.1,grind only p.2,grind only p.3) in
+  let off = cleared-request w phase in
+  let seed : RequestStateLate late (s.beam 1363) 1363 =
+    (grind only off.0.0,grind only off.0.1,grind only off.0.2,λ _. grind only off.1) in
+  let h = go seed t (omega only lo) hi in
+  grind_qf only (h.3 (omega only lo),reduceStartMove (s.beam t) (net t (omega only lo) hi).2)
+  where
+    go : RequestStateLate late (s.beam 1363) 1363 →
+      (k : ℕ) → 1363 ≤ k → k ≤ end → RequestStateLate late (s.beam k) k
+    go seed zero low high = absurd (omega only low)
+    go seed (suc i) low high =
+      let cases : (suc i ≡ 1363) ⊎ (1363 ≤ i) = omega only low in
+      elim cases [
+        inl e ↦ subst (λ j. RequestStateLate late (s.beam j) j) (sym e) seed
+      | inr l ↦
+          let k = suc i in let r = net k (omega only l) high in
+          let prev = go seed i l (omega only high) in let eq : i ≡ k - 1 = omega in
+          request-step-late late (s.beam (k - 1)) (s.beam k) k (omega only l) (clk k (omega only l))
+            (subst (λ j. RequestStateLate late (s.beam j) j) eq prev)
+            r.0 r.1 r.2 r.3 (λ hit.
+              let on = active k (omega only l) high hit in (on.0,omega only on.1))
+            (λ hit. (active k (omega only l) high hit).2)
+            (λ e. ap (λ j. s.beam j 984) e ∙ start) r.4 r.5 r.6 ]
+
 abbrev tick : ℕ → ℕ → ℕ
 tick y k = 456 * y + (k + 4)
 
@@ -623,7 +698,7 @@ BlankingWith plate guard wire s =
     let v = s.beam t in
     guard t (TerminalBuffer v) × Loop (s.beam (t - 1)) v 1412 node1412 1205 node1205)
 
-abbrev BlankInputs : Setup → Type 0
+abbrev pub BlankInputs : Setup → Type 0
 BlankInputs = BlankingWith HighPlate supplied Leaf
 
 abbrev pub Blanking : Setup → Type 0
@@ -727,22 +802,31 @@ blank-flat s clk h a b lo hi lower upper same =
   let q = reduceBlankLatch (s.beam b) (h.4 b lower upper) in
   (x,grind_qf only (x,p.0,q.0,f 786 1981 h.3))
 
-blank-group : (s : Setup) → Clock s → Pulse s → Blanking s →
-  (y i : ℕ) → y < s.n + 9 → i < 57 → Group (eqb y 3) i (s.beam (tap y i))
-blank-group s clk fire h y i bound ok =
+-- On one row the pulse window is aligned to a single group, so
+-- node 420 there is constant through each group. The sample value
+-- alone does not fix the latch between groups.
+abbrev pub RowPulse : Setup → ℕ → Bool → Type 0
+RowPulse s y late =
+  (i t : ℕ) → i < 57 → 456 * y + 8 * i + 4 ≤ t → t ≤ 456 * y + 8 * i + 11 →
+    s.beam t 420 ≡ (late && eqb i 3)
+
+blank-group : (s : Setup) → Clock s → Blanking s →
+  (y i : ℕ) → (late : Bool) → y < s.n + 9 → i < 57 → RowPulse s y late →
+  Group late i (s.beam (tap y i))
+blank-group s clk h y i late bound ok pulse =
   let a = tap y i in let hi : a ≤ stop s = omega only (bound,ok) in
   let f = sampled s clk 2057 2379 501 (inl refl) h.1 a omega hi omega in
   let g = sampled s clk 2057 2628 205 (inl refl) h.2 a omega hi omega in
-  (h.4 a omega hi,h.5 a omega hi omega,grind only (fire a omega hi,ok),
+  (h.4 a omega hi,h.5 a omega hi omega,pulse i a ok omega omega,
    grind only (clk a omega).2,f,g)
 
 -- While the latch is isolated, neither fixed point may be chosen
 -- afresh. The only possible changes are at a set or a clear.
-late-retained : (s : Setup) → Scanning s → Clock s → Pulse s → Blanking s →
-  (y i : ℕ) → y < s.n + 9 → suc i < 57 →
+late-retained : (s : Setup) → Scanning s → Clock s → Blanking s →
+  (y i : ℕ) → (late : Bool) → y < s.n + 9 → suc i < 57 → RowPulse s y late →
   s.beam (tap y (suc i)) 420 ≡ false →
   s.beam (tap y (suc i)) 1412 ≡ s.beam (tap y i) 1412
-late-retained s tr clk fire h y i bound ok off =
+late-retained s tr clk h y i late bound ok pulse off =
   let a = tap y i in let b = tap y (suc i) in
   let hi : b ≤ stop s = omega only (bound,ok) in
   let w = low (row s y) in
@@ -753,7 +837,6 @@ late-retained s tr clk fire h y i bound ok off =
     λ t low high.
       let l : 4 ≤ t = omega only low in let r : t ≤ stop s = omega only (high,hi) in
       let g = h.8 t l r in
-      let p = fire t l r in
       let cases : (t < slave y (suc i)) ⊎ (slave y (suc i) ≤ t) = omega in
       elim cases [
         inl old ↦
@@ -762,19 +845,22 @@ late-retained s tr clk fire h y i bound ok off =
           let d232 = (blank-flat s clk h t (t - 1) l r (omega only low)
             (omega only r) (omega only (low,old))).0 in
           let d420 : s.beam t 420 ≡ s.beam (t - 1) 420 =
-            grind only (p,fire (t - 1) (omega only low) (omega only r),low,old) in
+            grind only (pulse i t (omega only ok) (omega only (low,old))
+              (omega only (low,old)),pulse i (t - 1) (omega only ok)
+              (omega only (low,old)) (omega only (low,old))) in
           grind_qf only (c.1,c.2,d.1,d.2,d232,d420,g.1)
       | inr new ↦
           let reset = (blank-flat s clk h t b l r omega hi (omega only (new,high))).0 ∙ no in
           let quiet : s.beam t 420 ≡ false =
-            grind only (p,fire b omega hi,off,new,high) in
+            grind only (pulse (suc i) t ok (omega only (new,high))
+              (omega only (new,high)),pulse (suc i) b ok omega omega,off) in
           grind_qf only (g.1,reset,quiet) ] in
   retain Bool (λ t. s.beam t 1412) a b omega run
 
-pub blank : (s : Setup) → Scanning s → Clock s → Pulse s → Blanking s →
-  (y : ℕ) → y < s.n + 9 → Row (eqb y 3) (row s y)
-blank s tr clk fire h y bound =
-  ((tr y,λ i ok. blank-group s clk fire h y i bound ok),
+pub blank-row : (s : Setup) → Scanning s → Clock s → Blanking s →
+  (y : ℕ) → y < s.n + 9 → (late : Bool) → RowPulse s y late → Row late (row s y)
+blank-row s tr clk h y bound late pulse =
+  ((tr y,λ i ok. blank-group s clk h y i late bound ok pulse),
    λ i ok.
      let a = tap y i in let b = slave y (suc i) in let d = tap y (suc i) in
      let hi : d ≤ stop s = omega only (bound,ok) in
@@ -787,12 +873,20 @@ blank s tr clk fire h y bound =
      let e : s.beam b 786 ≡ s.beam a 786 =
        grind_qf only (p.5,q.5,l,r,f 2379 501 h.1,f 2628 205 h.2) in
      (grind only (clk (tick y (8 * suc i + 1)) omega).3,g ∙ e,
-      late-retained s tr clk fire h y i bound ok),
+      late-retained s tr clk h y i late bound ok pulse),
    λ t ok.
      let a = tick y t in let b = tap y (t / 8) in
      let p = clk a omega in let hi : a ≤ stop s = omega only (bound,ok) in
      (p.0,h.6 a omega hi,h.7 a omega hi,grind only p.1,
       (blank-flat s clk h a b omega hi omega (omega only (bound,ok)) omega).1))
+
+pub blank : (s : Setup) → Scanning s → Clock s → Pulse s → Blanking s →
+  (y : ℕ) → y < s.n + 9 → Row (eqb y 3) (row s y)
+blank s tr clk fire h y bound =
+  let pulse : RowPulse s y (eqb y 3) =
+    λ i t ok lo hi.
+      grind only (fire t (omega only lo) (omega only (bound,ok,hi)),lo,hi,ok) in
+  blank-row s tr clk h y bound (eqb y 3) pulse
 
 -- The same master and slave latches implement both the fifteen-slot
 -- HMOVE sequence and the clocks on the ordinary part of the raster.
@@ -2653,3 +2747,13 @@ installed rom keys c d bound reset wired code init j n x h clean over beam cpu e
      let stream = rows s tr clk pins circuit paths modes move.0 move.1 move.2 gap.0 in
      sized beam first count o v z gap.1 keep stream.0,
    clk,pulse s clk pins circuit.0,move.2,hw.5,omega only (earlier-than (k + 199) (k + 227) omega))
+
+-- Recover the same latch at the origin of a row before the display.
+pub recover-blank : (b cpu : ℕ → Wire) (e g l : ℕ) →
+  Board b cpu → Origin b e → e < g → g % 76 ≡ e % 76 →
+  let s = origin b g l in Clock s → BlankInputs s → Blanking s
+recover-blank b cpu e g l board prior earlier phase clk h =
+  let s = origin b g l in
+  let hold = terminal-plate b e g l prior earlier phase clk h.0 in
+  settle-blank s clk hold (λ t _ _.
+    let stable = (board.2.0 (6 * g + t)).0 in (stable.8,stable.10)) h

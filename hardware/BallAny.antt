@@ -1,0 +1,240 @@
+-- HMOVE starts a parked motion counter. For an arbitrary nonzero
+-- count it only advances the count, so use the last eleven quiet
+-- transfers of the preceding line and the four before the trigger.
+-- No prior counter, HMBL, comparator or motor state is assumed.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, ℕ, cond, eqb, ltb, not, true, false, refl, inl, inr,
+  ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌≤◌, ◌<◌, ◌≡◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use
+  Wire, asNat, reduceMotionCount, reduceCarry
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Motion use Counter, step, value, ready
+from Rattle.dragster.crate.proofs.RasterCircuit use retain
+from Rattle.dragster.crate.proofs.BallCircuit use Circuit
+from Rattle.dragster.crate.proofs.BallCompare use
+  Circuit as Compare, Line, Gates, Logic, Cells, Stored, Fed, Silent, kept
+
+abbrev Phase : Wire → ℕ → Type 0
+Phase v t = (v 2057 ≡ ltb (t % 8) 2) × (v 693 ≡ eqb (t % 8 / 2) 2)
+
+abbrev pub Prefix : Pads → ℕ → Type 0
+Prefix b a = (88 ≤ a) × ((t : ℕ) → 1 ≤ t → t < 88 →
+  let v = b (a - 88 + t) in Phase v t × (t % 8 ≡ 1 → v 420 ≡ false))
+
+abbrev Clock : Pads → ℕ → ℕ → Type 0
+Clock b s n = (j : ℕ) → 1 ≤ j → j ≤ n → Phase (b (s + j)) j
+
+abbrev Tap : Pads → ℕ → ℕ → ℕ → Type 0
+Tap b g x d = (t : ℕ) → b (t + 1) d ≡ cond (b (t + 1) g) (b (t + 1) x) (b t d)
+
+abbrev Transfer : Pads → ℕ → ℕ → ℕ → ℕ → Type 0
+Transfer b s i j g = (x d : ℕ) → Tap b g x d → b (s + j) d ≡ b (s + i) x
+
+-- A single pass transistor samples its input at the closing half
+-- of its phase and holds it through the other phase.
+transfer : (b : Pads) (s i j g : ℕ) → 1 ≤ i → i ≤ j → b (s + i) g ≡ true →
+  ((k : ℕ) → i < k → k ≤ j → b (s + k) g ≡ false) → Transfer b s i j g
+transfer b s i j g pos le on off x d tap =
+  let law : (k : ℕ) → i ≤ k →
+        b (s + k) d ≡ cond (b (s + k) g) (b (s + k) x) (b (s + (k - 1)) d) =
+        λ k lo. subst (λ v. v d ≡ cond (v g) (v x) (b (s + (k - 1)) d))
+          (ap b (omega only (pos,lo))) (tap (s + (k - 1))) in
+  retain Bool (λ k. b (s + k) d) i j le
+    (λ k lo hi. grind_qf only (law k (omega only lo),off k lo hi)) ∙
+    grind_qf only (law i omega,on)
+
+phases : (b : Pads) (s n : ℕ) → 5 ≤ n → n ≤ 9 → Clock b s n →
+  Transfer b s 1 5 2057 × Transfer b s 5 n 693 × (b (s + 1) 693 ≡ false)
+phases b s n lo hi clk =
+  (transfer b s 1 5 2057 omega omega (clk 1 omega (omega only lo)).0
+     (λ j l u. grind only (l,u,(clk j (omega only l) (omega only (u,lo))).0)),
+   transfer b s 5 n 693 omega lo (clk 5 omega lo).1
+     (λ j l u. grind only (l,u,hi,(clk j (omega only l) u).1)),
+   (clk 1 omega (omega only lo)).1)
+
+abbrev sample : Pads → ℕ → ℕ → Wire
+sample b a k = b (a + 8 * k + 1)
+
+abbrev between : Pads → ℕ → ℕ → Wire
+between b a k = b (a + 8 * k + 5)
+
+counter : (b : Pads) (a k : ℕ) → Compare b → Clock b (a + 8 * k) 9 →
+  Counter (sample b a k) (between b a k) (sample b a (suc k))
+counter b a k net clk =
+  let s = a + 8 * k in let p = phases b s 9 omega omega clk in
+  let f = p.0 in let g = p.1 in
+  let u = (net.0 (s + 1)).1 in let v = (net.0 (s + 5)).1 in
+  let h = λ (t : ℕ). (net.1 t).1 in
+  let c : Counter (b (s + 1)) (b (s + 5)) (b (s + 9)) =
+    (u.0,u.1,u.2,v.3,
+     (f 1984 639 (λ t. (h t).0),f 1388 1487 (λ t. (h t).1),
+      f 202 2528 (λ t. (h t).2),f 699 519 (λ t. (h t).3),
+      f 348 482 (λ t. (h t).4),f 1138 2202 (λ t. (h t).5),
+      f 1237 59 (λ t. (h t).6),f 111 409 (λ t. (h t).7),
+      g 1783 1931 (λ t. (h t).8),g 54 1204 (λ t. (h t).9),
+      g 2185 461 (λ t. (h t).10),g 1466 2022 (λ t. (h t).11)),
+     (clk 1 omega omega).0,(clk 5 omega omega).1) in
+  subst (Counter (sample b a k) (between b a k)) (ap b omega) c
+
+relative : (b : Pads) (a k j : ℕ) → Phase (b (a + (8 * k + j))) (8 * k + j) →
+  Phase (b (a + 8 * k + j)) j
+relative b a k j p =
+  let e : a + (8 * k + j) ≡ a + 8 * k + j = omega in
+  subst (λ v. Phase v j) (ap b e) (grind only p.0,grind only p.1)
+
+clock : (b : Pads) (a k n : ℕ) → Line b a → 8 * k + n ≤ 456 →
+  Clock b (a + 8 * k) n
+clock b a k n line hi j lo le =
+  let p = line (8 * k + j) (omega only (hi,le)) in
+  relative b a k j (p.0,p.1)
+
+-- Fifteen consecutive transfers with 420 low park any four-bit
+-- count at the trigger sample. Only their master samples need 420.
+pub primed : (b : Pads) (a : ℕ) → Compare b → Line b a → Prefix b a →
+  value (b (a + 33)) ≡ 0
+primed b a net line before =
+  let s = a - 88 in
+  let tail : (t : ℕ) → 1 ≤ t → t ≤ 121 →
+      Phase (b (s + t)) t × (t < 121 → t % 8 ≡ 1 → b (s + t) 420 ≡ false) =
+    λ t lo hi.
+      let cases : (t < 88) ⊎ (88 ≤ t) = omega in
+      elim cases [
+        inl early ↦
+          let h = before.1 t lo early in (h.0,λ lt. h.1)
+      | inr late ↦
+          let h = line (t - 88) (omega only hi) in
+          let e : a + (t - 88) ≡ s + t = omega only (late,before.0) in
+          ((ap (λ j. b j 2057) (sym e) ∙ h.0 ∙ grind only late,
+            ap (λ j. b j 693) (sym e) ∙ h.1 ∙ grind only late),
+           λ lt edge. ap (λ j. b j 420) (sym e) ∙ h.2 ∙ grind only (lt,late,edge)) ] in
+  ready (b (a + 33)) (sample b s,between b s,λ i small.
+    (counter b s i net (λ j l u.
+       let p = (tail (8 * i + j) (omega only l) (omega only (small,u))).0 in
+       relative b s i j p),
+     ap (λ j. b j 420) omega ∙
+       (tail (8 * i + 1) omega (omega only small)).1 (omega only small) omega),
+    ap b (omega only before.0))
+
+-- The trigger starts one complete sweep. Its last comparison is
+-- against zero, at sample 161, after the transfer from fifteen.
+sweep : (b : Pads) (a : ℕ) → Compare b → Line b a → value (b (a + 33)) ≡ 0 →
+  (i : ℕ) → i ≤ 16 → value (sample b a (4 + i)) ≡ i % 16
+sweep b a net line start zero hi = ap (λ j. value (b j)) omega ∙ start
+sweep b a net line start (suc i) hi =
+  let k = 4 + i in
+  let prev = sweep b a net line start i (omega only hi) in
+  let next = step (sample b a k) (between b a k) (sample b a (suc k))
+    (counter b a k net (clock b a k 9 line (omega only hi))) in
+  let fire : sample b a k 420 ≡ eqb i 0 =
+    ap (λ j. b j 420) omega ∙ (line (8 * k + 1) (omega only hi)).2 ∙ grind in
+  ap (λ j. value (sample b a j)) omega ∙ next ∙ grind only (prev,hi,fire)
+
+-- At every positive sample the four inverter pairs describe some
+-- nibble, even if HMBL or HMCLR was active at that very sample.
+stored : (u v : Wire) → Cells u v → Stored v (v 1336) (v 2623) (v 1839) (v 1096)
+stored u v cells = (refl,cells.0.2,refl,cells.1.2,refl,cells.2.2,refl,cells.3.2)
+
+-- The fourth bit enters the comparator inverted.
+abbrev target : Wire → ℕ
+target u = asNat (u 1336) + 2 * asNat (u 2623) + 4 * asNat (u 1839) + 8 * asNat (not (u 1096))
+
+match : (u v : Wire) → Gates v → Logic v →
+  Stored v (u 1336) (u 2623) (u 1839) (u 1096) →
+  Fed v (u 1336) (u 2623) (u 1839) (u 1096) →
+  value v ≡ target u → v 531 ≡ true
+match u v g l s f eq =
+  let d = reduceMotionCount v l.0 in let c = reduceCarry v l.1 in
+  let x : v 1931 ≡ u 1336 = grind only eq in
+  let y : v 1204 ≡ u 2623 = grind only eq in
+  let z : v 461 ≡ u 1839 = grind only eq in
+  let w : v 2022 ≡ not (u 1096) = grind only eq in
+  grind_qf only (g.0,d.0,d.1,d.2,d.3,c.0,c.1,c.2,c.3,
+    s.1,s.3,s.5,s.7,f.0,f.1,f.2,f.3,x,y,z,w)
+
+-- The master captures the match on 2057, then 693 stores its
+-- complement on 329. No earlier state of either plate is used.
+relay : (b : Pads) (s : ℕ) → Compare b → Clock b s 9 →
+  b (s + 1) 531 ≡ true → b (s + 9) 1740 ≡ true
+relay b s net clk hit =
+  let p = phases b s 9 omega omega clk in
+  let x = p.0 531 250 (λ t. (net.1 t).0.0) in
+  let y = p.1 1442 329 (λ t. (net.1 t).0.1) in
+  grind_qf only (x,y,hit,(net.0 (s + 5)).0.1,(net.0 (s + 9)).0.2)
+
+pub hit : (b : Pads) (a : ℕ) → Compare b → Line b a → value (b (a + 33)) ≡ 0 →
+  Silent b (a + 40) 121 →
+  (k : ℕ) × (6 ≤ k) × (k ≤ 21) × (b (a + 8 * k + 1) 1740 ≡ true)
+hit b a net line start quiet =
+  let u = b (a + 40) in let n = target u in
+  let i = cond (eqb n 0) 16 n in let k = 4 + i in
+  let bound : n ≤ 15 = grind in
+  let lo : 1 ≤ i = grind only bound in let hi : i ≤ 16 = grind only bound in
+  let eq : value (sample b a k) ≡ n =
+    sweep b a net line start i hi ∙ grind only bound in
+  let cells = stored (b (a + 39)) u
+    (subst (Cells (b (a + 39))) (ap b omega) (net.1 (a + 39)).2) in
+  let j = 8 * k + 1 - 40 in
+  let keep = kept b (a + 40) (u 1336) (u 2623) (u 1839) (u 1096) net cells j
+    (λ t l r. quiet t l (omega only (r,hi))) in
+  let e : a + 40 + j ≡ a + 8 * k + 1 = omega only lo in
+  let g = net.0 (a + 8 * k + 1) in
+  let yes = match u (sample b a k) g.0 g.1
+    (subst (λ v. Stored v (u 1336) (u 2623) (u 1839) (u 1096)) (ap b e) keep.0)
+    (subst (λ v. Fed v (u 1336) (u 2623) (u 1839) (u 1096)) (ap b e) (keep.1 (omega only lo))) eq in
+  (suc k,omega only lo,omega only hi,ap (λ t. b t 1740) omega ∙
+    relay b (a + 8 * k) net (clock b a k 9 line (omega only hi)) yes)
+
+-- Once 420 is low, either a previous stop or a new comparator hit
+-- turns off 1078. Both inputs of 1929 then latch low through 693.
+advance : (b : Pads) (s : ℕ) → Circuit b → Clock b s 8 → b (s + 1) 420 ≡ false →
+  (b s 137 ≡ true) ⊎ (b (s + 1) 1740 ≡ true) → b (s + 8) 137 ≡ true
+advance b s net clk off stop =
+  let p = phases b s 8 omega omega clk in
+  let m = net.1.0 in
+  let x = p.0 1078 1107 (λ t. (m.1 t).0) in
+  let y = p.0 420 2611 (λ t. (m.1 t).1) in
+  let z = p.1 1929 137 (λ t. (m.1 t).2) in
+  let c : b (s + 1) 1078 ≡ false =
+    grind_qf only (stop,p.2,(m.1 s).2,(m.0 (s + 1)).0) in
+  grind_qf only (x,y,z,c,off,(m.0 (s + 5)).1)
+
+finish : (b : Pads) (a k : ℕ) → Circuit b → Line b a → 6 ≤ k →
+  b (a + 8 * k + 1) 1740 ≡ true →
+  (j : ℕ) → k ≤ j → j < 57 → b (a + 8 * j + 8) 137 ≡ true
+finish b a k net line lo hit zero le hi = absurd (omega only (lo,le))
+finish b a k net line lo hit (suc j) le hi =
+  let s = a + 8 * suc j in
+  let off : b (s + 1) 420 ≡ false =
+    ap (λ t. b t 420) omega ∙ (line (8 * suc j + 1) (omega only hi)).2 ∙ grind only (lo,le) in
+  let cases : (k ≡ suc j) ⊎ (k ≤ j) = omega only le in
+  advance b s net (clock b a (suc j) 8 line (omega only hi)) off
+    (elim cases [
+       inl eq ↦ inr (ap (λ t. b t 1740) (omega only eq) ∙ hit)
+     | inr prev ↦ inl (ap (λ t. b t 137) omega ∙
+         finish b a k net line lo hit j prev (omega only hi)) ])
+
+-- The count at the trigger alone suffices. This form also accepts
+-- a parked-count proof supplied independently by a caller.
+pub fromZero : (b : Pads) (a : ℕ) → Circuit b → Compare b → Line b a →
+  value (b (a + 33)) ≡ 0 → Silent b (a + 40) 121 → b (a + 456) 137 ≡ true
+fromZero b a net cmp line start quiet =
+  let h = hit b a cmp line start quiet in
+  ap (λ t. b t 137) omega ∙ finish b a h.0 net line h.1 h.3 56 (omega only h.2) omega
+
+pub stopped : (b : Pads) (a : ℕ) → Circuit b → Compare b → Line b a →
+  Prefix b a → Silent b (a + 40) 121 → b (a + 456) 137 ≡ true
+stopped b a net cmp line before quiet =
+  fromZero b a net cmp line (primed b a cmp line before) quiet
+
+-- The preceding HMOVE line may itself start from arbitrary state.
+-- Only its tail is used. Its HMBL strobes are unrestricted.
+pub previous : (b : Pads) (a : ℕ) → Line b a → Prefix b (a + 456)
+previous b a line =
+  (omega,λ t lo hi.
+    let p = line (368 + t) (omega only hi) in
+    let e : a + (368 + t) ≡ a + 456 - 88 + t = omega in
+    ((ap (λ j. b j 2057) (sym e) ∙ p.0 ∙ grind,
+      ap (λ j. b j 693) (sym e) ∙ p.1 ∙ grind),
+     λ edge. ap (λ j. b j 420) (sym e) ∙ p.2 ∙ grind))

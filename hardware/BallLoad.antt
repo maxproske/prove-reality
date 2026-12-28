@@ -1,0 +1,86 @@
+-- Recover both motion values from CPU writes. The counter is allowed
+-- to hold any value twenty groups before the scan. An intervening
+-- HMOVE on the preceding line has already released node 420 by then.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, ltb, eqb, refl, ◌≡◌, ◌≤◌, ◌<◌, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌&&◌
+from std.Path use ap, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use writing
+from Rattle.dragster.crate.proofs.Pads use Address
+from Rattle.dragster.crate.proofs.Processor use Pads, pin
+from Rattle.dragster.crate.proofs.Coupling use strobe, port
+from Rattle.dragster.crate.proofs.StartupBus use Store
+from Rattle.dragster.crate.proofs.PlayerConfig use Board
+from Rattle.dragster.crate.proofs.RasterCircuit use Clear, clear-select
+from Rattle.dragster.crate.proofs.PhaseLock use Origin
+from Rattle.dragster.crate.proofs.Sweep use Span
+from Rattle.dragster.crate.proofs.PaintFlow use Idle
+from Rattle.dragster.crate.proofs.BallCompare use
+  Circuit, Cells, Stored, Fed, Parked, Phases, Low420, Quiet, Silent, cleared, kept, parked-idle
+from Rattle.dragster.crate.proofs.BallHmbl use Sel1537, hit16, samples
+from Rattle.dragster.crate.proofs.BallLows use noport-span, low1537, silent, quiet
+from Rattle.dragster.crate.proofs.BallRaster use Fire, shifted, Shift, at
+from Rattle.dragster.crate.proofs.BallWave use raster
+
+abbrev pub ClearAt : Pads → ℕ → Type 0
+ClearAt cpu u = (i : ℕ) × (i + 3 ≤ u) × (strobe 43 (pin cpu i) ≡ true) ×
+  Span cpu (Idle 36) i (u + 75) × Span cpu (Idle 43) i (u + 75)
+
+abbrev pub Loaded : Pads → ℕ → Bool → Type 0
+Loaded b u x = Parked (b (6 * u)) × Stored (b (6 * u)) x false false false × Quiet b (6 * u)
+
+pub clear : (b cpu : Pads) (i : ℕ) → Board b cpu → Sel1537 b → Circuit b →
+  ((t : ℕ) → Clear (b t)) → strobe 43 (pin cpu i) ≡ true →
+  Stored (b (6 * i + 7)) false false false false
+clear b cpu i board sel net gates wipe =
+  let n = 6 * i in let p = b (n + 4) in let v = b (n + 7) in
+  let edge = (samples b cpu i board).2.0 in
+  let on : v 931 ≡ true = (clear-select v (gates (n + 7))).1 p edge ∙
+    ap (λ j. writing (b j) && eqb (Address (b j)) 43) omega ∙
+    port b cpu i 43 board.0 board.1 board.3 ∙ wipe in
+  let off : strobe 36 (pin cpu i) ≡ false = grind only wipe in
+  let low = (low1537 b cpu i board sel off).2 in
+  cleared (b (n + 6)) v (subst (Cells (b (n + 6))) (ap b omega) (net.1 (n + 6)).2) low on
+
+-- At the last master of a sufficiently long idle span the counter is
+-- zero. The high bit in both motion values is zero, so neither matches.
+pub park : (b : Pads) (e u : ℕ) (prev x : Bool) → Origin b e → Circuit b →
+  e + 305 ≤ u → u % 76 ≡ e % 76 → Fire b (u - 76) prev →
+  Stored (b (6 * u - 7)) x false false false → Fed (b (6 * u - 7)) x false false false →
+  Parked (b (6 * u))
+park b e u prev x prior net lo ph fire stored fed =
+  let a = 6 * u - 160 in let v = u - 76 in
+  let clk = shifted b e v prior (omega only lo) (omega only (lo,ph)) in
+  let phases : Phases b a 160 = λ t hi.
+    let p = raster b (6 * v) (Shift b v) clk (at b v (omega only lo)) (296 + t) in
+    (ap (λ j. b j 2057) (omega only lo) ∙ p.2 ∙ grind only hi,
+     ap (λ j. b j 693) (omega only lo) ∙ p.3 ∙ grind only hi) in
+  let low : Low420 b a 160 = λ t hi.
+    ap (λ j. b j 420) (omega only lo) ∙ fire (296 + t) (omega only hi) ∙ grind only hi in
+  let eq : b (6 * u - 7) ≡ b (a + 153) = ap b (omega only lo) in
+  let p = parked-idle b a net phases low x false false false grind_qf
+    (subst (λ w. Stored w x false false false) eq stored)
+    (subst (λ w. Fed w x false false false) eq fed) in
+  subst Parked (ap b (omega only lo)) p
+
+pub load : (b cpu : Pads) (e u i : ℕ) (prev x : Bool) → Origin b e → Board b cpu →
+  Sel1537 b → Circuit b → ((t : ℕ) → Clear (b t)) →
+  e + 305 ≤ u → u % 76 ≡ e % 76 → Fire b (u - 76) prev →
+  i + 3 ≤ u → Stored (b (6 * i + 7)) x false false false →
+  Span cpu (Idle 36) i (u + 75) → Span cpu (Idle 43) i (u + 75) → Loaded b u x
+load b cpu e u i prev x prior board sel net gates lo ph fire before stored ns nc =
+  let z = u + 75 in let a = 6 * u in let s = 6 * i + 7 in
+  let reach : (j : ℕ) → s < j → j ≤ a → Stored (b j) x false false false × Fed (b j) x false false false =
+    λ j l r.
+    let h = silent b cpu s (j - s) board sel gates omega
+      (noport-span cpu 36 i z (s + 1) (s + (j - s)) ns omega (omega only (r,l)))
+      (noport-span cpu 43 i z (s + 1) (s + (j - s)) nc omega (omega only (r,l))) in
+    let c = kept b s x false false false net stored (j - s) h in
+    let eq : b (s + (j - s)) ≡ b j = ap b (omega only l) in
+    (subst (λ v. Stored v x false false false) eq c.0,
+     subst (λ v. Fed v x false false false) eq (c.1 (omega only l))) in
+  let first = reach (a - 7) (omega only before) omega in
+  let start = park b e u prev x prior net lo ph fire first.0 first.1 in
+  (start,(reach a (omega only before) omega).0,
+   quiet b cpu a board sel gates (omega only before)
+     (noport-span cpu 36 i z (a + 1) (a + 456) ns (omega only before) omega)
+     (noport-span cpu 43 i z (a + 1) (a + 456) nc (omega only before) omega))

@@ -1,0 +1,670 @@
+-- Reach the nine ball seed levels from one RESBL strobe and carry
+-- them across ordinary lines and HMOVE lines, without a player Setup.
+-- The request 420 and the comparator 1740 are inputs on HMOVE lines.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+  ℕ, Bool, cond, ltb, leb, eqb, not, false, true, inl, inr, refl,
+  ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌≤◌, ◌<◌, ◌≡◌, ◌⊎◌, ◌&&◌, ◌||◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use
+  Wire, BallDivider, BallTransfer, reduceBallDivider, reduceBallDecode,
+  reduceBallShift, reduceBallSize, reduceBallCopy, node1351, node1187, node195, node359
+from Rattle.dragster.crate.proofs.Pads use ball-clock
+from Rattle.dragster.crate.proofs.Divider use Pair, turn, decode
+from Rattle.dragster.crate.proofs.DotWidth use state, Rise, rise, decoded
+from Rattle.dragster.crate.proofs.Positioning use Bits, step
+from Rattle.dragster.crate.proofs.RasterCircuit use Loop
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.BallCount use tick
+from Rattle.dragster.crate.proofs.BallShape use Circuit as Shape, Width, Pass
+from Rattle.dragster.crate.proofs.BallMotion use Gates as Motor, Pass as Latch
+from Rattle.dragster.crate.proofs.BallWheel use Memory, phase
+from Rattle.dragster.crate.proofs.BallRelays use Gates, Memory as Relay
+from Rattle.dragster.crate.proofs.BallCircuit use Circuit, Seed
+
+-- While RESBL is high the divider pair and the reset latch are
+-- combinational. The six counter plates are not.
+pub reset : (v : Wire) → BallDivider v → Gates v → v 387 ≡ true →
+  (state v ≡ (true,true)) × (v 1702 ≡ false) × (v 1000 ≡ true) × (v 540 ≡ false)
+reset v net gates on =
+  let d = reduceBallDivider v net in
+  let x : v 245 ≡ true = grind_qf only (on,d.0,d.1,d.2) in
+  let y : v 1120 ≡ true = grind_qf only (on,d.6,d.7,d.8) in
+  (grind only (x,y),grind_qf only (on,gates.4),grind_qf only (on,d.0,d.6,d.12),
+   grind_qf only (y,d.13))
+
+-- The feedback pairs also hold while one motion pulse lasts. This
+-- is false where an ordinary pulse ends under a motion pulse.
+abbrev pub Hold : Wire → Wire → Type 0
+Hold u v = u 1047 ≡ true → v 1047 ≡ true →
+  Loop u v 1351 node1351 1187 node1187 × Loop u v 195 node195 359 node359
+
+abbrev pub Holds : Pads → Type 0
+Holds b = (t : ℕ) → Hold (b t) (b (t + 1))
+
+abbrev Phase : Wire → ℕ → Type 0
+Phase v t = (v 2057 ≡ eqb (t % 8 / 2) 0) ×
+  (v 2057 ≡ true → v 693 ≡ false) × (t % 8 ≡ 1 → v 420 ≡ false)
+
+abbrev signal : ℕ → Bool
+signal t = (ltb t 4 || leb 140 t) && eqb (t % 2) 1
+
+abbrev pub Stopped : Wire → ℕ → Type 0
+Stopped v t = (v 137 ≡ true) × (0 < t % 8 → (v 1107 ≡ false) × (v 2611 ≡ false))
+
+pub halt : (u v : Wire) (i : ℕ) → Stopped u i → Phase v (suc i) → Motor v → Latch u v →
+  Stopped v (suc i)
+halt u v i prev clk g p =
+  let cases : (v 2057 ≡ true) ⊎ (v 2057 ≡ false) = grind_qf in
+  elim cases [
+    inl on ↦
+      let stored : v 137 ≡ true = grind_qf only (prev.0,p.2,clk.1 on) in
+      (stored,λ next.
+        let end : suc i % 8 ≡ 1 = grind only (next,clk.0,on) in
+        (grind_qf only (p.0,g.0,stored,on),grind_qf only (p.1,clk.2 end,on)))
+  | inr off ↦
+      let q = prev.1 (grind only (clk.0,off)) in
+      let x : v 1107 ≡ false = grind_qf only (q.0,off,p.0) in
+      let y : v 2611 ≡ false = grind_qf only (q.1,off,p.1) in
+      (grind_qf only (x,y,prev.0,p.2,g.1),λ next. (x,y)) ]
+
+abbrev Beat : Pads → ℕ → Type 0
+Beat b a = (t : ℕ) → t ≤ 456 → Phase (b (a + t)) t
+
+pub stay : (b : Pads) (a : ℕ) → Circuit b → Beat b a → b a 137 ≡ true →
+  (t : ℕ) → t ≤ 456 → Stopped (b (a + t)) t
+stay b a net line start zero le =
+  (ap (λ i. b i 137) omega ∙ start,λ bad. absurd (omega only bad))
+stay b a net line start (suc t) le =
+  halt (b (a + t)) (b (a + suc t)) t (stay b a net line start t (omega only le))
+    (line (suc t) le) (net.1.0.0 (a + suc t))
+    (subst (Latch (b (a + t))) (ap b omega) (net.1.0.1 (a + t)))
+
+still : (b : Pads) (a : ℕ) → Circuit b → Beat b a → b a 137 ≡ true →
+  (t : ℕ) → t ≤ 456 → b (a + t) 1047 ≡ false
+still b a net line start t le =
+  let g = net.1.0.0 (a + t) in let p = (stay b a net line start t le).0 in
+  grind_qf only (p,g.0,g.2,g.3)
+
+-- The divider against any clock k with motion pulses m. A clock
+-- may stay high only inside one motion pulse.
+abbrev Step : (ℕ → Bool) → (ℕ → Pair) → ℕ → Type 0
+Step k s t = s (suc t) ≡ cond (k (suc t)) (cond (k t) (s t) (turn (s t))) (s t)
+
+abbrev Twice : (ℕ → Bool) → (ℕ → Bool) → ℕ → Type 0
+Twice k m t = k t ≡ true → k (suc t) ≡ true → (m t ≡ true) × (m (suc t) ≡ true)
+
+edge : (u v : Wire) → BallDivider u → BallDivider v → Memory u v →
+  u 1977 ≡ false → v 1977 ≡ true → v 387 ≡ false → Rise u v
+edge u v first last mem off on safe =
+  let loops = mem.1 off on in let h = reduceBallDivider v last in
+  (first,last,off,on,safe,
+   grind_qf only (on,safe,loops.0,h.4,h.5),
+   grind_qf only (on,safe,loops.1,h.10,h.11))
+
+move : (u v : Wire) (k m : ℕ → Bool) (s : ℕ → Pair) (t : ℕ) →
+  BallDivider u → BallDivider v → Memory u v → Hold u v → Step k s t → Twice k m t →
+  u 1977 ≡ k t → v 1977 ≡ k (suc t) → u 1047 ≡ m t → v 1047 ≡ m (suc t) → v 387 ≡ false →
+  state u ≡ s t → state v ≡ s (suc t)
+move u v k m s t first last mem hold next two a z ma mz safe start =
+  let cases : (v 1977 ≡ false) ⊎ (v 1977 ≡ true) = grind_qf in
+  elim cases [
+    inl off ↦
+      let loops = mem.0 off in
+      let x : v 245 ≡ u 245 = grind_qf only (off,safe,loops.0) in
+      let y : v 1120 ≡ u 1120 = grind_qf only (off,safe,loops.1) in
+      let same : state v ≡ state u = grind only (x,y) in
+      same ∙ start ∙ sym (next ∙ grind_qf only (z,off))
+  | inr on ↦
+      let before : (u 1977 ≡ false) ⊎ (u 1977 ≡ true) = grind_qf in
+      elim before [
+        inl off ↦
+          rise u v (edge u v first last mem off on safe) ∙ ap turn start ∙
+            sym (next ∙ grind_qf only (a,z,on,off))
+      | inr up ↦
+          let both = two (sym a ∙ up) (sym z ∙ on) in
+          let loops = hold (ma ∙ both.0) (mz ∙ both.1) in
+          let d = reduceBallDivider u first in let h = reduceBallDivider v last in
+          let p : v 1351 ≡ u 1351 = grind_qf only (on,safe,loops.0,h.4,h.5) in
+          let q : v 195 ≡ u 195 = grind_qf only (on,safe,loops.1,h.10,h.11) in
+          let x : u 245 ≡ u 1351 = grind_qf only (up,d.0,d.1,d.2,d.3,d.4,d.5) in
+          let y : u 1120 ≡ u 195 = grind_qf only (up,d.6,d.7,d.8,d.9,d.10,d.11) in
+          let i : v 245 ≡ v 1351 = grind_qf only (on,h.0,h.1,h.2,h.3,h.4,h.5) in
+          let j : v 1120 ≡ v 195 = grind_qf only (on,h.6,h.7,h.8,h.9,h.10,h.11) in
+          let same : state v ≡ state u = grind only (p,q,x,y,i,j) in
+          same ∙ start ∙ sym (next ∙ grind_qf only (a,z,on,up)) ] ]
+
+abbrev Clock : Pads → ℕ → (ℕ → Bool) → (ℕ → Bool) → ℕ → ℕ → Type 0
+Clock b a k m x z = (t : ℕ) → x ≤ t → t ≤ z →
+  (b (a + t) 1977 ≡ k t) × (b (a + t) 1047 ≡ m t)
+
+abbrev Idle : Pads → ℕ → ℕ → ℕ → Type 0
+Idle b a x z = (t : ℕ) → x < t → t ≤ z → b (a + t) 387 ≡ false
+
+walk : (b : Pads) (a : ℕ) (k m : ℕ → Bool) (s : ℕ → Pair) (x z : ℕ) → Circuit b →
+  ((t : ℕ) → x ≤ t → t < z → Hold (b (a + t)) (b (a + suc t))) →
+  ((t : ℕ) → x ≤ t → t < z → Step k s t × Twice k m t) →
+  Clock b a k m x z → Idle b a x z → state (b (a + x)) ≡ s x →
+  (d : ℕ) → x + d ≤ z → state (b (a + (x + d))) ≡ s (x + d)
+walk b a k m s x z net hold laws clk idle start zero le =
+  let p : a + (x + 0) ≡ a + x = omega in let q : x ≡ x + 0 = omega in
+  ap (λ j. state (b j)) p ∙ start ∙ ap s q
+walk b a k m s x z net hold laws clk idle start (suc d) le =
+  let t = x + d in
+  let lo : x ≤ t = omega in let hi : t < z = omega only le in
+  let g = clk t lo (omega only hi) in let h = clk (suc t) (omega only lo) hi in
+  let l = laws t lo hi in
+  let r = move (b (a + t)) (b (a + suc t)) k m s t (net.1.2 (a + t)) (net.1.2 (a + suc t))
+    (subst (Memory (b (a + t))) (ap b omega) (net.1.3 (a + t))) (hold t lo hi) l.0 l.1
+    g.0 h.0 g.1 h.1 (idle (suc t) (omega only lo) hi)
+    (walk b a k m s x z net hold laws clk idle start d (omega only le)) in
+  let p : a + (x + suc d) ≡ a + suc t = omega in let q : suc t ≡ x + suc d = omega in
+  ap (λ j. state (b j)) p ∙ r ∙ ap s q
+
+abbrev Tones : Pads → ℕ → (ℕ → Pair) → ℕ → ℕ → Type 0
+Tones b a s x z = (t : ℕ) → x ≤ t → t ≤ z →
+  (state (b (a + t)) ≡ s t) × ((b (a + t) 1000, b (a + t) 540) ≡ decode (s t))
+
+tones : (b : Pads) (a : ℕ) (k m : ℕ → Bool) (s : ℕ → Pair) (x z : ℕ) → Circuit b →
+  ((t : ℕ) → x ≤ t → t < z → Hold (b (a + t)) (b (a + suc t))) →
+  ((t : ℕ) → x ≤ t → t < z → Step k s t × Twice k m t) →
+  Clock b a k m x z → Idle b a x z → state (b (a + x)) ≡ s x → Tones b a s x z
+tones b a k m s x z net hold laws clk idle start t lo hi =
+  let d = t - x in
+  let p : a + t ≡ a + (x + d) = omega only lo in let q : x + d ≡ t = omega only lo in
+  let e = ap (λ j. state (b j)) p ∙
+    walk b a k m s x z net hold laws clk idle start d (omega only (lo,hi)) ∙ ap s q in
+  (e,decoded (b (a + t)) (net.1.2 (a + t)) ∙ ap decode e)
+
+-- The reset latch is free once 245 is low and holds while RESBL is
+-- idle. While 245 is high it stays where RESBL left it.
+free : (v : Wire) → Gates v → v 245 ≡ false → v 387 ≡ false → v 1702 ≡ true
+free v g low idle = grind_qf only (low,(reduceBallDecode v g.1).0,g.4,g.5,idle)
+
+kept : (u v : Wire) → Relay u v → Gates v → u 1702 ≡ false → v 245 ≡ true → v 1702 ≡ false
+kept u v mem g low high = grind_qf only (mem.2,low,high,g.5)
+
+held : (b : Pads) (a x z : ℕ) → Circuit b → Idle b a x z → b (a + x) 1702 ≡ true →
+  (d : ℕ) → x + d ≤ z → b (a + (x + d)) 1702 ≡ true
+held b a x z net idle first zero le =
+  let p : a + (x + 0) ≡ a + x = omega in ap (λ j. b j 1702) p ∙ first
+held b a x z net idle first (suc d) le =
+  let t = x + d in let m = (net.2.1 (a + t)).2 in
+  let quiet : b (a + t + 1) 387 ≡ false =
+    ap (λ i. b i 387) omega ∙ idle (suc t) omega (omega only le) in
+  let on : b (a + t + 1) 1702 ≡ true =
+    grind_qf only (m,held b a x z net idle first d (omega only le),quiet) in
+  let p : a + (x + suc d) ≡ a + t + 1 = omega in ap (λ j. b j 1702) p ∙ on
+
+clear : (b : Pads) (a x z : ℕ) → Circuit b → Idle b a x z → b (a + x) 1702 ≡ true →
+  (t : ℕ) → x ≤ t → t ≤ z → b (a + t) 1702 ≡ true
+clear b a x z net idle first t lo hi =
+  let d = t - x in let p : a + t ≡ a + (x + d) = omega only lo in
+  ap (λ j. b j 1702) p ∙ held b a x z net idle first d (omega only (lo,hi))
+
+abbrev Word : Type 0
+Word = Bool × Bool × Bool × Bool × Bool × Bool × Bool
+
+abbrev sources : Wire → Word
+sources v = (v 1101,v 2047,v 631,v 649,v 204,v 896,v 2342)
+
+abbrev master : Wire → Word
+master v = (v 450,v 1299,v 1556,v 222,v 1389,v 2350,v 601)
+
+abbrev links : Wire → Word
+links v = (v 1528,v 1584,v 944,v 697,v 1986,v 73,v 1018)
+
+abbrev slave : Wire → Word
+slave v = (v 2204,v 2225,v 1048,v 681,v 1306,v 2074,v 2150)
+
+abbrev count : Wire → Bits
+count v = (v 2047,v 140,v 649,v 204,v 896,v 1101)
+
+abbrev read : Word → Bits
+read q =
+  (not (q.6 || q.0),not (q.6 || q.1),not (q.6 || q.2),
+   not (q.6 || q.3),not (q.6 || q.4),not (q.6 || q.5))
+
+shift : (v : Wire) → Gates v → Width v → count v ≡ read (slave v)
+shift v net w =
+  let f = reduceBallShift v net.2 in
+  let stop : v 2189 ≡ v 2150 = grind_qf only (f.6,(reduceBallSize v w.0).2) in
+  grind only (stop,f.7,f.8,f.9,f.10,f.11,f.12)
+
+abbrev Banks : Wire → Wire → Type 0
+Banks u v = (master v ≡ cond (v 1000) (sources v) (master u)) ×
+  (slave v ≡ cond (v 540) (links v) (slave u))
+
+banks : (u v : Wire) → Relay u v → Pass u v → Banks u v
+banks u v mem pass =
+  let x = mem.0 in let y = mem.1 in
+  (grind only (x.0,x.1,x.2,x.3,x.4,x.5,pass.0),grind only (y.0,y.1,y.2,y.3,y.4,y.5,pass.1))
+
+follow : (b : Pads) (a : ℕ) → Circuit b → Shape b →
+  (t : ℕ) → 0 < t → Banks (b (a + (t - 1))) (b (a + t))
+follow b a net width t pos =
+  let n = a + (t - 1) in
+  subst (Banks (b n)) (ap b (omega only pos)) (banks (b n) (b (n + 1)) (net.2.1 n) (width.1 n))
+
+retain : (f : ℕ → Word) (x z : ℕ) → x ≤ z →
+  ((t : ℕ) → x < t → t ≤ z → f t ≡ f (t - 1)) → f z ≡ f x
+retain f x zero le h = ap f (omega only le)
+retain f x (suc z) le h =
+  let cases : (x ≡ suc z) ⊎ (x ≤ z) = omega only le in
+  elim cases [
+    inl e ↦ ap f (sym e)
+  | inr lt ↦ h (suc z) (omega only lt) omega ∙ ap f omega ∙
+      retain f x z lt (λ t lo hi. h t lo (omega only hi)) ]
+
+abbrev Shut : Pads → ℕ → ℕ → ℕ → ℕ → Type 0
+Shut b a n x z = (j : ℕ) → x < j → j ≤ z → b (a + j) n ≡ false
+
+hoard : (b : Pads) (a m s : ℕ) → Circuit b → Shape b → 0 < m → m ≤ s →
+  b (a + m) 1000 ≡ true → Shut b a 1000 m s → master (b (a + s)) ≡ sources (b (a + m))
+hoard b a m s net width pos le on shut =
+  let h = follow b a net width in
+  retain (λ j. master (b (a + j))) m s le (λ j lo hi.
+    (h j (omega only lo)).0 ∙ grind only (shut j lo hi)) ∙ (h m pos).0 ∙ grind only on
+
+transfer : (b : Pads) (a m s : ℕ) → Circuit b → Shape b → 0 < m → m < s →
+  b (a + m) 1000 ≡ true → Shut b a 1000 m s → b (a + s) 540 ≡ true →
+  BallTransfer (b (a + m)) (b (a + s))
+transfer b a m s net width pos lt on shut sample =
+  let end : slave (b (a + s)) ≡ links (b (a + s)) =
+    (follow b a net width s (omega only (pos,lt))).1 ∙ grind only sample in
+  let save = hoard b a m s net width pos (omega only lt) on shut in
+  (ap (λ q. q.0) save,ap (λ q. q.0) end,ap (λ q. q.1) save,ap (λ q. q.1) end,
+   ap (λ q. q.2) save,ap (λ q. q.2) end,ap (λ q. q.3) save,ap (λ q. q.3) end,
+   ap (λ q. q.4) save,ap (λ q. q.4) end,ap (λ q. q.5) save,ap (λ q. q.5) end,
+   ap (λ q. q.6) save,ap (λ q. q.6) end)
+
+preserve : (b : Pads) (a x z : ℕ) → Circuit b → Shape b → x ≤ z → Shut b a 540 x z →
+  count (b (a + z)) ≡ count (b (a + x))
+preserve b a x z net width le off =
+  let readout = λ (t : ℕ). shift (b (a + t)) (net.2.0 (a + t)) (width.0 (a + t)) in
+  let same = retain (λ t. slave (b (a + t))) x z le (λ t lo hi.
+    (follow b a net width t (omega only lo)).1 ∙ grind only (off t lo hi)) in
+  readout z ∙ ap read same ∙ sym (readout x)
+
+-- One count. The master closes after sample m and the slave is open
+-- at sample s.
+beat : (b : Pads) (a m s : ℕ) → Circuit b → Shape b → 0 < m → m < s →
+  b (a + m) 1000 ≡ true → Shut b a 1000 m s → b (a + s) 540 ≡ true →
+  b (a + m) 1702 ≡ true → count (b (a + s)) ≡ step (count (b (a + m)))
+beat b a m s net width pos lt on shut sample up =
+  let g = net.2.0 (a + m) in let k = net.2.0 (a + s) in
+  tick (b (a + m)) (b (a + s)) (g.0,g.1,k.2,k.3,(width.0 (a + s)).0,up,on,sample,
+    λ p q. transfer b a m s net width pos lt on shut sample)
+
+abbrev steps : ℕ → Bits → Bits
+steps zero q = q
+steps (suc i) q = step (steps i q)
+
+-- Counts at a fixed pitch of eight samples from master c.
+abbrev Beats : Pads → ℕ → ℕ → ℕ → Type 0
+Beats b a c n = (i : ℕ) → i < n → let m = c + 8 * i in
+  (b (a + m) 1000 ≡ true) × Shut b a 1000 m (m + 4) × (b (a + (m + 4)) 540 ≡ true) ×
+  Shut b a 540 (m + 4) (m + 8) × (b (a + m) 1702 ≡ true)
+
+chain : (b : Pads) (a c : ℕ) → Circuit b → Shape b → 0 < c → (n : ℕ) → Beats b a c n →
+  count (b (a + (c + 8 * n))) ≡ steps n (count (b (a + c)))
+chain b a c net width pos zero beats =
+  let p : a + (c + 8 * 0) ≡ a + c = omega in ap (λ j. count (b j)) p
+chain b a c net width pos (suc n) beats =
+  let m = c + 8 * n in let h = beats n omega in
+  let prev = chain b a c net width pos n (λ i lt. beats i (omega only lt)) in
+  let bt = beat b a m (m + 4) net width (omega only pos) omega h.0 h.1 h.2 h.4 in
+  let pv = preserve b a (m + 4) (m + 8) net width omega h.3 in
+  let p : a + (c + 8 * suc n) ≡ a + (m + 8) = omega in
+  ap (λ j. count (b j)) p ∙ pv ∙ bt ∙ ap step prev
+
+-- Ordinary counts: masters at 140 + 8 i, slaves four samples later.
+ordinary : (b : Pads) (a k n : ℕ) → k + n ≤ 39 →
+  ((t : ℕ) → 140 + 8 * k ≤ t → t ≤ 456 →
+    (b (a + t) 1000, b (a + t) 540) ≡ decode (phase t)) →
+  ((t : ℕ) → 140 + 8 * k ≤ t → t ≤ 456 → b (a + t) 1702 ≡ true) →
+  Beats b a (140 + 8 * k) n
+ordinary b a k n fit tone up i lt =
+  let m = 140 + 8 * k + 8 * i in
+  (grind only (tone m omega (omega only (lt,fit)),lt,fit),
+   λ j lo hi. grind only (tone j (omega only lo) (omega only (hi,lt,fit)),lo,hi,lt,fit),
+   grind only (tone (m + 4) omega (omega only (lt,fit)),lt,fit),
+   λ j lo hi. grind only (tone j (omega only lo) (omega only (hi,lt,fit)),lo,hi,lt,fit),
+   up m omega (omega only (lt,fit)))
+
+abbrev seed : Bits
+seed = (true,false,false,false,true,true)
+
+finish : (b : Pads) (a : ℕ) → Circuit b → Shape b →
+  ((t : ℕ) → 452 ≤ t → t ≤ 456 → (b (a + t) 1000, b (a + t) 540) ≡ decode (phase t)) →
+  b (a + 452) 1702 ≡ true → count (b (a + 456)) ≡ step (count (b (a + 452)))
+finish b a net width tone up =
+  let on : b (a + 452) 1000 ≡ true = grind only (tone 452 omega omega) in
+  let sample : b (a + 456) 540 ≡ true = grind only (tone 456 omega omega) in
+  beat b a 452 456 net width omega omega on
+    (λ j lo hi. grind only (tone j (omega only lo) hi,lo,hi)) sample up
+
+-- One ordinary line from sample a.
+abbrev pub Plain : Pads → ℕ → Type 0
+Plain b a = (t : ℕ) → t ≤ 456 →
+  Phase (b (a + t)) t × (b (a + t) 2286 ≡ signal t) × (b (a + t) 387 ≡ false)
+
+abbrev never : ℕ → Bool
+never t = false
+
+plain-step : (t : ℕ) → Step signal phase t × Twice signal never t
+plain-step t = (grind,λ p q. absurd (grind only (p,q)))
+
+-- All nine levels recur 456 samples later.
+pub carry : (b : Pads) (a : ℕ) → Circuit b → Shape b → Plain b a →
+  Seed (b a) → Seed (b (a + 456))
+carry b a net width line start =
+  let beatline : Beat b a = λ t le. (line t le).0 in
+  let off = still b a net beatline start.0.0 in
+  let clk : Clock b a signal never 0 456 = λ t lo hi.
+    (ball-clock (b (a + t)) (net.1.1 (a + t)) ∙ grind only (off t hi,(line t hi).1),off t hi) in
+  let idle : Idle b a 0 456 = λ t lo hi. (line t hi).2 in
+  let first : state (b (a + 0)) ≡ phase 0 = ap (λ j. state (b j)) omega ∙ start.0.1 in
+  let ph = tones b a signal never phase 0 456 net
+    (λ t lo hi. λ p q. absurd (grind only (p,off t (omega only hi))))
+    (λ t lo hi. plain-step t) clk idle first in
+  let low : b (a + 0) 245 ≡ false = ap (λ q. q.0) first in
+  let up = clear b a 0 456 net idle
+    (free (b (a + 0)) (net.2.0 (a + 0)) low (line 0 omega).2) in
+  let tone = λ (t : ℕ) (lo : 140 + 8 * 0 ≤ t) (hi : t ≤ 456). (ph t omega hi).1 in
+  let c0 : count (b (a + (140 + 8 * 0))) ≡ seed =
+    preserve b a 0 140 net width omega (λ j lo hi.
+      grind only ((ph j omega (omega only hi)).1,lo,hi)) ∙
+      ap (λ j. count (b j)) omega ∙ start.1 in
+  let c39 = chain b a (140 + 8 * 0) net width omega 39
+    (ordinary b a 0 39 omega tone (λ t lo hi. up t omega hi)) ∙ ap (steps 39) c0 in
+  let last = finish b a net width (λ t lo hi. (ph t omega hi).1) (up 452 omega omega) ∙
+    ap step c39 in
+  (((stay b a net beatline start.0.0 456 omega).0,(ph 456 omega omega).0),last)
+
+abbrev motion : ℕ → ℕ → Bool
+motion m t = leb 40 t && ltb t m && ltb (t % 8) 2
+
+abbrev later : ℕ → Bool
+later t = (ltb t 4 || leb 156 t) && eqb (t % 2) 1
+
+abbrev both : ℕ → ℕ → Bool
+both m t = motion m t || later t
+
+-- One HMOVE line from sample a. The comparator 1740 is high for
+-- eight samples from m, which is 100 with the ball register clear
+-- and 108 with the launch value. Both are inputs, not conclusions.
+abbrev pub Moved : ℕ → Pads → ℕ → Type 0
+Moved m b a = (t : ℕ) → t ≤ 456 → let v = b (a + t) in
+  (v 2057 ≡ ltb (t % 8) 2) × (v 693 ≡ eqb (t % 8 / 2) 2) ×
+  (v 420 ≡ (leb 28 t && ltb t 36)) × (v 1740 ≡ (leb m t && ltb t (m + 8))) ×
+  (v 2286 ≡ later t) × (v 387 ≡ false)
+
+abbrev Fit : ℕ → Type 0
+Fit m = (m % 8 ≡ 4) × (44 ≤ m) × (m ≤ 148)
+
+abbrev Going : ℕ → Wire → ℕ → Type 0
+Going m v t = (v 137 ≡ not (leb 36 t && ltb t (m + 8))) ×
+  (0 < t → (v 1107 ≡ (leb 40 t && ltb t (m + 4))) × (v 2611 ≡ (leb 32 t && ltb t 40)))
+
+drive : (m : ℕ) (u v : Wire) (t : ℕ) → Fit m → Going m u t → Motor v → Latch u v →
+  v 2057 ≡ ltb (suc t % 8) 2 → v 693 ≡ eqb (suc t % 8 / 2) 2 →
+  v 420 ≡ (leb 28 (suc t) && ltb (suc t) 36) →
+  v 1740 ≡ (leb m (suc t) && ltb (suc t) (m + 8)) → Going m v (suc t)
+drive m u v t fit prev g p h1 h2 start match =
+  let x : v 1078 ≡ not (v 137 || v 1740) = grind_qf only g.0 in
+  let y : v 1929 ≡ not (v 2611 || v 1107) = grind_qf only g.1 in
+  let cases : (t ≡ 0) ⊎ (0 < t) = omega in
+  elim cases [
+    inl first ↦
+      let s : v 137 ≡ true = grind only (first,prev.0,p.2,h2) in
+      (grind only (first,s,fit),λ pos.
+        (grind only (first,s,x,p.0,h1,match,fit),grind only (first,p.1,h1,start)))
+  | inr more ↦
+      let q = prev.1 more in
+      let n : v 2611 ≡ (leb 32 (suc t) && ltb (suc t) 40) =
+        grind only (q.1,p.1,h1,start) in
+      let cut : (v 2057 ≡ true) ⊎ (v 2057 ≡ false) = grind_qf in
+      elim cut [
+        inl on ↦
+          let off : v 693 ≡ false = grind only (on,h1,h2) in
+          let s : v 137 ≡ not (leb 36 (suc t) && ltb (suc t) (m + 8)) =
+            grind only (on,off,prev.0,p.2,h1,fit) in
+          (s,λ pos. (grind only (on,s,x,p.0,h1,match,fit),n))
+      | inr low ↦
+          let w : v 1107 ≡ (leb 40 (suc t) && ltb (suc t) (m + 4)) =
+            grind only (low,q.0,p.0,h1,fit) in
+          (grind only (low,w,n,y,prev.0,p.2,h1,h2,fit),λ pos. (w,n)) ] ]
+
+go : (m : ℕ) (b : Pads) (a : ℕ) → Fit m → Circuit b → Moved m b a → b a 137 ≡ true →
+  (t : ℕ) → t ≤ 456 → Going m (b (a + t)) t
+go m b a fit net line start zero le =
+  (ap (λ i. b i 137) omega ∙ start ∙ grind only fit,λ bad. absurd (omega only bad))
+go m b a fit net line start (suc t) le =
+  let h = line (suc t) le in
+  drive m (b (a + t)) (b (a + suc t)) t fit (go m b a fit net line start t (omega only le))
+    (net.1.0.0 (a + suc t)) (subst (Latch (b (a + t))) (ap b omega) (net.1.0.1 (a + t)))
+    h.0 h.1 h.2 h.3
+
+clocks : (m : ℕ) (b : Pads) (a : ℕ) → Fit m → Circuit b → Moved m b a → b a 137 ≡ true →
+  Clock b a (both m) (motion m) 0 456
+clocks m b a fit net line start t lo le =
+  let v = b (a + t) in let g = net.1.0.0 (a + t) in let h = line t le in
+  let s = (go m b a fit net line start t le).0 in
+  let x : v 1047 ≡ (not (v 137 || v 1740) && v 2057) = grind_qf only (g.0,g.2,g.3) in
+  let w : v 1047 ≡ motion m t = grind only (x,s,h.0,h.3,fit) in
+  (ball-clock v (net.1.1 (a + t)) ∙ grind only (w,h.4),w)
+
+twice : (m t : ℕ) → Fit m → Twice (both m) (motion m) t
+twice m t fit a z = (grind only (a,z,fit),grind only (a,z,fit))
+
+-- The divider with eight motion clocks, from the seed.
+abbrev eight : ℕ → Pair
+eight t = cond (ltb t 4 || leb 157 t)
+  (leb 3 (t % 8) && ltb (t % 8) 7,leb 1 (t % 8) && ltb (t % 8) 5)
+  (cond (leb 40 t && ltb t 104) (ltb (t % 32) 16,ltb (t % 32) 8 || leb 24 (t % 32)) (true,true))
+
+eight-step : (t : ℕ) → Step (both 100) eight t
+eight-step t = grind
+
+eight-late : (t : ℕ) → 164 ≤ t → eight t ≡ phase t
+eight-late t lo = grind only lo
+
+-- Two counts fall on motion clocks and thirty-eight on ordinary ones.
+pub moved : (b : Pads) (a : ℕ) → Circuit b → Shape b → Holds b → Moved 100 b a →
+  Seed (b a) → Seed (b (a + 456))
+moved b a net width holds line start =
+  let fit : Fit 100 = (refl,omega,omega) in
+  let clk = clocks 100 b a fit net line start.0.0 in
+  let idle : Idle b a 0 456 = λ t lo hi. (line t hi).5 in
+  let first : state (b (a + 0)) ≡ eight 0 = ap (λ j. state (b j)) omega ∙ start.0.1 in
+  let ph = tones b a (both 100) (motion 100) eight 0 456 net
+    (λ t lo hi. subst (Hold (b (a + t))) (ap b omega) (holds (a + t)))
+    (λ t lo hi. (eight-step t,twice 100 t fit)) clk idle first in
+  let low : b (a + 0) 245 ≡ false = ap (λ q. q.0) first in
+  let up = clear b a 0 456 net idle
+    (free (b (a + 0)) (net.2.0 (a + 0)) low (line 0 omega).5) in
+  let shut = λ (z : ℕ) (fits : z ≤ 456) (j : ℕ) (hi : j ≤ z).
+    (ph j omega (omega only (hi,fits))).1 in
+  let c0 : count (b (a + 39)) ≡ seed =
+    preserve b a 0 39 net width omega (λ j lo hi. grind only (shut 39 omega j hi,lo,hi)) ∙
+      ap (λ j. count (b j)) omega ∙ start.1 in
+  let c1 = beat b a 39 55 net width omega omega (grind only (shut 39 omega 39 omega))
+      (λ j lo hi. grind only (shut 55 omega j hi,lo,hi))
+      (grind only (shut 55 omega 55 omega)) (up 39 omega omega) ∙ ap step c0 in
+  let c2 = preserve b a 55 71 net width omega
+      (λ j lo hi. grind only (shut 71 omega j hi,lo,hi)) ∙ c1 in
+  let c3 = beat b a 71 87 net width omega omega (grind only (shut 71 omega 71 omega))
+      (λ j lo hi. grind only (shut 87 omega j hi,lo,hi))
+      (grind only (shut 87 omega 87 omega)) (up 71 omega omega) ∙ ap step c2 in
+  let c4 = preserve b a 87 156 net width omega
+      (λ j lo hi. grind only (shut 156 omega j hi,lo,hi)) ∙ c3 in
+  let c5 = beat b a 156 160 net width omega omega (grind only (shut 156 omega 156 omega))
+      (λ j lo hi. grind only (shut 160 omega j hi,lo,hi))
+      (grind only (shut 160 omega 160 omega)) (up 156 omega omega) ∙ ap step c4 in
+  let c6 : count (b (a + (140 + 8 * 3))) ≡ step (step (step seed)) =
+    preserve b a 160 164 net width omega
+      (λ j lo hi. grind only (shut 164 omega j hi,lo,hi)) ∙ c5 in
+  let tone = λ (t : ℕ) (lo : 140 + 8 * 3 ≤ t) (hi : t ≤ 456).
+    (ph t omega hi).1 ∙ ap decode (eight-late t lo) in
+  let c39 = chain b a (140 + 8 * 3) net width omega 36
+    (ordinary b a 3 36 omega tone (λ t lo hi. up t omega hi)) ∙ ap (steps 36) c6 in
+  let last = finish b a net width
+    (λ t lo hi. (ph t omega hi).1 ∙ ap decode (eight-late t (omega only lo)))
+    (up 452 omega omega) ∙ ap step c39 in
+  (((go 100 b a fit net line start.0.0 456 omega).0,(ph 456 omega omega).0),last)
+
+-- The line of the RESBL strobe. RESBL is last high at sample 205,
+-- and the line is otherwise ordinary.
+abbrev pub Struck : Pads → ℕ → Type 0
+Struck b a = (t : ℕ) → t ≤ 456 →
+  Phase (b (a + t)) t × (b (a + t) 2286 ≡ signal t) × (205 < t → b (a + t) 387 ≡ false)
+
+-- The released divider runs one clock behind an ordinary line.
+abbrev struck : ℕ → Pair
+struck t = (leb 3 ((t + 6) % 8) && ltb ((t + 6) % 8) 7,leb 1 ((t + 6) % 8) && ltb ((t + 6) % 8) 5)
+
+struck-step : (t : ℕ) → 205 ≤ t → Step signal struck t × Twice signal never t
+struck-step t lo = (grind only lo,λ p q. absurd (grind only (p,q)))
+
+-- Nine motion clocks make up that one clock on the next line.
+abbrev nine : ℕ → Pair
+nine t = cond (leb 157 t)
+  (leb 3 (t % 8) && ltb (t % 8) 7,leb 1 (t % 8) && ltb (t % 8) 5)
+  (cond (ltb t 4) (eqb t 0,eqb t 3)
+    (cond (ltb t 40) (false,true)
+      (cond (ltb t 112) (leb 8 (t % 32) && ltb (t % 32) 24,ltb (t % 32) 16) (true,true))))
+
+nine-step : (t : ℕ) → Step (both 108) nine t
+nine-step t = grind
+
+nine-late : (t : ℕ) → 164 ≤ t → nine t ≡ phase t
+nine-late t lo = grind only lo
+
+abbrev none : Bits
+none = (false,false,false,false,false,false)
+
+-- RESBL, the rest of its line and one HMOVE line with nine motion
+-- clocks give the seed, 707 samples after the strobe ends. The
+-- first slave after the strobe clears the counter, and 71 counts
+-- follow.
+pub launch : (b : Pads) (a : ℕ) → Circuit b → Shape b → Holds b → b a 137 ≡ true →
+  Struck b a → b (a + 205) 387 ≡ true → Moved 108 b (a + 456) → Seed (b (a + 912))
+launch b a net width holds stopped line strobe after =
+  let fit : Fit 108 = (refl,omega,omega) in
+  let beatline : Beat b a = λ t le. (line t le).0 in
+  let off = still b a net beatline stopped in
+  let r = reset (b (a + 205)) (net.1.2 (a + 205)) (net.2.0 (a + 205)) strobe in
+  let clk1 : Clock b a signal never 205 456 = λ t lo hi.
+    (ball-clock (b (a + t)) (net.1.1 (a + t)) ∙ grind only (off t hi,(line t hi).1),off t hi) in
+  let idle1 : Idle b a 205 456 = λ t lo hi. (line t hi).2 lo in
+  let ph1 = tones b a signal never struck 205 456 net
+    (λ t lo hi. λ p q. absurd (grind only (p,off t (omega only hi))))
+    (λ t lo hi. struck-step t lo) clk1 idle1 r.0 in
+  let tone1 = λ (t : ℕ) (lo : 205 ≤ t) (hi : t ≤ 456). (ph1 t lo hi).1 in
+  let stopped2 : b (a + 456) 137 ≡ true = (stay b a net beatline stopped 456 omega).0 in
+  let clk2 = clocks 108 b (a + 456) fit net after stopped2 in
+  let idle2 : Idle b (a + 456) 0 456 = λ t lo hi. (after t hi).5 in
+  let first2 : state (b (a + 456 + 0)) ≡ nine 0 =
+    ap (λ j. state (b j)) omega ∙ (ph1 456 omega omega).0 in
+  let ph2 = tones b (a + 456) (both 108) (motion 108) nine 0 456 net
+    (λ t lo hi. subst (Hold (b (a + 456 + t))) (ap b omega) (holds (a + 456 + t)))
+    (λ t lo hi. (nine-step t,twice 108 t fit)) clk2 idle2 first2 in
+  let tone2 = λ (t : ℕ) (hi : t ≤ 456). (ph2 t omega hi).1 in
+  let x206 : b (a + 206) 245 ≡ true = ap (λ q. q.0) (ph1 206 omega omega).0 in
+  let l206 : b (a + 206) 1702 ≡ false =
+    kept (b (a + 205)) (b (a + 206))
+      (subst (Relay (b (a + 205))) (ap b omega) (net.2.1 (a + 205))) (net.2.0 (a + 206)) r.1 x206 in
+  let g = net.2.0 (a + 206) in let dec = reduceBallDecode (b (a + 206)) g.1 in
+  let z : b (a + 206) 2342 ≡ false = grind_qf only (l206,x206,dec.0,dec.3,g.5) in
+  let on206 : b (a + 206) 1000 ≡ true = grind only (tone1 206 omega omega) in
+  let save = hoard b a 206 210 net width omega omega on206
+    (λ j lo hi. grind only (tone1 j (omega only lo) (omega only hi),lo,hi)) in
+  let w601 : b (a + 210) 601 ≡ false = ap (λ q. q.6) save ∙ z in
+  let s210 : b (a + 210) 540 ≡ true = grind only (tone1 210 omega omega) in
+  let end : slave (b (a + 210)) ≡ links (b (a + 210)) =
+    (follow b a net width 210 omega).1 ∙ grind only s210 in
+  let copy = reduceBallCopy (b (a + 210)) (net.2.0 (a + 210)).3 in
+  let w2150 : b (a + 210) 2150 ≡ true = ap (λ q. q.6) end ∙ grind_qf only (copy,w601) in
+  let c210 : count (b (a + 210)) ≡ none =
+    shift (b (a + 210)) (net.2.0 (a + 210)) (width.0 (a + 210)) ∙ grind only w2150 in
+  let x209 : b (a + 209) 245 ≡ false = ap (λ q. q.0) (ph1 209 omega omega).0 in
+  let u209 = free (b (a + 209)) (net.2.0 (a + 209)) x209 ((line 209 omega).2 omega) in
+  let idle : Idle b a 209 912 = λ t lo hi.
+    let cases : (t ≤ 456) ⊎ (456 < t) = omega in
+    elim cases [
+      inl early ↦ (line t early).2 (omega only lo)
+    | inr past ↦
+        let p : a + t ≡ a + 456 + (t - 456) = omega only past in
+        ap (λ j. b j 387) p ∙ (after (t - 456) (omega only hi)).5 ] in
+  let up = clear b a 209 912 net idle u209 in
+  let up2 = λ (t : ℕ) (hi : t ≤ 456).
+    let p : a + 456 + t ≡ a + (456 + t) = omega in
+    ap (λ j. b j 1702) p ∙ up (456 + t) omega (omega only hi) in
+  let c214 : count (b (a + 214)) ≡ none =
+    preserve b a 210 214 net width omega (λ j lo hi.
+      grind only (tone1 j (omega only lo) (omega only hi),lo,hi)) ∙ c210 in
+  let beats1 : Beats b a 214 30 = λ i lt.
+    let m = 214 + 8 * i in
+    (grind only (tone1 m omega (omega only lt),lt),
+     λ j lo hi. grind only (tone1 j (omega only lo) (omega only (hi,lt)),lo,hi,lt),
+     grind only (tone1 (m + 4) omega (omega only lt),lt),
+     λ j lo hi. grind only (tone1 j (omega only lo) (omega only (hi,lt)),lo,hi,lt),
+     up m omega (omega only lt)) in
+  let c454 : count (b (a + 454)) ≡ steps 30 none =
+    chain b a 214 net width omega 30 beats1 ∙ ap (steps 30) c214 in
+  let shut : Shut b a 1000 454 458 = λ j lo hi.
+    let cases : (j ≤ 456) ⊎ (456 < j) = omega in
+    elim cases [
+      inl early ↦ grind only (tone1 j (omega only lo) early,lo,early)
+    | inr past ↦
+        let k = j - 456 in
+        let p : a + j ≡ a + 456 + k = omega only past in
+        let small : (1 ≤ k) × (k ≤ 2) = (omega only past,omega only hi) in
+        ap (λ i. b i 1000) p ∙ grind only (tone2 k (omega only hi),small.0,small.1) ] in
+  let p458 : a + 458 ≡ a + 456 + 2 = omega in
+  let s458 : b (a + 458) 540 ≡ true = ap (λ i. b i 540) p458 ∙ grind only (tone2 2 omega) in
+  let c458 = beat b a 454 458 net width omega omega (grind only (tone1 454 omega omega))
+    shut s458 (up 454 omega omega) ∙ ap step c454 in
+  let n2 : count (b (a + 456 + 2)) ≡ steps 31 none = ap (λ i. count (b i)) (sym p458) ∙ c458 in
+  let n47 = preserve b (a + 456) 2 47 net width omega
+    (λ j lo hi. grind only (tone2 j (omega only hi),lo,hi)) ∙ n2 in
+  let n63 = beat b (a + 456) 47 63 net width omega omega (grind only (tone2 47 omega))
+    (λ j lo hi. grind only (tone2 j (omega only hi),lo,hi))
+    (grind only (tone2 63 omega)) (up2 47 omega) ∙ ap step n47 in
+  let n79 = preserve b (a + 456) 63 79 net width omega
+    (λ j lo hi. grind only (tone2 j (omega only hi),lo,hi)) ∙ n63 in
+  let n95 = beat b (a + 456) 79 95 net width omega omega (grind only (tone2 79 omega))
+    (λ j lo hi. grind only (tone2 j (omega only hi),lo,hi))
+    (grind only (tone2 95 omega)) (up2 79 omega) ∙ ap step n79 in
+  let n156 = preserve b (a + 456) 95 156 net width omega
+    (λ j lo hi. grind only (tone2 j (omega only hi),lo,hi)) ∙ n95 in
+  let n160 = beat b (a + 456) 156 160 net width omega omega (grind only (tone2 156 omega))
+    (λ j lo hi. grind only (tone2 j (omega only hi),lo,hi))
+    (grind only (tone2 160 omega)) (up2 156 omega) ∙ ap step n156 in
+  let n164 : count (b (a + 456 + (140 + 8 * 3))) ≡ steps 34 none =
+    preserve b (a + 456) 160 164 net width omega
+      (λ j lo hi. grind only (tone2 j (omega only hi),lo,hi)) ∙ n160 in
+  let tone3 = λ (t : ℕ) (lo : 140 + 8 * 3 ≤ t) (hi : t ≤ 456).
+    tone2 t hi ∙ ap decode (nine-late t lo) in
+  let n452 = chain b (a + 456) (140 + 8 * 3) net width omega 36
+    (ordinary b (a + 456) 3 36 omega tone3 (λ t lo hi. up2 t hi)) ∙ ap (steps 36) n164 in
+  let last = finish b (a + 456) net width
+    (λ t lo hi. tone2 t hi ∙ ap decode (nine-late t (omega only lo))) (up2 452 omega) ∙
+    ap step n452 in
+  let done : Seed (b (a + 456 + 456)) =
+    (((go 108 b (a + 456) fit net after stopped2 456 omega).0,(ph2 456 omega omega).0),last) in
+  subst (λ j. Seed (b j)) omega done
+
+-- Any run of ordinary and HMOVE lines.
+abbrev pub Lines : Pads → ℕ → ℕ → Type 0
+Lines b a n = (k : ℕ) → k < n → Plain b (a + 456 * k) ⊎ Moved 100 b (a + 456 * k)
+
+pub carries : (b : Pads) (a : ℕ) → Circuit b → Shape b → Holds b → (n : ℕ) →
+  Lines b a n → Seed (b a) → Seed (b (a + 456 * n))
+carries b a net width hold zero lines start = subst (λ j. Seed (b j)) omega start
+carries b a net width hold (suc n) lines start =
+  let prev = carries b a net width hold n (λ k lt. lines k (omega only lt)) start in
+  subst (λ j. Seed (b j)) omega (elim (lines n omega) [
+    inl plain ↦ carry b (a + 456 * n) net width plain prev
+  | inr hmove ↦ moved b (a + 456 * n) net width hold hmove prev ])

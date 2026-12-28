@@ -1,0 +1,138 @@
+-- Each low sample of a selected TIA register is driven by one
+-- CPU slot. The three lows of slot n are 6*n+5 through 6*n+7.
+-- Include a slot as soon as its last low meets the interval.
+-- Port decoding includes all aliases.
+from RattleGenerated.Prelude use
+  List, ℕ, true, false, refl, inl, inr, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌≤◌, ◌<◌, ◌≡◌
+from Prim.Native.Nat use suc
+from std.Path use ap
+from Rattle.dragster.crate.proofs.Processor use Pads, pin
+from Rattle.dragster.crate.proofs.PlayerConfig use Board
+from Rattle.dragster.crate.proofs.Coupling use strobe
+from Rattle.dragster.crate.proofs.PortHold use Decoder, selected
+from Rattle.dragster.crate.proofs.MissileCells use lines
+from Rattle.dragster.crate.proofs.BallHmbl use Sel1537
+from Rattle.dragster.crate.proofs.BallReset use Circuit as Sel387
+from Rattle.dragster.crate.proofs.RasterCircuit use Clear, clear-select
+from Rattle.dragster.crate.proofs.BallCompare use Silent, Quiet
+from Rattle.dragster.crate.proofs.Sweep use Span
+from Rattle.dragster.crate.proofs.PaintFlow use Idle
+-- No write to addr in any slot whose lows meet [lo, hi].
+abbrev pub NoPort : Pads → ℕ → ℕ → ℕ → Type 0
+NoPort cpu addr lo hi =
+  (n : ℕ) → lo ≤ 6 * n + 7 → 6 * n + 5 ≤ hi → strobe addr (pin cpu n) ≡ false
+
+-- Span form of a Sweep.Span Idle fact (slot interval (x, z]):
+-- every overlapping slot lies in it iff 6*x+7 < lo and hi <= 6*z+10
+-- (slot z+1 would start its lows at 6*z+11).
+pub noport-span : (cpu : Pads) (addr x z lo hi : ℕ) →
+  Span cpu (Idle addr) x z → 6 * x + 7 < lo → hi ≤ 6 * z + 10 →
+  NoPort cpu addr lo hi
+noport-span cpu addr x z lo hi span left right n lo7 hi5 =
+  span n (omega only (left,lo7)) (omega only (right,hi5))
+
+-- Generic low output at one sample, from a Decoder law.
+off : (b cpu : Pads) (sel addr lo hi t : ℕ) → Board b cpu →
+  Decoder b sel addr → 4 ≤ lo → NoPort cpu addr lo hi →
+  lo ≤ t → t ≤ hi → b t sel ≡ false
+off b cpu sel addr lo hi t board dec start noport lt ht =
+  let clash : b t sel ≡ true → ⊥ = λ on.
+    let edge = selected b cpu sel addr t board.0 board.1 board.2 board.3 dec
+      (omega only (start,lt)) on in
+    let quiet = noport ((t - 4) / 6) (omega only (lt,edge.1)) (omega only (edge.0,ht)) in
+    absurd (grind_qf only (quiet,edge.2)) in
+  grind_qf only clash
+
+-- The 1537 decoder, BallHmbl.decode1537 rebuilt (its port is private).
+decode1537 : (b : Pads) → Sel1537 b → Decoder b 1537 36
+decode1537 b h = (λ j up. grind_qf only (up,h j), λ j p e.
+  let l = lines p (b j) e in
+  grind only (h j,l.0,l.1,l.2,l.4,l.7,l.8,l.10,l.13))
+
+-- The 387 decoder, Ball387.decode387 rebuilt (its port is private).
+decode387 : (b : Pads) → Sel387 b → Decoder b 387 20
+decode387 b h = (λ j up. grind_qf only (up,h j), λ j p e.
+  let l = lines p (b j) e in
+  grind only (h j,l.0,l.1,l.2,l.4,l.7,l.8,l.11,l.12))
+
+-- The 931 decoder from RasterCircuit.clear-select (43 = HMCLR).
+decode931 : (b : Pads) → ((t : ℕ) → Clear (b t)) → Decoder b 931 43
+decode931 b gates = (λ j. (clear-select (b j) (gates j)).0,
+  λ j p e. (clear-select (b j) (gates j)).1 p e)
+
+-- HMBL low on [lo, hi] with no port-36 write meeting the span.
+pub off1537 : (b cpu : Pads) (lo hi t : ℕ) → Board b cpu → Sel1537 b →
+  4 ≤ lo → NoPort cpu 36 lo hi → lo ≤ t → t ≤ hi → b t 1537 ≡ false
+off1537 b cpu lo hi t board sel start noport lt ht =
+  off b cpu 1537 36 lo hi t board (decode1537 b sel) start noport lt ht
+
+-- HMCLR low on [lo, hi] with no port-43 write meeting the span.
+pub off931 : (b cpu : Pads) (lo hi t : ℕ) → Board b cpu →
+  ((t : ℕ) → Clear (b t)) → 4 ≤ lo → NoPort cpu 43 lo hi →
+  lo ≤ t → t ≤ hi → b t 931 ≡ false
+off931 b cpu lo hi t board gates start noport lt ht =
+  off b cpu 931 43 lo hi t board (decode931 b gates) start noport lt ht
+
+-- RESBL low on [lo, hi] with no port-20 write meeting the span.
+pub off387 : (b cpu : Pads) (lo hi t : ℕ) → Board b cpu → Sel387 b →
+  4 ≤ lo → NoPort cpu 20 lo hi → lo ≤ t → t ≤ hi → b t 387 ≡ false
+off387 b cpu lo hi t board sel start noport lt ht =
+  off b cpu 387 20 lo hi t board (decode387 b sel) start noport lt ht
+
+-- Single-slot converses of Ball387.hit / BallHmbl.hit1537: one
+-- quiet strobe at pin cpu n makes the node low at all three lows
+-- of slot n, 6*n+5, 6*n+6, 6*n+7, and at no other sample of the
+-- slot can it be high either (off* with lo = 6*n+5, hi = 6*n+7;
+-- the only slot meeting that window is n itself).
+pub low1537 : (b cpu : Pads) (n : ℕ) → Board b cpu → Sel1537 b →
+  strobe 36 (pin cpu n) ≡ false →
+  (b (6 * n + 5) 1537 ≡ false) × (b (6 * n + 6) 1537 ≡ false) ×
+    (b (6 * n + 7) 1537 ≡ false)
+low1537 b cpu n board sel quiet =
+  let noport : NoPort cpu 36 (6 * n + 5) (6 * n + 7) = λ m a z.
+    let same : m ≡ n = omega only (a,z) in
+    grind_qf only (same,quiet) in
+  (off1537 b cpu (6 * n + 5) (6 * n + 7) (6 * n + 5) board sel omega noport omega omega,
+   off1537 b cpu (6 * n + 5) (6 * n + 7) (6 * n + 6) board sel omega noport omega omega,
+   off1537 b cpu (6 * n + 5) (6 * n + 7) (6 * n + 7) board sel omega noport omega omega)
+
+-- BallCompare.Silent on [s+1, s+n]: both strobes low. The sample
+-- s itself is not part of Silent and needs no fact. 3 <= s puts
+-- the first required sample s+1 at or after the first high, 4.
+pub silent : (b cpu : Pads) (s n : ℕ) → Board b cpu → Sel1537 b →
+  ((t : ℕ) → Clear (b t)) → 3 ≤ s →
+  NoPort cpu 36 (s + 1) (s + n) → NoPort cpu 43 (s + 1) (s + n) →
+  Silent b s n
+silent b cpu s n board sel gates start no36 no43 j lo hi =
+  (off1537 b cpu (s + 1) (s + n) (s + j) board sel (omega only start) no36
+     (omega only lo) (omega only hi),
+   off931 b cpu (s + 1) (s + n) (s + j) board gates (omega only start) no43
+     (omega only lo) (omega only hi))
+
+-- BallCompare.Quiet: Silent over one 456-sample HMOVE line.
+pub quiet : (b cpu : Pads) (a : ℕ) → Board b cpu → Sel1537 b →
+  ((t : ℕ) → Clear (b t)) → 3 ≤ a →
+  NoPort cpu 36 (a + 1) (a + 456) → NoPort cpu 43 (a + 1) (a + 456) →
+  Quiet b a
+quiet b cpu a board sel gates start no36 no43 =
+  silent b cpu a 456 board sel gates start no36 no43
+
+-- BallCarry Plain / Moved and BallCompare Rest: the 387 component
+-- on a whole 456 line, including its first sample a. This is
+-- exactly (b (a+t) 387 ≡ false) for t ≤ 456 as used in Plain.2.2,
+-- Moved.5 and Rest.1.
+pub plain387 : (b cpu : Pads) (a : ℕ) → Board b cpu → Sel387 b →
+  4 ≤ a → NoPort cpu 20 a (a + 456) →
+  (t : ℕ) → t ≤ 456 → b (a + t) 387 ≡ false
+plain387 b cpu a board sel start noport t ht =
+  off387 b cpu a (a + 456) (a + t) board sel start noport omega (omega only ht)
+
+-- BallCarry Struck: the 387 component after the stroke sample,
+-- t = 206..456. The RESBL slot whose lows end at a+205 meets
+-- [a+206, a+456] in no sample, so NoPort rightly omits it.
+pub struck387 : (b cpu : Pads) (a : ℕ) → Board b cpu → Sel387 b →
+  NoPort cpu 20 (a + 206) (a + 456) →
+  (t : ℕ) → t ≤ 456 → 205 < t → b (a + t) 387 ≡ false
+struck387 b cpu a board sel noport t ht gt =
+  off387 b cpu (a + 206) (a + 456) (a + t) board sel omega noport
+    (omega only gt) (omega only ht)

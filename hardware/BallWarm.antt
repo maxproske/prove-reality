@@ -1,0 +1,107 @@
+-- The last scan boundary at or before the end of the clearing loop.
+-- From the mirrored HMOVE onward there are no further starts in the
+-- loop. Carry the stopped state and the eleven quiet counter samples
+-- needed at entry to the first scan of the regular program.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, List, true, false, eqb, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌≤◌, ◌≡◌
+from std.Path use ap, subst, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.specs.Bound use Bound, vector, Wired
+from Rattle.dragster.specs.Position use BootCode
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Contact use Contact
+from Rattle.dragster.crate.proofs.StartupLock use anchor
+from Rattle.dragster.crate.proofs.StartupMatch use index
+from Rattle.dragster.crate.proofs.PlayerGuard use Prefix as ClearLoop
+from Rattle.dragster.crate.proofs.PlayerConfig use Board
+from Rattle.dragster.crate.proofs.PhaseLock use Origin
+from Rattle.dragster.crate.proofs.RasterCircuit use During, RequestCell
+from Rattle.dragster.crate.proofs.RasterCommands use advance
+from Rattle.dragster.crate.proofs.RegisterNet use Survey, general, position, ball, motion-data
+from Rattle.dragster.crate.proofs.BallMotion use Circuit as Motor, Pass
+from Rattle.dragster.crate.proofs.BallCarry use halt, Stopped
+from Rattle.dragster.crate.proofs.BallAny use Prefix
+from Rattle.dragster.crate.proofs.BallRaster use shifted, Shift, at
+from Rattle.dragster.crate.proofs.BallWave use raster, Phase
+from Rattle.dragster.crate.proofs.BallEarly use Gap, mirror, stop, after
+
+-- The stop is exactly 840 half-clocks after the fourth scan boundary.
+-- This is a multiple of eight, so all later phases agree.
+clocks : (b : Pads) (e : ℕ) → Origin b e → (t : ℕ) →
+  let v = b (6 * (e + 444) + t) in
+  (v 2057 ≡ eqb (t % 8 / 2) 0) × (v 693 ≡ eqb (t % 8 / 2) 2)
+clocks b e origin t =
+  let u = e + 304 in
+  let clk = shifted b e u origin omega omega in
+  let p = raster b (6 * u) (Shift b u) clk (at b u omega) (840 + t) in
+  (ap (λ j. b j 2057) omega ∙ p.2 ∙ grind,
+   ap (λ j. b j 693) omega ∙ p.3 ∙ grind)
+
+-- Every master closing in this interval has request 420 low.
+abbrev Quiet : Pads → ℕ → ℕ → Type 0
+Quiet b e cut = (t : ℕ) → 6 * (e + 444) ≤ t → t ≤ 6 * cut + 10 →
+  (t - 6 * e) % 8 ≡ 1 → b t 420 ≡ false
+
+keep : (b : Pads) (e cut : ℕ) → Motor b → Origin b e → Quiet b e cut →
+  let a = 6 * (e + 444) in b a 137 ≡ true →
+  (t : ℕ) → a + t ≤ 6 * cut → Stopped (b (a + t)) t
+keep b e cut motor clk quiet seed zero hi =
+  (ap (λ j. b j 137) omega ∙ seed,λ bad. absurd (omega only bad))
+keep b e cut motor clk quiet seed (suc t) hi =
+  let a = 6 * (e + 444) in
+  let q = clocks b e clk (suc t) in
+  let phase : Phase (b (a + suc t)) (suc t) =
+    (q.0,λ on. grind only (q.0,q.1,on),
+     λ edge. quiet (a + suc t) omega (omega only hi) (omega only edge)) in
+  halt (b (a + t)) (b (a + suc t)) t
+    (keep b e cut motor clk quiet seed t (omega only hi)) phase
+    (motor.0 (a + suc t)) (subst (Pass (b (a + t))) (ap b omega) (motor.1 (a + t)))
+
+-- All eleven preceding groups lie after the bootstrap. The prefix
+-- only requires 420 at master closings, hence no assumption on any
+-- other sample of the request line.
+prefix : (b : Pads) (e cut u : ℕ) → Origin b e → Quiet b e cut →
+  e + 520 ≤ u → u ≤ cut → u % 76 ≡ e % 76 → Prefix b (6 * u)
+prefix b e cut u clk quiet lo hi phase =
+  (omega only lo,λ t l r.
+    let j = 6 * u - 88 + t in let a = 6 * (e + 444) in
+    let p = clocks b e clk (j - a) in
+    let eq : a + (j - a) ≡ j = omega only lo in
+    let same : (j - a) % 8 ≡ t % 8 = omega only (lo,phase) in
+    ((grind only (eq,p.0,same),grind only (eq,p.1,same)),
+     λ edge. quiet j (omega only lo) (omega only (lo,r,hi)) (omega only (lo,phase,edge))))
+
+-- All switch laws come from the same bounded register survey that
+-- is used downstream. The last indexed write gives enough distance
+-- from RSYNC for both the stop and the prefix.
+pub warm : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (b cpu : Pads) (f l : ℕ) →
+  Bound rom → c.pc ≡ vector rom → Wired c → BootCode rom → Contact rom keys c d b →
+  ClearLoop rom keys c d cpu → Gap rom keys c d cpu → Board b cpu →
+  let e = anchor rom keys c d in let cut = (run Machine (bus rom keys) 1028 c d).1.beam.now in
+  Origin b e → Survey b e f l → cut ≤ f + 76 * (l + 1) →
+  let start = e + 76 * ((cut - e) / 76) in
+  (b (6 * start) 137 ≡ true) × Prefix b (6 * start)
+warm rom keys c d b cpu f l bound reset wired boot contacts early gap board clk survey past =
+  let e = anchor rom keys c d in let cut = (run Machine (bus rom keys) 1028 c d).1.beam.now in
+  let start = e + 76 * ((cut - e) / 76) in
+  let dist : e + 2067 ≤ cut =
+    omega only (advance rom keys c d bound reset wired (index 255) 1028 omega,
+      mirror rom keys c d reset boot 255 omega omega) in
+  let lo : e + 520 ≤ start = omega only dist in
+  let hi : start ≤ cut = omega only dist in
+  let sw = position b e f l survey in
+  let h = general b e f l survey in let paths = motion-data b h in
+  let motor = (ball b h).1.0 in
+  let req : During b (6 * (e + 400)) (6 * cut + 10) RequestCell = λ t a z.
+    (sw.1 t (omega only a) (omega only (z,past))).0 in
+  let seed = stop rom keys c d b cpu bound reset wired boot contacts early gap board sw.0
+    paths.0 motor paths.1 clk (λ t a z. req t a (omega only (z,dist))) in
+  let quiet = after rom keys c d b cpu bound reset wired boot early board sw.0 clk req in
+  let a = 6 * (e + 444) in
+  let end = keep b e cut motor clk quiet seed (6 * start - a) (omega only (lo,hi)) in
+  (ap (λ j. b j 137) (omega only lo) ∙ end.0,
+   prefix b e cut start clk quiet lo hi omega)

@@ -1,0 +1,529 @@
+-- The cartridge half of the ball seed. HMBL and RESBL are written
+-- only by the positioning pass entered at $F4E9 with X = 4. That pass
+-- is one fixed sequence of 47 instructions with A = 16 and Y = 5 at
+-- the HMBL store. Every HMOVE follows an HMCLR at $F4E9, and unless
+-- that pass is a launch, no HMBL store lies between them.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, Option, Some, None, [], ◌∷◌, true, false, cond, eqb, leb, ltb, not, inl, inr, refl,
+  ◌+◌, ◌-◌, ◌%◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌<◌, ◌⊎◌, ◌&&◌, ◌||◌
+from std.Path use ap, subst, sym, ◌∙◌
+from native.List use get_or, get_or-replicate, length-replicate, length
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run, step
+from Rattle.dragster.types use lift-State as State, lift-Next as Next, One, Two, Stuck, Kept, Lost
+from Rattle.dragster.specs.Bound use Bound, Wired, vector, machine
+from Rattle.dragster.specs.Position use Initialized
+from Rattle.dragster.specs.Scope use RasterSafe
+from Rattle.dragster.specs.Abstract use a_step, Fits, Holds, Keeps, Agrees
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.BeamTime use
+  known, avoids, binary, settled, settles, cleared, aiming, placing, pointed,
+  launch_edge, launch_edges, single, hop, launch_start, leg1, leg2, leg3, loaded, landed, launched,
+  launch_at
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Console use replay-step
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring
+from Rattle.dragster.crate.proofs.Sound use Steps, step-sound
+from Rattle.dragster.crate.proofs.Quiet use Checked
+from Rattle.dragster.crate.proofs.VerticalFlow use member
+from Rattle.dragster.crate.proofs.StartupMatch use Code, exit, binary as boot-binary
+from Rattle.dragster.crate.proofs.RasterHistory use past
+from Rattle.dragster.crate.proofs.TopPalette use progress
+from Rattle.dragster.crate.proofs.Contact use events
+from Rattle.dragster.crate.proofs.Processor use total
+from Rattle.dragster.crate.proofs.PaintHistory use Silent, apart
+
+-- One instruction on the continuous machine against any abstract
+-- state that holds of it, not only the member the search kept.
+sound : (rom : List ℕ) (keys : Inputs) (a : Cpu) (z : Machine) (before : ℕ → ℕ) (s : State) →
+  Holds s a → Keeps before s z.ram →
+  (q : Cpu × Atari × Option ℕ) × Steps before (a_step rom s) q ×
+    (q.0 ≡ (step Machine (bus rom keys) a z).0) × (q.1.ram ≡ (step Machine (bus rom keys) a z).1.ram)
+sound rom keys a z before s holds kept =
+  let w = replay-step Machine rom (device rom keys) (λ m. m.ram) (wiring rom keys) a z in
+  let b : Atari = record { ram = z.ram; heard = 0 } in
+  (step Atari (machine rom w.0) a b,step-sound rom w.0 before s a b holds kept,w.1.0,w.1.1)
+
+only : (rom : List ℕ) (keys : Inputs) (a : Cpu) (z : Machine) (before : ℕ → ℕ) (s t : State) →
+  Holds s a → Keeps before s z.ram → a_step rom s ≡ One t →
+  let r = step Machine (bus rom keys) a z in Holds t r.0 × Keeps before t r.1.ram
+only rom keys a z before s t holds kept eq =
+  let h = sound rom keys a z before s holds kept in
+  let m = (subst (λ n. Steps before n h.0) eq h.1).0 in
+  (subst (Holds t) h.2 m.0,subst (Keeps before t) h.3 m.1)
+
+aimed : (a : Option ℕ) (x : ℕ) → Fits a x → known a 4 ≡ true → x ≡ 4
+aimed None x fit ok = absurd (grind_qf only ok)
+aimed (Some a) x fit ok = grind only (fit,ok)
+
+flag : (q : ℕ) (f : Option Bool) (v : Bool) → Fits f v → settled q f ≡ true →
+  binary q ≡ true → v ≡ false
+flag q None v fit ok out = absurd (grind_qf only (ok,out))
+flag q (Some d) v fit ok out = grind only (fit,ok,out)
+
+settle : (before : ℕ → ℕ) (next : Next) (r : Cpu × Atari × Option ℕ) →
+  Steps before next r → settles next ≡ true → binary r.0.pc ≡ true → r.0.decimal ≡ false
+settle before Stuck r h ok out = absurd (grind_qf only ok)
+settle before (One t) r h ok out =
+  flag t.pc t.decimal r.0.decimal h.0.0.7 ok (ap binary (sym h.0.0.0) ∙ out)
+settle before (Two t u) r h ok out =
+  elim h.0 [
+    inl a ↦ flag t.pc t.decimal r.0.decimal a.0.7 (grind_qf only ok) (ap binary (sym a.0.0) ∙ out)
+  | inr b ↦ flag u.pc u.decimal r.0.decimal b.0.7 (grind_qf only ok) (ap binary (sym b.0.0) ∙ out) ]
+
+-- A member may be strengthened by the decimal flag of the machine.
+clear : (s : State) (c : Cpu) → Holds s c → (binary c.pc ≡ true → c.decimal ≡ false) →
+  Holds (cleared s) c
+clear s c h off =
+  let cases : (binary s.pc ≡ true) ⊎ (binary s.pc ≡ false) = grind_qf in
+  elim cases [
+    inl out ↦
+      let d = off (ap binary h.0 ∙ out) in
+      subst (λ z. Holds (cond z (record s { decimal = Some false }) s) c) (sym out)
+        (h.0,h.1,h.2,h.3,h.4,h.5,h.6,d,h.8,h.9,h.10,h.11,h.12,h.13)
+  | inr mode ↦ subst (λ z. Holds (cond z (record s { decimal = Some false }) s) c) (sym mode) h ]
+
+stay : (before : ℕ → ℕ) (s : State) (ram : ℕ → ℕ) → Keeps before s ram →
+  Keeps before (cleared s) ram
+stay before s ram h =
+  let cases : (binary s.pc ≡ true) ⊎ (binary s.pc ≡ false) = grind_qf in
+  elim cases [
+    inl out ↦ subst (λ z. Keeps before (cond z (record s { decimal = Some false }) s) ram) (sym out) h
+  | inr mode ↦ subst (λ z. Keeps before (cond z (record s { decimal = Some false }) s) ram) (sym mode) h ]
+
+abbrev pub Flow : List ℕ → Inputs → Cpu → Machine → Type 0
+Flow rom keys c d =
+  Bound rom × (c.pc ≡ vector rom) × Wired c × Initialized rom × RasterSafe rom × Code rom ×
+  (c.pc ≡ 0xF000)
+
+-- Outside $F349 through $F35C the machine is in binary mode.
+pub decimal : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Flow rom keys c d →
+  (i : ℕ) → 1028 ≤ i → let a = (run Machine (bus rom keys) i c d).0 in
+  binary a.pc ≡ true → a.decimal ≡ false
+decimal rom keys c d f zero late = absurd (omega only late)
+decimal rom keys c d f (suc i) late =
+  let b = bus rom keys in let r = λ (j : ℕ). run Machine b j c d in
+  let cases : (suc i ≡ 1028) ⊎ (1028 ≤ i) = omega only late in
+  elim cases [
+    inl here ↦ λ out. ap (λ j. (r j).0.decimal) here ∙ boot-binary rom keys c d f.5 f.6 256 omega
+  | inr go ↦ λ out.
+      let h = member rom keys c d f.0 f.1 f.2 f.3 f.4 i (omega only go) in
+      let a = (r i).0 in let z = (r i).1 in let g = h.0 in
+      let one : (run Machine b 1 a z).0 ≡ (step Machine b a z).0 = grind only in
+      let next = (join Machine b i 1 (suc i) c d omega (total rom keys c d f.0 f.1 f.2 i)).0 ∙ one in
+      let strong = clear g.0 a g.1 (decimal rom keys c d f i go) in
+      let w = sound rom keys a z (r 273).1.ram (cleared g.0) strong
+        (stay (r 273).1.ram g.0 z.ram h.1) in
+      let ok : settles (a_step rom (cleared g.0)) ≡ true = grind_qf only g.2.8 in
+      let end = settle (r 273).1.ram (a_step rom (cleared g.0)) w.0 w.1 ok
+        (ap (λ u. binary u.pc) (w.2 ∙ sym next) ∙ out) in
+      ap (λ u. u.decimal) next ∙ ap (λ u. u.decimal) (sym w.2) ∙ end ]
+
+-- The legs of the checked path as one fold, so that each instruction
+-- can be replayed on the machine in turn.
+abbrev pub Route : Type 0
+Route = List (ℕ × Bool)
+
+abbrev trail : List ℕ → Option State → Route → Option State
+trail rom o [] = o
+trail rom o (e ∷ es) = trail rom (hop rom o e.0 e.1) es
+
+none : (rom : List ℕ) (es : Route) → trail rom None es ≡ None
+none rom [] = refl
+none rom (e ∷ es) = none rom es
+
+alive : (rom : List ℕ) (o : Option State) (es : Route) (t : State) →
+  trail rom o es ≡ Some t → (u : State) × (o ≡ Some u)
+alive rom None es t h = absurd (grind_qf only (h,none rom es))
+alive rom (Some u) es t h = (u,refl)
+
+unhop : (next : Next) (t : State) → single next ≡ Some t → next ≡ One t
+unhop Stuck t h = absurd (grind_qf only h)
+unhop (One u) t h = grind only h
+unhop (Two u v) t h = absurd (grind_qf only h)
+
+gate : (b : Bool) (x : Option State) (t : State) → cond b x None ≡ Some t →
+  (b ≡ true) × (x ≡ Some t)
+gate true x t h = (refl,h)
+gate false x t h = absurd (grind_qf only h)
+
+abbrev Run : List ℕ → (ℕ → Cpu) → (ℕ → ℕ → ℕ) → (ℕ → ℕ) → Type 0
+Run rom cpu ram before = (i : ℕ) (s t : State) → Holds s (cpu i) → Keeps before s (ram i) →
+  a_step rom s ≡ One t → Holds t (cpu (suc i)) × Keeps before t (ram (suc i))
+
+abbrev pub Seen : (ℕ → Cpu) → ℕ → Route → Type 0
+Seen cpu n es = (k : ℕ) → k < length es →
+  let e = get_or es k (0,false) in ((cpu (n + k)).pc ≡ e.0) × (e.1 ≡ true → (cpu (n + k)).x ≡ 4)
+
+grow : (cpu : ℕ → Cpu) (n : ℕ) (e : ℕ × Bool) (es : Route) →
+  ((cpu n).pc ≡ e.0) × (e.1 ≡ true → (cpu n).x ≡ 4) → Seen cpu (suc n) es → Seen cpu n (e ∷ es)
+grow cpu n e es head tail zero lt =
+  (ap (λ i. (cpu i).pc) omega ∙ head.0,λ on. ap (λ i. (cpu i).x) omega ∙ head.1 on)
+grow cpu n e es head tail (suc i) lt =
+  subst (λ m. ((cpu m).pc ≡ (get_or es i (0,false)).0) ×
+    ((get_or es i (0,false)).1 ≡ true → (cpu m).x ≡ 4)) omega (tail i (omega only lt))
+
+along : (rom : List ℕ) (cpu : ℕ → Cpu) (ram : ℕ → ℕ → ℕ) (before : ℕ → ℕ) →
+  Run rom cpu ram before → (es : Route) (n : ℕ) (s t : State) →
+  Holds s (cpu n) → Keeps before s (ram n) → trail rom (Some s) es ≡ Some t →
+  Holds t (cpu (n + length es)) × Keeps before t (ram (n + length es)) × Seen cpu n es
+along rom cpu ram before go [] n s t h k eq =
+  let same : s ≡ t = grind only eq in
+  (subst (λ u. Holds u (cpu (n + 0))) same (subst (λ j. Holds s (cpu j)) omega h),
+   subst (λ u. Keeps before u (ram (n + 0))) same (subst (λ j. Keeps before s (ram j)) omega k),
+   λ j lt. absurd (omega only lt))
+along rom cpu ram before go (e ∷ es) n s t h k eq =
+  let test = eqb s.pc e.0 && (not e.1 || known s.x 4) in
+  let u = alive rom (hop rom (Some s) e.0 e.1) es t eq in
+  let g = gate test (single (a_step rom s)) u.0 u.1 in
+  let next = go n s u.0 h k (unhop (a_step rom s) u.0 g.1) in
+  let rest = along rom cpu ram before go es (suc n) u.0 t next.0 next.1
+    (subst (λ o. trail rom o es ≡ Some t) u.1 eq) in
+  (subst (λ j. Holds t (cpu j)) omega rest.0,
+   subst (λ j. Keeps before t (ram j)) omega rest.1,
+   grow cpu n e es (h.0 ∙ grind only g.0,λ on. aimed s.x (cpu n).x h.2 (grind_qf only (g.0,on))) rest.2)
+
+abbrev pub path1 : Route
+path1 = [(0xF4E9,true), (0xF4EB,true), (0xF4ED,true), (0xF4EF,true), (0xF4F1,true), (0xF4F2,true), (0xF4F4,true), (0xF4F5,true), (0xF4F7,true), (0xF4F9,true), (0xF4FA,true), (0xF4FB,true), (0xF4FC,true), (0xF4FD,true), (0xF4FE,true), (0xF4FF,true), (0xF500,true), (0xF502,true), (0xF504,true), (0xF509,true), (0xF50B,true), (0xF50C,true), (0xF50D,true), (0xF50E,true)]
+
+abbrev pub path2 : Route
+path2 = [(0xF50F,true), (0xF511,true), (0xF513,true), (0xF514,true), (0xF513,true), (0xF514,true), (0xF513,true), (0xF514,true), (0xF513,true), (0xF514,true), (0xF513,true), (0xF514,true), (0xF513,true), (0xF514,true)]
+
+abbrev pub path3 : Route
+path3 = [(0xF516,true), (0xF518,false), (0xF51A,false), (0xF51B,false), (0xF51D,false), (0xF51E,false), (0xF520,false), (0xF522,false), (0xF524,false)]
+
+-- The pass from HMCLR at instruction j: 24 instructions to the HMBL
+-- store, 14 more to the RESBL store, and 9 more through HMOVE.
+abbrev pub Launch : (ℕ → Cpu) → ℕ → Type 0
+Launch cpu j =
+  Seen cpu j path1 × Seen cpu (j + 24) path2 × Seen cpu (j + 38) path3 ×
+  ((cpu (j + 47)).pc ≡ 0xF526) × ((cpu (j + 24)).a ≡ 16) × ((cpu (j + 24)).y ≡ 5)
+
+moves : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (before : ℕ → ℕ) →
+  Bound rom → c.pc ≡ vector rom → Wired c →
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  Run rom (λ i. (r i).0) (λ i. (r i).1.ram) before
+moves rom keys c d before bound reset wired i s t h k eq =
+  let b = bus rom keys in let r = λ (j : ℕ). run Machine b j c d in
+  let a = (r i).0 in let z = (r i).1 in
+  let j = join Machine b i 1 (suc i) c d omega (total rom keys c d bound reset wired i) in
+  let cpu : (run Machine b 1 a z).0 ≡ (step Machine b a z).0 = grind only in
+  let dev : (run Machine b 1 a z).1 ≡ (step Machine b a z).1 = grind only in
+  let m = only rom keys a z before s t h k eq in
+  (subst (Holds t) (sym (j.0 ∙ cpu)) m.0,
+   subst (λ q. Keeps before t q.ram) (sym (j.1 ∙ dev)) m.1)
+
+fits : (a : Option ℕ) (x v : ℕ) → Fits a x → known a v ≡ true → x ≡ v
+fits None x v fit ok = absurd (grind_qf only ok)
+fits (Some a) x v fit ok = grind only (fit,ok)
+
+-- The member at $F4E9 knows its index. With X = 4 it also knows
+-- A = $23, and the fixed path was accepted.
+entry : (xo ao : Option ℕ) (x a p : ℕ) (path : Bool) → Fits xo x → Fits ao a → x ≡ 4 →
+  p ≡ 0xF4E9 →
+  (not (leb 0xF4E9 p && leb p 0xF516) || elim xo [ None ↦ false | Some v ↦ true ]) ≡ true →
+  (not (eqb p 0xF4E9) || (not (known xo 4) || (known ao 0x23 && path))) ≡ true →
+  (a ≡ 0x23) × (path ≡ true)
+entry None ao x a p path fx fa ball at index ok = absurd (grind_qf only (at,index))
+entry (Some v) None x a p path fx fa ball at index ok = absurd (grind only (at,ok,fx,ball))
+entry (Some v) (Some w) x a p path fx fa ball at index ok =
+  (grind only (at,ok,fx,fa,ball),grind only (at,ok,fx,ball))
+
+full : (o : Option State) → loaded o ≡ true →
+  (t : State) × (o ≡ Some t) × (known t.a 16 ≡ true) × (known t.y 5 ≡ true)
+full None h = absurd (grind_qf only h)
+full (Some t) h = (t,refl,grind_qf only h,grind_qf only h)
+
+down : (o : Option State) → landed o ≡ true → (t : State) × (o ≡ Some t) × (t.pc ≡ 0xF526)
+down None h = absurd (grind_qf only h)
+down (Some t) h = (t,refl,grind only h)
+
+pub launch : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Flow rom keys c d →
+  let cpu = λ (i : ℕ). (run Machine (bus rom keys) i c d).0 in
+  (j : ℕ) → 1028 ≤ j → (cpu j).pc ≡ 0xF4E9 → (cpu j).x ≡ 4 →
+  Launch cpu j × (get_or rom 0x4E9 0 % 256 ≡ 0x85) × (get_or rom 0x4EA 0 % 256 ≡ 43)
+launch rom keys c d f j late at ball =
+  let b = bus rom keys in let r = λ (i : ℕ). run Machine b i c d in
+  let cpu = λ (i : ℕ). (r i).0 in let ram = λ (i : ℕ). (r i).1.ram in
+  let h = member rom keys c d f.0 f.1 f.2 f.3 f.4 j (omega only late) in
+  let g = h.0 in let s = g.0 in
+  let here : s.pc ≡ 0xF4E9 = sym g.1.0 ∙ at in
+  let e = entry s.x s.a (cpu j).x (cpu j).a s.pc (launched rom) g.1.2 g.1.1 ball here
+    (grind_qf only g.2.8) (grind_qf only g.2.8) in
+  let off = decimal rom keys c d f j late (grind only at) in
+  let start : Holds launch_start (cpu j) =
+    (at,e.0,ball,tt,tt,tt,tt,off,tt,tt,g.1.10,g.1.11,g.1.12,g.1.13) in
+  let keeps : Keeps (ram j) launch_start (ram j) =
+    (length-replicate 128 Kept,λ i lt. subst (λ cell. Agrees cell (ram j i) (ram j i))
+      (sym (get_or-replicate Kept Lost 128 lt)) refl) in
+  let go = moves rom keys c d (ram j) f.0 f.1 f.2 in
+  let one = full (leg1 rom) (grind_qf only e.1) in
+  let last = down (leg3 rom) (grind_qf only e.1) in
+  let e1 : trail rom (Some launch_start) path1 ≡ Some one.0 = one.1 in
+  let a1 = along rom cpu ram (ram j) go path1 j launch_start one.0 start keeps e1 in
+  let e3 : trail rom (leg2 rom) path3 ≡ Some last.0 = last.1 in
+  let mid = alive rom (leg2 rom) path3 last.0 e3 in
+  let e2 : trail rom (leg1 rom) path2 ≡ Some mid.0 = mid.1 in
+  let a2 = along rom cpu ram (ram j) go path2 (j + 24) one.0 mid.0 a1.0 a1.1
+    (subst (λ o. trail rom o path2 ≡ Some mid.0) one.1 e2) in
+  let a3 = along rom cpu ram (ram j) go path3 (j + 38) mid.0 last.0
+    (subst (λ i. Holds mid.0 (cpu i)) omega a2.0)
+    (subst (λ i. Keeps (ram j) mid.0 (ram i)) omega a2.1)
+    (subst (λ o. trail rom o path3 ≡ Some last.0) mid.1 e3) in
+  let end : (cpu (j + 47)).pc ≡ 0xF526 = ap (λ i. (cpu i).pc) omega ∙ a3.0.0 ∙ last.2 in
+  ((a1.2,a2.2,a3.2,end,
+    fits one.0.a (cpu (j + 24)).a 16 a1.0.1 one.2,fits one.0.y (cpu (j + 24)).y 5 a1.0.3 one.3),
+   grind only (here,g.2.8),grind only (here,g.2.8))
+
+-- An instruction between LDY $8C and the RESBL store with X = 4 was
+-- entered from the same range or from HMCLR with X = 4. The range
+-- through HMOVE is entered only from HMCLR.
+abbrev Edge : ℕ → ℕ → ℕ → ℕ → Type 0
+Edge p x q y =
+  (aiming q (eqb y 4) ≡ true → (aiming p (eqb x 4) ≡ true) ⊎ ((p ≡ 0xF4E9) × (x ≡ 4))) ×
+  (placing q ≡ true → (placing p ≡ true) ⊎ (p ≡ 0xF4E9))
+
+link : (p : ℕ) (a : Option ℕ) (x : ℕ) (tx : Option ℕ) (q y : ℕ) → Fits a x → Fits tx y →
+  ((not (leb 0xF4E9 q && leb q 0xF516) || elim tx [ None ↦ false | Some v ↦ true ]) &&
+   (not (aiming q (known tx 4)) || aiming p (known a 4) || (eqb p 0xF4E9 && known a 4)) &&
+   (not (placing q) || placing p || eqb p 0xF4E9)) ≡ true → Edge p x q y
+link p None x None q y fa ft ok = (λ on. grind only (on,ok),λ on. grind only (on,ok))
+link p (Some a) x None q y fa ft ok = (λ on. grind only (on,ok),λ on. grind only (on,ok))
+link p None x (Some t) q y fa ft ok = (λ on. grind only (on,ok,ft),λ on. grind only (on,ok))
+link p (Some a) x (Some t) q y fa ft ok = (λ on. grind only (on,ok,ft,fa),λ on. grind only (on,ok))
+
+cross : (before : ℕ → ℕ) (p : ℕ) (a : Option ℕ) (x : ℕ) (next : Next)
+  (r : Cpu × Atari × Option ℕ) → Fits a x → Steps before next r →
+  launch_edges p (known a 4) next ≡ true → Edge p x r.0.pc r.0.x
+cross before p a x Stuck r fa h ok = absurd (grind_qf only ok)
+cross before p a x (One t) r fa h ok =
+  subst (λ q. Edge p x q r.0.x) (sym h.0.0.0) (link p a x t.x t.pc r.0.x fa h.0.0.2 ok)
+cross before p a x (Two t u) r fa h ok =
+  let left : launch_edge p (known a 4) t ≡ true = grind_qf only ok in
+  let right : launch_edge p (known a 4) u ≡ true = grind_qf only ok in
+  elim h.0 [
+    inl m ↦ subst (λ q. Edge p x q r.0.x) (sym m.0.0) (link p a x t.x t.pc r.0.x fa m.0.2 left)
+  | inr m ↦ subst (λ q. Edge p x q r.0.x) (sym m.0.0) (link p a x u.x u.pc r.0.x fa m.0.2 right) ]
+
+edges : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Flow rom keys c d →
+  let cpu = λ (i : ℕ). (run Machine (bus rom keys) i c d).0 in
+  (i : ℕ) → 273 ≤ i → Edge (cpu i).pc (cpu i).x (cpu (suc i)).pc (cpu (suc i)).x
+edges rom keys c d f i late =
+  let b = bus rom keys in let r = λ (j : ℕ). run Machine b j c d in
+  let h = member rom keys c d f.0 f.1 f.2 f.3 f.4 i late in
+  let a = (r i).0 in let z = (r i).1 in let g = h.0 in
+  let one : (run Machine b 1 a z).0 ≡ (step Machine b a z).0 = grind only in
+  let next = (join Machine b i 1 (suc i) c d omega (total rom keys c d f.0 f.1 f.2 i)).0 ∙ one in
+  let w = sound rom keys a z (r 273).1.ram g.0 g.1 h.1 in
+  let valid : launch_edges g.0.pc (known g.0.x 4) (a_step rom g.0) ≡ true = grind_qf only g.2.8 in
+  let e = cross (r 273).1.ram g.0.pc g.0.x a.x (a_step rom g.0) w.0 g.1.2 w.1 valid in
+  subst (λ u. Edge a.pc a.x u.pc u.x) (w.2 ∙ sym next)
+    (subst (λ p. Edge p a.x w.0.0.pc w.0.0.x) (sym g.1.0) e)
+
+-- Bounds on a stretch of a path, by evaluation of the literal list.
+abbrev ranged : Route → ℕ → ℕ → ℕ → ℕ → Bool
+ranged [] a n lo hi = true
+ranged (e ∷ es) a n lo hi =
+  (not (eqb a 0 && ltb 0 n) || (leb lo e.0 && leb e.0 hi)) && ranged es (a - 1) (n - 1) lo hi
+
+within : (es : Route) (a n lo hi k : ℕ) → ranged es a n lo hi ≡ true → a ≤ k → k < n →
+  k < length es → let p = (get_or es k (0,false)).0 in (lo ≤ p) × (p ≤ hi)
+within [] a n lo hi k ok le lt len = absurd (omega only len)
+within (e ∷ es) a n lo hi zero ok le lt len = (grind only (ok,le,lt),grind only (ok,le,lt))
+within (e ∷ es) a n lo hi (suc k) ok le lt len =
+  within es (a - 1) (n - 1) lo hi k (grind_qf only ok) (omega only le) (omega only lt) (omega only len)
+
+abbrev pub Aimed : (ℕ → Cpu) → ℕ → Type 0
+Aimed cpu i = aiming (cpu i).pc (eqb (cpu i).x 4) ≡ true
+
+-- Go back to the HMCLR that began the pass. It is at most 38
+-- instructions away, because the path leaves the range at $F518.
+pub origin : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Flow rom keys c d →
+  let cpu = λ (i : ℕ). (run Machine (bus rom keys) i c d).0 in
+  (i : ℕ) → 1028 ≤ i → Aimed cpu i →
+  (j : ℕ) × (k : ℕ) × (j + k ≡ i) × (1 ≤ k) × (k ≤ 38) × (1028 ≤ j) ×
+    ((cpu j).pc ≡ 0xF4E9) × ((cpu j).x ≡ 4)
+origin rom keys c d f zero late on = absurd (omega only late)
+origin rom keys c d f (suc i) late on =
+  let cpu = λ (n : ℕ). (run Machine (bus rom keys) n c d).0 in
+  let cases : (suc i ≡ 1028) ⊎ (1028 ≤ i) = omega only late in
+  elim cases [
+    inl here ↦
+      let at : (cpu (suc i)).pc ≡ 0xF00C = ap (λ n. (cpu n).pc) here ∙ (exit rom keys c d f.5 f.6).0 in
+      absurd (grind only (on,at))
+  | inr go ↦
+      elim ((edges rom keys c d f i (omega only go)).0 on) [
+        inl before ↦
+          let o = origin rom keys c d f i go before in
+          let split : (o.1 < 38) ⊎ (o.1 ≡ 38) = omega only o.4 in
+          elim split [
+            inl more ↦ (o.0,suc o.1,omega only o.2,omega,omega only more,o.5,o.6,o.7)
+          | inr last ↦
+              let l = (launch rom keys c d f o.0 o.5 o.6 o.7).0 in
+              let out : (cpu (o.0 + 38 + 1)).pc ≡ 0xF518 = (l.2 1 omega).0 in
+              let place : suc i ≡ o.0 + 38 + 1 = omega only (o.2,last) in
+              let same : (cpu (suc i)).pc ≡ 0xF518 = ap (λ n. (cpu n).pc) place ∙ out in
+              absurd (grind only (on,same)) ]
+      | inr start ↦ (i,1,omega,omega,omega,go,start.0,start.1) ] ]
+
+-- Where the two stores stand on the path, and that HMCLR does not
+-- recur on it.
+spots : (cpu : ℕ → Cpu) (j k : ℕ) → Launch cpu j → 1 ≤ k → k ≤ 38 →
+  let p = (cpu (j + k)).pc in
+  (0xF4EB ≤ p) × (p ≤ 0xF516) × (p ≡ 0xF50F → k ≡ 24) × (p ≡ 0xF516 → k ≡ 38)
+spots cpu j k l lo hi =
+  let cases : (k < 24) ⊎ ((24 ≤ k) × (k < 38)) ⊎ (k ≡ 38) = omega only hi in
+  elim cases [
+    inl first ↦
+      let b = within path1 1 24 0xF4EB 0xF50E k refl lo first first in
+      let e = (l.0 k first).0 in
+      (omega only (e,b.0),omega only (e,b.1),λ at. omega only (at,e,b.1),λ at. omega only (at,e,b.1))
+  | inr later ↦ elim later [
+      inl second ↦
+        let n = k - 24 in
+        let same : j + 24 + n ≡ j + k = omega only second.0 in
+        let e = ap (λ i. (cpu i).pc) (sym same) ∙ (l.1 n (omega only second)).0 in
+        let b = within path2 0 14 0xF50F 0xF514 n refl omega (omega only second) (omega only second) in
+        let split : (n ≡ 0) ⊎ (1 ≤ n) = omega in
+        (omega only (e,b.0),omega only (e,b.1),
+         λ at. elim split [
+           inl head ↦ omega only (head,second.0)
+         | inr more ↦
+             let c = within path2 1 14 0xF511 0xF514 n refl more (omega only second) (omega only second) in
+             omega only (at,e,c.0) ],
+         λ at. omega only (at,e,b.1))
+    | inr last ↦
+        let same : j + 38 + 0 ≡ j + k = omega only last in
+        let e : (cpu (j + k)).pc ≡ 0xF516 = ap (λ i. (cpu i).pc) (sym same) ∙ (l.2 0 omega).0 in
+        (omega only e,omega only e,λ at. omega only (at,e),λ at. last) ] ]
+
+-- Every HMBL store is instruction 24 of a launch and every RESBL
+-- store is instruction 38.
+pub stores : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Flow rom keys c d →
+  let cpu = λ (i : ℕ). (run Machine (bus rom keys) i c d).0 in
+  (i : ℕ) → 1028 ≤ i → (cpu i).x ≡ 4 →
+  ((cpu i).pc ≡ 0xF50F) ⊎ ((cpu i).pc ≡ 0xF516) →
+  (j : ℕ) × (1028 ≤ j) × ((cpu j).pc ≡ 0xF4E9) × ((cpu j).x ≡ 4) ×
+    ((cpu i).pc ≡ 0xF50F → i ≡ j + 24) × ((cpu i).pc ≡ 0xF516 → i ≡ j + 38)
+stores rom keys c d f i late ball at =
+  let cpu = λ (n : ℕ). (run Machine (bus rom keys) n c d).0 in
+  let on : Aimed cpu i = elim at [ inl a ↦ grind only (a,ball) | inr a ↦ grind only (a,ball) ] in
+  let o = origin rom keys c d f i late on in
+  let l = (launch rom keys c d f o.0 o.5 o.6 o.7).0 in
+  let s = spots cpu o.0 o.1 l o.3 o.4 in
+  let here : (cpu (o.0 + o.1)).pc ≡ (cpu i).pc = ap (λ n. (cpu n).pc) o.2 in
+  (o.0,o.5,o.6,o.7,λ p. omega only (o.2,s.2 (here ∙ p)),λ p. omega only (o.2,s.3 (here ∙ p)))
+
+-- Outside a launch no instruction reaches HMBL or RESBL, under any
+-- mirror or index.
+pub silent : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Flow rom keys c d →
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  (i : ℕ) → 1028 ≤ i →
+  (((r i).0.pc ≡ 0xF50F → (r i).0.x ≡ 4 → ⊥) → Silent 36 (events rom keys (r i).0 (r i).1)) ×
+  (((r i).0.pc ≡ 0xF516 → (r i).0.x ≡ 4 → ⊥) → Silent 20 (events rom keys (r i).0 (r i).1))
+silent rom keys c d f i late =
+  let r = λ (j : ℕ). run Machine (bus rom keys) j c d in
+  let h = member rom keys c d f.0 f.1 f.2 f.3 f.4 i (omega only late) in
+  let g = h.0 in let a = (r i).0 in
+  let e = progress rom keys a (r i).1 (r 273).1.ram g h.1
+    (past rom keys c d f.0 f.1 f.2 f.3 f.4 f.5 f.6 i late) in
+  let ball = known g.0.x 4 in
+  (λ no.
+     let hit = eqb g.0.pc 0xF50F && ball in
+     let cases : (hit ≡ true) ⊎ (hit ≡ false) = grind_qf in
+     let off : hit ≡ false = elim cases [
+         inl both ↦ absurd (no (g.1.0 ∙ grind only both) (fits g.0.x a.x 4 g.1.2 (grind_qf only both)))
+       | inr miss ↦ miss ] in
+     let safe : avoids rom g.0 36 ≡ true = grind_qf only (g.2.8,e.0,off) in
+     apart rom keys a (r i).1 36 (g.0,g.1,g.2.0) g.2.1 omega safe,
+   λ no.
+     let hit = eqb g.0.pc 0xF516 && ball in
+     let cases : (hit ≡ true) ⊎ (hit ≡ false) = grind_qf in
+     let off : hit ≡ false = elim cases [
+         inl both ↦ absurd (no (g.1.0 ∙ grind only both) (fits g.0.x a.x 4 g.1.2 (grind_qf only both)))
+       | inr miss ↦ miss ] in
+     let safe : avoids rom g.0 20 ≡ true = grind_qf only (g.2.8,e.0,off) in
+     apart rom keys a (r i).1 20 (g.0,g.1,g.2.0) g.2.1 omega safe)
+
+-- Every instruction through HMOVE follows an HMCLR at $F4E9 with
+-- nothing but the positioning pass in between.
+abbrev pub Placed : (ℕ → Cpu) → ℕ → ℕ → Type 0
+Placed cpu j i = (j < i) × (1028 ≤ j) × ((cpu j).pc ≡ 0xF4E9) ×
+  ((m : ℕ) → j < m → m ≤ i → placing (cpu m).pc ≡ true)
+
+pub struck : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Flow rom keys c d →
+  let cpu = λ (i : ℕ). (run Machine (bus rom keys) i c d).0 in
+  (i : ℕ) → 1028 ≤ i → placing (cpu i).pc ≡ true → (j : ℕ) × Placed cpu j i
+struck rom keys c d f zero late on = absurd (omega only late)
+struck rom keys c d f (suc i) late on =
+  let cpu = λ (n : ℕ). (run Machine (bus rom keys) n c d).0 in
+  let cases : (suc i ≡ 1028) ⊎ (1028 ≤ i) = omega only late in
+  elim cases [
+    inl here ↦
+      let at : (cpu (suc i)).pc ≡ 0xF00C = ap (λ n. (cpu n).pc) here ∙ (exit rom keys c d f.5 f.6).0 in
+      absurd (grind only (on,at))
+  | inr go ↦
+      elim ((edges rom keys c d f i (omega only go)).1 on) [
+        inl before ↦
+          let o = struck rom keys c d f i go before in
+          (o.0,(omega only o.1.0,o.1.1,o.1.2,λ m lo hi.
+            let split : (m ≤ i) ⊎ (m ≡ suc i) = omega only hi in
+            elim split [
+              inl early ↦ o.1.3 m lo early
+            | inr last ↦ ap (λ n. placing (cpu n).pc) last ∙ on ]))
+      | inr start ↦ (i,(omega,go,start,λ m lo hi.
+          let last : m ≡ suc i = omega only (lo,hi) in
+          ap (λ n. placing (cpu n).pc) last ∙ on)) ] ]
+
+-- An HMOVE either ends a launch, 46 instructions after its HMCLR,
+-- or no instruction since its HMCLR has reached HMBL.
+pub clean : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) → Flow rom keys c d →
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in let cpu = λ (i : ℕ). (r i).0 in
+  (i : ℕ) → 1028 ≤ i → (cpu i).pc ≡ 0xF524 → (j : ℕ) × Placed cpu j i ×
+    ((((cpu j).x ≡ 4) × (i ≡ j + 46)) ⊎
+     ((m : ℕ) → j < m → m < i → Silent 36 (events rom keys (r m).0 (r m).1)))
+clean rom keys c d f i late at =
+  let r = λ (n : ℕ). run Machine (bus rom keys) n c d in let cpu = λ (n : ℕ). (r n).0 in
+  let o = struck rom keys c d f i late (grind only at) in
+  let j = o.0 in
+  let cases : ((cpu j).x ≡ 4) ⊎ ((cpu j).x ≢ 4) = omega in
+  (j,(o.1.0,o.1.1,o.1.2,o.1.3),elim cases [
+    inl ball ↦
+      let l = (launch rom keys c d f j o.1.1 o.1.2 ball).0 in
+      let split : (i < j + 46) ⊎ (i ≡ j + 46) ⊎ (j + 47 ≤ i) = omega in
+      elim split [
+        inl early ↦
+          let k = i - j in
+          let here : (cpu (j + k)).pc ≡ 0xF524 = ap (λ n. (cpu n).pc) (omega only o.1.0) ∙ at in
+          let near : (k ≤ 38) ⊎ (38 < k) = omega in
+          elim near [
+            inl low ↦ absurd (omega only (here,(spots cpu j k l (omega only o.1.0) low).1))
+          | inr high ↦
+              let n = k - 38 in
+              let same : j + 38 + n ≡ j + k = omega only high in
+              let e = ap (λ q. (cpu q).pc) (sym same) ∙ (l.2 n (omega only (early,high))).0 in
+              let b = within path3 1 8 0xF518 0xF522 n refl (omega only high)
+                (omega only (early,high)) (omega only (early,high)) in
+              absurd (omega only (here,e,b.1)) ]
+      | inr later ↦ elim later [
+          inl exact ↦ inl (ball,exact)
+        | inr past ↦
+            let inside = o.1.3 (j + 47) omega past in
+            absurd (grind only (inside,l.3)) ] ]
+  | inr other ↦ inr (λ m lo hi.
+      (silent rom keys c d f m (omega only (o.1.1,lo))).0 (λ pc ball.
+        let g = origin rom keys c d f m (omega only (o.1.1,lo)) (grind only (pc,ball)) in
+        let order : (j < g.0) ⊎ (j ≡ g.0) ⊎ (g.0 < j) = omega in
+        elim order [
+          inl after ↦
+            let inside = o.1.3 g.0 after (omega only (g.2,hi)) in
+            absurd (grind only (inside,g.6))
+        | inr rest ↦ elim rest [
+            inl same ↦ other (ap (λ n. (cpu n).x) same ∙ g.7)
+          | inr before ↦
+              let l = (launch rom keys c d f g.0 g.5 g.6 g.7).0 in
+              let k = j - g.0 in
+              let s = spots cpu g.0 k l (omega only before) (omega only (g.2,g.4,lo,before)) in
+              let here : (cpu (g.0 + k)).pc ≡ 0xF4E9 = ap (λ n. (cpu n).pc) (omega only before) ∙ o.1.2 in
+              absurd (omega only (here,s.0)) ] ])) ])

@@ -1,0 +1,149 @@
+-- From the scan containing the boot-loop exit up to the ball launch's
+-- second release, each scan has at most one HMOVE. HMBL and HMCLR
+-- are quiet during the comparison that follows each such command.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  Bool, List, ℕ, true, refl, inl, inr,
+  ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.specs.Position use DelayCode
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.Coupling use strobe
+from Rattle.dragster.crate.proofs.PaintHistory use Silent
+from Rattle.dragster.crate.proofs.PaintFlow use Idle, before
+from Rattle.dragster.crate.proofs.PlayerGuard use Prefix
+from Rattle.dragster.crate.proofs.Processor use Pads, System, From, total, pin
+from Rattle.dragster.crate.proofs.RasterCommands use advance
+from Rattle.dragster.crate.proofs.RasterHistory use sequence as history, store
+from Rattle.dragster.crate.proofs.RasterLock use release-origin
+from Rattle.dragster.crate.proofs.Readout use Lane
+from Rattle.dragster.crate.proofs.StartupBus use Store
+from Rattle.dragster.crate.proofs.StartupLock use anchor
+from Rattle.dragster.crate.proofs.StartupMatch use index, exit
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.Sweep use Span, Rule, event
+from Rattle.dragster.crate.proofs.VerticalFlow use path
+from Rattle.dragster.crate.proofs.VerticalSync use stamp, times
+from Rattle.dragster.crate.proofs.BallLaunch use Flow, silent
+from Rattle.dragster.crate.proofs.BallPass use strip, timed, still
+from Rattle.dragster.crate.proofs.BallPassHit use Second
+from Rattle.dragster.crate.proofs.BallBus use Move, write, owner
+
+abbrev pub Start : List ℕ → Inputs → Cpu → Machine → ℕ
+Start rom keys c d =
+  let e = anchor rom keys c d in
+  let cut = (run Machine (bus rom keys) 1028 c d).1.beam.now in
+  e + 76 * ((cut - e) / 76)
+
+abbrev pub Quiet : Pads → ℕ → Type 0
+Quiet cpu u =
+  Span cpu (Idle 36) (u + 5) (u + 26) × Span cpu (Idle 43) (u + 5) (u + 26)
+
+abbrev pub Family : List ℕ → Inputs → Cpu → Machine → Pads → ℕ → Type 0
+Family rom keys c d cpu second =
+  let e = anchor rom keys c d in let start = Start rom keys c d in
+  (e + 520 ≤ start) × (start ≤ second) ×
+  ((u : ℕ) → start ≤ u → u < second → u % 76 ≡ e % 76 →
+    (late : Bool) × Move cpu u late × (late ≡ true → Quiet cpu u))
+
+-- Use an instruction-count lower bound, allowing any number of holds.
+-- The final mirrored HMOVE clear is already over when the six slots
+-- preceding the first scan begin. The next instruction after the cut
+-- is at $F00C, so it too misses HMOVE on every access.
+past-cut : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (cpu : Pads)
+  (sys : System rom keys cpu) → Flow rom keys c d → From sys c d 1028 →
+  Prefix rom keys c d cpu → (n : ℕ) → Start rom keys c d ≤ n + 6 →
+  strobe 42 (pin cpu n) ≡ true → stamp rom keys c d 1028 < n
+past-cut rom keys c d cpu sys f live prefix n lo on =
+  let r = run Machine (bus rom keys) 1028 c d in
+  let cut = r.1.beam.now in let at = stamp rom keys c d in
+  let bound = advance rom keys c d f.0 f.1 f.2 (index (42 + 64)) 1028 omega in
+  let after : at (index (42 + 64)) < n = omega only (bound,lo) in
+  let cases : (n ≤ cut) ⊎ ((cut < n) × (n ≤ at 1028)) ⊎ (at 1028 < n) = omega in
+  elim cases [
+    inl old ↦ absurd (grind_qf only (on,prefix 42 omega omega n after old))
+  | inr (inl first) ↦
+      let pc = (exit rom keys c d f.5 f.6).0 in
+      let miss = still rom keys c d f 1028 omega (λ bad. omega only (pc,bad)) in
+      let law : Rule (Idle 42) (Silent 42) (λ a. a % 8192) =
+        (λ v rd. grind_qf only rd,λ xs ok. ok,
+         λ xs a v p ok set. (ok.0,grind_qf only (ok.1,set.0))) in
+      let off = event rom keys cpu sys r.0 r.1 (live 1028 omega) (Idle 42) (Silent 42) law
+        miss n first.0 first.1 in
+      absurd (grind_qf only (on,off))
+  | inr (inr later) ↦ later ]
+
+-- The held WSYNC limits the write to slot u + 3. The next three
+-- instructions are LDA, STA WSYNC and STA COLUBK, spanning through
+-- slot u + 79. The same PC facts exclude HMBL via BallLaunch.silent.
+abbrev Hit : Pads → ℕ → ℕ → Type 0
+Hit cpu u n =
+  (n ≡ u + 3) × ((v : ℕ) × Store (pin cpu (u + 3)) 42 v) × Quiet cpu u
+
+respond : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (cpu : Pads)
+  (sys : System rom keys cpu) → Flow rom keys c d → DelayCode rom → From sys c d 1028 →
+  Prefix rom keys c d cpu → (entry : ℕ) → 1028 < entry →
+  (u : ℕ) → Start rom keys c d ≤ u →
+  u + 76 ≤ release (run Machine (bus rom keys) entry c d).1.beam →
+  u % 76 ≡ anchor rom keys c d % 76 →
+  (n : ℕ) → u ≤ n + 6 → n ≤ u + 75 → strobe 42 (pin cpu n) ≡ true → Hit cpu u n
+respond rom keys c d cpu sys f code live prefix entry late u lo hi phase n a z on =
+  let r = λ (l : ℕ). run Machine (bus rom keys) l c d in
+  let start = past-cut rom keys c d cpu sys f live prefix n (omega only (lo,a)) on in
+  let src = owner rom keys c d cpu sys f code live entry n late start (omega only (hi,z)) on in
+  let i = src.0 in let end = suc (suc (suc (suc i))) in
+  let clock = times rom keys c d f.0 f.1 f.2 in
+  let fine = total rom keys c d f.0 f.1 f.2 in
+  let valid = path rom keys c d f.0 f.1 f.2 f.3 f.4 in
+  let next = history rom keys c d i fine clock code
+    (λ m k. (valid m (omega only k)).1) src.1 src.3 in
+  let align = release-origin rom keys c d f.0 f.1 f.2 f.3 f.4 0 i (omega only src.1) next.0 in
+  let point : n ≡ u + 3 = omega only (a,z,src.4,next.1,phase,align) in
+  let time = sym src.4 ∙ point in
+  let finish : (r end).1.beam.now ≡ u + 79 = omega only (time,next.1,next.2) in
+  let move = store rom keys c d i 0xF524 42 fine omega (λ bad. omega only bad)
+    ((omega,omega,code.9,code.10),src.3,refl,refl,λ _. refl) in
+  let sent = write rom keys c d cpu sys fine live i 42 (omega only src.1) refl move.4 in
+  let cover = before rom keys cpu sys c d i end in
+  let quiet36 = cover 36 1028 live (omega only src.1) clock
+    (λ l left right. (silent rom keys c d f l (omega only (src.1,left))).0
+      (λ pc _. omega only (pc,(next.3 l left right).0))) in
+  let quiet43 = cover 43 1028 live (omega only src.1) clock
+    (λ l left right. (next.3 l left right).1 43 (inr (inr refl))) in
+  (point,((r i).0.a,subst (λ j. Store (pin cpu j) 42 (r i).0.a) time sent),
+   (λ k left right. quiet36 k (omega only (time,left)) (omega only (finish,right)),
+    λ k left right. quiet43 k (omega only (time,left)) (omega only (finish,right))))
+
+-- The same launch as BallBus.sequence supplies the upper endpoint.
+-- The lower endpoint is the aligned scan containing instruction 1028.
+pub family : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (cpu : Pads)
+  (sys : System rom keys cpu) (f : Flow rom keys c d) (code : DelayCode rom)
+  (live : From sys c d 1028) (prefix : Prefix rom keys c d cpu)
+  (j n x : ℕ) (lane : Lane rom keys c d j n x) →
+  let s = run Machine (bus rom keys) j c d in let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let p = strip rom keys c d f j n x lane.0 clean over in
+  Family rom keys c d cpu (Second rom keys c d p.0)
+family rom keys c d cpu sys f code live prefix j n x lane clean over =
+  let p = strip rom keys c d f j n x lane.0 clean over in
+  let q = p.0 in let cycle = timed rom keys c d f code j n x lane.0 clean over in
+  let clock = times rom keys c d f.0 f.1 f.2 in
+  let bottom = advance rom keys c d f.0 f.1 f.2 272 1028 omega in
+  let top = clock.1 1028 (q + 26) (omega only p.2) in
+  let origin = release-origin rom keys c d f.0 f.1 f.2 f.3 f.4 0 (q + 26)
+    (omega only p.2) cycle.3 in
+  (omega only bottom,omega only (bottom,top),
+   λ u lo hi phase.
+     let seen = respond rom keys c d cpu sys f code live prefix (q + 26) (omega only p.2)
+       u lo (omega only (hi,phase,origin)) phase in
+     let st = λ (k : ℕ). strobe 42 (pin cpu k) in
+     let yes = seen (u + 3) omega omega in
+     (st (u + 3),
+      (λ k a z on.
+         let point = (seen k a z on).0 in
+         (point,ap st (sym point) ∙ on),
+       λ on. (yes on).1),
+      λ on. (yes on).2))

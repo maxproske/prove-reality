@@ -1,0 +1,251 @@
+-- Induction over the synchronous CPU releases. All observations below
+-- refer to a single beam. An adjacent scan supplies the last 88 samples
+-- before the next trigger, even if both scans contain HMOVE.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+  ℕ, Bool, false, true, eqb, ltb, leb, inl, inr, refl,
+  ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌≤◌, ◌<◌, ◌≡◌, ◌⊎◌, ◌&&◌
+from std.Path use ap, subst, fun_ext, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads, pin
+from Rattle.dragster.crate.proofs.StartupBus use Store
+from Rattle.dragster.crate.proofs.PlayerConfig use Board
+from Rattle.dragster.crate.proofs.PhaseLock use Origin
+from Rattle.dragster.crate.proofs.Sweep use Span
+from Rattle.dragster.crate.proofs.PaintFlow use Idle
+from Rattle.dragster.crate.proofs.RegisterNet use
+  Survey, position, prior-blank, general, motion-data, ball, display
+from Rattle.dragster.crate.proofs.Blank use Row
+from Rattle.dragster.crate.proofs.BallCircuit use Seed
+from Rattle.dragster.crate.proofs.BallCarry use
+  stay, Plain, Moved, Lines, Struck, launch, carries
+from Rattle.dragster.crate.proofs.BallCompare use Line, launch-line, clear-line
+from Rattle.dragster.crate.proofs.BallHmbl use hit16
+from Rattle.dragster.crate.proofs.BallLows use noport-span, silent, plain387, struck387
+from Rattle.dragster.crate.proofs.BallRaster use
+  Reach, Move, Gate, Fire, Shift, at, shifted, gate, fire
+from Rattle.dragster.crate.proofs.BallWave use raster, phase, line, rest, struck, plain
+from Rattle.dragster.crate.proofs.BallLoad use Loaded, load, clear
+from Rattle.dragster.crate.proofs.BallAny use Prefix, stopped
+from Rattle.dragster.crate.proofs.BallBus use Sequence, Later
+
+abbrev pub System : Pads → Pads → ℕ → ℕ → ℕ → Type 0
+System b cpu e f l = Origin b e × Board b cpu × Survey b e f l
+
+abbrev Scan : Pads → ℕ → Bool → Type 0
+Scan b u late = Fire b u late × Gate b u late
+
+scan : (b cpu : Pads) (e f l u : ℕ) (late : Bool) → System b cpu e f l →
+  Reach e f l u → Move cpu u late → Scan b u late
+scan b cpu e f l u late h range move =
+  let p = fire b cpu e f l u late h.0 h.1 (position b e f l h.2) range move in
+  (p,gate b cpu e u late h.0 h.1 range.0 range.1
+    (prior-blank b e f l h.2 u range.0 range.1 range.2) p)
+
+trailing : (b : Pads) (e u : ℕ) (late : Bool) → Origin b e → e + 229 ≤ u →
+  u % 76 ≡ e % 76 → Fire b u late → Prefix b (6 * u + 456)
+trailing b e u late origin lo ph pulse =
+  let clk = shifted b e u origin lo ph in
+  (omega,λ t l r.
+    let j = 368 + t in
+    let p = raster b (6 * u) (Shift b u) clk (at b u (omega only lo)) j in
+    let eq : 6 * u + 456 - 88 + t ≡ 6 * u + j = omega in
+    ((ap (λ i. b i 2057) eq ∙ p.2 ∙ grind only r,
+      ap (λ i. b i 693) eq ∙ p.3 ∙ grind only r),
+     λ edge. ap (λ i. b i 420) eq ∙ pulse j (omega only r) ∙ grind only r))
+
+active : (b : Pads) (e u : ℕ) → Origin b e → e + 229 ≤ u → u % 76 ≡ e % 76 →
+  Fire b u true → Line b (6 * u)
+active b e u origin lo ph pulse =
+  line b (6 * u) (Shift b u) (shifted b e u origin lo ph) (at b u (omega only lo))
+    (λ t hi. pulse t (omega only hi) ∙ grind_qf)
+
+abbrev pub Steady : Pads → ℕ → Type 0
+Steady b a = (b a 137 ≡ true) × Prefix b a
+
+abbrev pub Early : Pads → ℕ → Type 0
+Early cpu u = (late : Bool) × Move cpu u late ×
+  (late ≡ true → Span cpu (Idle 36) (u + 5) (u + 26) × Span cpu (Idle 43) (u + 5) (u + 26))
+
+advance : (b cpu : Pads) (e f l u : ℕ) → System b cpu e f l → Reach e f l u →
+  Steady b (6 * u) → Early cpu u → Steady b (6 * u + 456)
+advance b cpu e f l u h range prior early =
+  let net = general b e f l h.2 in let logic = ball b net in
+  let aux = motion-data b net in let sw = position b e f l h.2 in
+  let a = 6 * u in let lo = range.0 in let ph = range.1 in let late = early.0 in
+  let pulse = fire b cpu e f l u late h.0 h.1 sw range early.1 in
+  let cases : (late ≡ false) ⊎ (late ≡ true) = grind_qf in
+  let done : b (a + 456) 137 ≡ true = elim cases [
+    inl normal ↦
+      let clk = shifted b e u h.0 lo ph in
+      let off : (t : ℕ) → t ≤ 456 → t % 8 ≡ 1 → b (a + t) 420 ≡ false =
+        λ t hi one. grind_qf only (pulse t (omega only hi),normal) in
+      (stay b a logic (phase b a (Shift b u) clk (at b u (omega only lo)) off)
+        prior.0 456 omega).0
+   | inr moved ↦
+      let on = active b e u h.0 lo ph (subst (Fire b u) moved pulse) in
+      let guard = early.2 moved in
+      let safe = silent b cpu (a + 40) 121 h.1 aux.0 (λ t. (sw.0 t).1) omega
+        (noport-span cpu 36 (u + 5) (u + 26) (a + 40 + 1) (a + 40 + 121) guard.0 omega omega)
+        (noport-span cpu 43 (u + 5) (u + 26) (a + 40 + 1) (a + 40 + 121) guard.1 omega omega) in
+      stopped b a logic aux.1 on prior.1 safe ] in
+  (done,trailing b e u late h.0 lo ph pulse)
+
+through : (b cpu : Pads) (e f l start end : ℕ) → System b cpu e f l →
+  e + 229 ≤ start → start % 76 ≡ e % 76 → end ≤ f + 76 * (l + 1) →
+  Steady b (6 * start) →
+  ((u : ℕ) → start ≤ u → u < end → u % 76 ≡ e % 76 → Early cpu u) →
+  (k : ℕ) → start + 76 * k ≤ end → Steady b (6 * (start + 76 * k))
+through b cpu e f l start end h lo ph hi init family zero ok =
+  subst (Steady b) omega init
+through b cpu e f l start end h lo ph hi init family (suc k) ok =
+  let u = start + 76 * k in
+  let prev = through b cpu e f l start end h lo ph hi init family k (omega only ok) in
+  let phase : u % 76 ≡ e % 76 = omega only ph in
+  let move = family u omega (omega only ok) phase in
+  let next = advance b cpu e f l u h (omega only lo,phase,omega only (hi,ok)) prev move in
+  subst (Steady b) omega next
+
+pub stop : (b cpu : Pads) (e f l start end : ℕ) → System b cpu e f l →
+  e + 229 ≤ start → start % 76 ≡ e % 76 → start ≤ end → end % 76 ≡ e % 76 →
+  end ≤ f + 76 * (l + 1) → Steady b (6 * start) →
+  ((u : ℕ) → start ≤ u → u < end → u % 76 ≡ e % 76 → Early cpu u) →
+  b (6 * end) 137 ≡ true
+stop b cpu e f l start end h lo ph enough aligned hi init family =
+  let n = (end - start) / 76 in
+  let eq : start + 76 * n ≡ end = omega only (ph,enough,aligned) in
+  let z = through b cpu e f l start end h lo ph hi init family n (omega only eq) in
+  ap (λ j. b j 137) (omega only eq) ∙ z.0
+
+prior-row : (b : Pads) (u : ℕ) (prev : Bool) → 76 ≤ u →
+  Gate b (u - 76) prev → Row prev (λ t. b (6 * u - 452 + t))
+prior-row b u prev lo g =
+  subst (Row prev) (fun_ext (λ t. ap b (omega only lo))) g
+
+-- Scan u after RESBL. The preceding row may be either early or late.
+later : (b cpu : Pads) (e f l u : ℕ) (prev : Bool) → System b cpu e f l →
+  e + 305 ≤ u → u % 76 ≡ e % 76 → u ≤ f + 76 * (l + 1) →
+  Scan b (u - 76) prev → Later cpu u →
+  ((t : ℕ) → t ≤ 456 → b (6 * u + t) 387 ≡ false) →
+  Plain b (6 * u) ⊎ Moved 100 b (6 * u)
+later b cpu e f l u prev h lo ph hi before step off =
+  let row = scan b cpu e f l u step.0 h (omega only lo,ph,hi) step.1 in
+  let prior = prior-row b u prev (omega only lo) before.1 in
+  let clk = shifted b e u h.0 (omega only lo) ph in
+  let cases : (step.0 ≡ false) ⊎ (step.0 ≡ true) = grind_qf in
+  elim cases [
+    inl early ↦ inl (plain b (6 * u) prev (omega only lo) prior
+      (subst (Gate b u) early row.1) (Shift b u) clk (at b u (omega only lo)) off)
+   | inr move ↦
+      let p = step.2 move in let i = p.0 in
+      let reg = motion-data b (general b e f l h.2) in
+      let gates = (position b e f l h.2).0 in
+      let clear0 = clear b cpu i h.1 reg.0 reg.1 (λ t. (gates t).1) p.2 in
+      let r = load b cpu e u i prev false h.0 h.1 reg.0 reg.1 (λ t. (gates t).1)
+        lo ph before.0 p.1 clear0 p.3 p.4 in
+      let fired = active b e u h.0 (omega only lo) ph (subst (Fire b u) move row.0) in
+      let q = rest b (6 * u) prev (omega only lo) prior (subst (Gate b u) move row.1) off in
+      inr (clear-line b (6 * u) reg.1 fired r.2 r.1 r.0 q) ]
+
+abbrev Times : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+Times e f l first second o n start =
+  (e + 520 ≤ start) × (start ≤ second) × (second % 76 ≡ e % 76) ×
+  (second ≡ first + 76) × (o ≡ f + 76 * (l + 1)) ×
+  (6 * o ≡ 6 * second + 912 + 456 * n)
+
+-- RESBL is sampled for the last time at +205. There is no RESBL
+-- from the next half-clock through entry to the score strip.
+stroke : (b cpu : Pads) (e f l first second o n start : ℕ) → System b cpu e f l →
+  Times e f l first second o n start → Sequence cpu first second o → Struck b (6 * second)
+stroke b cpu e f l first second o n start h time seq =
+  let before = scan b cpu e f l first false h
+    (omega only (time.0,time.1,time.3),omega only (time.2,time.3),
+     omega only (time.3,time.4,time.5)) seq.0 in
+  let lo : e + 229 ≤ second = omega only (time.0,time.1) in
+  let main = scan b cpu e f l second false h
+    (lo,time.2,omega only (time.4,time.5)) seq.1 in
+  let a = 6 * second in let net = ball b (general b e f l h.2) in
+  let safe = noport-span cpu 20 (second + 33) o (a + 206) (a + 456) seq.6
+    omega (omega only time.5) in
+  let p : Gate b (second - 76) false = subst (λ u. Gate b u false) (omega only time.3) before.1 in
+  struck b a false (omega only lo) (prior-row b second false (omega only lo) p) main.1
+    (Shift b second) (shifted b e second h.0 lo time.2) (at b second (omega only lo))
+    (struck387 b cpu a h.1 net.0 safe)
+
+off : (b cpu : Pads) (e f l first second o u : ℕ) → System b cpu e f l →
+  Sequence cpu first second o → second + 76 ≤ u → u + 76 ≤ o →
+  (t : ℕ) → t ≤ 456 → b (6 * u + t) 387 ≡ false
+off b cpu e f l first second o u h seq lo hi =
+  let net = ball b (general b e f l h.2) in
+  plain387 b cpu (6 * u) h.1 net.0 (omega only lo)
+    (noport-span cpu 20 (second + 33) o (6 * u) (6 * u + 456) seq.6
+      (omega only lo) (omega only hi))
+
+kick : (b cpu : Pads) (e f l first second o n start : ℕ) → System b cpu e f l →
+  Times e f l first second o n start → Sequence cpu first second o →
+  Store (pin cpu (first + 50)) 36 16 → Moved 108 b (6 * second + 456)
+kick b cpu e f l first second o n start h time seq write =
+  let u = second + 76 in let i = first + 50 in
+  let ph : u % 76 ≡ e % 76 = omega only time.2 in
+  let lo : e + 305 ≤ u = omega only (time.0,time.1) in
+  let hi : u ≤ f + 76 * (l + 1) = omega only (time.4,time.5) in
+  let before = scan b cpu e f l second false h
+    (omega only lo,time.2,omega only hi) seq.1 in
+  let prev : Scan b (u - 76) false = subst (λ j. Scan b j false) omega before in
+  let row = scan b cpu e f l u true h (omega only lo,ph,hi) seq.2 in
+  let reg = motion-data b (general b e f l h.2) in
+  let gates = (position b e f l h.2).0 in
+  let strike = hit16 b cpu i 36 h.1 reg.0 reg.1 (λ t. (gates t).1) write grind_qf refl in
+  let state = load b cpu e u i false true h.0 h.1 reg.0 reg.1 (λ t. (gates t).1)
+    lo ph prev.0 (omega only time.3) strike.2.0 seq.4 seq.5 in
+  let safe = off b cpu e f l first second o u h seq omega (omega only time.5) in
+  let on = active b e u h.0 (omega only lo) ph row.0 in
+  let q = rest b (6 * u) false (omega only lo) (prior-row b u false (omega only lo) prev.1)
+    row.1 safe in
+  subst (Moved 108 b) omega (launch-line b (6 * u) reg.1 on state.2 state.1 state.0 q)
+
+-- Pick the preceding scan by its time, not by a guessed instruction
+-- index. On the first ordinary scan after launch that preceding scan
+-- is the launch HMOVE itself.
+preceding : (b cpu : Pads) (e f l first second o n start u : ℕ) →
+  System b cpu e f l → Times e f l first second o n start → Sequence cpu first second o →
+  second + 152 ≤ u → u + 76 ≤ o → u % 76 ≡ second % 76 →
+  (prev : Bool) × Scan b (u - 76) prev
+preceding b cpu e f l first second o n start u h time seq lo hi ph =
+  let v = u - 76 in
+  let r : Reach e f l v =
+    (omega only (lo,time.0,time.1),omega only (lo,ph,time.2),omega only (hi,time.4)) in
+  let split : (v ≡ second + 76) ⊎ (second + 152 ≤ v) = omega only (lo,ph) in
+  elim split [
+    inl first-row ↦
+      let prev : Move cpu v true = subst (λ i. Move cpu i true) (sym first-row) seq.2 in
+      (true,scan b cpu e f l v true h r prev)
+  | inr after ↦
+      let prev = seq.3 v after (omega only (hi,lo)) (omega only (lo,ph)) in
+      (prev.0,scan b cpu e f l v prev.0 h r prev.1) ]
+
+suffix : (b cpu : Pads) (e f l first second o n start : ℕ) →
+  System b cpu e f l → Times e f l first second o n start → Sequence cpu first second o →
+  Lines b (6 * second + 912) n
+suffix b cpu e f l first second o n start h time seq k lt =
+  let u = second + 152 + 76 * k in let a = 6 * second + 912 + 456 * k in
+  let hi : u + 76 ≤ o = omega only (time.5,lt) in
+  let q = preceding b cpu e f l first second o n start u h time seq omega hi omega in
+  let p = later b cpu e f l u q.0 h
+    (omega only (time.0,time.1)) (omega only time.2) (omega only (hi,time.4))
+    q.1 (seq.3 u omega hi omega) (off b cpu e f l first second o u h seq omega hi) in
+  subst (λ j. Plain b j ⊎ Moved 100 b j) omega p
+
+pub seed : (b cpu : Pads) (e f l first second o n start : ℕ) → System b cpu e f l →
+  e + 520 ≤ start → start ≤ second → second % 76 ≡ e % 76 →
+  second ≡ first + 76 → o ≡ f + 76 * (l + 1) → 6 * o ≡ 6 * second + 912 + 456 * n →
+  Sequence cpu first second o → Store (pin cpu (first + 50)) 36 16 →
+  b (6 * second + 205) 387 ≡ true → b (6 * second) 137 ≡ true → Seed (b (6 * o))
+seed b cpu e f l first second o n start h lo enough ph diff room end seq store hit stopped =
+  let time : Times e f l first second o n start = (lo,enough,ph,diff,room,end) in
+  let main = stroke b cpu e f l first second o n start h time seq in
+  let move = kick b cpu e f l first second o n start h time seq store in
+  let steps = suffix b cpu e f l first second o n start h time seq in
+  let net = general b e f l h.2 in let logic = ball b net in
+  let width = (display b net).2 in let hold = (motion-data b net).2 in
+  let begin = launch b (6 * second) logic width hold stopped main hit move in
+  subst (λ j. Seed (b j)) (sym end) (carries b (6 * second + 912) logic width hold n steps begin)

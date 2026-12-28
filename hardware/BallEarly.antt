@@ -1,0 +1,531 @@
+-- The mirrored clear-loop stores at $6A and $6B select HMOVE
+-- and HMCLR. They force the ball stop latch independently of all
+-- entering motion counter, comparator and latch states.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, Some, None, [], ◌∷◌, false, true, cond, eqb, not, refl, inl, inr,
+  ◌&&◌, ◌||◌, ◌⊎◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌≡◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.specs.Bound use Bound, vector, Wired
+from Rattle.dragster.specs.Position use BootCode, Initialized
+from Rattle.dragster.specs.Scope use RasterSafe
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.Processor use Pads, pin, System, From
+from Rattle.dragster.crate.proofs.Contact use Contact, events
+from Rattle.dragster.crate.proofs.Observe use History
+from Rattle.dragster.crate.proofs.StartupLock use anchor
+from Rattle.dragster.crate.proofs.StartupMatch use
+  index, written, only-stores, Timing, elapsed-time, Matched, offset, start
+from Rattle.dragster.crate.proofs.VerticalSync use stamp, times
+from Rattle.dragster.crate.proofs.VerticalFlow use member
+from Rattle.dragster.crate.proofs.Ready use pads
+from Rattle.dragster.crate.proofs.Coupling use strobe
+from Rattle.dragster.crate.proofs.PlayerPrefix use bytes
+from Rattle.dragster.crate.proofs.PlayerGuard use Prefix
+from Rattle.dragster.crate.proofs.PlayerConfig use Board
+from Rattle.dragster.crate.proofs.PaintFlow use before
+from Rattle.dragster.crate.proofs.PaintHistory use Last, all
+from Rattle.dragster.crate.proofs.RasterCommands use Older, prior, advance
+from Rattle.dragster.crate.proofs.PhaseLock use Origin, lock
+from Rattle.dragster.crate.proofs.RasterLock use aligned
+from Rattle.dragster.crate.proofs.Readout use origin
+from Rattle.dragster.crate.proofs.RasterCircuit use
+  During, RequestCell, Ports, ports, selected, clear-select, retain, clock, horizontal, entering, timing,
+  Equations
+from Rattle.dragster.crate.proofs.Graphics use
+  Wire, reduceStartMove, reduceSampleMove, reduceMotionCount, reduceCarry
+from Rattle.dragster.crate.proofs.Motion use Counter, value, ready, step
+from Rattle.dragster.crate.proofs.BallHmbl use Sel1537
+from Rattle.dragster.crate.proofs.BallLows use NoPort, off1537
+from Rattle.dragster.crate.proofs.BallCompare use
+  Circuit as Compare, Cells, Stored, Fed, cleared, Pass, Latch
+from Rattle.dragster.crate.proofs.BallMotion use Circuit as Motor, Pass as MotorPass
+
+-- The post-mirror Prefix starts just after the HMOVE. We also need
+-- to exclude earlier requests during the final few iterations.
+abbrev pub Gap : List ℕ → Inputs → Cpu → Machine → Pads → Type 0
+Gap rom keys c d cpu = (n : ℕ) →
+  stamp rom keys c d (index 102) < n → n < stamp rom keys c d (index 106) →
+  strobe 42 (pin cpu n) ≡ false
+
+miss : (i : ℕ) (xs : History) → index 102 < i → i < index 106 →
+  ((a v : ℕ) (tail : History) → xs ≡ Some (a,v) ∷ tail → i ≡ index a) →
+  Last 42 xs
+miss i [] lo hi writes = refl
+miss i (None ∷ xs) lo hi writes = refl
+miss i (Some (a,v) ∷ xs) lo hi writes = grind only (lo,hi,writes a v xs refl)
+
+-- The processor proof started at instruction zero. Include every
+-- retry and also the operand reads of the final STA.
+pub gap : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (cpu : Pads) (sys : System rom keys cpu) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom →
+  BootCode rom → From sys c d 0 → Gap rom keys c d cpu
+gap rom keys c d cpu sys bound reset wired init graph boot live n lo hi =
+  let code = bytes rom boot in let pc = reset ∙ boot.0 in
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  let stop = index 106 in let now = (r stop).1.beam.now in
+  let clean = before rom keys cpu sys c d (index 102) stop 42 0 live omega
+    (times rom keys c d bound reset wired) (λ i a z.
+      let h = (member rom keys c d bound reset wired init graph i (omega only a)).0 in
+      all rom keys (r i).0 (r i).1 42 (h.0,h.1,h.2.0) h.2.1
+        (miss i (events rom keys (r i).0 (r i).1) a z
+          (λ j v xs e. (only-stores rom keys c d code pc i j v xs (omega only z) e).1))) in
+  let cases : (n ≤ now) ⊎ (now < n) = omega in
+  elim cases [
+    inl earlier ↦ clean n lo earlier
+  | inr last ↦ prior rom keys cpu sys (r stop).0 (r stop).1 42 (live stop omega)
+      (subst (Older 42) (sym (written rom keys c d code pc 106 omega).1) refl) n last hi ]
+
+-- The cold proof has direction and address facts for the clear loop
+-- in place of the later processor invariant. The ten read slots and
+-- one indexed store cover every cycle between these two stamps.
+pub cold-gap : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (cpu : Pads) (frame : ℕ → Pads) (w e : ℕ → ℕ) (extra : ℕ) →
+  Timing extra w e →
+  ((i : ℕ) → i < 256 → Matched rom keys c d cpu frame w e i) →
+  ((i k : ℕ) → 68 ≤ i → i < 256 → 2 ≤ k → k < 12 → pin cpu (e i + k) 1156 ≡ true) →
+  Gap rom keys c d cpu
+cold-gap rom keys c d cpu frame w e extra time matched reads n lo hi =
+  let phase = elapsed-time extra w e time in
+  let base = e 102 in
+  let stride : (i : ℕ) → 102 ≤ i → e i + 11 * 102 ≡ base + 11 * i =
+    λ i late. grind only (phase i,phase 102,late) in
+  let first : base + 12 < n = omega only (lo,(matched 102 omega).1) in
+  let last : n < e 106 + 12 = omega only (hi,(matched 106 omega).1) in
+  let i = 102 + (n - base - 2) / 11 in
+  let bounds : (103 ≤ i) × (i ≤ 106) = omega only (stride 106 omega,first,last) in
+  let k = n - e i in
+  let pos : (n ≡ e i + k) × (2 ≤ k) × (k ≤ 12) = omega only (stride i (omega only bounds.0),first) in
+  let cases : (k < 12) ⊎ (k ≡ 12) = omega only pos.2 in
+  elim cases [
+    inl rd ↦
+      let read = reads i k (omega only bounds.0) (omega only bounds.1) pos.1 rd in
+      let high = ap (λ t. pin cpu t 1156) pos.0 ∙ read in
+      grind_qf only high
+  | inr wr ↦
+      let hit = matched i (omega only bounds.1) in
+      let addr : pads (pin cpu n) ≡ i =
+        ap (λ t. pads (cpu t)) (omega only (pos.0,wr,hit.1)) ∙ hit.4.0 in
+      let before : i < 106 = grind only (pos.0,wr,last,bounds.1) in
+      grind only (addr,bounds.0,before) ]
+
+-- Half-clock coordinates below start at epoch + 400 CPU slots. That
+-- is after the first full scan and preserves both divider phases.
+abbrev sample : Pads → ℕ → Pads
+sample b e t = b (6 * (e + 400) + t)
+
+abbrev Phases : Pads → Type 0
+Phases w = (t : ℕ) →
+  (w t 2057 ≡ eqb (t % 8 / 2) 0) × (w t 693 ≡ eqb (t % 8 / 2) 2)
+
+phases : (b : Pads) (e u : ℕ) → Origin b e → 6 * (e + 76) + 4 ≤ u →
+  (u - 6 * e) % 8 ≡ 0 → Phases (λ t. b (u + t))
+phases b e u h lo phase t =
+  let s = origin b (e + 76) 0 in
+  let row = aligned b e (e + 76) h omega omega in
+  let clk = clock s (timing s (horizontal b (e + 76) 0 row)
+    (entering b e (e + 76) 0 (lock b e h) omega)) in
+  let k = u - 6 * (e + 76) + t in
+  let p = clk k (omega only lo) in
+  let eq : b (u + t) ≡ s.beam k = ap b (omega only lo) in
+  (grind only (eq,p.2,phase,lo),grind only (eq,p.3,phase,lo))
+
+abbrev Tap : Pads → ℕ → ℕ → ℕ → ℕ → Type 0
+Tap w z g x y = During w 1 z (λ a v. v y ≡ cond (v g) (v x) (a y))
+
+abbrev Transfer : Pads → ℕ → ℕ → ℕ → ℕ → Type 0
+Transfer w z a b g = (x y : ℕ) → Tap w z g x y → w b y ≡ w a x
+
+-- A single pass samples at the last open half-clock, then holds
+-- until the other phase closes.
+hold : (w : Pads) (z a b g : ℕ) → 1 ≤ a → a ≤ b → b ≤ z → w a g ≡ true →
+  ((t : ℕ) → a < t → t ≤ b → w t g ≡ false) → Transfer w z a b g
+hold w z a b g lo le hi on off x y tap =
+  let at : w a y ≡ w a x = grind_qf only (tap a lo (omega only (le,hi)),on) in
+  retain Bool (λ t. w t y) a b le (λ t l r.
+    grind_qf only (off t l r,tap t (omega only l) (omega only (r,hi)))) ∙ at
+
+pair : (w : Pads) (z t : ℕ) → Phases w → t % 8 ≡ 1 → t + 8 ≤ z →
+  (w t 2057 ≡ true) × (w (t + 4) 693 ≡ true) ×
+  Transfer w z t (t + 4) 2057 × Transfer w z (t + 4) (t + 8) 693
+pair w z t ph edge hi =
+  let p : w t 2057 ≡ true = grind only (edge,(ph t).0) in
+  let q : w (t + 4) 693 ≡ true = grind only (edge,(ph (t + 4)).1) in
+  (p,q,hold w z t (t + 4) 2057 (omega only edge) omega (omega only hi) p
+      (λ i l r. grind only ((ph i).0,edge,l,r)),
+    hold w z (t + 4) (t + 8) 693 omega omega hi q
+      (λ i l r. grind only ((ph i).1,edge,l,r)))
+
+abbrev Request : Pads → ℕ → Type 0
+Request w z = During w 1 z RequestCell
+
+-- 1044 passes through 1738 and the two inverters to 420. Its
+-- feedback 2106 takes the same value at the next master sample.
+relay : (w : Pads) (z t : ℕ) → Phases w → Request w z → t % 8 ≡ 1 → t + 8 ≤ z →
+  (w (t + 8) 420 ≡ w t 1044) × (w (t + 8) 2106 ≡ w t 1044)
+relay w z t ph req edge hi =
+  let p = pair w z t ph edge hi in
+  let past = p.2 1044 1738 (λ i lo hi. (req i lo hi).4) in
+  let next = p.3 1557 2324 (λ i lo hi. (req i lo hi).6) in
+  let r = req (t + 8) omega hi in
+  let a = reduceSampleMove (w (t + 4)) (req (t + 4) omega (omega only hi)).1 in
+  let b = reduceStartMove (w (t + 8)) r.2 in
+  let on : w (t + 8) 2057 ≡ true = grind only (edge,(ph (t + 8)).0) in
+  let fire : w (t + 8) 420 ≡ w t 1044 = grind_qf only (past,next,a,b) in
+  (fire,grind_qf only (fire,r.5,on))
+
+latch : (w : Pads) (z t : ℕ) → Request w z → 1 ≤ t → t ≤ z →
+  w t 1044 ≡ (not (w t 2106) && (w t 984 || w (t - 1) 1044))
+latch w z t req lo hi =
+  let r = req t lo hi in grind_qf only (r.3,r.0.0,r.0.1)
+
+-- In the absence of a strobe, a high latch must already have been
+-- high. No initial value is needed for the following feedback proof.
+older : (w : Pads) (z a : ℕ) → Request w z → (n : ℕ) → a + n ≤ z →
+  ((i : ℕ) → a < i → i ≤ a + n → w i 984 ≡ false) →
+  w (a + n) 1044 ≡ true → w a 1044 ≡ true
+older w z a req zero hi quiet on = ap (λ j. w j 1044) omega ∙ on
+older w z a req (suc n) hi quiet on =
+  let t = a + suc n in
+  let prev : w (t - 1) 1044 ≡ true =
+    grind_qf only (latch w z t req omega hi,on,quiet t omega omega) in
+  older w z a req n (omega only hi) (λ i lo le. quiet i lo (omega only le))
+    (ap (λ j. w j 1044) omega ∙ prev)
+
+-- If none of the eight half-clocks in the preceding group
+-- asserted 984, even a stale request has cleared itself by now.
+idle : (w : Pads) (z t : ℕ) → Phases w → Request w z →
+  t % 8 ≡ 1 → 17 ≤ t → t ≤ z →
+  ((i : ℕ) → t - 16 < i → i ≤ t - 8 → w i 984 ≡ false) → w t 420 ≡ false
+idle w z t ph req edge lo hi quiet =
+  let a = t - 16 in
+  let past = relay w z a ph req (omega only (edge,lo)) (omega only (lo,hi)) in
+  let next = relay w z (a + 8) ph req (omega only (edge,lo)) (omega only (lo,hi)) in
+  let no : w (a + 8) 1044 ≡ true → ⊥ = λ on.
+    let prev = older w z a req 8 (omega only (lo,hi))
+      (λ i l r. quiet i l (omega only (lo,r))) on in
+    grind_qf only (latch w z (a + 8) req omega (omega only (lo,hi)),past.1,prev,on) in
+  ap (λ j. w j 420) (omega only lo) ∙ next.0 ∙ grind_qf only no
+
+local-request : (b : Pads) (u z : ℕ) → During b (u + 1) (u + z) RequestCell →
+  Request (λ t. b (u + t)) z
+local-request b u z h i lo hi =
+  subst (λ j. RequestCell (b j) (b (u + i))) (omega only lo)
+    (h (u + i) (omega only lo) (omega only hi))
+
+-- An absolute-time version for the gaps between arbitrary later
+-- commands. The strobe is inspected only in the group that can
+-- influence this particular master sample.
+pub idle420 : (b : Pads) (e t : ℕ) → Origin b e → 6 * (e + 76) + 21 ≤ t →
+  (t - 6 * e) % 8 ≡ 1 → During b (t - 16) t RequestCell →
+  ((i : ℕ) → t - 16 < i → i ≤ t - 8 → b i 984 ≡ false) → b t 420 ≡ false
+idle420 b e t clock lo phase req quiet =
+  let u = t - 17 in
+  let w = λ (i : ℕ). b (u + i) in
+  let ph = phases b e u clock (omega only lo) (omega only (lo,phase)) in
+  let net = local-request b u 17 (λ i a z. req i (omega only (lo,a)) (omega only (lo,z))) in
+  ap (λ j. b j 420) (omega only lo) ∙ idle w 17 17 ph net refl omega omega
+    (λ i a z. quiet (u + i) (omega only (lo,a)) (omega only (lo,z)))
+
+-- The only stalls in the clear loop precede the mirror RSYNC.
+-- Its completion sets the origin one CPU slot later.
+stride : (p i : ℕ) → 68 ≤ i → offset p i ≡ offset p 67 + (11 * i - 737)
+stride p i lo = grind only lo
+
+pub mirror : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  c.pc ≡ vector rom → BootCode rom → (i : ℕ) → 68 ≤ i → i < 256 →
+  stamp rom keys c d (index i) ≡ anchor rom keys c d + (11 * i - 738)
+mirror rom keys c d reset boot i lo hi =
+  let w = written rom keys c d (bytes rom boot) (reset ∙ boot.0) in
+  omega only ((w 67 omega).2,(w i hi).2,lo,stride (start d) i lo)
+
+-- After the bootstrapping pulse the old prefix invariant suffices
+-- up to the last low before the first possible post-loop write.
+pub after : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (b cpu : Pads) →
+  Bound rom → c.pc ≡ vector rom → Wired c → BootCode rom →
+  Prefix rom keys c d cpu → Board b cpu → Ports b →
+  let e = anchor rom keys c d in let cut = (run Machine (bus rom keys) 1028 c d).1.beam.now in
+  Origin b e → During b (6 * (e + 400)) (6 * cut + 10) RequestCell →
+  (t : ℕ) → 6 * (e + 444) ≤ t → t ≤ 6 * cut + 10 →
+  (t - 6 * e) % 8 ≡ 1 → b t 420 ≡ false
+after rom keys c d b cpu bound reset wired boot early board gates clk req t lo hi phase =
+  let e = anchor rom keys c d in
+  let m = mirror rom keys c d reset boot 106 omega omega in
+  idle420 b e t clk (omega only lo) phase
+    (λ i a z. req i (omega only (a,lo)) (omega only (z,hi))) (λ i a z.
+      let no : b i 984 ≡ true → ⊥ = λ on.
+        let hit = selected b cpu i 984 42 board (omega only (lo,a))
+          (λ j. (ports (b j) (gates j).0).2) on in
+        let off = early 42 omega omega hit.0 (omega only (a,m,lo,hit.2))
+          (omega only (z,hi,hit.1)) in
+        grind_qf only (off,hit.3) in
+      grind_qf only no)
+
+-- In this window the HMOVE low samples are 173..175. The next
+-- master closes at 177. The request reaches the counter at 185.
+abbrev Command : Pads → Type 0
+Command w = (w 173 984 ≡ true) ×
+  ((i : ℕ) → 1 ≤ i → i ≤ 264 → w i 984 ≡ true → (173 ≤ i) × (i ≤ 175))
+
+abbrev Fire : Pads → Type 0
+Fire w = (t : ℕ) → 17 ≤ t → t ≤ 264 → t % 8 ≡ 1 → w t 420 ≡ eqb t 185
+
+fire : (w : Pads) → Phases w → Request w 264 → Command w → Fire w
+fire w ph req cmd t lo hi edge =
+  let low : (i : ℕ) → 17 ≤ i → i ≤ 264 → i % 8 ≡ 1 → (i ≡ 185 → ⊥) → w i 420 ≡ false =
+    λ i l r m miss. idle w 264 i ph req m l r (λ j a z.
+      let no : w j 984 ≡ true → ⊥ = λ on.
+        let hit = cmd.1 j (omega only a) (omega only (z,r)) on in
+        omega only (hit.0,hit.1,l,a,z,m,miss) in
+      grind_qf only no) in
+  let cases : (t ≡ 185) ⊎ (t ≡ 185 → ⊥) = omega in
+  elim cases [
+    inl hit ↦
+      let off169 = low 169 omega omega refl (λ bad. omega only bad) in
+      let off177 = low 177 omega omega refl (λ bad. omega only bad) in
+      let keep : (i : ℕ) → 173 ≤ i → i ≤ 175 → w i 2106 ≡ false = λ i a z.
+        hold w 264 169 i 2057 omega (omega only a) (omega only z) ((ph 169).0)
+          (λ k l r. grind only ((ph k).0,l,r,z)) 420 2106
+          (λ j l r. (req j l r).5) ∙ off169 in
+      let r = req 176 omega omega in let s = req 177 omega omega in
+      let off176 : w 176 420 ≡ false = grind_qf only (s.6,(ph 177).1,off177,
+        reduceStartMove (w 176) r.2,reduceStartMove (w 177) s.2) in
+      let first : w 176 2106 ≡ false = grind_qf only (r.5,(ph 176).0,off176) in
+      let last : w 177 2106 ≡ false = grind_qf only (s.5,(ph 177).0,off177) in
+      let set = λ (i : ℕ) (a : 173 ≤ i) (z : i ≤ 177).
+        latch w 264 i req (omega only a) (omega only z) in
+      let stored : w 177 1044 ≡ true =
+        grind_qf only (cmd.0,set 173 omega omega,set 174 omega omega,set 175 omega omega,
+          set 176 omega omega,set 177 omega omega,keep 173 omega omega,
+          keep 174 omega omega,keep 175 omega omega,first,last) in
+      let yes : w 185 420 ≡ true = (relay w 264 177 ph req refl omega).0 ∙ stored in
+      grind only (yes,hit)
+  | inr other ↦ grind only (low t lo hi edge other,other) ]
+
+-- The shared horizontal motion counter is observed only at the
+-- closing master and slave samples. Fifteen idle transfers drain
+-- every possible four-bit entering value before the single request.
+abbrev master : ℕ → ℕ
+master i = 65 + 8 * i
+
+abbrev front : Pads → ℕ → Wire
+front w i = w (master i)
+
+abbrev back : Pads → ℕ → Wire
+back w i = w (master i + 4)
+
+counter : (w : Pads) → Phases w → Compare w → (i : ℕ) → i < 23 →
+  Counter (front w i) (back w i) (front w (suc i))
+counter w ph net i lt =
+  let t = master i in
+  let p = pair w 264 t ph omega (omega only lt) in
+  let f = p.2 in let g = p.3 in
+  let r = λ (j : ℕ) (lo : 1 ≤ j) (hi : j ≤ 264).
+    (net.1 (j - 1)).1 in
+  let a = (net.0 t).1 in let b = (net.0 (t + 4)).1 in
+  let out : Counter (front w i) (back w i) (w (t + 8)) =
+    (a.0,a.1,a.2,b.3,
+     (f 1984 639 (λ j l h. grind only ((r j l h).0,l)),
+      f 1388 1487 (λ j l h. grind only ((r j l h).1,l)),
+      f 202 2528 (λ j l h. grind only ((r j l h).2,l)),
+      f 699 519 (λ j l h. grind only ((r j l h).3,l)),
+      f 348 482 (λ j l h. grind only ((r j l h).4,l)),
+      f 1138 2202 (λ j l h. grind only ((r j l h).5,l)),
+      f 1237 59 (λ j l h. grind only ((r j l h).6,l)),
+      f 111 409 (λ j l h. grind only ((r j l h).7,l)),
+      g 1783 1931 (λ j l h. grind only ((r j l h).8,l)),
+      g 54 1204 (λ j l h. grind only ((r j l h).9,l)),
+      g 2185 461 (λ j l h. grind only ((r j l h).10,l)),
+      g 1466 2022 (λ j l h. grind only ((r j l h).11,l))),p.0,p.1) in
+  subst (Counter (front w i) (back w i)) (ap w omega) out
+
+count : (w : Pads) → Phases w → Compare w → Fire w →
+  (i : ℕ) → i ≤ 8 → value (front w (15 + i)) ≡ i
+count w ph net pulses zero small =
+  ready (front w (15 + 0)) (front w,back w,λ i lt.
+    (counter w ph net i (omega only lt),
+     grind only (lt,pulses (master i) omega (omega only lt) omega)),refl)
+count w ph net pulses (suc i) small =
+  let k = 15 + i in
+  let prev = count w ph net pulses i (omega only small) in
+  let next = step (front w k) (back w k) (front w (suc k))
+    (counter w ph net k (omega only small)) in
+  ap (λ j. value (front w j)) omega ∙ next ∙
+    grind only (prev,small,pulses (master k) omega (omega only small) omega)
+
+-- HMCLR may be high on more than one low sample. Once the cell is
+-- clear, either level of HMCLR keeps both the data and feedback low
+-- as long as no HMBL write intervenes.
+low-bit : (d q inv fb : ℕ) (u v : Wire) →
+  Equations true 1537 334 d q inv fb u v → u inv ≡ true → v 1537 ≡ false →
+  (v q ≡ false) × (v inv ≡ true) × (v fb ≡ false)
+low-bit d q inv fb u v h prev off =
+  let low : v q ≡ false = grind_qf only (h.0,h.1,prev,off) in
+  let high : v inv ≡ true = grind_qf only (h.2,low) in
+  (low,high,grind_qf only (h.3,high))
+
+abbrev Clear : Wire → Type 0
+Clear v = Stored v false false false false
+
+abbrev Zero : Wire → Type 0
+Zero v = Clear v × Fed v false false false false
+
+low-cells : (u v : Wire) → Cells u v → Clear u → v 1537 ≡ false → Zero v
+low-cells u v h prev off =
+  let a = low-bit 2223 1336 358 915 u v h.0 prev.1 off in
+  let b = low-bit 889 2623 308 999 u v h.1 prev.3 off in
+  let c = low-bit 718 1839 341 702 u v h.2 prev.5 off in
+  let d = low-bit 1091 1096 384 777 u v h.3 prev.7 off in
+  ((a.0,a.1,b.0,b.1,c.0,c.1,d.0,d.1),(a.2,b.2,c.2,d.2))
+
+abbrev Reset : Pads → Type 0
+Reset w = (w 239 931 ≡ true) × ((i : ℕ) → 239 ≤ i → i ≤ 249 → w i 1537 ≡ false)
+
+-- The first HMCLR low is at 239. The comparison uses sample 249.
+low : (w : Pads) → Compare w → Reset w → (n : ℕ) → n ≤ 9 → Zero (w (240 + n))
+low w net reset zero hi =
+  let start = cleared (w 238) (w 239) (net.1 238).2 (reset.1 239 omega omega) reset.0 in
+  low-cells (w 239) (w 240) (net.1 239).2 start (reset.1 240 omega omega)
+low w net reset (suc n) hi =
+  let t = 240 + n in
+  let prev = low w net reset n (omega only hi) in
+  subst Zero (ap w omega) (low-cells (w t) (w (t + 1)) (net.1 t).2 prev.0
+    (reset.1 (t + 1) omega (omega only hi)))
+
+-- With a cleared nibble the top bit is inverted at the comparator,
+-- so the direct eight-series-pair test on 531 matches count eight.
+compare-eight : (w : Pads) → Compare w → Zero (w 249) → value (w 249) ≡ 8 →
+  w 249 531 ≡ true
+compare-eight w net z eq =
+  let v = w 249 in let g = net.0 249 in
+  let d = reduceMotionCount v g.1.0 in let c = reduceCarry v g.1.1 in
+  let b0 : v 1931 ≡ false = grind only eq in
+  let b1 : v 1204 ≡ false = grind only eq in
+  let b2 : v 461 ≡ false = grind only eq in
+  let b3 : v 2022 ≡ true = grind only eq in
+  let s = z.0 in let f = z.1 in
+  grind_qf only (g.0.0,d.0,d.1,d.2,d.3,c.0,c.1,c.2,c.3,b0,b1,b2,b3,
+    s.0,s.1,s.2,s.3,s.4,s.5,s.6,s.7,f.0,f.1,f.2,f.3)
+
+-- The comparator passes 531 to 250, inverts it at 1442 and passes
+-- that value to 329. Its output 1740 is high at the next master.
+hit : (w : Pads) → Phases w → Compare w → w 249 531 ≡ true → w 257 1740 ≡ true
+hit w ph net match =
+  let p = pair w 264 249 ph refl omega in
+  let a = p.2 531 250 (λ i l h. grind only ((net.1 (i - 1)).0.0,l)) in
+  let b = p.3 1442 329 (λ i l h. grind only ((net.1 (i - 1)).0.1,l)) in
+  grind_qf only (a,b,match,(net.0 253).0.1,(net.0 257).0.2)
+
+-- At 257 the hit forces 1078 low and the request is off. The two
+-- closed master plates force 1929 high at 261. The slave still has
+-- this level at 264, the next eight-half-clock group boundary.
+force : (w : Pads) → Phases w → Motor w → w 257 1740 ≡ true → w 257 420 ≡ false →
+  w 264 137 ≡ true
+force w ph motor on off =
+  let f = hold w 264 257 261 2057 omega omega omega (ph 257).0
+    (λ i a z. grind only ((ph i).0,a,z)) in
+  let g = hold w 264 261 264 693 omega omega omega (ph 261).1
+    (λ i a z. grind only ((ph i).1,a,z)) in
+  let x = f 1078 1107 (λ i l h. grind only ((motor.1 (i - 1)).0,l)) in
+  let y = f 420 2611 (λ i l h. grind only ((motor.1 (i - 1)).1,l)) in
+  let z = g 1929 137 (λ i l h. grind only ((motor.1 (i - 1)).2,l)) in
+  grind_qf only (x,y,z,(motor.0 257).0,(motor.0 261).1,on,off)
+
+bootstrap : (w : Pads) → Phases w → Motor w → Compare w → Request w 264 →
+  Command w → Reset w → w 264 137 ≡ true
+bootstrap w ph motor net req cmd reset =
+  let pulses = fire w ph req cmd in
+  let eq = count w ph net pulses 8 omega in
+  let match = compare-eight w net (low w net reset 9 omega) eq in
+  force w ph motor (hit w ph net match) (pulses 257 omega omega refl)
+
+shift-compare : (b : Pads) (e : ℕ) → Compare b → Compare (sample b e)
+shift-compare b e net =
+  let u = 6 * (e + 400) in
+  (λ i. net.0 (u + i),λ i.
+    let a = b (u + i) in
+    subst (λ v. Pass a v × Latch a v × Cells a v) (ap b omega) (net.1 (u + i)))
+
+shift-motor : (b : Pads) (e : ℕ) → Motor b → Motor (sample b e)
+shift-motor b e net =
+  let u = 6 * (e + 400) in
+  (λ i. net.0 (u + i),λ i.
+    subst (MotorPass (b (u + i))) (ap b omega) (net.1 (u + i)))
+
+-- Translate the observed STA $6A to its selected low sample, then
+-- use the decoder converse for every other possible high in the
+-- entire request window, including both repetitions of the write.
+command : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (b cpu : Pads) →
+  c.pc ≡ vector rom → BootCode rom → Contact rom keys c d b →
+  Prefix rom keys c d cpu → Gap rom keys c d cpu → Board b cpu → Ports b →
+  let e = anchor rom keys c d in
+  e + 444 ≤ (run Machine (bus rom keys) 1028 c d).1.beam.now → Command (sample b e)
+command rom keys c d b cpu reset boot contacts early gap board gates room =
+  let e = anchor rom keys c d in let u = 6 * (e + 400) in
+  let n = stamp rom keys c d (index 106) in
+  let at = mirror rom keys c d reset boot 106 omega omega in
+  let earlier = mirror rom keys c d reset boot 102 omega omega in
+  let wr = written rom keys c d (bytes rom boot) (reset ∙ boot.0) 106 omega in
+  let sent = contacts (index 106) 106 0 [ None, None, None ] wr.1 refl in
+  let dec = λ (j : ℕ). (ports (b j) (gates j).0).2 in
+  let select = (dec (6 * n + 5)).1 (b (6 * n + 4)) sent.0 in
+  let on : b (6 * n + 5) 984 ≡ true = grind only (select,sent.4,sent.5) in
+  (ap (λ j. b j 984) (omega only at) ∙ on,λ i lo hi high.
+    let edge = selected b cpu (u + i) 984 42 board omega dec high in
+    let j = edge.0 in
+    let left : stamp rom keys c d (index 102) < j = omega only (earlier,lo,edge.2) in
+    let right : j ≤ (run Machine (bus rom keys) 1028 c d).1.beam.now =
+      omega only (room,hi,edge.1) in
+    let cases : (j < n) ⊎ ((j ≡ n) ⊎ (n < j)) = omega in
+    elim cases [
+      inl first ↦ absurd (grind_qf only (edge.3,gap j left first))
+    | inr (inl same) ↦ (omega only (edge.1,same,at),omega only (edge.2,same,at))
+    | inr (inr last) ↦ absurd (grind_qf only (edge.3,early 42 omega omega j last right)) ])
+
+-- STA $6B follows eleven CPU slots later. The last HMBL selection
+-- in the clear loop was STA $64, so no HMBL can interfere with this
+-- reset or the ten half-clocks up to the comparison.
+clear : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (b cpu : Pads) →
+  c.pc ≡ vector rom → BootCode rom → Contact rom keys c d b →
+  Prefix rom keys c d cpu → Board b cpu → Ports b → Sel1537 b →
+  let e = anchor rom keys c d in
+  e + 444 ≤ (run Machine (bus rom keys) 1028 c d).1.beam.now → Reset (sample b e)
+clear rom keys c d b cpu reset boot contacts early board gates sel room =
+  let e = anchor rom keys c d in let u = 6 * (e + 400) in
+  let n = stamp rom keys c d (index 107) in
+  let at = mirror rom keys c d reset boot 107 omega omega in
+  let earlier = mirror rom keys c d reset boot 100 omega omega in
+  let wr = written rom keys c d (bytes rom boot) (reset ∙ boot.0) 107 omega in
+  let sent = contacts (index 107) 107 0 [ None, None, None ] wr.1 refl in
+  let dec = clear-select (b (6 * n + 5)) (gates (6 * n + 5)).1 in
+  let select = dec.1 (b (6 * n + 4)) sent.0 in
+  let on : b (6 * n + 5) 931 ≡ true = grind only (select,sent.4,sent.5) in
+  let quiet : NoPort cpu 36 (u + 239) (u + 249) = λ j a z.
+    early 36 omega omega j (omega only (a,earlier)) (omega only (z,room)) in
+  (ap (λ j. b j 931) (omega only at) ∙ on,λ i lo hi.
+    off1537 b cpu (u + 239) (u + 249) (u + i) board sel omega quiet
+      (omega only lo) (omega only hi))
+
+-- A common stopped point for all startup histories. The argument
+-- uses the same origin as the later scan lines, with no assumption
+-- about the initial ball state or about motion requests before $66.
+pub stop : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (b cpu : Pads) →
+  Bound rom → c.pc ≡ vector rom → Wired c → BootCode rom → Contact rom keys c d b →
+  Prefix rom keys c d cpu → Gap rom keys c d cpu → Board b cpu → Ports b → Sel1537 b →
+  Motor b → Compare b → let e = anchor rom keys c d in Origin b e →
+  During b (6 * (e + 400)) (6 * (e + 444)) RequestCell →
+  b (6 * (e + 444)) 137 ≡ true
+stop rom keys c d b cpu bound reset wired boot contacts early gap board gates sel motor net clk requests =
+  let e = anchor rom keys c d in let u = 6 * (e + 400) in
+  let room : e + 444 ≤ (run Machine (bus rom keys) 1028 c d).1.beam.now =
+    omega only (advance rom keys c d bound reset wired (index 106) 1028 omega,
+      mirror rom keys c d reset boot 106 omega omega) in
+  let ph = phases b e u clk omega omega in
+  let req = local-request b u 264 (λ i lo hi. requests i (omega only lo) (omega only hi)) in
+  let cmd = command rom keys c d b cpu reset boot contacts early gap board gates room in
+  let wipe = clear rom keys c d b cpu reset boot contacts early board gates sel room in
+  ap (λ j. b j 137) omega ∙ bootstrap (sample b e) ph
+    (shift-motor b e motor) (shift-compare b e net) req cmd wipe

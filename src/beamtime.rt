@@ -1,7 +1,7 @@
 //! Minimum elapsed time from the opcode fetch after the first WSYNC
 //! to the opcode fetch at $F223. An independent verifier checks the
 //! labels against every possible successor of each abstract state.
-use crate::lift::{draws, top_state, branch_target, starts_word, a_step, search, under, Cell, Next, State};
+use crate::lift::{blank, draws, top_state, branch_target, starts_word, a_step, search, under, Cell, Next, State};
 use cpu::{decode, Instr, Mode};
 ghost { from native.List use get_or };
 ghost { from Rattle.dragster.specs.BeamTime use address_cost, bus_cost, opcode_cost, strobe, next_tick };
@@ -498,6 +498,325 @@ pub fn ball_at(rom: &[u8], s: &State) -> bool
         && (s.pc != 0xF200 || last)
         && score_edges(s.pc, a_step(rom, *s))
         && row_edges(s.pc, a_step(rom, *s))
+}
+
+ghost { from Rattle.dragster.specs.BeamTime use binary, settled, settles, cleared, aiming, placing, pointed };
+ghost { from Rattle.dragster.specs.BeamTime use launch_edge, launch_edges, single, hop, launch_start };
+ghost { from Rattle.dragster.specs.BeamTime use leg1, leg2, leg3, loaded, landed, launched, launch_at };
+
+// Decimal mode is on only from the SED at $F348 through the CLD at $F35C.
+#[total]
+fn binary(p: u16) -> bool
+    ensures { result ≡ binary p }
+{
+    !(p >= 0xF349 && p <= 0xF35C)
+}
+
+#[total]
+fn settled(q: u16, f: Option<bool>) -> bool
+    ensures { result ≡ settled q f }
+{
+    match f {
+        None => !binary(q),
+        Some(d) => !binary(q) || !d,
+    }
+}
+
+#[total]
+fn settles(next: Next) -> bool
+    ensures { result ≡ settles next }
+{
+    match next {
+        Next::Stuck => false,
+        Next::One(t) => settled(t.pc, t.decimal),
+        Next::Two(t, u) => settled(t.pc, t.decimal) && settled(u.pc, u.decimal),
+    }
+}
+
+#[total]
+fn cleared(s: &State) -> State
+    ensures { result ≡ cleared s.now }
+{
+    if binary(s.pc) { State { decimal: Some(false), ..*s } } else { *s }
+}
+
+// The positioning pass with X = 4 is the ball launch.
+#[total]
+fn aiming(p: u16, ball: bool) -> bool
+    ensures { result ≡ aiming p ball }
+{
+    ball && p >= 0xF4EB && p <= 0xF516
+}
+
+#[total]
+fn placing(p: u16) -> bool
+    ensures { result ≡ placing p }
+{
+    p >= 0xF4EB && p <= 0xF524
+}
+
+#[total]
+fn pointed(s: &State) -> bool
+    ensures { result ≡ pointed s.now }
+{
+    !(s.pc >= 0xF4E9 && s.pc <= 0xF516) || match s.x { Some(_) => true, None => false }
+}
+
+#[total]
+fn launch_edge(p: u16, ball: bool, t: &State) -> bool
+    ensures { result ≡ launch_edge p ball t.now }
+{
+    let next = match t.x { Some(v) => v == 4, None => false };
+    pointed(t)
+        && (!aiming(t.pc, next) || aiming(p, ball) || (p == 0xF4E9 && ball))
+        && (!placing(t.pc) || placing(p) || p == 0xF4E9)
+}
+
+#[total]
+fn launch_edges(p: u16, ball: bool, next: Next) -> bool
+    ensures { result ≡ launch_edges p ball next }
+{
+    match next {
+        Next::Stuck => false,
+        Next::One(t) => launch_edge(p, ball, &t),
+        Next::Two(t, u) => launch_edge(p, ball, &t) && launch_edge(p, ball, &u),
+    }
+}
+
+#[total]
+fn single(next: Next) -> Option<State>
+    ensures { result ≡ single next }
+{
+    match next {
+        Next::Stuck => None,
+        Next::One(t) => Some(t),
+        Next::Two(_, _) => None,
+    }
+}
+
+// One instruction of a fixed path with exactly one successor.
+#[total]
+fn hop(rom: &[u8], o: Option<State>, p: u16, ball: bool) -> Option<State>
+    ensures { result ≡ hop rom.now o p ball }
+{
+    match o {
+        None => None,
+        Some(s) => {
+            let aimed = match s.x { Some(v) => v == 4, None => false };
+            if s.pc == p && (!ball || aimed) { single(a_step(rom, s)) } else { None }
+        }
+    }
+}
+
+#[total]
+fn launch_start() -> State
+    ensures { result ≡ launch_start }
+{
+    State { a: Some(0x23), x: Some(4), decimal: Some(false), ..blank(0xF4E9) }
+}
+
+#[total]
+fn leg1(rom: &[u8]) -> Option<State>
+    ensures { result ≡ leg1 rom.now }
+{
+    let s0: Option<State> = Some(launch_start());
+    let s1 = hop(rom, s0, 0xF4E9, true);
+    let s2 = hop(rom, s1, 0xF4EB, true);
+    let s3 = hop(rom, s2, 0xF4ED, true);
+    let s4 = hop(rom, s3, 0xF4EF, true);
+    let s5 = hop(rom, s4, 0xF4F1, true);
+    let s6 = hop(rom, s5, 0xF4F2, true);
+    let s7 = hop(rom, s6, 0xF4F4, true);
+    let s8 = hop(rom, s7, 0xF4F5, true);
+    let s9 = hop(rom, s8, 0xF4F7, true);
+    let s10 = hop(rom, s9, 0xF4F9, true);
+    let s11 = hop(rom, s10, 0xF4FA, true);
+    let s12 = hop(rom, s11, 0xF4FB, true);
+    let s13 = hop(rom, s12, 0xF4FC, true);
+    let s14 = hop(rom, s13, 0xF4FD, true);
+    let s15 = hop(rom, s14, 0xF4FE, true);
+    let s16 = hop(rom, s15, 0xF4FF, true);
+    let s17 = hop(rom, s16, 0xF500, true);
+    let s18 = hop(rom, s17, 0xF502, true);
+    let s19 = hop(rom, s18, 0xF504, true);
+    let s20 = hop(rom, s19, 0xF509, true);
+    let s21 = hop(rom, s20, 0xF50B, true);
+    let s22 = hop(rom, s21, 0xF50C, true);
+    let s23 = hop(rom, s22, 0xF50D, true);
+    let s24 = hop(rom, s23, 0xF50E, true);
+    s24
+}
+
+#[total]
+fn leg2(rom: &[u8]) -> Option<State>
+    ensures { result ≡ leg2 rom.now }
+{
+    let s0: Option<State> = leg1(rom);
+    let s1 = hop(rom, s0, 0xF50F, true);
+    let s2 = hop(rom, s1, 0xF511, true);
+    let s3 = hop(rom, s2, 0xF513, true);
+    let s4 = hop(rom, s3, 0xF514, true);
+    let s5 = hop(rom, s4, 0xF513, true);
+    let s6 = hop(rom, s5, 0xF514, true);
+    let s7 = hop(rom, s6, 0xF513, true);
+    let s8 = hop(rom, s7, 0xF514, true);
+    let s9 = hop(rom, s8, 0xF513, true);
+    let s10 = hop(rom, s9, 0xF514, true);
+    let s11 = hop(rom, s10, 0xF513, true);
+    let s12 = hop(rom, s11, 0xF514, true);
+    let s13 = hop(rom, s12, 0xF513, true);
+    let s14 = hop(rom, s13, 0xF514, true);
+    s14
+}
+
+#[total]
+fn leg3(rom: &[u8]) -> Option<State>
+    ensures { result ≡ leg3 rom.now }
+{
+    let s0: Option<State> = leg2(rom);
+    let s1 = hop(rom, s0, 0xF516, true);
+    let s2 = hop(rom, s1, 0xF518, false);
+    let s3 = hop(rom, s2, 0xF51A, false);
+    let s4 = hop(rom, s3, 0xF51B, false);
+    let s5 = hop(rom, s4, 0xF51D, false);
+    let s6 = hop(rom, s5, 0xF51E, false);
+    let s7 = hop(rom, s6, 0xF520, false);
+    let s8 = hop(rom, s7, 0xF522, false);
+    let s9 = hop(rom, s8, 0xF524, false);
+    s9
+}
+
+#[total]
+fn loaded(o: Option<State>) -> bool
+    ensures { result ≡ loaded o }
+{
+    match o {
+        None => false,
+        Some(t) => t.pc == 0xF50F
+            && match t.a { Some(v) => v == 16, None => false }
+            && match t.y { Some(v) => v == 5, None => false },
+    }
+}
+
+#[total]
+fn landed(o: Option<State>) -> bool
+    ensures { result ≡ landed o }
+{
+    match o {
+        None => false,
+        Some(t) => t.pc == 0xF526,
+    }
+}
+
+#[total]
+fn launched(rom: &[u8]) -> bool
+    ensures { result ≡ launched rom.now }
+{
+    loaded(leg1(rom)) && landed(leg3(rom))
+}
+
+ghost { from Rattle.dragster.specs.BeamTime use launch_marks, launch_stores };
+
+#[total]
+fn launch_marks(rom: &[u8], s: &State) -> bool
+    ensures { result ≡ launch_marks rom.now s.now }
+{
+    let k = (s.pc % 2048) as usize;
+    let op = read(rom, k);
+    let v = read(rom, k + 1);
+    let ball = match s.x { Some(x) => x == 4, None => false };
+    let fine = match s.a { Some(a) => a == 0x23, None => false };
+    (s.pc != 0xF4E9 || (op == 0x85 && v == 43 && (!ball || (fine && launched(rom)))))
+        && (s.pc != 0xF50F || (op == 0x95 && v == 32))
+        && (s.pc != 0xF516 || (op == 0x95 && v == 16))
+}
+
+#[total]
+fn launch_stores(rom: &[u8], s: &State) -> bool
+    ensures { result ≡ launch_stores rom.now s.now }
+{
+    let k = (s.pc % 2048) as usize;
+    let op = read(rom, k);
+    let v = read(rom, k + 1);
+    let ball = match s.x { Some(x) => x == 4, None => false };
+    crate::palette::initial_clear(s, 0)
+        || ((checked_op(op, v.wrapping_add(223), s) || (s.pc == 0xF50F && ball))
+            && (checked_op(op, v.wrapping_add(239), s) || (s.pc == 0xF516 && ball)))
+}
+
+ghost { from Rattle.dragster.specs.BeamTime use first_start, leg0, arrived, first_launch };
+
+// The second STA $25,X of the initialization loop, with A = 1 and X = 0.
+#[total]
+fn first_start() -> State
+    ensures { result ≡ first_start }
+{
+    State { a: Some(1), x: Some(0), ..blank(0xF6DB) }
+}
+
+#[total]
+fn leg0(rom: &[u8]) -> Option<State>
+    ensures { result ≡ leg0 rom.now }
+{
+    let s0: Option<State> = Some(first_start());
+    let s1 = hop(rom, s0, 0xF6DB, false);
+    let s2 = hop(rom, s1, 0xF6DD, false);
+    let s3 = hop(rom, s2, 0xF6DF, false);
+    let s4 = hop(rom, s3, 0xF6E1, false);
+    let s5 = hop(rom, s4, 0xF6E3, false);
+    let s6 = hop(rom, s5, 0xF6E5, false);
+    let s7 = hop(rom, s6, 0xF6E7, false);
+    let s8 = hop(rom, s7, 0xF6E9, false);
+    let s9 = hop(rom, s8, 0xF6EB, false);
+    let s10 = hop(rom, s9, 0xF6ED, false);
+    let s11 = hop(rom, s10, 0xF6EE, false);
+    let s12 = hop(rom, s11, 0xF6F0, false);
+    let s13 = hop(rom, s12, 0xF6F1, false);
+    let s14 = hop(rom, s13, 0xF6F3, false);
+    s14
+}
+
+#[total]
+fn arrived(o: Option<State>) -> bool
+    ensures { result ≡ arrived o }
+{
+    match o {
+        None => false,
+        Some(t) => t.pc == 0xF4E9
+            && match t.x { Some(v) => v == 4, None => false }
+            && match t.a { Some(v) => v == 0x23, None => false },
+    }
+}
+
+// The cold run reaches HMCLR with X = 4 and A = $23 fourteen
+// instructions after the last initialization store. No cartridge
+// byte is named. Each one is decoded by a_step.
+#[total]
+pub fn first_launch(rom: &[u8]) -> bool
+    ensures { result ≡ first_launch rom.now }
+{
+    arrived(leg0(rom))
+}
+
+ghost { from Rattle.dragster.specs.BeamTime use launch_first };
+
+#[total]
+fn launch_first(rom: &[u8], s: &State) -> bool
+    ensures { result ≡ launch_first rom.now s.now }
+{
+    s.pc != 0xF6DB || first_launch(rom)
+}
+
+// Outside the reset clear, only the positioning pass with X = 4 may
+// write HMBL or RESBL. Evaluate its path at entry, and the path to
+// the first launch at the last initialization store.
+#[total]
+pub fn launch_at(rom: &[u8], s: &State) -> bool
+    ensures { result ≡ launch_at rom.now s.now }
+{
+    let ball = match s.x { Some(x) => x == 4, None => false };
+    pointed(s) && launch_edges(s.pc, ball, a_step(rom, *s)) && settles(a_step(rom, cleared(s)))
+        && launch_marks(rom, s) && launch_stores(rom, s) && launch_first(rom, s)
 }
 
 #[total]
