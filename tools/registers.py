@@ -60,23 +60,45 @@ from Rattle.dragster.crate.proofs.FieldAccess use Storage as Fields
 from Rattle.dragster.crate.proofs.MissileCells use Storage as Missiles
 from Rattle.dragster.crate.proofs.FieldColumns use Circuit as Columns
 
+from Rattle.dragster.crate.proofs.Pads use Driven
+from Rattle.dragster.crate.proofs.VideoMixer use Gates, Memory
+from Rattle.dragster.crate.proofs.DigitCircuit use Circuit as Display
+
+-- A closed cross-coupled pair is evaluated in two steps. First the
+-- preceding charge drives the opposite inverter, then that inverter
+-- drives the output. At a blanking boundary a master can close on a
+-- changing input. Only the current discharge is specified there.
+abbrev Back : Type 0
+Back = ℕ × Net × Bool
+
 abbrev Probe : Type 0
-Probe = ℕ × ℕ × ℕ × Net × Bool
+Probe = ℕ × ℕ × ℕ × Net × Bool × Option Back
 
 abbrev connected : Wire → ℕ → Net → Bool
 connected v n [] = false
 connected v n (x ∷ xs) =
   ((eqb n x.1 || eqb n x.2) && v x.0) || connected v n xs
 
--- For an isolated feedback path the gate of its discharge device
--- sees the preceding charge. The other gates use the current sample.
+abbrev gates : Wire → Wire → ℕ → Option Back → Wire
+gates u v n None = v
+gates u v n (Some q) =
+  let first = λ (i : ℕ). cond (eqb n i) (u n) (v i) in
+  let next = high first q.1 9999 q.0 in
+  let stable = u 2379 && v 2379 && not (u 2431) && not (v 2431) in
+  λ i. cond (eqb q.0 i && (not q.2 || stable)) next (v i)
+
+-- Each terminal has two rail drivers, a pull, or a floating contact.
+abbrev Resolve : Bool → Wire → Wire → ℕ → Probe → Type 0
+Resolve true u v n p = Driven v p.3 n
+Resolve false u v n p =
+  let now = gates u v n p.5 in
+  let level = λ (i : ℕ). cond (eqb i p.1) (u i) (now i) in
+  v n ≡ cond (p.4 || connected level n p.3) (high level p.3 p.0 n) (u n)
+
 abbrev Respond : Pads → ℕ → Option Probe → Type 0
 Respond b n None = ⊤
 Respond b n (Some p) =
-  (t : ℕ) → p.2 ≤ t →
-  let level = λ (i : ℕ). cond (eqb i p.1) (b (t - 1) i) (b t i) in
-  -- No pull and no conducting channel leaves the stored charge.
-  b t n ≡ cond (p.4 || connected level n p.3) (high level p.3 p.0 n) (b (t - 1) n)
+  (t : ℕ) → p.2 ≤ t → Resolve (eqb p.0 1756) (b (t - 1)) (b t) n p
 """)
 
 probes = {}
@@ -144,13 +166,108 @@ for n in [549, 662]:
 assert len(probes) == 130
 
 
+# For terminals that drive the colour and luminance mixer, take
+# both polarities of every push-pull output from its rail channels.
+# The order corresponds to the groups in VideoMixer.Gates.
+stages = [
+    [404, 2548], [207, 1902], 1790, 2115,
+    [1726, 1708, 1122, 2544, 1377, 653, 1538, 1571],
+    [859, 893, 1592, 2164],
+    [588, 1230, 1506, 757, 1175, 1083, 2496, 1602, 2519],
+    [364, 1653, 610, 1031, 1242, 2257, 264, 135, 1486],
+    [1240, 1185], [856, 1995],
+    [261, 2330, 1959, 731, 1236, 133, 1260, 2508],
+    [802, 2083, 732, 1135, 1804, 1191, 239], 1404, 1249,
+    [122, 1494, 1742, 2343, 2027], [1410, 1073, 2380, 440, 177],
+    [2303, 2043], 595,
+    [754, 1570, 103, 1828, 1605, 533, 735, 908, 46, 785],
+    [1270, 1854, 1484],
+    [422, 744, 591, 1511, 2269, 1006, 2199, 513, 992, 743, 2616, 791, 2441, 1095, 286],
+    [663, 1721, 1541, 1662, 2464, 309],
+    [1064, 1739, 1846, 2534, 1232], [10, 2362],
+    [[1579, 2577, 1835, 629], 949, 1425, 1139, 2372],
+]
+loops = [[1122, 1538, 1602, 135, 1236, 239, 177],
+         [893, 2164, 1240, 856, 1260, 1404, 2303],
+         [1511, 992, 1095, 1232]]
+cross = {}
+
+
+def terminals(group):
+    if isinstance(group, int):
+        yield group
+    else:
+        for part in group:
+            yield from terminals(part)
+
+
+def inverter(n, start):
+    rows = inc(n)
+    assert rows
+    ids = {i for i, _, _ in rows}
+    if any(m == V for _, _, m in rows):
+        assert not pu[n] and {m for _, _, m in rows} == {G, V}
+        add(n, V, absent, start, ids)
+        return
+    assert pu[n] == 1
+    for _, _, m in rows:
+        if m != G:
+            assert not pu[m]
+            for i, _, k in inc(m):
+                assert k in (G, n)
+                ids.add(i)
+    add(n, absent, absent, start, ids)
+
+
+for n in terminals(stages):
+    inverter(n, 1)
+
+
+def cone_gates(n):
+    return {ts[i][0] for i in probes[n][3]}
+
+
+# A feedback terminal has one partner in its two-hop cone that
+# discharges through this terminal in turn. Check both cones.
+for bank in loops:
+    for x in bank:
+        [y] = [n for n in cone_gates(x) if n in probes and x in cone_gates(n)]
+        assert probes[y][:3] == probes[x][:3] == (absent, absent, 1)
+        cross[x] = y, bank == loops[0]
+assert len(cross) == 18
+
+# The four register inputs use the same two inverters and two pass
+# devices as the colour and playfield cells.
+for q in [2431, 1189, 1624, 1210]:
+    register(q, False)
+    wr, keep, _, c, bus, inv = cells[q]
+    probes[c] = bus, inv, 1, probes[c][3]
+# Only the inverter is observed on the first width bit. The other
+# side of its feedback pass is an internal junction.
+del probes[1189]
+# The width decoder also observes the control register at time zero.
+for n in [1833, 350, 720, 1522, 1624]:
+    probes[n] = (*probes[n][:2], 0, probes[n][3])
+for n in [493, 2157, 1638, 1764]:
+    inverter(n, 0)
+for n in [601, 2150]:
+    [(i, gate, source)] = inc(n)
+    assert not pu[n] and source in (2342, 1018)
+    add(n, source, absent, 1, [i])
+
+
 def lookup(nodes, indent):
     if len(nodes) == 1:
         [n] = nodes
         bus, lag, first, ids = probes[n]
         channels = [ts[i] for i in ids]
         pulled = "true" if pu[n] else "false"
-        return f"cond (eqb n {n}) (Some ({bus}, {lag}, {first}, {channels}, {pulled})) None"
+        loop = "None"
+        if n in cross:
+            other, guard = cross[n]
+            partner = [ts[i] for i in probes[other][3]]
+            loop = f"Some ({other}, {partner}, {str(guard).lower()})"
+        return f"cond (eqb n {n}) (Some ({bus}, {lag}, {first}, {channels}, {pulled}, {loop})) None"
     mid = len(nodes) // 2
     left = lookup(nodes[:mid], indent + "  ")
     right = lookup(nodes[mid:], indent + "  ")
@@ -258,4 +375,72 @@ columns b h =
     let prev : b (j + 1 - 1) ≡ b j = ap b omega in
     (grind_qf only (h 549 (j + 1) (omega only pos),ap (λ v. v 549) prev),
      grind_qf only (h 662 (j + 1) (omega only pos),ap (λ v. v 662) prev)))
+""")
+
+def product(f, items):
+    if isinstance(items, int):
+        return f(items)
+    return "(" + ",\n     ".join(product(f, item) for item in items) + ")"
+
+
+def equilibrium(n):
+    if n in cross:
+        y, _ = cross[n]
+        return f"grind_qf only (h {n} j pos,h {y} j pos)"
+    return f"h {n} j pos"
+
+
+# Settling both gates also gives the static equations. An inverter pair
+# is monotone on its own input, so a second round cannot change it.
+print("""outputs : (b : Pads) → Circuit b → (j : ℕ) → 0 < j → Gates (b j)
+outputs b h j pos =""")
+print("  " + product(equilibrium, stages))
+
+
+def update(n):
+    y, guard = cross[n]
+    terms = [f"h {n} (j + 1) omega", f"ap (λ v. v {n}) prev"]
+    if guard:
+        terms += ["active", "next", "start", "end",
+                  "ap (λ v. v 2379) prev", "ap (λ v. v 2431) prev"]
+    return "grind_qf only (" + ",".join(terms) + ")"
+
+
+print("""
+memory : (b : Pads) → Circuit b → (j : ℕ) → Memory (b j) (b (j + 1))
+memory b h j =
+  let prev : b (j + 1 - 1) ≡ b j = ap b omega in
+  (λ active next start end.""")
+print("    " + product(update, loops[0]) + ",")
+print("   " + product(update, loops[1]) + ",")
+print("   " + product(update, loops[2]) + ")")
+
+print("""
+pub display : (b : Pads) → Circuit b → Display b
+display b h =
+  ((λ j. h 972 j omega,
+    λ j.
+      let prev : b (j + 1 - 1) ≡ b j = ap b omega in
+      (h 87 (j + 1) omega,
+       grind_qf only (h 112 (j + 1) omega,h 87 (j + 1) omega,ap (λ v. v 1645) prev),
+       h 1645 (j + 1) omega,h 2431 (j + 1) omega),
+    λ j. (h 1833 j omega,h 350 j omega),
+    λ j.
+      let prev : b (j + 1 - 1) ≡ b j = ap b omega in
+      ((h 1833 (j + 1) omega,h 350 (j + 1) omega),
+       grind_qf only (h 1342 (j + 1) omega,h 350 (j + 1) omega,ap (λ v. v 720) prev),
+       grind_qf only (h 1476 (j + 1) omega,h 350 (j + 1) omega,ap (λ v. v 1522) prev),
+       h 720 (j + 1) omega,h 1522 (j + 1) omega),
+    (λ j. h 1875 j omega,λ j.
+      let prev : b (j + 1 - 1) ≡ b j = ap b omega in
+      (h 2123 (j + 1) omega,
+       grind_qf only (h 1714 (j + 1) omega,h 2123 (j + 1) omega,ap (λ v. v 1936) prev),
+       h 1936 (j + 1) omega,h 1210 (j + 1) omega))),
+   (outputs b h,memory b h),
+   (λ j. ((h 493 j omega,h 2157 j omega,h 1638 j omega,h 720 j omega,h 1764 j omega),
+           h 1522 j omega,h 1624 j omega),
+    λ j.
+      let prev : b (j + 1 - 1) ≡ b j = ap b omega in
+      (grind_qf only (h 601 (j + 1) omega,ap (λ v. v 601) prev),
+       grind_qf only (h 2150 (j + 1) omega,ap (λ v. v 2150) prev))))
 """)

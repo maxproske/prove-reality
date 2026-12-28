@@ -1,8 +1,8 @@
 # Dragster proof ledger
 
-## Premises left after deriving the playfield column circuit
+## Premises left after deriving the display mixer
 
-**34 open hardware and reception families** in [cold-television](Broadcast.antt)
+**33 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
 and both decoders. The 33 outer proof arguments break down as follows.
 
@@ -16,13 +16,13 @@ and both decoders. The 33 outer proof arguments break down as follows.
 
 The remaining **26 outer** inputs need justification. The choice of
 `R` is data. Its three proof obligations count separately. The additional
-**8 nested** families in `Screen` are `Players`, `PositionCircuit`,
-`RegisterSwitches`, `Mixer`,
+**7 nested** families in `Screen` are `Players`, `PositionCircuit`,
+`RegisterSwitches`,
 `BallWires`, `BallSeed`, `ColourCircuit` and `BallCell`. The last is used
-only for the decimal point. The net reduction from 19c28ce is seven.
+only for the decimal point. The net reduction from 19c28ce is eight.
 `Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
 `StoreContacts` is now derived. One rule on the register switches
-replaces `ColourCells`, `MissileBanks`, `FieldCells` and `FieldCircuit`.
+replaces `ColourCells`, `MissileBanks`, `FieldCells`, `FieldCircuit` and `Mixer`.
 The second wait follows from the previous pins. The first wait still
 requires inactive RSYNC and some samples of node 406.
 
@@ -35,7 +35,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 02:01 UTC
+### Order of attack, 2026-12-28 02:21 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -43,8 +43,8 @@ switch law. A replay or a change of grouping earns zero.
 
 | Work | Potential net reduction | Estimate per hour |
 | --- | ---: | ---: |
-| Derive display controls and the mixer from the TIA switches | 1 | 1–3 |
-| Derive the initial idle interval and first wait | 1–2 | 0.5–1 |
+| Derive the initial idle interval from the entry pins | 1 | 3–5 |
+| Derive the first wait for all reset phases | 1 | 2–4 |
 | Derive independent circuit records from one chip law | 2 or more | 0.5–1 |
 | Recover the ball state from launch | 1 | 0.2–0.5 |
 | Close the running CPU relation and its startup seed | 3 | below 0.2 |
@@ -804,3 +804,19 @@ VDEL, serializer drive and local electrical laws remain conditional.
   cartridge returned `screen: proved` in 435 s. All 249 proof inputs
   matched the regenerated manifest SHA-256
   `071aa4f36237d4b3a40730b187d28f195d293352d594b71cc5e1c19054ed62b6`.
+
+### Display mixer and width controls
+
+* The same switch rule now covers 272 probes. The proof follows the
+  two discharges in each cross-coupled pair, using the preceding level
+  on the first pass. Only the seven master loops need the existing
+  active and unblanked guard. The seven slave and four light loops
+  hold independently of it. Initial combinational mixer outputs and an
+  unused control at 1189 are unnecessary. A separate native implication
+  check derived the new rule from the former circuit and storage inputs.
+* The 125 gate checks passed on 668,846 boot and race transitions.
+  Removing the activation guard gave seven failures, six at 1122 and
+  one at 239. Twelve proof mutations failed. Stock Rattle passed in
+  345 s and the original cartridge returned `screen: proved` in 474 s.
+  The 249 regenerated inputs matched SHA-256
+  `0b099d0bf6ff3cc678042bd656a2a2988c3b1198996faa1ba706f7b97f095062`.
