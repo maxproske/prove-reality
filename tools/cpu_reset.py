@@ -49,8 +49,7 @@ def prepare(output, adj, solve, closure):
     for t in [0, 3]:
         add(t, 1036, 1, f'(s.4 {t} omega).1')
     for i in range(11):
-        add(6 * i + 6, 89, 1, f'(reply{i} c h s).2')
-    add(17, 89, 1, '(reply2 c h s).1')
+        add(6 * i + 6, 89, 1, f'(reply{i} c h s).1')
 
     def seed(t):
         phi = int(t % 6 in (1, 2, 3))
@@ -91,7 +90,7 @@ from RattleGenerated.Prelude use
   ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from std.Path use ◌∙◌
 from Rattle.dragster.crate.proofs.Tia use Wire
-from Rattle.dragster.crate.proofs.CpuConduction use high, low, shut, isolated
+from Rattle.dragster.crate.proofs.CpuConduction use high, low, pass, shut, isolated
 from Rattle.dragster.crate.proofs.CpuSilicon use switches, ResetCircuit
 from Rattle.dragster.crate.proofs.CpuStages use Timing
 from Rattle.dragster.crate.proofs.ResetStart use Networks
@@ -116,8 +115,7 @@ Seed c =
   ((b : ℕ → Wire) × Cable b c × (b 3 1482 ≡ false) ×
     ((i : ℕ) → i < 12 → let k = 6 * i in
       b (k + 3) 1482 ≡ false → c (3 + k) 402 ≡ false →
-      (b (k + 9) 1482 ≡ false) × (c (3 + (k + 5)) 89 ≡ true) ×
-      (c (3 + (k + 6)) 89 ≡ true))) ×
+      (b (k + 9) 1482 ≡ false) × (c (3 + (k + 6)) 89 ≡ true))) ×
   ((i : ℕ) → i ≤ 17 → c (3 + i) 159 ≡ false) × Release (prefix c) ×
   ((i : ℕ) → i ≤ 17 → (c (3 + i) 402 ≡ false) × (c (3 + i) 1036 ≡ true))
 """]
@@ -129,14 +127,22 @@ Seed c =
         k = 6 * i
         out.append(f"""
 reply{i} : (c : ℕ → Wire) → ResetCircuit c → (s : Seed c) →
-  (s.1.0 {k+9} 1482 ≡ false) × (c {k+8} 89 ≡ true) × (c {k+9} 89 ≡ true)
+  (s.1.0 {k+9} 1482 ≡ false) × (c {k+9} 89 ≡ true)
 reply{i} c h s = s.1.3 {i} omega {old} {ref(k+3,402)}""")
     bundles = []
     for i, terms in enumerate(rows):
         t = taps[i] + 3
         assert 'Core' in terms[0][0] and '558 ≡ false' in terms[1][0]
         parts = [f'(s.1.1 {t}).0.0', f'(s.1.1 {t}).0.1']
-        for line, keys in terms[2:]:
+        if i == 2:
+            # Raw 17 precedes the falling-edge RDY sample. The four
+            # READY contacts are independent of the external bit.
+            assert t == 20 and all(f'w2 {n}' in terms[j][0]
+                                   for j, n in enumerate((958, 1449, 944, 197), 2))
+            parts.extend(f'grind_qf only (s.1.1 20).0.0.{j}' for j in (8, 9, 10))
+            parts.append('λ on. pass switches (c 19) (c 20) 197 944 944 [] '
+                         '(h 19 refl) refl refl on on refl refl')
+        for line, keys in terms[len(parts):]:
             assert keys & requests, line
             parts.append(prove(keys & requests))
         bundles.append('(' + ',\n   '.join(parts) + ')')

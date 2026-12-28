@@ -241,6 +241,14 @@ for i in range(24):
     clk = declare(i, f"w{i} 1171 ≡ {literal(high)}")
     know(i, 943, high, f"(clocks w{i} {core} {gnd}).1 ∙ {clk}")
     know(i, 710, not high, f"(clocks w{i} {core} {gnd}).0 ∙ ap not {clk}")
+    # At sample 2, CLK0 is high but the board has not sampled RDY.
+    # Retain the contact equations without assigning the data level.
+    # The next observed high (3) replaces this charge before any use.
+    if i == 2:
+        for n in (958, 1449, 944):
+            declare(i, gate(f"w{i}", n)[0])
+        declare(i, passgate(f"w{i}", 197, 943))
+        continue
     # Pull RDY high at each sampling edge. The next low phase
     # preserves the sampled charge on 197 with 943 disabled.
     if i < 20 and high:

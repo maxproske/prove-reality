@@ -1,6 +1,6 @@
 # Dragster proof ledger
 
-## Premises left after checking reset holds and stalled reads
+## Premises left after deriving the reset contacts
 
 **17 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
@@ -9,7 +9,7 @@ and both decoders. The 23 outer proof arguments break down as follows.
 | Outer arguments | Count | Names in declaration order |
 | --- | ---: | --- |
 | Checked on the original cartridge | 7 | `Bound`, `Lift`, `Fastest 167`, `Stages × Kernel`, `Font`, `Program`, `Hardware` |
-| Clock and reset | 5 | `ColdStart`, `Laws`, `Cable`, `ResetTrace`, `Release` |
+| Clock and reset | 5 | `ColdStart`, `Laws`, `Cable`, `Asserted`, `Release` |
 | Startup through the clearing loop | 2 | `Power`, `LoopWires` |
 | Running bus and CPU | 6 | `ReadCircuit`, `Responses`, `HeldCircuit`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
 | Beam and receiver | 3 | `PadSwitches`, `Harness`, `Bounds` |
@@ -19,7 +19,7 @@ The remaining **16 outer** inputs need justification. The choice of
 is `RegisterSwitches`, with colour and decimal-point probes selected
 only for the corresponding branches. The net reduction from 19c28ce
 is 24 of 41 (58.5%).
-`ResetTrace` weakens the old `Warm` and `ResetWires` requirements.
+The board laws now derive the reset contacts of the old `ResetTrace`.
 `Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
 `StoreContacts` is now derived. One rule on the register switches
 replaces `ColourCells`, `MissileBanks`, `FieldCells`, `FieldCircuit`, `Mixer`,
@@ -37,8 +37,9 @@ loop. The socket now starts two CPU clocks earlier and covers those two
 reads at the same addresses that the CPU drives. The reset network
 now follows from the switch law and 15 high samples at the external
 reset pin. Those samples still count as a family. `Power` extends the same rule
-back through reset assertion. The remaining `ResetTrace` covers the low
-pin and the TIA contacts. The name `ReadCircuit` now denotes `Sampled`,
+back through reset assertion. Only `Asserted` remains of `ResetTrace`.
+It fixes the low level of the external reset pin. The pad and harness
+laws now start at the first complete CPU clock after acquisition. The name `ReadCircuit` now denotes `Sampled`,
 whose retention requirement on node 1373 applies only when advancing
 or fetching.
 
@@ -53,7 +54,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 06:21 UTC
+### Order of attack, 2026-12-28 06:36 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -1168,3 +1169,25 @@ VDEL, serializer drive and local electrical laws remain conditional.
   Stock Rattle passed in 549 s and the original cartridge returned
   `screen: proved` in 501 s. All 290 regenerated inputs matched SHA-256
   `3e70140768899a77b5c73ef1b8a8d5ec908d87c3efaad97284bbe4d2438efcea`.
+
+### Reset contacts
+
+* [ResetBoard](ResetBoard.antt) projects the same pad and harness
+  laws to both reset and active operation. [Broadcast](Broadcast.antt)
+  uses the actual clock transitions to derive discharge, read direction
+  and RDY at the last high sample. This moves the board origin earlier
+  by `extra + 11` clocks. It leaves the clock acquisition hypothesis open.
+  There is no level requirement on the preceding RDY sample. At raw
+  offset 2 the proof uses the contacts on 958, 1449, 944 and 197
+  directly. Offset 3 takes the first reply.
+* Independently decoded 141 pad contacts, 257 paths and 20 harness
+  wires. On the cold trace samples 198 to 653 covered 64,282 active
+  contact checks and 152 wire checks. Only two of the twenty wires
+  were active there. All were active in the next 534 samples. The CPU
+  table and the frame, first read and release conclusions were unchanged.
+  Nine bit flips and 16 proof mutations failed, and restorations passed.
+* The high and low RES conditions are still counted separately.
+  Net families removed here are zero.
+  Stock Rattle passed in 370 s and the original cartridge returned
+  `screen: proved` in 496 s. All 291 regenerated inputs matched SHA-256
+  `046f4a60005f187caa5beb74045f2df7f635c79de1e41791b33a530af4d93a69`.

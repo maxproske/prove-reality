@@ -12,7 +12,8 @@ from RattleGenerated.Prelude use ◌↔◌, None
 from Rattle.dragster.crate.proofs.Acquisition use Reception, Blank,
   Located, acquire, locate, reading as displayed, frame, emitted, Dot as Shape
 from Rattle.dragster.crate.proofs.Transmitter use Video, scans, horizontal, vertical
-from Rattle.dragster.crate.proofs.PadNet use Switches as PadSwitches, ports as input-ports, video as sync-driver, Harness, contacts as board-wires, sampled as board-ready
+from Rattle.dragster.crate.proofs.PadNet use Switches as PadSwitches, Harness
+from Rattle.dragster.crate.proofs.ResetBoard use Board as ResetBoard, wired as board-lines, later as running-lines
 from Rattle.dragster.crate.proofs.VerticalSync use model as clear-window
 from Rattle.dragster.crate.proofs.VerticalMargins use margins as sides
 from Rattle.dragster.crate.proofs.Coupling use Circuit as Gates, Wires, transfer as connected, reset as request-reset
@@ -558,6 +559,18 @@ charge-slot s r limit n lt clk wire h old low =
   let l = clear-step f g h.5.0 j.0 (blocked f g h.5.0.0 t5) in
   (l.0,j.1,l.1)
 
+-- The reset sequencer observes RDY only on the last high PHI2.
+-- The preceding sample is local to the TIA, with no CPU pin premise.
+abbrev Sampled : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
+Sampled s r k = ResetSlot s r k × (r (k + 6) 89 ≡ s (k + 9) 769)
+
+ready-edge : (s r : ℕ → Wire) (limit n : ℕ) → n < limit → Clock s → Span s r limit →
+  let k = 6 * n in Sampled s r k → s (k + 3) 1482 ≡ false → r k 402 ≡ false →
+  (s (k + 9) 1482 ≡ false) × (r (k + 6) 89 ≡ true)
+ready-edge s r limit n lt clk wire h old low =
+  let out = charge-slot s r limit n lt clk wire h.0 old low in
+  (out.0,h.1 ∙ out.2)
+
 six : (s r : ℕ → Wire) (limit n : ℕ) → n < limit → Clock s → Span s r limit →
   let k = 6 * n in Six s r k → s (k + 3) 1482 ≡ false → r k 402 ≡ false →
   (s (k + 9) 1482 ≡ false) × (r (k + 5) 89 ≡ true) × (r (k + 6) 89 ≡ true)
@@ -665,7 +678,7 @@ Direction p v = (p 710 ≡ true → p 402 ≡ cpu-level p 402) × (v 402 ≡ p 4
 
 abbrev pub ResetWires : (ℕ → Wire) → (ℕ → Wire) → Type 0
 ResetWires s r =
-  ((n : ℕ) → n < 12 → Six s r (6 * n)) ×
+  ((n : ℕ) → n < 12 → Sampled s r (6 * n)) ×
   Direction (r 3) (r 6) ×
   Direction (r 9) (r 12) ×
   Direction (r 15) (r 18) ×
@@ -680,7 +693,7 @@ ResetWires s r =
 abbrev ResetReady : (ℕ → Wire) → (ℕ → Wire) → Type 0
 ResetReady s r =
   let q = prefix r in
-  ((q 0 89 ≡ true) × (q 2 89 ≡ true) × (q 3 89 ≡ true) × (q 5 89 ≡ true) ×
+  ((q 0 89 ≡ true) × (q 3 89 ≡ true) × (q 5 89 ≡ true) ×
    (q 7 89 ≡ true) × (q 9 89 ≡ true) × (q 11 89 ≡ true) × (q 13 89 ≡ true) ×
    (q 15 89 ≡ true) × (q 17 89 ≡ true)) × (s 63 1482 ≡ false) ×
   ((r 6 402 ≡ false) × (r 12 402 ≡ false) × (r 18 402 ≡ false) ×
@@ -692,7 +705,7 @@ ready-ten : (s r : ℕ → Wire) → Clock s → Link s r → ResetWires s r →
   Switches (prior r) (prefix r) × Phases (prior r) (prefix r) → ResetReady s r
 ready-ten s r clk wire h idle first laws =
   let p = prior r in let q = prefix r in
-  let cycle = six s r 12 in
+  let cycle = ready-edge s r 12 in
   let t0 = cycle 0 omega clk wire (h.0 0 omega) idle first in
   let d1 = h.1.1 ∙ read1 p q laws h.1.0 in
   let t1 = cycle 1 omega clk wire (h.0 1 omega) t0.0 d1 in
@@ -702,17 +715,17 @@ ready-ten s r clk wire h idle first laws =
   let t3 = cycle 3 omega clk wire (h.0 3 omega) t2.0 d3 in
   let d4 = h.4.1 ∙ read4 p q laws h.4.0 in
   let t4 = cycle 4 omega clk wire (h.0 4 omega) t3.0 d4 in
-  let d5 = h.5.1 ∙ read5 p q laws t1.2 t2.2 h.5.0 in
+  let d5 = h.5.1 ∙ read5 p q laws t1.1 t2.1 h.5.0 in
   let t5 = cycle 5 omega clk wire (h.0 5 omega) t4.0 d5 in
-  let d6 = h.6.1 ∙ read6 p q laws t1.2 t2.2 t3.2 h.6.0 in
+  let d6 = h.6.1 ∙ read6 p q laws t1.1 t2.1 t3.1 h.6.0 in
   let t6 = cycle 6 omega clk wire (h.0 6 omega) t5.0 d6 in
-  let d7 = h.7.1 ∙ read7 p q laws t1.2 t2.2 t3.2 t4.2 h.7.0 in
+  let d7 = h.7.1 ∙ read7 p q laws t1.1 t2.1 t3.1 t4.1 h.7.0 in
   let t7 = cycle 7 omega clk wire (h.0 7 omega) t6.0 d7 in
-  let d8 = h.8.1 ∙ read8 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 h.8.0 in
+  let d8 = h.8.1 ∙ read8 p q laws t1.1 t2.1 t3.1 t4.1 t5.1 h.8.0 in
   let t8 = cycle 8 omega clk wire (h.0 8 omega) t7.0 d8 in
-  let d9 = h.9.1 ∙ read9 p q laws t1.2 t2.2 t3.2 t4.2 t5.2 t6.2 h.9.0 in
+  let d9 = h.9.1 ∙ read9 p q laws t1.1 t2.1 t3.1 t4.1 t5.1 t6.1 h.9.0 in
   let t9 = cycle 9 omega clk wire (h.0 9 omega) t8.0 d9 in
-  ((t1.2,t2.1,t2.2,t3.2,t4.2,t5.2,t6.2,t7.2,t8.2,t9.2),t9.0,
+  ((t1.1,t2.1,t3.1,t4.1,t5.1,t6.1,t7.1,t8.1,t9.1),t9.0,
    (d1,d2,d3,d4,d5,d6,d7,d8,d9))
 
 last-reads : (rom : List ℕ) (s r : ℕ → Wire) → ResetReady s r →
@@ -721,17 +734,17 @@ last-reads : (rom : List ℕ) (s r : ℕ → Wire) → ResetReady s r →
   (r 60 402 ≡ false) × (r 66 402 ≡ false)
 last-reads rom s r ten vectors laws =
   let p = prior r in let q = prefix r in let a = ten.0 in
-  (vectors.0.6 ∙ read10 p q laws a.0 a.2 a.3 a.4 a.5 a.6 a.7 (λ _. vectors.0.2.0),
-   vectors.1.6 ∙ read11 p q laws a.0 a.2 a.3 a.4 a.5 a.6 a.7 a.8 (λ _. vectors.1.2.0))
+  (vectors.0.6 ∙ read10 p q laws a.0 a.1 a.2 a.3 a.4 a.5 a.6 (λ _. vectors.0.2.0),
+   vectors.1.6 ∙ read11 p q laws a.0 a.1 a.2 a.3 a.4 a.5 a.6 a.7 (λ _. vectors.1.2.0))
 
 finish-ready : (s r : ℕ → Wire) → Clock s → Link s r → ResetWires s r → ResetReady s r →
   (r 60 402 ≡ false) × (r 66 402 ≡ false) →
   Released (prefix r) × (r 72 89 ≡ true) × (s 75 1482 ≡ false)
 finish-ready s r clk wire h ten rw =
-  let a = ten.0 in let cycle = six s r 12 in
+  let a = ten.0 in let cycle = ready-edge s r 12 in
   let t10 = cycle 10 omega clk wire (h.0 10 omega) ten.1 rw.0 in
   let t11 = cycle 11 omega clk wire (h.0 11 omega) t10.0 rw.1 in
-  ((a.0,a.1,a.2,a.3,a.4,a.5,a.6,a.7,a.8,a.9,t10.2),t11.2,t11.0)
+  ((a.0,a.1,a.2,a.3,a.4,a.5,a.6,a.7,a.8,t10.1),t11.1,t11.0)
 
 pub released : (rom : List ℕ) (s r : ℕ → Wire) → Clock s → Link s r → ResetWires s r →
   s 3 1482 ≡ false → r 0 402 ≡ false → VectorLaws rom (startup (vector-phase r)) →
@@ -3220,7 +3233,7 @@ reset-idle rom b v m before laws cable h reset networks vectors i lo hi =
         | inr seq ↦
             let num = n - m in
             let lt : num < 12 = omega only (seq,hi,ok.1,pin) in
-            let sr = six-reads source raw 12 num lt setup.0 setup.1 (slot-contacts source raw (6 * num) (reset.0 num lt))
+            let sr = six-reads source raw 12 num lt setup.0 setup.1 (reset.0 num lt).0
               (reset-read rom source raw setup.0 setup.1 reset setup.2 setup.3 vectors
                 (switches,phases) num lt) in
             (ap (λ t. s t 947) (omega only seq) ∙ sr.0,ap (λ t. s t 947) (omega only seq) ∙ sr.1) ] in
@@ -4783,7 +4796,7 @@ early-pins rom initial tia chip extra bound vector-value bytes before edges comm
   let samples = cpu-timing (skip source 10) (λ i. v (3 + i))
     (shifted source 10 clk) (vector-link tia chip extra common) in
   let seed = vector-start rom v samples (reset-t5 (prior raw) (prefix raw) held)
-    (release.0.9,release.0.10,release.1) cell pins vector-value circuit in
+    (release.0.8,release.0.9,release.1) cell pins vector-value circuit in
   let first = first-switches rom d.ram v circuit seed pins sock in
   let network = running-switches v circuit in
   let tick = run-clock source clk in
@@ -5061,21 +5074,9 @@ cold-start tia b row phase early lines timing i lo hi =
 -- The first unproved instruction refinement is now at the first
 -- opcode after clearing. The reset paths also cover every physical
 -- clock from the last RSYNC up to that cut.
--- Keep a single sample axis across the end of the reset pulse.
--- The cable already supplies PHI2 and its delay at every edge. RDY
--- reaches the CPU proof only in the twelve release and vector cycles.
-abbrev ClockContact : Wire → Wire → Type 0
-ClockContact u v =
-  LatchStep u v × (v 2648 ≡ high v 2648) × (v 1817 ≡ high v 1817)
-
-abbrev pub ResetTrace : (ℕ → Wire) → (ℕ → Wire) → ℕ → Type 0
-ResetTrace s p m =
-  let b = skip s 2 in let r = skip (reset-cpu p) 2 in
-  Discharge (s 15) × Asserted p m ×
-  ((i : ℕ) → i < 6 * (m + 12) → ClockContact (b (i + 3)) (b (i + 4))) ×
-  ((i : ℕ) → i < m + 12 → let k = 6 * i in
-    (b (k + 4) 646 ≡ r k 1156) ×
-    (m ≤ i → (r (k + 5) 89 ≡ b (k + 8) 769) × (r (k + 6) 89 ≡ b (k + 9) 769)))
+reset-cable : (s p : ℕ → Wire) (n : ℕ) → Cable s p → Cable (skip s n) (skip p n)
+reset-cable s p n cable i =
+  let hit = cable (6 * n + i) in (hit.0,hit.1,ap (λ j. s j 124) omega ∙ hit.2)
 
 shift-edge : (b p : ℕ → Wire) (x y i : ℕ) → i + 3 ≡ x → i + 4 ≡ y →
   Edge (b (i + 3)) (b (i + 4)) (p i) → Edge (b x) (b y) (p i)
@@ -5083,37 +5084,49 @@ shift-edge b p x y i a d h =
   subst (λ t. Edge (b x) (b t) (p i)) d
     (subst (λ t. Edge (b t) (b (i + 4)) (p i)) a h)
 
-reset-slots : (s p : ℕ → Wire) (m : ℕ) → Cable s p → ResetTrace s p m →
-  let b = skip s 2 in let r = skip (reset-cpu p) 2 in
-  (i : ℕ) → i < m + 12 → ResetSlot b r (6 * i)
-reset-slots s p m cable h i lt =
-  let b = skip s 2 in let r = skip (reset-cpu p) 2 in let k = 6 * i in
-  let get : (n : ℕ) → n < 6 * (m + 12) → Edge (b (n + 3)) (b (n + 4)) (r n) = λ n l.
-    let x = h.2 n l in let y = cable (3 + (6 * 2 + n)) in
-    (x.0,y.0,ap (λ j. s j 124) omega ∙ y.2,x.1,x.2) in
-  let pin = h.3 i lt in
-  let core = (cable (3 + (6 * 2 + k))).0.0 in
-  (get k (omega only lt),
-   shift-edge b r (k + 4) (k + 5) (k + 1) omega omega (get (k + 1) (omega only lt)),
-   shift-edge b r (k + 5) (k + 6) (k + 2) omega omega (get (k + 2) (omega only lt)),
-   shift-edge b r (k + 6) (k + 7) (k + 3) omega omega (get (k + 3) (omega only lt)),
-   shift-edge b r (k + 7) (k + 8) (k + 4) omega omega (get (k + 4) (omega only lt)),
-   shift-edge b r (k + 8) (k + 9) (k + 5) omega omega (get (k + 5) (omega only lt)),
-   (core.15,core.18,core.19),pin.0)
 
--- Move the boundary by the actual number of extra cycles, retaining
--- the clocks and both adjacent RDY samples at the vector fetches.
-released-slots : (s p : ℕ → Wire) (m : ℕ) → Cable s p → ResetTrace s p m →
+-- Project the first complete CPU clocks through the same pad circuit
+-- as the running beam. CPU reset sample zero is the third offset
+-- inside the first six-sample slot.
+reset-slots : (s p : ℕ → Wire) → Cable s p → Clock (skip s 2) →
+  ResetBoard (skip s 2) (skip p 2) →
+  let b = skip s 2 in let r = skip (reset-cpu p) 2 in
+  (i : ℕ) → Sampled b r (6 * i)
+reset-slots s p cable clk h i =
+  let b = skip s 2 in let c = skip p 2 in let r = skip (reset-cpu p) 2 in let k = 6 * i in
+  let link = reset-cable s p 2 cable in
+  let same : (n : ℕ) → c (n + 3) ≡ r n = λ n. ap p omega in
+  let get : (n : ℕ) → Edge (b (n + 3)) (b (n + 4)) (r n) = λ n.
+    let e = board-edge b c link h.0 h.2 (n + 3) omega in
+    subst (Edge (b (n + 3)) (b (n + 4))) (same n)
+      (subst (λ t. Edge (b (n + 3)) (b t) (c (n + 3))) omega e) in
+  let w = wave b i clk in
+  let up = (phi2 (c (k + 3)) (link (k + 3)).0).0 ∙ (link (k + 3)).1 ∙ w.0 in
+  let down = (phi2 (c (k + 4)) (link (k + 4)).0).0 ∙ (link (k + 4)).1 ∙ w.1 in
+  let pins = h.1 (k + 3) up (ap (λ j. c j 421) omega ∙ down) in
+  let core = (cable (3 + (6 * 2 + k))).0.0 in
+  ((get k,
+   shift-edge b r (k + 4) (k + 5) (k + 1) omega omega (get (k + 1)),
+   shift-edge b r (k + 5) (k + 6) (k + 2) omega omega (get (k + 2)),
+   shift-edge b r (k + 6) (k + 7) (k + 3) omega omega (get (k + 3)),
+   shift-edge b r (k + 7) (k + 8) (k + 4) omega omega (get (k + 4)),
+   shift-edge b r (k + 8) (k + 9) (k + 5) omega omega (get (k + 5)),
+   (core.15,core.18,core.19),
+   ap (λ j. b j 646) omega ∙ pins.0 ∙ ap (λ v. v 1156) (same k)),
+   ap (λ j. p j 89) omega ∙ (h.2 (i + 1)).0 ∙ ap (λ j. b j 769) omega)
+
+-- Shift both origins by the actual number of extra reset cycles.
+released-slots : (s p : ℕ → Wire) (m : ℕ) → Cable s p → Clock (skip s 2) →
+  ResetBoard (skip s 2) (skip p 2) →
   let n = suc (suc m) in let b = skip s n in let r = skip (reset-cpu p) n in
-  (i : ℕ) → i < 12 → Six b r (6 * i)
-released-slots s p m cable h i lt =
+  (i : ℕ) → i < 12 → Sampled b r (6 * i)
+released-slots s p m cable clk h i lt =
   let b = skip s 2 in let r = skip (reset-cpu p) 2 in
   let n = suc (suc m) in
-  let x = reset-slots s p m cable h (m + i) (omega only lt) in
-  let y = (h.3 (m + i) (omega only lt)).1 omega in
-  let old : Six b r (6 * (m + i)) = (x.0,x.1,x.2,x.3,x.4,x.5,x.6,x.7,y.0,y.1) in
-  let slide : (t : ℕ) → Six b r (6 * m + t) → Six (skip s n) (skip (reset-cpu p) n) t =
-    λ t z.
+  let old = reset-slots s p cable clk h (m + i) in
+  let slide : (t : ℕ) → Sampled b r (6 * m + t) → Sampled (skip s n) (skip (reset-cpu p) n) t =
+    λ t pair.
+      let z = pair.0 in
       let bp = skip s n in let rp = skip (reset-cpu p) n in
       let a = 6 * m + t in
       let edge : (j : ℕ) → Edge (b (a + (j + 3))) (b (a + (j + 4))) (r (a + j)) →
@@ -5125,28 +5138,27 @@ released-slots s p m cable h i lt =
         subst (λ v. Edge (bp (t + 3)) (bp (t + 4)) v) (ap p omega)
           (subst (λ v. Edge (bp (t + 3)) v (r a)) (ap s omega)
             (subst (λ v. Edge v (b (a + 4)) (r a)) (ap s omega) z.0)) in
-      (pin,edge 1 z.1,edge 2 z.2,edge 3 z.3,edge 4 z.4,edge 5 z.5,
-       subst Driver (ap p omega) z.6,
-       ap (λ j. s j 646) omega ∙ z.7 ∙ ap (λ j. p j 1156) omega,
-       ap (λ j. p j 89) omega ∙ z.8 ∙ ap (λ j. s j 769) omega,
-       ap (λ j. p j 89) omega ∙ z.9 ∙ ap (λ j. s j 769) omega) in
-  slide (6 * i) (subst (Six b r) omega old)
 
-reset-cable : (s p : ℕ → Wire) (n : ℕ) → Cable s p → Cable (skip s n) (skip p n)
-reset-cable s p n cable i =
-  let hit = cable (6 * n + i) in (hit.0,hit.1,ap (λ j. s j 124) omega ∙ hit.2)
+      ((pin,edge 1 z.1,edge 2 z.2,edge 3 z.3,edge 4 z.4,edge 5 z.5,
+        subst Driver (ap p omega) z.6,
+        ap (λ j. s j 646) omega ∙ z.7 ∙ ap (λ j. p j 1156) omega),
+       ap (λ j. p j 89) omega ∙ pair.1 ∙ ap (λ j. s j 769) omega) in
+  slide (6 * i) (subst (Sampled b r) omega old)
 
 read-reset : (tia chip : ℕ → Wire) (m : ℕ) →
   let s = window tia tia in let p = window tia chip in let n = suc (suc m) in
-  Cold tia → Laws tia → Cable tia chip → ResetTrace s p m → Power p m →
+  Cold tia → Laws tia → Cable tia chip → Asserted p m → ResetBoard (skip s 2) (skip p 2) → Power p m →
   Warm s p m × ResetWires (skip s n) (skip (cpu-window tia chip) n)
-read-reset tia chip m before edges common trace power =
+read-reset tia chip m before edges common low board power =
   let s = window tia tia in let p = window tia chip in let n = suc (suc m) in
   let r = skip (cpu-window tia chip) n in let source = skip s n in let c = skip p n in
   let cable = (common-clock tia chip m common).0 in
+  let lock = reset-clock s (window-gates tia edges) (delayed s p cable) (first-pulse tia before edges).2 in
+  let g = (board.0.0 3).0 in
+  let discharge : Discharge (s 15) = (g.4,g.7,g.6,g.8,g.10,g.56) in
   let warm : Warm s p m =
-    (trace.0,hold-pins s p m cable power trace.1,
-     λ i lt. reset-slots s p m cable trace i (omega only lt)) in
+    (discharge,hold-pins s p m cable power low,
+     λ i lt. (reset-slots s p cable lock board i).0) in
   let clk = (settle tia chip m before edges cable warm).0 in
   let aligned = reset-cable s p n cable in
   let timing = cpu-timing source c clk aligned in
@@ -5155,7 +5167,7 @@ read-reset tia chip m before edges common trace power =
       let d = reset-direction source c aligned timing (reset-window-circuit p m power) i lt in
       subst (Direction (r (6 * i + 3))) (ap p omega)
         (subst (λ v. Direction v (c (6 * i + 9))) (ap p omega) d) in
-  (warm,(released-slots s p m cable trace,
+  (warm,(released-slots s p m cable lock board,
     drive 0 omega,drive 1 omega,drive 2 omega,drive 3 omega,drive 4 omega,
     drive 5 omega,drive 6 omega,drive 7 omega,drive 8 omega))
 
@@ -5183,14 +5195,14 @@ load-vectors rom m tia chip extra value before edges common warm reset networks 
   let phases = drive source raw clk wire in
   let ten = ready-ten source raw clk wire reset setup.2 setup.3 (switches,phases) in
   let a = ten.0 in
-  let old = vector-read p q (switches,phases) a.0 a.2 a.3 a.4 a.5 a.6 a.7 a.8 in
+  let old = vector-read p q (switches,phases) a.0 a.1 a.2 a.3 a.4 a.5 a.6 a.7 in
   let link = socket-link tia chip extra common in
   let timing = cpu-timing (skip source 9) c (shifted source 9 clk) link in
-  let rw = vector-directions c boot (timing,old.0,old.1,old.2,a.8,a.9) in
+  let rw = vector-directions c boot (timing,old.0,old.1,old.2,a.7,a.8) in
   let ready = finish-ready source raw clk wire reset ten rw in
   let held : Start p q = (switches,phases,ready.0) in
   let gates = vector-switches rom m (skip source 9) c boot link timing (vector-seeds p q held)
-    (a.8,a.9,ready.0.10,ready.1) value sock in
+    (a.7,a.8,ready.0.9,ready.1) value sock in
   (gates.0,vector-window c v (λ i. ap raw omega) boot,
    running-socket rom c (running v) m (λ i. ap raw omega) sock gates.1 gates.2)
 
@@ -5218,12 +5230,25 @@ reset-network tia chip extra before edges common warm reset high circuit =
   let slots = subst (ResetWires source) (sym same) reset in
   let seed : ResetSeed c =
     (cpu-timing source c setup.0 aligned,
-     (source,aligned,setup.2,λ i lt. six source r 12 i lt setup.0 wire (slots.0 i lt)),
+     (source,aligned,setup.2,λ i lt. ready-edge source r 12 i lt setup.0 wire (slots.0 i lt)),
      λ i le. (warm.1 (6 * n + (3 + i)) omega (omega only le)).0,
      subst (λ q. Release (prefix q)) (sym same) high,
      λ i le. init.1 (6 * n + (3 + i)) omega (omega only le)) in
   (subst (λ q. Networks (prior q) (prefix q)) same (reset-switches c circuit seed),
    boot-window c (socket-origin raw) (λ i. ap p omega) circuit)
+
+-- Eleven post-hold cycles reach the common running origin.
+running-board : (s p : ℕ → Wire) (m : ℕ) → ResetBoard (skip s 2) (skip p 2) →
+  let n = suc (suc m) in
+  ResetBoard (later (skip s n)) (running (vector-phase (skip (reset-cpu p) n)))
+running-board s p m board =
+  let b = skip s 2 in let c = skip p 2 in let n = suc (suc m) in
+  let out = running-lines b c (m + 11) board in
+  let x : skip b (m + 11) ≡ later (skip s n) = fun_ext (λ i. ap s omega) in
+  let y : skip c (m + 11) ≡ running (vector-phase (skip (reset-cpu p) n)) =
+    fun_ext (λ i. ap p omega) in
+  subst (ResetBoard (later (skip s n))) y
+    (subst (λ z. ResetBoard z (skip c (m + 11))) x out)
 
 pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
@@ -5234,19 +5259,19 @@ pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 16
   let cpu = running vector-cpu in let w = startup-waits extra in let keys = samples cpu in
   let d = cold-state initial extra beam in let c = registers (cpu 5) in
   let row = (extra + 46) / 76 in let phase = (extra + 46) % 76 in
-  ColdStart tia → Laws tia → Cable tia chip → ResetTrace s (window tia chip) extra →
+  ColdStart tia → Laws tia → Cable tia chip → Asserted (window tia chip) extra →
   Release (prefix raw) → Power (window tia chip) extra →
   LoopWires rom (run Machine (bus rom keys) 4 c d).0 beam cpu w →
   let b = bus rom keys in let after = run Machine b 1028 c d in
   ReadCircuit cpu → Responses rom (socket-origin raw) d.ram →
   HeldCircuit cpu → (R : HeldData) → HeldRetain cpu 9 R → HeldActive cpu 9 R →
   R after.0 after.1.beam.now →
-  PadSwitches beam → Harness beam cpu → Bounds gain noise →
+  PadSwitches (skip s 2) → Harness (skip s 2) (skip (window tia chip) 2) → Bounds gain noise →
   (k n : ℕ) → let pc = λ (i : ℕ). (run Machine b i c d).0.pc in
   k ≤ n → pc k ≡ TOP → pc n ≡ 0xF226 →
   Frame rom keys c d vector-cpu beam gain noise n
 cold-television rom bound lift fastest checks font program hw initial chip tia extra gain noise
-    cold edges common power high chip-law devices
+    cold edges common asserted high chip-law devices
     silicon socket cell R save execute seed io tracks limits k n le top end =
   let before : Cold tia = λ i lo hi. cold i lo (omega only hi) in
   let gap = cold (start-index tia + 12) omega omega in
@@ -5256,9 +5281,10 @@ cold-television rom bound lift fastest checks font program hw initial chip tia e
   let keys = samples cpu in
   let b = bus rom keys in let cut = run Machine b 1028 c d in
   let w = startup-waits extra in
-  let ready = board-ready beam cpu io tracks in let wires = board-wires beam cpu tracks in
-  let gates = input-ports beam io in let video = sync-driver beam io in
-  let startup = read-reset tia chip extra before edges common power chip-law in
+  let base = board-lines (skip s 2) (skip (window tia chip) 2) io tracks in
+  let board = running-board s (window tia chip) extra base in
+  let gates = board.0 in let wires = board.1 in let ready = board.2 in let video = board.3 in
+  let startup = read-reset tia chip extra before edges common asserted base chip-law in
   let circuit-reset = reset-window-circuit (window tia chip) extra chip-law in
   let warm = startup.0 in let reset = startup.1 in
   let start = reset-network tia chip extra before edges common warm reset high circuit-reset in
