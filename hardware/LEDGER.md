@@ -1,28 +1,29 @@
 # Dragster proof ledger
 
-## Premises left after deriving the input pads and sync circuits
+## Premises left after deriving ready feedback
 
-**29 open hardware and reception families** in [cold-television](Broadcast.antt)
+**28 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
-and both decoders. The 30 outer proof arguments break down as follows.
+and both decoders. The 29 outer proof arguments break down as follows.
 
 | Outer arguments | Count | Names in declaration order |
 | --- | ---: | --- |
 | Checked on the original cartridge | 7 | `Bound`, `Lift`, `Fastest 167`, `Stages × Kernel`, `Font`, `Program`, `Hardware` |
 | Clock and reset | 7 | `ColdStart`, `Laws`, `Cable`, `Warm`, `ResetWires`, `Networks`, `VectorLaws` |
 | Startup through the clearing loop | 6 | `First`, `EntryCells`, `IndexedCells`, `IndexHold`, `ZeroCells`, `LoopWires` |
-| Running bus and CPU | 7 | `ReadCircuit`, `Responses`, `ReadyCable`, `HeldCircuit`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
-| Beam and receiver | 3 | `PadSwitches`, `Wires`, `Bounds` |
+| Running bus and CPU | 6 | `ReadCircuit`, `Responses`, `HeldCircuit`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
+| Beam and receiver | 3 | `PadSwitches`, `Harness`, `Bounds` |
 
-The remaining **23 outer** inputs need justification. The choice of
+The remaining **22 outer** inputs need justification. The choice of
 `R` is data. Its three proof obligations count separately. The additional
 **6 nested** families in `Screen` are `Players`, `PositionCircuit`,
 `RegisterSwitches`, `BallSeed`, `ColourCircuit` and `BallCell`. The last is used
-only for the decimal point. The net reduction from 19c28ce is twelve.
+only for the decimal point. The net reduction from 19c28ce is thirteen.
 `Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
 `StoreContacts` is now derived. One rule on the register switches
 replaces `ColourCells`, `MissileBanks`, `FieldCells`, `FieldCircuit`, `Mixer`
-and `BallWires`. The pad switch rule derives `Gates` and `Video`.
+and `BallWires`. The pad switch rule derives `Gates`, `Video` and the
+internal WSYNC feedback. The physical RDY contact remains in `Harness`.
 The entry bus cycles and previous read pins give the initial quiet
 interval and both waits, including the boundary where a strobe is
 masked at the first low sample.
@@ -36,7 +37,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 02:46 UTC
+### Order of attack, 2026-12-28 02:55 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -44,7 +45,6 @@ switch law. A replay or a change of grouping earns zero.
 
 | Work | Potential net reduction | Estimate per hour |
 | --- | ---: | ---: |
-| Recover ready feedback and remove unused chip-select observations | 1 | 3–5 |
 | Derive the reset and release contacts on one time axis | 1 | 2–3 |
 | Derive independent circuit records from one chip law | 2 or more | 0.5–1 |
 | Recover the ball state from launch | 1 | 0.2–0.5 |
@@ -888,3 +888,18 @@ VDEL, serializer drive and local electrical laws remain conditional.
   in 331 s. The original cartridge returned `screen: proved` in 439 s.
   The 250 regenerated inputs matched SHA-256
   `de9e15486542bd96a2a638f1b7740ea638a345fffd6d4f55ca45a0811ad46480`.
+
+### Ready feedback and board contacts
+
+* The feedback path from 1482 through 1907 to 1482 follows from the
+  pad switches from sample four onward. Earlier samples are unchanged.
+  The physical harness has twenty contacts. The CPU samples RDY on
+  the same row. The TIA receives the selected data on the following
+  row. A12 is immaterial where A7 already masks the write.
+* The previous board and ready assumptions suffice for the new ones
+  in a separate native implication check. All 16 proof mutations failed.
+  Sampling RDY on the same row agreed on all 668,848 rows. Delaying
+  RDY one row gave 446 differences on the race trace alone.
+  Stock Rattle passed in 363 s. The original cartridge returned
+  `screen: proved` in 470 s. The 250 regenerated inputs matched SHA-256
+  `5632db9f803e9d88898838a36498adabf4b211382b7c395cf23c88922f8bba73`.
