@@ -14,6 +14,7 @@ from pathlib import Path
 import cpu_store
 import cpu_cursor
 import cpu_first
+import cpu_entry
 import cpu_vectors
 from visual_channels import index
 
@@ -84,7 +85,7 @@ store = set(A + X + Y + S + [
     1522, 1529, 1627, 1651, 1674, 1680,
 ])
 store.update(cpu_cursor.isolates)
-store.update(cpu_first.isolates)
+store.update(cpu_first.isolates | cpu_entry.isolates)
 assert all(adj[n] and not pull[n] and n not in DB for n in store)
 
 
@@ -150,6 +151,9 @@ for n in ALU:
     for bit in (0, 1):
         keeper(n, bit, [(879, 0)], off)
         keeper(n, bit, [(859, 0)], off)
+
+
+cpu_entry.feedback(IR, side, gate, keeper)
 
 
 def audit(path):
@@ -453,6 +457,8 @@ bus_values, bus_reasons = solve(lambda t: cpu_store.seed(t, IR))
 bus_entries = closure(cpu_store.requests, bus_reasons)
 cursor = cpu_cursor.prepare(fields, mentioned, buffers, IR, DB, solve, closure)
 first = cpu_first.prepare(fields, mentioned, buffers, DB, solve, closure)
+pads = [row[-1] for row in buffers()]
+prologue = cpu_entry.prepare(Path(__file__).resolve().parents[1], fields, mentioned, IR, DB, pads, A, X, solve, closure)
 
 # Keep the incident table complete. Limit storage and feedback laws to
 # components used by a selected path or a symbolic register proof.
@@ -461,6 +467,7 @@ retained = {n for (_, n), rule in entries.items() if rule[0] == "keep"}
 retained.update(n for (_, n), rule in bus_entries.items() if rule[0] == "keep")
 retained.update(n for (_, n), rule in cursor[1].items() if rule[0] == "keep")
 retained.update(n for (_, n), rule in first[1].items() if rule[0] == "keep")
+retained.update(n for (_, n), rule in prologue[1].items() if rule[0] == "keep")
 retained.update(cpu_first.feedback)
 retained.update(A + X + Y + [1011, 459])
 retained.update(gate(side(n, 654), G) for n in S)
@@ -469,6 +476,7 @@ isolates = {n for (_, n), rule in entries.items() if rule[0] == "isolated"}
 isolates.update(n for (_, n), rule in bus_entries.items() if rule[0] == "isolated")
 isolates.update(n for (_, n), rule in cursor[1].items() if rule[0] == "isolated")
 isolates.update(n for (_, n), rule in first[1].items() if rule[0] == "isolated")
+isolates.update(n for (_, n), rule in prologue[1].items() if rule[0] == "isolated")
 store.intersection_update(isolates | set(A + X + Y + S))
 assert all(len(adj[n]) == 1 and adj[n][0][0] == 710 and not pull[n] for n in cpu_store.latches)
 store.update(cpu_store.latches)
@@ -1015,3 +1023,4 @@ write("CpuStore", cpu_store.render(controls, adj, registers, A, DB, logic, isola
 write("CpuCursor", cpu_cursor.render(cursor, IR, DB, fields, mentioned, buffers, adj, bitstr, ref, prove, signal_terms))
 
 write("CpuFirst", cpu_first.render(first, buffers, adj, ref, prove, signal_terms))
+write("CpuEntry", cpu_entry.render(prologue, fields, mentioned, IR, pads, A, X, ref, prove, signal_terms))

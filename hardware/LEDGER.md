@@ -1,24 +1,24 @@
 # Dragster proof ledger
 
-## Premises left after deriving the first CPU fetch
+## Premises left after deriving the entry to the clearing loop
 
-**19 open hardware and reception families** in [cold-television](Broadcast.antt)
+**18 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
-and both decoders. The 25 outer proof arguments break down as follows.
+and both decoders. The 24 outer proof arguments break down as follows.
 
 | Outer arguments | Count | Names in declaration order |
 | --- | ---: | --- |
 | Checked on the original cartridge | 7 | `Bound`, `Lift`, `Fastest 167`, `Stages × Kernel`, `Font`, `Program`, `Hardware` |
 | Clock and reset | 6 | `ColdStart`, `Laws`, `Cable`, `ResetTrace`, `Networks`, `VectorLaws` |
-| Startup through the clearing loop | 3 | `EntryCells`, `VectorCircuit`, `LoopWires` |
+| Startup through the clearing loop | 2 | `VectorCircuit`, `LoopWires` |
 | Running bus and CPU | 6 | `ReadCircuit`, `Responses`, `HeldCircuit`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
 | Beam and receiver | 3 | `PadSwitches`, `Harness`, `Bounds` |
 
-The remaining **18 outer** inputs need justification. The choice of
+The remaining **17 outer** inputs need justification. The choice of
 `R` is data. Its three proof obligations count separately. The **one nested** family in `Screen`
 is `RegisterSwitches`, with colour and decimal-point probes selected
 only for the corresponding branches. The net reduction from 19c28ce
-is 22 of 41 (53.7%).
+is 23 of 41 (56.1%).
 `ResetTrace` weakens the old `Warm` and `ResetWires` requirements.
 `Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
 `StoreContacts` is now derived. One rule on the register switches
@@ -31,7 +31,8 @@ The entry bus cycles and previous read pins give the initial quiet
 interval and both waits, including the boundary where a strobe is
 masked at the first low sample. One bounded CPU switch law now supplies
 `IndexHold`, `ZeroCells` and `IndexedCells`, including the address and
-the first store path. It now also supplies the initial fetch.
+the first store path. The same law supplies the initial fetch and the
+first four instructions through the start of the clearing loop.
 
 The conditions `k ≤ n`, `pc k ≡ TOP`, `pc n ≡ 0xF226` select a frame.
 `clean` and `over` qualify the lane. An arbitrary legitimate observed
@@ -43,7 +44,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 05:52 UTC
+### Order of attack, 2026-12-28 05:57 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -51,9 +52,9 @@ switch law. A replay or a change of grouping earns zero.
 
 | Work | Potential net reduction | Estimate per hour |
 | --- | ---: | ---: |
-| Prove the first nine reads and the CPU state after four instructions | 1 | 2–4 |
-| Derive the vector reads from the same law | 1 | 0.5–1 |
-| Derive reset and bus records from the same law | 1 or more | 0.2–0.5 |
+| Derive the vector reads from the same law | 1 | 1–2 |
+| Derive the reset and bus records from the same law | 1 or more | 0.3–0.7 |
+| Derive the clearing loop including stalled stores | 1 | 0.2–0.3 |
 | Close the running CPU relation and its startup seed | 3 | below 0.2 |
 | Derive remaining TIA and pad laws from the full netlist | 1 or more | below 0.2 |
 
@@ -1071,3 +1072,22 @@ VDEL, serializer drive and local electrical laws remain conditional.
   Stock Rattle passed in 458 s and the original cartridge returned
   `screen: proved` in 637 s. All 282 regenerated inputs matched SHA-256
   `d59f44613b4390484ef35a63a14295110b8320f95f825e63b1f3535661a26bf5`.
+
+### Entry to the clearing loop
+
+* [CpuEntry](../tools/cpu_entry.py) derives nine accepted reads in
+  order, including both dummy reads. Each one proves the address, read
+  direction and RDY before taking the cartridge response. RDY at the
+  next read follows from the previous read and the board clock. At
+  running sample 53 the accumulator and X are zero and the PC is 0xF006.
+  `switched-entry` relates this to the fourth abstract step. The chip
+  interval is unchanged, with 111 storage nodes and 684 retention rules.
+* An independent check matched all 10,742 emitted entry levels, 981
+  first-fetch levels, the nine offsets, and the register state at
+  entry. The 61,745,841 transitions of one boot and race missed 13
+  retention rules. The 76 additional traces and settled-window checks
+  passed. The iteration-cap cases remain open as above.
+* All 42 negative checks failed and the restored proof passed.
+  Stock Rattle passed in 551 s and the original cartridge returned
+  `screen: proved` in 593 s. All 283 regenerated inputs matched SHA-256
+  `02f52f77bed10404266ed0b1ce198781a1ac717f94c1cbecd12b36898520cf87`.
