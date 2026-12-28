@@ -1716,11 +1716,16 @@ for i in range(17, 23):
 for i in range(17, 23):
     print("  ((" + ") ×\n   (".join(extra[i]) + "))" + (" ×" if i < 22 else ""))
 print("""
+-- Common interface for the original phase contacts and the adjacent
+-- switch derivation. Only these levels enter the first read and flag.
+abbrev pub Access : (ℕ → Wire) → Type 0
+Access cpu =""")
+print("  " + " ×\n  ".join(
+    f"(cpu {i - 15} {n} ≡ {literal(post[i, n])})" for i, n in targets
+))
+print("""
 entry : (cpu : ℕ → Wire) → T5 cpu → Cycle (cpu 20) (cpu 21) →
-  FallingClock (cpu 22) → cpu 21 89 ≡ true → Entry (suffix cpu) →""")
-print(
-    "  " + " ×\n  ".join(f"(cpu {i} {n} ≡ {literal(post[i, n])})" for i, n in targets)
-)
+  FallingClock (cpu 22) → cpu 21 89 ≡ true → Entry (suffix cpu) → Access (suffix cpu)""")
 print("entry cpu a cycle next rdy h =")
 for i in range(17, 23):
     print(f"  let w{i} = cpu {i} in")
@@ -3437,18 +3442,31 @@ First rom cpu =
   Entry cpu × Latch s t u × Buffers u × Load u w ×
   (u 1237 ≡ true → DataPins u (get_or rom (offset u) 0))
 
-pub fetch : (rom : List ℕ) (prior cpu : ℕ → Wire) → Start prior cpu →
+abbrev pub FirstCycle : List ℕ → (ℕ → Wire) → Type 0
+FirstCycle rom cpu =
+  let s = cpu 4 in let t = cpu 5 in let u = cpu 6 in let w = cpu 7 in
+  Access cpu × Latch s t u × Buffers u × Load u w ×
+  (u 1237 ≡ true → DataPins u (get_or rom (offset u) 0))
+
+pub first-cycle : (rom : List ℕ) (prior cpu : ℕ → Wire) → Start prior cpu →
   Rest rom (suffix cpu) → FallingClock (cpu 22) → cpu 21 89 ≡ true → First rom (suffix cpu) →
-  (pads (cpu 21) ≡ vector rom % 8192) × (cpu 21 1156 ≡ true) ×
+  FirstCycle rom (suffix cpu)
+first-cycle rom prior cpu start rest next rdy f =
+  (entry cpu (cold prior cpu start) rest.2 next rdy f.0,f.1,f.2,f.3,f.4)
+""")
+fetch_result = """  (pads (cpu 21) ≡ vector rom % 8192) × (cpu 21 1156 ≡ true) ×
   (cpu 21 539 ≡ true) × (cpu 22 879 ≡ true) × (ir (cpu 22) ≡ pad-byte (cpu 21)) ×
   (4096 ≤ vector rom % 8192 → ir (cpu 22) ≡ get_or rom (vector rom % 2048) 0 % 256) ×
-  ((s p : Wire) → Flag (cpu 18) (cpu 19) (cpu 20) (cpu 21) (cpu 22) s p)
-fetch rom prior cpu start rest next rdy f =
+  ((s p : Wire) → Flag (cpu 18) (cpu 19) (cpu 20) (cpu 21) (cpu 22) s p)"""
+print("""pub fetch-cycle : (rom : List ℕ) (prior cpu : ℕ → Wire) → Start prior cpu →
+  Rest rom (suffix cpu) → FirstCycle rom (suffix cpu) →
+""" + fetch_result + """
+fetch-cycle rom prior cpu start rest f =
   let r = cpu 15 in let p = cpu 16 in let v = cpu 17 in let q = cpu 18 in
   let s = cpu 19 in let t = cpu 20 in let u = cpu 21 in let w = cpu 22 in
   let h = ready rom prior cpu start rest in
   let a = cold prior cpu start in
-  let e = entry cpu a rest.2 next rdy f.0 in
+  let e = f.0 in
   let low : p 710 ≡ true = grind_qf only ((clocks p h.0.0 h.0.4).0,h.0.6) in
   let hi = (clocks v h.0.1 h.0.5).1 ∙ h.0.7 in
   let d = decode r p v q h.4 h.3 low hi in
@@ -3464,6 +3482,12 @@ fetch rom prior cpu start rest next rdy f =
   (addr,read,e.7,e.10,loaded,(λ selected. loaded ∙ cartridge rom u f.4 (omega only (selected,addr)) ∙
     ap (λ i. get_or rom i 0 % 256) (omega only addr)),
    λ v x. flag q s t u w v x f.3 e.10 (""" + ",".join(f"e.{targets.index(k)}" for k in seed) + """))
+
+pub fetch : (rom : List ℕ) (prior cpu : ℕ → Wire) → Start prior cpu →
+  Rest rom (suffix cpu) → FallingClock (cpu 22) → cpu 21 89 ≡ true → First rom (suffix cpu) →
+""" + fetch_result + """
+fetch rom prior cpu start rest next rdy f =
+  fetch-cycle rom prior cpu start rest (first-cycle rom prior cpu start rest next rdy f)
 """)
 
 # Two complete CPU periods with RES asserted. The first loads the

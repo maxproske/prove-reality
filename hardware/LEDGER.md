@@ -1,24 +1,24 @@
 # Dragster proof ledger
 
-## Premises left after deriving the indexed fetch and first store
+## Premises left after deriving the first CPU fetch
 
-**20 open hardware and reception families** in [cold-television](Broadcast.antt)
+**19 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
-and both decoders. The 26 outer proof arguments break down as follows.
+and both decoders. The 25 outer proof arguments break down as follows.
 
 | Outer arguments | Count | Names in declaration order |
 | --- | ---: | --- |
 | Checked on the original cartridge | 7 | `Bound`, `Lift`, `Fastest 167`, `Stages × Kernel`, `Font`, `Program`, `Hardware` |
 | Clock and reset | 6 | `ColdStart`, `Laws`, `Cable`, `ResetTrace`, `Networks`, `VectorLaws` |
-| Startup through the clearing loop | 4 | `First`, `EntryCells`, `CpuCircuit`, `LoopWires` |
+| Startup through the clearing loop | 3 | `EntryCells`, `VectorCircuit`, `LoopWires` |
 | Running bus and CPU | 6 | `ReadCircuit`, `Responses`, `HeldCircuit`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
 | Beam and receiver | 3 | `PadSwitches`, `Harness`, `Bounds` |
 
-The remaining **19 outer** inputs need justification. The choice of
+The remaining **18 outer** inputs need justification. The choice of
 `R` is data. Its three proof obligations count separately. The **one nested** family in `Screen`
 is `RegisterSwitches`, with colour and decimal-point probes selected
 only for the corresponding branches. The net reduction from 19c28ce
-is 21 of 41 (51.2%).
+is 22 of 41 (53.7%).
 `ResetTrace` weakens the old `Warm` and `ResetWires` requirements.
 `Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
 `StoreContacts` is now derived. One rule on the register switches
@@ -31,18 +31,19 @@ The entry bus cycles and previous read pins give the initial quiet
 interval and both waits, including the boundary where a strobe is
 masked at the first low sample. One bounded CPU switch law now supplies
 `IndexHold`, `ZeroCells` and `IndexedCells`, including the address and
-the first store path.
+the first store path. It now also supplies the initial fetch.
 
 The conditions `k ≤ n`, `pc k ≡ TOP`, `pc n ≡ 0xF226` select a frame.
 `clean` and `over` qualify the lane. An arbitrary legitimate observed
 finish must still be related to that frame and lane. The older decoder
 also uses `Active`, the calibrated decoder does not. Both visible branches
-derive `Recorded`. The calibrated blank branch excludes it. `First` occurs again inside `Frame`.
+derive `Recorded`. The calibrated blank branch excludes it. The legacy first-read implication in `Frame` keeps its original type.
+The cold proof derives the access used by that read from the switches.
 These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 05:37 UTC
+### Order of attack, 2026-12-28 05:52 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -50,8 +51,7 @@ switch law. A replay or a change of grouping earns zero.
 
 | Work | Potential net reduction | Estimate per hour |
 | --- | ---: | ---: |
-| Derive the first fetch at the reset vector | 1 | 2–4 |
-| Derive the remaining startup cells through load and store | 1 | 1–2 |
+| Prove the first nine reads and the CPU state after four instructions | 1 | 2–4 |
 | Derive the vector reads from the same law | 1 | 0.5–1 |
 | Derive reset and bus records from the same law | 1 or more | 0.2–0.5 |
 | Close the running CPU relation and its startup seed | 3 | below 0.2 |
@@ -1051,3 +1051,23 @@ VDEL, serializer drive and local electrical laws remain conditional.
   Stock Rattle passed in 408 s and the original cartridge returned
   `screen: proved` in 586 s. All 280 regenerated inputs matched SHA-256
   `0a1c3a9bc700c7cdc5809f5e06051218bc7e5478e926c41ca7d4f3c0c304a16a`.
+
+### First instruction fetch
+
+* [CpuFirstClock](CpuFirstClock.antt) obtains alternating phases,
+  the vector bytes and the bits at reset stage T5. The chip rule now
+  applies from vector sample 5 through sample 84, or 79 consecutive
+  transitions. It includes 106 storage nodes and 570 retention rules.
+  [CpuFirst](../tools/cpu_first.py) derives the 47 access signals and
+  the address and load circuits. It uses the socket after proving the
+  read direction. The old `First` bundled two extra low-phase RESET
+  values at vector samples 8 and 14. They are unnecessary with 943 off.
+  This proof does not claim those two pad values.
+* Independent checks matched 730 cable samples, 85 vector phases and
+  926 generated terms. The long boot and race left 12 retention rules
+  unexercised. The same 76 traces and settled-window audit passed,
+  with the same unresolved oscillating windows as above.
+* All 12 negative checks failed and the restored proof passed.
+  Stock Rattle passed in 458 s and the original cartridge returned
+  `screen: proved` in 637 s. All 282 regenerated inputs matched SHA-256
+  `d59f44613b4390484ef35a63a14295110b8320f95f825e63b1f3535661a26bf5`.

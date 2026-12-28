@@ -1,0 +1,79 @@
+-- The reset-vector origin is nine samples before the running CPU.
+-- The first usable high phase of the dense clock is the low-byte
+-- vector read. Retain every intervening transition through the store.
+from RattleGenerated.Prelude use
+  ℕ, List, [], true, false, refl, ◌∷◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌≡◌, ◌||◌
+from native.List use get_or
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.specs.Bound use vector
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Ready use pad-byte
+from Rattle.dragster.crate.proofs.ResetStart use T5
+from Rattle.dragster.crate.proofs.ResetVector use Paths, Reset, reset, word
+from Rattle.dragster.crate.proofs.HeldFetch use Circuit as HeldCircuit
+from Rattle.dragster.crate.proofs.CpuConduction use Chip, low, high, pass, shut
+from Rattle.dragster.crate.proofs.CpuSilicon use switches, Circuit, VectorCircuit
+from Rattle.dragster.crate.proofs.CpuStages use Timing
+
+abbrev pub pulses : (ℕ → Wire) → ℕ → Wire
+pulses c i = c (6 * (i / 2) + 2 * (i % 2))
+
+abbrev before : (ℕ → Wire) → ℕ → Wire
+before c i = pulses c (i - 15)
+
+abbrev pub Start : (ℕ → Wire) → Type 0
+Start c =
+  Timing (λ i. c (3 + i)) × T5 (before c) ×
+  ((c 6 89 ≡ true) × (c 12 89 ≡ true) × (c 18 89 ≡ true)) ×
+  HeldCircuit (λ i. c (i + 9)) ×
+  (pad-byte (c 6) ≡ 0) × (pad-byte (c 12) ≡ 0xF0) ×
+  (word (c 14) ≡ 0xF000) × Paths (c 8) (c 12) (c 14) ×
+  ((c 6 56 ≡ true) × (c 9 294 ≡ false) × (c 9 819 ≡ false))
+
+-- Node 1380 is high at the sampled low phase. Neither ground can be
+-- active there. The 449/596 branch therefore has at least one high
+-- driver, while the 294 branch is low. Their 943 latches are closed
+-- for one more sample. No level of the external reset pad is needed.
+extend : (a b d : Wire) → Chip switches a b → Chip switches b d →
+  b 943 ≡ false → d 943 ≡ false → b 248 ≡ false → b 1380 ≡ true →
+  (d 294 ≡ false) × (d 819 ≡ false)
+extend a b d first next off closed inhibit seed =
+  let down : (b 819 || b 1154) ≡ true → b 1380 ≡ false =
+    λ e. low switches a b 1380 [ 558 ] first refl (e,refl) in
+  let left : b 449 ≡ false → b 596 ≡ false → b 819 ≡ true =
+    λ x y. high switches a b 819 819 [] [ 819 ] first refl refl refl refl refl
+      (shut (shut x (shut y refl)) refl) in
+  let right : b 959 ≡ false → b 1154 ≡ true =
+    λ x. high switches a b 1154 1154 [] [ 1154 ] first refl refl refl refl refl
+      (shut (shut inhibit (shut x refl)) refl) in
+  let drive : (b 294 || b 430) ≡ true → b 959 ≡ false =
+    λ e. low switches a b 959 [ 558 ] first refl (e,refl) in
+  let save : b 294 ≡ false = grind_qf only (seed,down,right,drive) in
+  let x : b 449 ≡ true → d 449 ≡ true =
+    λ e. (next.1 449).1.1.0 e (off,refl) (closed,refl) in
+  let y : b 596 ≡ true → d 596 ≡ true =
+    λ e. (next.1 596).1.1.0 e (off,refl) (closed,refl) in
+  let branch : (d 449 || d 596) ≡ true = grind_qf only (seed,down,left,x,y) in
+  ((next.1 294).0 save (off,refl) (closed,refl),
+   low switches b d 819 [ 558 ] next refl (branch,refl))
+
+pub start : (rom : List ℕ) (c : ℕ → Wire) → Timing (λ i. c (3 + i)) → T5 (before c) →
+  (c 6 89 ≡ true) × (c 12 89 ≡ true) × (c 18 89 ≡ true) →
+  HeldCircuit (λ i. c (i + 9)) → Reset rom (pulses c) →
+  vector rom ≡ 0xF000 → VectorCircuit c → Start c
+start rom c phases t5 ready held paths value h =
+  let q = reset rom (pulses c) paths in
+  let lo : pad-byte (c 6) ≡ get_or rom 0x7FC 0 % 256 =
+    paths.13 (omega only q.0) ∙ ap (λ i. get_or rom (i % 2048) 0 % 256) q.0 in
+  let hi : pad-byte (c 12) ≡ get_or rom 0x7FD 0 % 256 =
+    paths.14 (omega only q.2) ∙ ap (λ i. get_or rom (i % 2048) 0 % 256) q.2 in
+  let a = (phases 0).0 in
+  let tap = pass switches (c 5) (c 6) 56 824 824 [] (h 5 refl) refl refl a a refl refl in
+  let extra = extend (c 7) (c 8) (c 9) (h 7 refl) (h 8 refl)
+    (phases 0).4 (phases 0).6 t5.25 t5.70 in
+  (phases,t5,ready,held,omega only (lo,value),omega only (hi,value),
+   q.4 ∙ value,paths.18,(tap ∙ t5.60,extra.0,extra.1))
+
+pub running : (c : ℕ → Wire) → VectorCircuit c → Circuit (λ i. c (i + 9))
+running c h i range =
+  subst (Chip switches (c (i + 9))) (ap c omega) (h (i + 9) (grind only range))

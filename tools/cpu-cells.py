@@ -13,6 +13,7 @@ from pathlib import Path
 
 import cpu_store
 import cpu_cursor
+import cpu_first
 import cpu_vectors
 from visual_channels import index
 
@@ -83,6 +84,7 @@ store = set(A + X + Y + S + [
     1522, 1529, 1627, 1651, 1674, 1680,
 ])
 store.update(cpu_cursor.isolates)
+store.update(cpu_first.isolates)
 assert all(adj[n] and not pull[n] and n not in DB for n in store)
 
 
@@ -237,6 +239,12 @@ switches n = {name}
 abbrev pub Circuit : (ℕ → Wire) → Type 0
 Circuit c = (t : ℕ) → (leb 38 t && ltb t 75) ≡ true →
   Chip switches (c t) (c (t + 1))
+
+-- The running history begins nine samples after the vector origin.
+-- Use the same law without gaps, including the first vector read.
+abbrev pub VectorCircuit : (ℕ → Wire) → Type 0
+VectorCircuit c = (t : ℕ) → (leb 5 t && ltb t 84) ≡ true →
+  Chip switches (c t) (c (t + 1))
 """)
     write("CpuSilicon", "\n".join(parts))
 
@@ -302,12 +310,12 @@ def resolve(n, v, w):
                 return bit, ("keep", i)
 
 
-def solve(start=None):
+def solve(start=None, times=range(39, 76)):
     if start is None:
         start = seed
     values, reasons = {}, {}
     v = {}
-    for t in range(39, 76):
+    for t in times:
         w = values[t] = start(t)
         reasons[t] = {n: ("seed",) for n in w}
         while True:
@@ -444,6 +452,7 @@ entries = closure(requests)
 bus_values, bus_reasons = solve(lambda t: cpu_store.seed(t, IR))
 bus_entries = closure(cpu_store.requests, bus_reasons)
 cursor = cpu_cursor.prepare(fields, mentioned, buffers, IR, DB, solve, closure)
+first = cpu_first.prepare(fields, mentioned, buffers, DB, solve, closure)
 
 # Keep the incident table complete. Limit storage and feedback laws to
 # components used by a selected path or a symbolic register proof.
@@ -451,12 +460,15 @@ cursor = cpu_cursor.prepare(fields, mentioned, buffers, IR, DB, solve, closure)
 retained = {n for (_, n), rule in entries.items() if rule[0] == "keep"}
 retained.update(n for (_, n), rule in bus_entries.items() if rule[0] == "keep")
 retained.update(n for (_, n), rule in cursor[1].items() if rule[0] == "keep")
+retained.update(n for (_, n), rule in first[1].items() if rule[0] == "keep")
+retained.update(cpu_first.feedback)
 retained.update(A + X + Y + [1011, 459])
 retained.update(gate(side(n, 654), G) for n in S)
 ks = defaultdict(list, {n: laws for n, laws in ks.items() if n in retained})
 isolates = {n for (_, n), rule in entries.items() if rule[0] == "isolated"}
 isolates.update(n for (_, n), rule in bus_entries.items() if rule[0] == "isolated")
 isolates.update(n for (_, n), rule in cursor[1].items() if rule[0] == "isolated")
+isolates.update(n for (_, n), rule in first[1].items() if rule[0] == "isolated")
 store.intersection_update(isolates | set(A + X + Y + S))
 assert all(len(adj[n]) == 1 and adj[n][0][0] == 710 and not pull[n] for n in cpu_store.latches)
 store.update(cpu_store.latches)
@@ -553,15 +565,15 @@ Timing c = (i : ℕ) →
     write("CpuStages", text + "\n")
 
 
-def signal_terms(inputs, entries, values, requests, boundary):
+def signal_terms(inputs, entries, values, requests, boundary, circuit="Circuit"):
     for (t, n), why in entries.items():
         label = symbol(t, n)
         public = "pub " if (t, n) in requests else ""
-        ty = f"{public}{label} : (c : ℕ → Wire) → Circuit c → {boundary} c → c {t} {n} ≡ {bitstr(values[t][n])}"
+        ty = f"{public}{label} : (c : ℕ → Wire) → {circuit} c → {boundary} c → c {t} {n} ≡ {bitstr(values[t][n])}"
         net = f"switches (c {t-1}) (c {t}) {n}"
         rule = f"(h {t-1} refl)"
         if why[0] == "seed":
-            if n in (943, 710):
+            if n in (943, 710) and (t, n) not in inputs:
                 i, q = divmod(t - 3, 6)
                 expr = f"(s.0 {i}).{2*q+int(n == 710)}"
             else:
@@ -1001,3 +1013,5 @@ controls = signal_terms(cpu_store.inputs(IR), bus_entries, bus_values, set(), "C
 write("CpuStore", cpu_store.render(controls, adj, registers, A, DB, logic, isolated, ref))
 
 write("CpuCursor", cpu_cursor.render(cursor, IR, DB, fields, mentioned, buffers, adj, bitstr, ref, prove, signal_terms))
+
+write("CpuFirst", cpu_first.render(first, buffers, adj, ref, prove, signal_terms))
