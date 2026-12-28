@@ -199,6 +199,7 @@ pub fn quiet_at(rom: &[u8], s: &State) -> bool
 // After each setup store, check both aliases of that register.
 // Only instruction 287 can write HMOVE following HMCLR.
 // The suffix at $F1BF protects every setup register throughout.
+// No checked path stands on the INY at $F200 that ends the score loop.
 #[total]
 pub fn guard(rom: &[u8], s: &State, base: u16, i: u16) -> bool
     ensures {
@@ -227,6 +228,7 @@ pub fn guard(rom: &[u8], s: &State, base: u16, i: u16) -> bool
         && (index <= 237 || checked_op(op, v.wrapping_add(243), s))
         && (index <= 279 || checked_op(op, v.wrapping_add(242), s))
         && (index <= 199 || checked_op(op, v.wrapping_add(239), s))
+        && s.pc != 0xF200
 }
 
 #[total]
@@ -429,6 +431,73 @@ pub fn display_at(rom: &[u8], s: &State) -> bool
         let k = (s.pc % 2048) as usize;
         retrace(s.pc) || checked_op(read(rom, k), read(rom, k + 1).wrapping_add(2), s)
     }
+}
+
+ghost { from Rattle.dragster.specs.BeamTime use score_loop, score_edge, score_edges, ball_at };
+ghost { from Rattle.dragster.specs.BeamTime use below, row_edge, row_edges };
+
+#[total]
+fn score_loop(p: u16) -> bool
+    ensures { result ≡ score_loop p }
+{
+    p >= 0xF1DC && p < 0xF200
+}
+
+#[total]
+fn score_edge(p: u16, q: u16) -> bool
+    ensures { result ≡ score_edge p q }
+{
+    (!score_loop(p) || score_loop(q) || q == 0xF200)
+        && (q != 0xF201 || p == 0xF200)
+        && (q != 0xF203 || p == 0xF201)
+        && (q != 0xF205 || p == 0xF203)
+        && (q != 0xF207 || p == 0xF205)
+}
+
+#[total]
+fn score_edges(p: u16, next: Next) -> bool
+    ensures { result ≡ score_edges p next }
+{
+    match next {
+        Next::Stuck => false,
+        Next::One(t) => score_edge(p, t.pc),
+        Next::Two(t, u) => score_edge(p, t.pc) && score_edge(p, u.pc),
+    }
+}
+
+// A row entered from inside the loop has a known Y below 7.
+#[total]
+fn row_edge(p: u16, q: u16, y: Option<u8>) -> bool
+    ensures { result ≡ row_edge p q y }
+{
+    let low = match y { Some(v) => v < 7, None => false };
+    !score_loop(p) || q != 0xF1DC || low
+}
+
+#[total]
+fn row_edges(p: u16, next: Next) -> bool
+    ensures { result ≡ row_edges p next }
+{
+    match next {
+        Next::Stuck => false,
+        Next::One(t) => row_edge(p, t.pc, t.y),
+        Next::Two(t, u) => row_edge(p, t.pc, t.y) && row_edge(p, u.pc, u.y),
+    }
+}
+
+// Between the two score loops ENABL can only be written by the
+// trailing STY. Every path to that STY has just incremented Y.
+#[total]
+pub fn ball_at(rom: &[u8], s: &State) -> bool
+    ensures { result ≡ ball_at rom.now s.now }
+{
+    let k = (s.pc % 2048) as usize;
+    let last = match s.y { Some(y) => y == 255, None => false };
+    (crate::palette::initial_clear(s, 0) || score_loop(s.pc) || s.pc == 0xF207
+        || checked_op(read(rom, k), read(rom, k + 1).wrapping_add(228), s))
+        && (s.pc != 0xF200 || last)
+        && score_edges(s.pc, a_step(rom, *s))
+        && row_edges(s.pc, a_step(rom, *s))
 }
 
 #[total]

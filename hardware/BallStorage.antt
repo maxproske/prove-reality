@@ -1,0 +1,92 @@
+-- The live ENABL latch. Every low CPU phase has three samples.
+-- The first captures D1 and the next two repeat it. At all other
+-- times the feedback transistor sees the preceding inverter charge.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, not, false, true, inl, inr, refl,
+  ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use
+  Wire, bit, BallPort, reduceBallPort
+from Rattle.dragster.crate.proofs.Pads use column, strobes
+from Rattle.dragster.crate.proofs.FreeClock use wave
+from Rattle.dragster.crate.proofs.Wsync use signals
+from Rattle.dragster.crate.proofs.PlayerStrip use save, relay, sample
+from Rattle.dragster.crate.proofs.PlayerConfig use Board
+from Rattle.dragster.crate.proofs.PortHold use Decoder, NoLater, selected, repeats
+from Rattle.dragster.crate.proofs.Continuous use slice
+from Rattle.dragster.crate.proofs.Processor use Pads, pin
+from Rattle.dragster.crate.proofs.Coupling use strobe
+from Rattle.dragster.crate.proofs.BallWrites use Slots, between
+from Rattle.dragster.crate.proofs.Ball use Initial, Saved, Carry, Cell
+
+abbrev pub Circuit : Pads → Type 0
+Circuit b = ((t : ℕ) → BallPort (b t)) × ((t : ℕ) → Cell (b t) (b (t + 1)))
+
+port : (b : Pads) → Circuit b → Decoder b 682 31
+port b h = (λ j up. grind_qf only (up,reduceBallPort (b j) (h.0 j)),
+  λ j p e. (strobes p (b j) e).4 (h.0 j))
+
+cell : (b : Pads) → Circuit b → (i j : ℕ) → i + 1 ≡ j → Cell (b i) (b j)
+cell b h i j eq = subst (λ n. Cell (b i) (b n)) eq (h.1 i)
+
+-- Without requiring a strobe, every sample of one low phase
+-- reads the same D1 from its immediately preceding high phase.
+steady : (b cpu : Pads) (n : ℕ) → Board b cpu → (i : ℕ) → i < 2 →
+  b (6 * n + 5 + suc i) 361 ≡ b (6 * n + 5 + i) 361
+steady b cpu n board i lt =
+  let k = 6 * n in let p = b (k + 4) in
+  let u = b (k + 5) in let v = b (k + 6) in let w = b (k + 7) in
+  let h = signals b cpu n (wave b n board.0) board.1 in let net = board.2 in
+  let a = save b (k + 4) (k + 5) net omega h.1 in
+  let d = relay p u v a (save b (k + 5) (k + 6) net omega h.2) in
+  let f = relay p v w d (save b (k + 6) (k + 7) net omega h.3) in
+  let g = net.0 (k + 4) in
+  let first = sample p u g (net.0 (k + 5)) h.0 h.1 a in
+  let middle = sample p v g (net.0 (k + 6)) h.0 h.2 d in
+  let last = sample p w g (net.0 (k + 7)) h.0 h.3 f in
+  let x = (column 6 u omega).0 ∙ ap (λ num. bit num 6) first.1 in
+  let y = (column 6 v omega).0 ∙ ap (λ num. bit num 6) middle.1 in
+  let z = (column 6 w omega).0 ∙ ap (λ num. bit num 6) last.1 in
+  grind only (x,y,z,lt)
+
+pub carry : (b cpu : Pads) (m end : ℕ) → Board b cpu → Circuit b →
+  NoLater cpu 31 m end → Carry b (6 * m) end
+carry b cpu m end board net quiet =
+  let t = 6 * m in
+  let repeated = repeats b cpu 682 31 m end board.0 board.1 board.2 board.3 (port b net) quiet in
+  (net.0 (t + 5),cell b net (t + 4) (t + 5) omega,λ i lt.
+    (cell b net (t + 5 + i) (t + 5 + suc i) omega,λ on. (repeated i lt on).0,steady b cpu m board i))
+
+pub saved : (b cpu : Pads) (o : ℕ) → Board b cpu → Circuit b → Slots cpu o →
+  (y : ℕ) → y < 7 → Saved (slice b o y)
+saved b cpu o board net slots y row =
+  let m = o + 76 * y + 55 in let base = 6 * o + 456 * y in
+  let past = carry b cpu m (6 * m + 5 + 337) board net (between cpu o y slots row) in
+  let w = slice b o y in
+  let same : (i : ℕ) → w (335 + i) ≡ b (6 * m + 5 + i) = λ i. ap b omega in
+  (net.0 (base + 335),cell b net (base + 334) (base + 335) omega,λ i lt.
+    let h = past.2 i (omega only lt) in
+    (cell b net (base + (335 + i)) (base + (335 + suc i)) omega,
+     λ on. h.1 (sym (ap (λ v. v 682) (same (suc i))) ∙ on),
+     λ early. ap (λ v. v 361) (same (suc i)) ∙ h.2 early ∙ sym (ap (λ v. v 361) (same i))))
+
+-- At most two CPU slots immediately preceding the scheduled accesses
+-- can touch the beginning of the strip. Include the last low of o-1.
+abbrev pub Front : Pads → ℕ → Type 0
+Front cpu o = (n : ℕ) → o ≤ n + 1 → n ≤ o → strobe 31 (pin cpu n) ≡ false
+
+pub initial : (b cpu : Pads) (o : ℕ) → Board b cpu → Circuit b → Slots cpu o →
+  1 ≤ o → Front cpu o → Initial (slice b o 0)
+initial b cpu o board net slots started front i lt =
+  let base = 6 * o + 456 * 0 in let t = base + suc i in let n = (t - 4) / 6 in
+  let clash : b t 682 ≡ true → ⊥ = λ on.
+    let hit = selected b cpu 682 31 t board.0 board.1 board.2 board.3 (port b net)
+      (omega only started) on in
+    let cases : (n ≤ o) ⊎ (o < n) = omega in
+    elim cases [
+      inl early ↦ absurd (grind_qf only (hit.2,front n (omega only hit.1) early))
+    | inr later ↦
+       let occurrence = slots n later (omega only (lt,hit.0)) hit.2 in
+       omega only (hit.0,lt,occurrence.2) ] in
+  (cell b net (base + i) t omega,grind_qf only clash)

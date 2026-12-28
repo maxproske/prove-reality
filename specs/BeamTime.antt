@@ -150,7 +150,7 @@ paint_at rom s i =
   (leb i 187 || avoids rom s 13) && (leb i 188 || avoids rom s 14) &&
   (leb i 189 || avoids rom s 15) && (leb i 193 || avoids rom s 6) &&
   (leb i 194 || avoids rom s 7) && (leb i 290 || avoids rom s 9) &&
-  (leb i 301 || avoids rom s 8) && motion_at rom s i
+  (leb i 301 || avoids rom s 8) && motion_at rom s i && not (eqb s.pc 0xF200)
 
 -- For the full run, require bit 7 high at every RMW and both
 -- stack writes. Neither access can select the TIA on a 13-bit bus.
@@ -291,6 +291,44 @@ display_at rom s =
   cond (polling s.pc)
     (waiting (a_step rom s) || issues rom s 1 0)
     (retrace s.pc || avoids rom s 1)
+
+-- Every exit of the score loop reaches the ENABL clear. Entering
+-- the last three GRP stores or STY ENABL requires their predecessor.
+abbrev pub score_loop : ℕ → Bool
+score_loop p = leb 0xF1DC p && ltb p 0xF200
+
+abbrev pub score_edge : ℕ → ℕ → Bool
+score_edge p q =
+  (not (score_loop p) || score_loop q || eqb q 0xF200) &&
+  (not (eqb q 0xF201) || eqb p 0xF200) &&
+  (not (eqb q 0xF203) || eqb p 0xF201) &&
+  (not (eqb q 0xF205) || eqb p 0xF203) &&
+  (not (eqb q 0xF207) || eqb p 0xF205)
+
+abbrev pub score_edges : ℕ → Next → Bool
+score_edges p Stuck = false
+score_edges p (One t) = score_edge p t.pc
+score_edges p (Two t u) = score_edge p t.pc && score_edge p u.pc
+
+-- A row is entered from inside the loop only after DEY. The first
+-- row has Y = 7, so its entry cannot follow a store at $F1FA.
+abbrev pub below : Option ℕ → Bool
+below None = false
+below (Some y) = ltb y 7
+
+abbrev pub row_edge : ℕ → ℕ → Option ℕ → Bool
+row_edge p q y = not (score_loop p) || not (eqb q 0xF1DC) || below y
+
+abbrev pub row_edges : ℕ → Next → Bool
+row_edges p Stuck = false
+row_edges p (One t) = row_edge p t.pc t.y
+row_edges p (Two t u) = row_edge p t.pc t.y && row_edge p u.pc u.y
+
+abbrev pub ball_at : List ℕ → State → Bool
+ball_at rom s =
+  (initial_clear s 0 || score_loop s.pc || eqb s.pc 0xF207 || avoids rom s 31) &&
+  (not (eqb s.pc 0xF200) || known s.y 255) &&
+  score_edges s.pc (a_step rom s) && row_edges s.pc (a_step rom s)
 
 abbrev pub Label : List ℕ → List State → List ℕ → ℕ → State → Type 0
 Label rom seen ds i s =

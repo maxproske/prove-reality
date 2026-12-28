@@ -13,6 +13,7 @@ modules+=(PlayerGuard PlayerConfig PlayerSources PlayerSerial PlayerSpacing Play
 modules+=(PlayerPrefix RasterCircuit RasterCommands StartupPad ReadDirection BranchPad ChipPad LoopControl FetchCycle FetchWait MissileCells FieldColumns)
 modules+=(RasterHistory RasterEntry Opponents DisplayAccess DisplayCells BallShape VideoMixer DigitCircuit)
 modules+=(BallReset BallMotion BallWheel BallRelays BallCircuit HeldInstruction HeldFetch)
+modules+=(BallWrites BallStorage BallPath BallHistory BallEnable)
 for module in "${modules[@]}"; do
     if [[ -e proofs/$module.antt ]] || grep -qx "pub mod $module" proofs/Lib.antt; then
         echo "Use a clean checkout. Found $module" >&2

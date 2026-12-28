@@ -708,7 +708,7 @@ remaining physical conditions in `Broadcast.Screen`.
 | Output mixer, player gaps and ball decoder | [DigitCircuit.Circuit](DigitCircuit.antt) |
 | Ball counter, divider and motion switches | [BallCircuit.Circuit](BallCircuit.antt) |
 | Nine ball levels at each strip origin | [BallCircuit.Seed](BallCircuit.antt) |
-| ENABL cells and their history | `FirstBall`, `StoredBall`, `Carry` |
+| ENABL select decode and live cell at every sample | [BallStorage.Circuit](BallStorage.antt) |
 | Sync transfer phases, latch settling and retention, inactive vertical sync, driver switches | `Sync.Continuous` |
 
 The four `Glass.Strip` histories are now conclusions. Each uses the
@@ -1128,7 +1128,8 @@ direct path. The alternative uses the same colour stores as the digits.
 The mask covers all eight rows and columns 99 through 106.
 The original result expresses row zero in terms of node 1683.
 The additional pin result uses the preceding CPU clear and
-`Ball.Carry` to prove a clear top row. Its only ink pixels are
+`Ball.Carry`, now derived in [BallEnable](BallEnable.antt), to prove
+a clear top row. Its only ink pixels are
 at x = 102 and 103 on rows 5, 6 and 7.
 
 [Previous.prior](Previous.antt) searches the same run from reset.

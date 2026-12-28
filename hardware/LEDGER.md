@@ -1,5 +1,53 @@
 # Dragster proof ledger
 
+## Premises left after ENABL
+
+**39 open hardware and reception families** in [cold-television](Broadcast.antt)
+and the full two-lane result. Count each family once across both lanes
+and both decoders. The 35 outer proof arguments break down as follows.
+
+| Outer arguments | Count | Names in declaration order |
+| --- | ---: | --- |
+| Checked on the original cartridge | 7 | `Bound`, `Lift`, `Fastest 167`, `Stages × Kernel`, `Font`, `Program`, `Hardware` |
+| Clock and reset | 7 | `Cold`, `Laws`, `Cable`, `Warm`, `ResetWires`, `Networks`, `VectorLaws` |
+| Startup through the clearing loop | 10 | `First`, `EntryCells`, initial `Idle`, `WaitCircuit`, `ReturnScan`, `StoreContacts`, `IndexedCells`, `IndexHold`, `ZeroCells`, `LoopWires` |
+| Running bus and CPU | 7 | `ReadCircuit`, `Responses`, `ReadyCable`, `HeldCircuit`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
+| Beam and receiver | 4 | `Gates`, `Wires`, `Video`, `Bounds` |
+
+The remaining **28 outer** inputs need justification. The choice of
+`R` is data. Its three proof obligations count separately. The additional
+**11 nested** families in `Screen` are `Players`, `PositionCircuit`,
+`ColourCells`, `MissileBanks`, `FieldCells`, `FieldCircuit`, `Mixer`,
+`BallWires`, `BallSeed`, `ColourCircuit` and `BallCell`. The last is used
+only for the decimal point. The net reduction from 19c28ce is two
+families, replacing `Carry`, `FirstBall` and `StoredBall` with `BallCell`.
+
+The conditions `k ≤ n`, `pc k ≡ TOP`, `pc n ≡ 0xF226` select a frame.
+`clean` and `over` qualify the lane. An arbitrary legitimate observed
+finish must still be related to that frame and lane. The older decoder
+also uses `Active`, the calibrated decoder does not. Both visible branches
+derive `Recorded`. The calibrated blank branch excludes it. `First` occurs again inside `Frame`.
+These conditions cannot be discarded by hiding them under a definition.
+The physical interpretation of the switch data, pins and received signal
+and the identity of the dump remain external.
+
+### Order of attack, 2026-12-28 01:10 UTC
+
+Estimated net families per hour, including acceptance. Recompute after
+each confirmed reduction. A replacement must be weaker or closer to the
+switch law. A replay or a change of grouping earns zero.
+
+| Work | Potential net reduction | Estimate per hour |
+| --- | ---: | ---: |
+| Derive StoreContacts from board feedback and decoder gates | 1 | 3–5 |
+| Derive duplicate reset, clock or bus inputs | 1–3 | 1–2 |
+| Derive independent circuit records from one chip law | 2 or more | 0.5–1 |
+| Recover the ball state from launch | 1 | 0.2–0.5 |
+| Close the running CPU relation and its startup seed | 3 | below 0.2 |
+
+In parallel, falsify the switch law on boot, race and arbitrary stalls
+and check for a joint history. Neither is a substitute for a proof.
+
 The target is a lower bound of 557 hundredths for a **displayed finish**
 of the same lane that crossed the line without disqualification. A timer
 during the race, an isolated digit mask, or a reconstruction from a tape
@@ -23,7 +71,7 @@ still required of the chip histories.
 | Frame and lane | A TOP and a later draw endpoint select the latest TOP and first subsequent endpoint. Each lane uses that TOP's RAM. `clean` and `over` are the qualification tests. A visible score alone cannot establish those tests. Need to relate any qualifying observation to its actual frame and lane. |
 | Strip bus | [StripSelect](StripSelect.antt) derives both write pads and read directions including the WSYNC slots for the 151 instructions. It uses the same processor and board relations. |
 | Player positions | [RasterCommands](RasterCommands.antt) supplies the position writes. [RasterEntry](RasterEntry.antt) recovers both comparator latches from the preceding HMOVE, so nodes 1774 and 66 are no longer inputs. `RasterEntry.Switches` still assumes switch, feedback and retention laws. [PlayerClear](PlayerClear.antt) builds both serializers' windows from configuration cells, storage and divider circuits. The four sampled histories follow. |
-| Video | [PaintSupply](PaintSupply.antt), [MissileCells](MissileCells.antt) and [FieldColumns](FieldColumns.antt) derive `Paint`, field stores, missile retention and columns. [DigitCircuit](DigitCircuit.antt) and [BallCircuit](BallCircuit.antt) derive the digit gaps, output drivers, decoder and ball counter from the local laws `Mixer` and `BallWires` and `BallSeed`, nine ball levels at the start of each strip. The optional decimal point also needs `Carry`, `FirstBall` and `StoredBall`. |
+| Video | [PaintSupply](PaintSupply.antt), [MissileCells](MissileCells.antt) and [FieldColumns](FieldColumns.antt) derive `Paint`, field stores, missile retention and columns. [DigitCircuit](DigitCircuit.antt) and [BallCircuit](BallCircuit.antt) derive the digit gaps, output drivers, decoder and ball counter from the local laws `Mixer` and `BallWires` and `BallSeed`, nine ball levels at the start of each strip. [BallEnable](BallEnable.antt) derives the ENABL cells and their history for the decimal point from the local law `BallCell`. |
 | Reception | [Bounds](Filter.antt) restricts gain and noise. [Transmitter](Transmitter.antt) supplies both sync signals to [Acquisition](Acquisition.antt) using the clear, 16 boundary slots and continuous sync circuitry. [Calibration](Calibration.antt) handles all cartridge palettes using [Carrier.Circuit](Carrier.antt). Only the older receiver needs `Active`. The switch equations and physical NTSC justification remain. |
 | Result | Under these premises, both lanes have separate implications yielding `Recorded`, positive stop flag, glyph correspondence, timing, and `score z ≡ time a / 100` with `557 ≤ score z`. There is no end-to-end unconditional result yet. |
 
@@ -630,3 +678,42 @@ VDEL, serializer drive and local electrical laws remain conditional.
   original in 427.93 s.
   The 243 staged and accepted inputs regenerated to the same manifest
   SHA-256 `62344511855d2b28fc940034216d304886a4a49f0d23d4a9ff4b95572f0f66a8`.
+
+### ENABL cells from the cartridge and one cell law
+
+* `Screen` drops `Carry`, `FirstBall` and `StoredBall`. The decimal
+  point conclusions no longer take them or `Recorded` as hypotheses.
+  [BallEnable](BallEnable.antt) derives all three from the checked
+  cartridge graph and the new local law `BallCell`, which is
+  [BallStorage.Circuit](BallStorage.antt): the ENABL select decode at
+  node 682 and the cell 2574 / 1683 / 2078 with its hold gate 91, at
+  every sample. `BallSeed` at each strip origin is still a premise.
+* The parked candidate refused the cartridge because its suffix guard
+  forbade ENABL on the walk from $F1BF, which also covers rows 6
+  through 0 and their store at $F1FA. The guard now forbids $F200 on
+  that walk instead. The graph monitor adds `row_edges`: an edge from
+  the score loop to $F1DC needs a known Y below 7. `Install.Ordered`
+  records Y = 7 at each row entry. [BallPath.entering](BallPath.antt)
+  then shows no ENABL access between the setup and the entry of the
+  top row, and [BallHistory](BallHistory.antt) uses it for the first
+  row only. Later rows may store at $F1FA.
+* The checked branch leaves the numerical report independent of
+  `BallCell`. Only the shape and decimal display conclusions need it.
+  The calibrated decoder supplies a blank or a visible result. The
+  latter includes the lane qualification, value and lower bound.
+* The incident channels on 2574 are the write gate from 361 and
+  feedback from 2078. There are eight pull-downs on 682, one on 91,
+  one on 1683 and two incident channels on 2078. Independent reduction
+  on the pinned TIA agreed on 30,654 boot transitions and 248,192 race
+  transitions. Substituting node 360 for 361 failed on 48 race samples.
+  These are diagnostics. The cell equations are still a premise.
+* The native checker rejected eight mutations at their intended
+  declarations. These changed the row threshold, row edge, clear guard,
+  entry Y, data pin, write offset, saved interval and ENABL selection.
+  The stock executable accepted the original with `raster` on both sides
+  of six refusals at offsets $184 (two mirrors), $15B, $1DB, $1FB and $208.
+* The clean stock build passed all six targets in 428 s. The original
+  2,048-byte cartridge returned `screen: proved` in 505 s. The 248
+  generated and source inputs matched the stock workspace, manifest
+  SHA-256 `6b643b206ccad4056ab581f6c8560f4bc1397747464bfe0aad6b73a17fe9aaf9`.
+  Executable SHA-256 `8a7d6f147a089479b7a97d14de0f6a53b8ba01585642c7012b9f6f2bb6c316d6`.

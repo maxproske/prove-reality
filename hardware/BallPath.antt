@@ -1,0 +1,228 @@
+-- A write from the score loop cannot be followed by the next
+-- $F10C entry without the $F200 clear. Check both edges at every
+-- branch and every entrance to the clear's last four instructions.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  ℕ, List, Option, Some, None, true, false, cond, inl, inr, refl,
+  ◌+◌, ◌-◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌<◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run, step
+from Rattle.dragster.types use lift-Next as Next, One, Two, Stuck
+from Rattle.dragster.specs.Bound use Bound, Wired, vector, machine
+from Rattle.dragster.specs.Position use Initialized
+from Rattle.dragster.specs.Scope use RasterSafe
+from Rattle.dragster.specs.Abstract use a_step, Fits, Keeps
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.BeamTime use score_edge, score_edges, score_loop, known, avoids, below, row_edges
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Console use replay-step
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring
+from Rattle.dragster.crate.proofs.Previous use mark
+from Rattle.dragster.crate.proofs.Sound use Steps, step-sound
+from Rattle.dragster.crate.proofs.Quiet use Checked
+from Rattle.dragster.crate.proofs.VerticalFlow use member
+from Rattle.dragster.crate.proofs.Provenance use last
+from Rattle.dragster.crate.proofs.StartupMatch use Code
+from Rattle.dragster.crate.proofs.RasterHistory use past
+from Rattle.dragster.crate.proofs.TopPalette use progress
+from Rattle.dragster.crate.proofs.Contact use events
+from Rattle.dragster.crate.proofs.Processor use total
+from Rattle.dragster.crate.proofs.PaintHistory use Silent, apart
+
+edge : (before : ℕ → ℕ) (p : ℕ) (next : Next) (r : Cpu × Atari × Option ℕ) →
+  Steps before next r → score_edges p next ≡ true → score_edge p r.0.pc ≡ true
+edge before p Stuck r h ok = absurd (grind_qf only ok)
+edge before p (One t) r h ok = ap (score_edge p) h.0.0.0 ∙ ok
+edge before p (Two t u) r h ok =
+  elim h.0 [
+    inl a ↦ ap (score_edge p) a.0.0 ∙ grind_qf only ok
+  | inr b ↦ ap (score_edge p) b.0.0 ∙ grind_qf only ok ]
+
+pass : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (before : ℕ → ℕ) →
+  (h : Checked rom c) → Keeps before h.0 d.ram →
+  score_edge c.pc (step Machine (bus rom keys) c d).0.pc ≡ true
+pass rom keys c d before h kept =
+  let w = replay-step Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) c d in
+  let b : Atari = record { ram = d.ram; heard = 0 } in
+  let r = step Atari (machine rom w.0) c b in
+  let valid : score_edges h.0.pc (a_step rom h.0) ≡ true = grind_qf only h.2.7 in
+  let moves = step-sound rom w.0 before h.0 c b h.1 kept in
+  ap (λ u. score_edge c.pc u.pc) (sym w.1.0) ∙ ap (λ p. score_edge p r.0.pc) h.1.0 ∙
+    edge before h.0.pc (a_step rom h.0) r moves valid
+
+low : (a : Option ℕ) (y : ℕ) → Fits a y → below a ≡ true → y < 7
+low None y fit ok = absurd (grind_qf only ok)
+low (Some a) y fit ok = grind only (fit,ok)
+
+-- A successor at $F1DC of any state inside the loop has Y below 7.
+row : (before : ℕ → ℕ) (p : ℕ) (next : Next) (r : Cpu × Atari × Option ℕ) →
+  Steps before next r → row_edges p next ≡ true → score_loop p ≡ true →
+  r.0.pc ≡ 0xF1DC → r.0.y < 7
+row before p Stuck r h ok loop at = absurd (grind_qf only ok)
+row before p (One t) r h ok loop at =
+  low t.y r.0.y h.0.0.3 (grind_qf only (ok,loop,sym h.0.0.0 ∙ at))
+row before p (Two t u) r h ok loop at =
+  elim h.0 [
+    inl a ↦ low t.y r.0.y a.0.3 (grind_qf only (ok,loop,sym a.0.0 ∙ at))
+  | inr b ↦ low u.y r.0.y b.0.3 (grind_qf only (ok,loop,sym b.0.0 ∙ at)) ]
+
+enter : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (before : ℕ → ℕ) →
+  (h : Checked rom c) → Keeps before h.0 d.ram →
+  let n = (step Machine (bus rom keys) c d).0 in
+  score_loop c.pc ≡ true → n.pc ≡ 0xF1DC → n.y < 7
+enter rom keys c d before h kept loop at =
+  let w = replay-step Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) c d in
+  let b : Atari = record { ram = d.ram; heard = 0 } in
+  let r = step Atari (machine rom w.0) c b in
+  let valid : row_edges h.0.pc (a_step rom h.0) ≡ true = grind_qf only h.2.7 in
+  let moves = step-sound rom w.0 before h.0 c b h.1 kept in
+  subst (λ u. u.y < 7) w.1.0
+    (row before h.0.pc (a_step rom h.0) r moves valid (ap score_loop (sym h.1.0) ∙ loop)
+      (ap (λ u. u.pc) w.1.0 ∙ at))
+
+byte : (a : Option ℕ) (y : ℕ) → Fits a y → known a 255 ≡ true → y ≡ 255
+byte None y fit ok = absurd (grind_qf only ok)
+byte (Some a) y fit ok = grind only (fit,ok)
+
+abbrev Path : (ℕ → Cpu) → Type 0
+Path cpu = (i : ℕ) → 273 ≤ i →
+  (score_edge (cpu i).pc (cpu (suc i)).pc ≡ true) ×
+  ((cpu i).pc ≡ 0xF200 → mark i (cpu i) ≡ 1) ×
+  (score_loop (cpu i).pc ≡ true → (cpu (suc i)).pc ≡ 0xF1DC → (cpu (suc i)).y < 7)
+
+path : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom →
+  Path (λ i. (run Machine (bus rom keys) i c d).0)
+path rom keys c d bound reset wired init graph i late =
+  let b = bus rom keys in let r = λ (j : ℕ). run Machine b j c d in
+  let h = member rom keys c d bound reset wired init graph i late in
+  let a = (r i).0 in let z = (r i).1 in let g = h.0 in
+  let one : (run Machine b 1 a z).0 ≡ (step Machine b a z).0 = grind only in
+  let next = (join Machine b i 1 (suc i) c d omega (total rom keys c d bound reset wired i)).0 ∙ one in
+  (ap (λ q. score_edge a.pc q.pc) next ∙ pass rom keys a z (r 273).1.ram g h.1,
+   λ at.
+     let y = byte g.0.y a.y g.1.3 (grind_qf only (g.2.7,at,g.1.0)) in
+     grind only (at,y),
+   λ loop at.
+     subst (λ q. q.y < 7) (sym next)
+       (enter rom keys a z (r 273).1.ram g h.1 loop (ap (λ q. q.pc) (sym next) ∙ at)))
+
+-- If a score write happened, take the last point still inside the
+-- loop. It cannot be the setup PC. Its successor would be a more
+-- recent mark, in the very interval searched by Previous.prior.
+abbrev Latest : (ℕ → Cpu) → ℕ → ℕ → Type 0
+Latest cpu k stop = (i : ℕ) → i ≤ stop → mark i (cpu i) ≡ 1 → i ≤ k
+
+outside : (cpu : ℕ → Cpu) (k stop i : ℕ) → Path cpu → Latest cpu k stop →
+  (cpu stop).pc ≡ 0xF10C → 380 ≤ k → k + 4 < i → i < stop →
+  score_loop (cpu i).pc ≡ false
+outside cpu k stop i edges latest at late lo hi =
+  let f = λ (j : ℕ). cond (score_loop (cpu j).pc) 1 0 in
+  let clash : score_loop (cpu i).pc ≡ true → ⊥ = λ inside.
+    let hit = last f 1 i stop (omega only hi) (grind_qf only inside) in
+    let j = hit.0 in
+    let left : i ≤ j = hit.3 i (omega only hi) (grind_qf only inside) in
+    let right : j < stop = grind only (hit.1,hit.2,at) in
+    let out : score_loop (cpu (suc j)).pc ≡ false =
+      let no : score_loop (cpu (suc j)).pc ≡ true → ⊥ = λ back.
+        omega only (hit.3 (suc j) (omega only right) (grind_qf only back)) in
+      grind_qf only no in
+    let end : (cpu (suc j)).pc ≡ 0xF200 =
+      grind only (hit.2,out,(edges j (omega only (late,lo,left))).0) in
+    let marked = (edges (suc j) (omega only (late,lo,left))).1 end in
+    omega only (lo,left,latest (suc j) (omega only right) marked) in
+  grind_qf only clash
+
+-- Trace any candidate STY ENABL at $F207 back across the three
+-- preceding GRP stores to the INY whose Y is certified as $FF.
+earlier : (cpu : ℕ → Cpu) (k stop i : ℕ) → Path cpu → Latest cpu k stop →
+  380 ≤ k → k + 4 < i → i < stop → (cpu i).pc ≢ 0xF207
+earlier cpu k stop i edges latest late lo hi end =
+  let p = λ (j : ℕ). (cpu j).pc in
+  let back : (j : ℕ) → 274 ≤ j → score_edge (p (j - 1)) (p j) ≡ true =
+    λ j ok. ap (λ r. score_edge (p (j - 1)) (p r)) (omega only ok) ∙
+      (edges (j - 1) (omega only ok)).0 in
+  let a : p (i - 1) ≡ 0xF205 = grind only (end,back i (omega only (late,lo))) in
+  let b : p (i - 2) ≡ 0xF203 = grind only (a,back (i - 1) (omega only (late,lo))) in
+  let c : p (i - 3) ≡ 0xF201 = grind only (b,back (i - 2) (omega only (late,lo))) in
+  let d : p (i - 4) ≡ 0xF200 = grind only (c,back (i - 3) (omega only (late,lo))) in
+  let found = (edges (i - 4) (omega only (late,lo))).1 d in
+  omega only (lo,latest (i - 4) (omega only hi) found)
+
+pub silent : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom →
+  Code rom → c.pc ≡ 0xF000 →
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in let cpu = λ (i : ℕ). (r i).0 in
+  (k stop i : ℕ) → ((j : ℕ) → j ≤ stop → mark j (cpu j) ≡ 1 → j ≤ k) →
+  (cpu stop).pc ≡ 0xF10C → 380 ≤ k → 1028 ≤ i → k + 4 < i → i < stop →
+  Silent 31 (events rom keys (r i).0 (r i).1)
+silent rom keys c d bound reset wired init graph code entry k stop i latest at late live lo hi =
+  let r = λ (j : ℕ). run Machine (bus rom keys) j c d in let cpu = λ (j : ℕ). (r j).0 in
+  let edges = path rom keys c d bound reset wired init graph in
+  let off = outside cpu k stop i edges latest at late lo hi in
+  let no = earlier cpu k stop i edges latest late lo hi in
+  let h = member rom keys c d bound reset wired init graph i (omega only live) in
+  let g = h.0 in
+  let e = progress rom keys (r i).0 (r i).1 (r 273).1.ram g h.1
+    (past rom keys c d bound reset wired init graph code entry i live) in
+  let safe : avoids rom g.0 31 ≡ true = grind_qf only (g.1.0,g.2.7,e.0,off,no) in
+  apart rom keys (r i).0 (r i).1 31 (g.0,g.1,g.2.0) g.2.1 omega safe
+
+-- From the kernel entry to the first row the checked path never
+-- stands at $F200. A store at $F1FA could only be left through that
+-- INY, or by a branch that enters a row with Y below 7.
+pub entering : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom →
+  Code rom → c.pc ≡ 0xF000 →
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in let cpu = λ (i : ℕ). (r i).0 in
+  (k setup u i : ℕ) → ((j : ℕ) → j ≤ setup → mark j (cpu j) ≡ 1 → j ≤ k) →
+  ((j : ℕ) → setup ≤ j → j < u → (cpu j).pc ≢ 0xF200) →
+  (cpu u).pc ≡ 0xF1DC → (cpu u).y ≡ 7 →
+  380 ≤ k → 1028 ≤ i → k + 4 < i → setup ≤ i → i < u →
+  Silent 31 (events rom keys (r i).0 (r i).1)
+entering rom keys c d bound reset wired init graph code entry k setup u i latest clear at first late live lo from hi =
+  let r = λ (j : ℕ). run Machine (bus rom keys) j c d in let cpu = λ (j : ℕ). (r j).0 in
+  let p = λ (j : ℕ). (cpu j).pc in
+  let edges : Path cpu = path rom keys c d bound reset wired init graph in
+  let f = λ (j : ℕ). cond (score_loop (p j)) 1 0 in
+  let clash : score_loop (p i) ≡ true → ⊥ = λ inside.
+    let hit = last f 1 i (u - 1) (omega only hi) (grind_qf only inside) in
+    let j = hit.0 in
+    let left : i ≤ j = hit.3 i (omega only hi) (grind_qf only inside) in
+    let loop : score_loop (p j) ≡ true = grind only hit.2 in
+    let cases : (suc j < u) ⊎ (suc j ≡ u) = omega only (hit.1,hi) in
+    elim cases [
+      inl before ↦
+        let out : score_loop (p (suc j)) ≡ false =
+          let no : score_loop (p (suc j)) ≡ true → ⊥ = λ back.
+            omega only (hit.3 (suc j) (omega only before) (grind_qf only back)) in
+          grind_qf only no in
+        let end : p (suc j) ≡ 0xF200 =
+          grind only (hit.2,out,(edges j (omega only (live,left))).0) in
+        clear (suc j) (omega only (from,left)) before end
+    | inr last ↦
+        let here : p (suc j) ≡ 0xF1DC = ap p last ∙ at in
+        let y = (edges j (omega only (live,left))).2 loop here in
+        omega only (y,ap (λ n. (cpu n).y) last ∙ first) ] in
+  let off : score_loop (p i) ≡ false = grind_qf only clash in
+  let back : (j : ℕ) → 274 ≤ j → score_edge (p (j - 1)) (p j) ≡ true =
+    λ j ok. ap (λ n. score_edge (p (j - 1)) (p n)) {x = j} {y = suc (j - 1)} (omega only ok) ∙
+      (edges (j - 1) (omega only ok)).0 in
+  let no : p i ≢ 0xF207 = λ end.
+    let a : p (i - 1) ≡ 0xF205 = grind only (end,back i (omega only live)) in
+    let b : p (i - 2) ≡ 0xF203 = grind only (a,back (i - 1) (omega only live)) in
+    let c : p (i - 3) ≡ 0xF201 = grind only (b,back (i - 2) (omega only live)) in
+    let e : p (i - 4) ≡ 0xF200 = grind only (c,back (i - 3) (omega only live)) in
+    let cases : (setup ≤ i - 4) ⊎ (i - 4 < setup) = omega in
+    elim cases [
+      inl inside ↦ clear (i - 4) inside (omega only (hi,live)) e
+    | inr old ↦
+        let found = (edges (i - 4) (omega only live)).1 e in
+        omega only (lo,latest (i - 4) (omega only old) found) ] in
+  let h = member rom keys c d bound reset wired init graph i (omega only live) in
+  let g = h.0 in
+  let e = progress rom keys (r i).0 (r i).1 (r 273).1.ram g h.1
+    (past rom keys c d bound reset wired init graph code entry i live) in
+  let safe : avoids rom g.0 31 ≡ true = grind_qf only (g.1.0,g.2.7,e.0,off,no) in
+  apart rom keys (r i).0 (r i).1 31 (g.0,g.1,g.2.0) g.2.1 omega safe
