@@ -16,8 +16,12 @@ from Rattle.dragster.crate.proofs.LoopControl use Entry, entry, accepted
 from Rattle.dragster.crate.proofs.CpuConduction use Chip, high, low, shut
 from Rattle.dragster.crate.proofs.CpuSilicon use Circuit, switches
 from Rattle.dragster.crate.proofs.CpuStages use Initial, Timing
+from Rattle.dragster.crate.proofs.CpuCursor use Start
+from Rattle.dragster.crate.proofs.NextPc use Counter
+from Rattle.dragster.crate.proofs.ResetVector use word
+from Rattle.dragster.crate.proofs.HeldFetch use Return, Circuit as Held
 
-timing : (b p : ℕ → Wire) → Clock b → Cable b p → Timing p
+pub timing : (b p : ℕ → Wire) → Clock b → Cable b p → Timing p
 timing b p clk link i =
   let k = 6 * i in let a = wave b i clk in
   let c = λ (t : ℕ). clocks (p t) (link t).0.0 (link t).0.1 in
@@ -32,7 +36,7 @@ timing b p clk link i =
 
 -- In the first clock latch, the same two grounds feed 17 and 1536.
 -- Node 17 must be high for the supply transistor of 1536 to conduct.
-first-line : (v w : Wire) → Chip switches v w → w 17 ≡ true → w 1536 ≡ true
+pub first-line : (v w : Wire) → Chip switches v w → w 17 ≡ true → w 1536 ≡ true
 first-line v w h one =
   let down : (w 732 || w 964) ≡ true → w 17 ≡ false =
     λ x. low switches v w 17 [ 558 ] h refl (x,refl) in
@@ -55,7 +59,8 @@ abbrev pub Earlier : (ℕ → Wire) → Type 0
 Earlier p =
   (p 39 89 ≡ true) × (p 39 985 ≡ true) × (p 41 1186 ≡ true) ×
   (p 45 89 ≡ true) × (p 51 89 ≡ true) × (p 51 1420 ≡ true) ×
-  (p 53 534 ≡ true) × (p 57 89 ≡ true) × (pad-byte (p 39) ≡ 0)
+  (p 53 534 ≡ true) × (p 57 89 ≡ true) × (pad-byte (p 39) ≡ 0) ×
+  (pad-byte (p 51) ≡ 0)
 
 retained : (v q w : Wire) → Edge v q w → v 862 ≡ false → ir w ≡ ir v
 retained v q w e off =
@@ -121,8 +126,47 @@ initial beam p clk link chip net bits early path ready again value =
   let run : x 248 ≡ false = grind_qf only (previous.4,early.0) in
   let fetch : y 862 ≡ true = grind_qf only ((drive y (p 47) z f).6.0,bits.2) in
   let on = first-line (p 44) y (chip 44 refl) ((accepted x (p 41) y b run).1 fetch) in
+  let down : (z 194 || z 337 || z 1320 || z 1394 || z 1536) ≡ true → z 1420 ≡ false =
+    λ set. low switches (p 50) z 1420 [ 558 ] (chip 50 refl) refl (set,refl) in
+  let off : z 17 ≡ false = grind_qf only (early.5,down,first-line (p 50) z (chip 50 refl)) in
+  let go : z 248 ≡ false = grind_qf only ((drive y (p 47) z f).4,early.4) in
+  let hit : p 57 862 ≡ true = grind_qf only ((drive (p 57) (p 59) (p 63) (net 9)).6.0,bits.5) in
+  let start = first-line (p 56) (p 57) (chip 56 refl) ((accepted z (p 53) (p 57) g go).1 hit) in
   let late = delayed p chip net bits path lda2 ready in
   (timing beam p clk link,early.0,early.1,operand-line (p 38) x (chip 38 refl) early.1,
    b.1.3.14 b.0.1 ∙ read,early.2,early.3,on,early.4,early.5,early.6,early.7,
    (entry p net bits).1.1,ready,late.0,path.0.0,late.1,path.1.0,again,
-   late.2,late.3,late.4,late.5,ldx,ldx2,lda,lda2,late.6,late.7,early.8,value)
+   late.2,late.3,late.4,late.5,ldx,ldx2,lda,lda2,late.6,late.7,early.8,value,
+   early.9,g.1.5.45 ∙ ap not off,start)
+
+-- No counter value from after the operand, or store or ALU output, is
+-- needed to recover the direction and address of the operand read.
+pub cursor : (beam p : ℕ → Wire) → Clock beam → Cable beam p → Circuit p →
+  Tracks p → Entry p → Earlier p → Held p → Return (p 51) (p 53) →
+  Counter (p 47) (p 51) (p 53) → p 35 879 ≡ true → word (p 53) ≡ 0xF006 → Start p
+cursor beam p clk link chip net bits early held ret old hit35 pc =
+  let a = net 5 in let b = net 6 in let f = net 7 in let g = net 8 in
+  let x = p 39 in let y = p 45 in let z = p 51 in let u = p 57 in
+  let ldx = (refresh (p 33) (p 35) x a.0 a.1.4).0 ∙ bits.0 in
+  let ldx2 = retained x (p 41) y b (sym (sync x b.1.7) ∙ bits.1) ∙ ldx in
+  let lda = (refresh y (p 47) z f.0 f.1.4).0 ∙ bits.3 in
+  let read = sym (sync z g.1.7) ∙ bits.4 in
+  let lda2 = retained z (p 53) u g read ∙ lda in
+  let previous = drive (p 33) (p 35) x a in
+  let before : p 33 248 ≡ false = grind_qf only (previous.6.0,hit35) in
+  let late = (accepted (p 33) (p 35) x a before).0 in
+  let first : Guard x = (λ bad. grind only (ldx,bad),λ bad _. grind only (ldx,bad)) in
+  let k = b.1 in
+  let serial = interlock x (p 41) y b.0 k.1 k.2 k.3 k.4 k.5 first in
+  let fetch : y 862 ≡ true = grind_qf only ((drive y (p 47) z f).6.0,bits.2) in
+  let q = serial.10 k.6 late fetch in
+  let down : (z 194 || z 337 || z 1320 || z 1394 || z 1536) ≡ true → z 1420 ≡ false =
+    λ set. low switches (p 50) z 1420 [ 558 ] (chip 50 refl) refl (set,refl) in
+  let go : z 248 ≡ false = grind_qf only ((drive y (p 47) z f).4,early.4) in
+  let load = drive u (p 59) (p 63) (net 9) in
+  let hit : u 862 ≡ true = grind_qf only (load.6.0,bits.5) in
+  let active = (accepted z (p 53) u g go).1 hit in
+  (timing beam p clk link,old,(held 8).1,pc,early.9,ldx2,lda,lda2,
+   early.3,(held 7).1.0,q,ret.2,early.4,(held 8).1.0,go,ret.1,ret.4,ret.3,
+   g.1.3.14 g.0.1 ∙ read,grind_qf only (down,early.5),ret.6,ret.7,
+   active,early.7,grind_qf only (load.6.0,bits.5),hit,first-line (p 56) u (chip 56 refl) active)
