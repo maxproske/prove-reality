@@ -1,0 +1,116 @@
+-- Initialize on the first accepted BNE and transfer the engine's own
+-- invariant to the unique release of the last, untaken branch.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  List, [], true, refl, ℕ, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌, inl, inr
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu, Branch, Bne
+from Rattle.cpu.specs.Step use step, run
+from Rattle.engine.types use net-Net
+from Rattle.coupled.specs.Lemmas.BddTable use ext-refl, ext-trans
+from Rattle.dragster.crate.proofs.Processor use Pads, pin, port
+from Rattle.dragster.crate.proofs.FetchCycle use Ready, instant, Open
+from Rattle.dragster.crate.proofs.HeldFetch use Boundary
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.StartupLock use fetch as progress
+from Rattle.dragster.crate.proofs.StartupMatch use Code, written
+from Rattle.dragster.crate.proofs.CpuLoopState use Reply
+from Rattle.dragster.crate.proofs.CpuStages use Timing
+from Rattle.coupled.specs.Lemmas.EngineCycle use Board, Lawful
+from Rattle.dragster.crate.proofs.CpuConduction use Chip
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.EngineBneStart use Drive, Origin, entry
+from Rattle.packet.specs.Lemmas.EngineBneTemplate use cells, size, small
+from Rattle.dragster.crate.proofs.EngineBneFixed use Given, old, opcode, wires
+from Rattle.dragster.crate.proofs.EngineBneRun use System, Core, Trial
+from Rattle.dragster.crate.proofs.EngineBneMatch use Clock, initial, complete
+from Rattle.coupled.specs.Lemmas.EngineIndex use Row
+from Rattle.unified.specs.Lemmas.EngineInitialize use initialize
+from Rattle.universal.specs.Lemmas.EngineResume use R, bank, held, pause, sync
+from Rattle.universal.specs.Lemmas.EngineUniversal use Case, CheckedAll, Select, Goal, active
+from Rattle.coupled.specs.Lemmas.EngineState use state
+from Rattle.coupled.specs.Lemmas.EngineRegisters use rv
+
+-- The observed clock keeps advancing even on each held read. The time
+-- bound is only needed to select the available net and clock laws.
+commit : (net : net-Net) (ts : List ℕ) (cpu : Pads) (c : Cpu) (t : ℕ) →
+  9 ≤ t → Goal net ts cpu c t → Trial cpu (Boundary cpu 9 (R net ts cpu)) c t
+commit net ts cpu c t lo goal =
+  let later = progress (port cpu instant) (λ d. d.0)
+    (λ d a. omega,λ d a x. omega) c (t,[]) in
+  (goal.0,λ valid fine. let h = goal.1 valid fine in ((omega only (lo,later),h.0),h.1))
+
+-- The paused engine step takes a real RDY observation. No prior frozen
+-- register state or separate running-instruction hypothesis is needed.
+steps : (net : net-Net) (ts : List ℕ) (cases : ℕ → Case) (cpu : Pads) →
+  Lawful net cpu 57 → Board cpu 57 → CheckedAll net ts cases → Select cases →
+  Core cpu (Boundary cpu 9 (R net ts cpu))
+steps net ts cases cpu law board checked select =
+  (λ c t b off.
+    let r = b.1 in let q = r.0 in let x = r.1 in let old_ = r.2 in let s = r.3 in
+    let h = held net (bank ts) q x s r.4 in
+    let stable = (r.5 s.tab (ext-refl s.tab)).1 old_ (λ v low. refl) in
+    let p = pause net cpu 57 t q x old_ s h.0 law board (omega only b.0.0)
+      off h.1 stable.0 r.6 in
+    let next : R net ts cpu c (t + 1) =
+      (q,x,old_,h.0,h.2,λ u e. r.5 u (ext-trans s.tab h.0.tab u h.1.2 e),p.1) in
+    ((omega only b.0.0,sync net ts cpu 57 (t + 1) c law board (omega only b.0.0) next),next),
+   λ c t b go. commit net ts cpu c t b.0.0 (active net ts cases cpu 9 law board checked select c t b go))
+
+first : (cpu : Pads) → Ready cpu 0 → Open cpu →
+  ((n : ℕ) → n ≤ 11 → pin cpu n 1156 ≡ true) →
+  (i : ℕ) → i ≤ 11 → Ready cpu i
+first cpu start open_ reads zero small = start
+first cpu start open_ reads (suc i) small =
+  let next = first cpu start open_ reads i (omega only small) in
+  let dir = reads (i + 1) (omega only small) in
+  subst (Ready cpu) omega (open_ i next (grind_qf only dir))
+
+opening : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (cpu : Pads) →
+  Clock rom keys c d cpu → Code rom → Ready cpu 0 → Open cpu →
+  ((n : ℕ) → n ≤ 11 → pin cpu n 1156 ≡ true) →
+  (i : ℕ) → i < 18 → Ready cpu i
+opening rom keys c d cpu clock code start open_ reads i lt =
+  let b = bus rom keys in let r = run Machine b 4 c d in
+  let z = (step Machine b r.0 r.1).1.beam in
+  let w = written rom keys c d code clock.0 0 omega in
+  let t : release z ≡ 12 = omega only (w.2,w.3,clock.1) in
+  let live = clock.2 0 omega in
+  let parts : (i ≤ 11) ⊎ ((i ≡ 12) ⊎ (13 ≤ i)) = omega in
+  elim parts [
+    inl early ↦ first cpu start open_ reads i early
+  | inr later ↦ elim later [
+      inl at ↦ ap (λ k. cpu k 89) (omega only (t,at)) ∙ live.1
+    | inr after ↦ ap (λ k. cpu k 89) (omega only (t,after)) ∙ live.2 omega (i - 13) (omega only lt) ] ]
+
+-- All coordinates are taken from a single vector-phase trace. The final
+-- record equality is definitional for Broadcast.registers (cpu 5).
+pub resume : (net : net-Net) (ts : List ℕ) (cases : ℕ → Case)
+  (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (v : Pads) →
+  let cpu = λ (i : ℕ). v (i + 9) in
+  Drive v → Origin v → Timing cpu → Board cpu 3 → Lawful net cpu 57 →
+  CheckedAll net ts cases → Select cases → Row ts 208 cells →
+  Code rom → Reply rom cpu → Open cpu → Clock rom keys c d cpu →
+  ((n : ℕ) → n ≤ 11 → pin cpu n 1156 ≡ true) →
+  state (λ k. old (cpu 5) (rv k)) ≡ initial c →
+  let q = run Machine (bus rom keys) 1028 c d in R net ts cpu q.0 q.1.beam.now
+resume net ts cases rom keys c d v physical start timed pins law checked select row
+    code values open_ clock reads registers =
+  let cpu = λ (i : ℕ). v (i + 9) in
+  let die : Drive cpu = λ i.
+    subst (Chip switches (v (i + 9))) (ap v omega) (physical (i + 9)) in
+  let good = opening rom keys c d cpu clock code start.0.2.2 open_ reads in
+  let given : Given cpu =
+    (timed,pins,good,entry v physical start,
+     (rom,(code.0,code.1,code.2,code.3,code.4,code.5),
+       (code.6,code.7,code.8,code.9,code.10,code.11),values)) in
+  let board : Board cpu 57 = λ k le. pins k (omega only le) in
+  let bit = opcode cpu die given in
+  let goal = initialize net ts cases cpu 57 16 (initial c) (old (cpu 5)) 208 (Branch Bne) cells
+    law board omega checked select (bit.0,bit.1,bit.2)
+    registers (sym bit.3) refl row size small (wires cpu die given) in
+  let b = Boundary cpu 9 (R net ts cpu) in
+  let machine : System rom cpu b = (code,values,open_,steps net ts cases cpu law board checked select) in
+  (complete rom keys c d cpu b machine clock
+    (commit net ts cpu (initial c) 16 omega goal) (good 16 omega)).1

@@ -1,0 +1,200 @@
+//! Check an arbitrary symbolic path, every hold, and every successor column.
+#![targets("x86_64-linux")]
+
+use engine::{Bdd, drive, negate, cut};
+use engine::net::{Block, Net};
+use engine::run::Plan;
+use engine::settle::Pair;
+use bridge::{Book, Cut, call};
+use fixed::{START, REGISTERS, CODES};
+use matrix::wait;
+ghost { from Rattle.engine.specs use Table, Ok as Valid };
+ghost { from Rattle.engine.specs.Settle use Pairs, Sound, Fits };
+ghost { from Rattle.bridge.specs use stop };
+ghost { from Rattle.fixed.specs use at, template };
+ghost { from Rattle.txs.specs use Row };
+
+#[derive(Drop)]
+pub struct Clock {
+    pub addr: Vec<usize>,
+    pub write: bool,
+    pub data: Vec<usize>,
+}
+
+#[derive(Drop)]
+pub struct Sheet {
+    pub byte: usize,
+    pub q: usize,
+    pub cells: Vec<usize>,
+    pub a1: Vec<usize>,
+    pub d1: Vec<usize>,
+    pub later: Vec<Clock>,
+    pub exit: Cut,
+}
+
+#[total]
+fn fits(b: &Block) -> bool
+    ensures { result ≡ true → Fits b.now }
+{
+    for c in &b.channels {
+        if c.a >= b.nodes.len() { return false; }
+        if c.b >= b.nodes.len() { return false; }
+    }
+    true
+}
+
+#[total]
+fn sound(net: &Net) -> bool
+    ensures { result ≡ true → Sound net.now }
+{
+    for b in &net.blocks {
+        if !fits(b) { return false; }
+    }
+    true
+}
+
+#[total]
+fn covers(m: &Bdd, x: &[Pair]) -> bool
+    ensures { result ≡ true → Pairs m.now.nodes x.now }
+{
+    if m.nodes.len() == 0 { return false; }
+    for p in x {
+        if p.zero / 2 >= m.nodes.len() { return false; }
+        if p.one / 2 >= m.nodes.len() { return false; }
+    }
+    true
+}
+
+#[total]
+fn table(m: &Bdd) -> bool
+    ensures { result ≡ true → Table m.now.nodes }
+{
+    if m.nodes.len() == 0 { return false; }
+    let z = m.nodes[0];
+    if z.var != 0 { return false; }
+    if z.lo != 0 { return false; }
+    if z.hi != 0 { return false; }
+    for i in 1..m.nodes.len() {
+        let n = m.nodes[i];
+        if n.lo / 2 >= i { return false; }
+        if n.hi / 2 >= i { return false; }
+    }
+    true
+}
+
+#[total]
+fn valid(m: &Bdd) -> bool
+    ensures { result ≡ true → Valid m.now }
+{
+    if !table(m) { return false; }
+    if m.nodes.len() == 0 { return false; }
+    if m.next.len() != m.nodes.len() { return false; }
+    for e in &m.memo {
+        if e.a != 0 { return false; }
+        if e.b != 0 { return false; }
+        if e.r != 0 { return false; }
+    }
+    true
+}
+
+#[total]
+fn exact(a: &[usize], b: &[usize]) -> bool
+    ensures { result ≡ true → a.now ≡ b.now }
+{
+    if a.len() != b.len() { return false; }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false; }
+    }
+    true
+}
+
+#[total]
+fn row(ts: &[usize], byte: usize, xs: &[usize]) -> bool
+    requires { byte < 256 }
+    ensures { result ≡ true → Row ts.now byte xs.now }
+{
+    if xs.len() != 1725 { return false; }
+    let start = byte * 1725;
+    let end = start + 1725;
+    if end > ts.len() { return false; }
+    exact(&ts[start..end], xs)
+}
+
+
+#[total]
+fn pair(rs: &[usize], v: usize) -> Pair
+    ensures { result ≡ at rs.now v }
+{
+    if v == 0 { return Pair { zero: 1, one: 1 }; }
+    let r = cut::lit(rs, v);
+    Pair { zero: negate(r), one: r }
+}
+
+#[total]
+fn cover(rs: &[usize], map: &[usize]) -> Vec<Pair>
+    ensures { result ≡ template rs.now map.now }
+{
+    let mut out: Vec<Pair> = Vec::new();
+    for v in map {
+        out.push(pair(rs, *v));
+    }
+    out
+}
+
+
+
+#[total]
+fn layout(b: &Book, t: &Sheet) -> bool
+    ensures is { result ≡ true → specs.Layout b.now t.now }
+{
+    if t.byte >= 256 { return false; }
+    if t.cells.len() != 1725 { return false; }
+    if t.later.len() > 13 { return false; }
+    if !exact(&b.registers, &REGISTERS) { return false; }
+    if !exact(&b.codes, &CODES) { return false; }
+    row(&b.templates, t.byte, &t.cells)
+}
+
+#[total]
+fn remaining(mut m: Bdd, x: Vec<Pair>, net: &Net, p: &Plan, b: &Book, t: &Sheet, rest: &[Clock]) -> bool
+    requires ok { Valid m }
+    requires start { Pairs m.nodes x }
+    requires net { Sound net.now }
+    ensures is { result ≡ true → specs.Path net.now b.now t.now rest.now (stop m.nodes x) }
+{
+    if rest.len() == 0 { return wait(m, x, net, p, t.q, b, &t.exit, 3); }
+    let cycle = drive::whole(&rest[0].addr, &rest[0].data, rest[0].write, false);
+    let y = match call(&mut m, net, p, t.q, x, &cycle) {
+        Some(next) => next,
+        None => return false,
+    };
+    remaining(m, y, net, p, b, t, &rest[1..])
+}
+
+#[total]
+fn first(mut m: Bdd, x: Vec<Pair>, net: &Net, p: &Plan, b: &Book, t: &Sheet) -> bool
+    requires ok { Valid m }
+    requires start { Pairs m.nodes x }
+    requires net { Sound net.now }
+    ensures is { result ≡ true → specs.Body net.now b.now t.now (stop m.nodes x) }
+{
+    let pin = drive::tip(&t.a1, &t.d1);
+    let y = match call(&mut m, net, p, t.q, x, &pin) {
+        Some(started) => started,
+        None => return false,
+    };
+    remaining(m, y, net, p, b, t, &t.later)
+}
+
+#[total]
+pub fn verify(net: &Net, p: &Plan, b: &Book, t: &Sheet, m: Bdd) -> bool
+    ensures is { result ≡ true → specs.Proved net.now b.now t.now m.nodes }
+{
+    if !sound(net) { return false; }
+    if !layout(b, t) { return false; }
+    if !valid(&m) { return false; }
+    if t.q / 2 >= m.nodes.len() { return false; }
+    let x = cover(&START, &t.cells);
+    if !covers(&m, &x) { return false; }
+    first(m, x, net, p, b, t)
+}

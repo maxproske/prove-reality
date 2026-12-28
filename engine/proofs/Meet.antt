@@ -1,0 +1,364 @@
+-- One block's step: from the nine answers to a smaller table.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, [], cond, eqb, ltb, leb, false, true, length, not, refl, inl, inr, ℕ,
+    ◌+◌, ◌/◌, ◌%◌, ◌-◌, ◌<◌, ◌≤◌, ◌&&◌, ◌||◌, ◌∷◌, ◌++◌, ◌≡◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or, get_elem?, set, lengths, get_or-eq_default, get_or-append, get_or-append_right
+from Rattle.engine.types use Node, net-Channel, net-Level, net-Keep, net-Block, net-Net, settle-Pair
+from Rattle.engine.specs use Env, den, In, Ext, neg, Table, Both, Either
+from Rattle.engine.specs.Law use
+  Wire, Link, Walk, Joined, stores, pulled, big, node, Low, High, Had, Settled, Levels, Kept, Chip
+from Rattle.engine.specs.Settle use
+    any, pair, level, gates, at, Refs, Pairs, Fits, surely, bring, start, Reached, row, Answers,
+    Judged, Obeys, Follows, Allows, Covers, Rows, Charge, Meets, Sure
+from Rattle.engine.crate.proofs.Table use neg-den, zero-den, ext-trans, ext-refl, neg-half
+from Rattle.engine.crate.proofs.Spread use item, set-at, refs-ext, pairs-ext
+from Rattle.engine.crate.proofs.Answer use reached-ext
+from Rattle.engine.crate.proofs.Judge use Seen, zero-bit, one-bit, joined-mono, charge
+
+pub cell-is : (s : List (List ℕ)) (k i x : ℕ) (r : List ℕ) →
+  get_elem? s k ≡ Some r → get_elem? r i ≡ Some x → x ≡ row s k i
+cell-is s k i x r h g = sym (ap (λ q. get_or q i 0) (item s k [] r h) ∙ item r i 0 x g)
+
+pub cell-short : (s : List (List ℕ)) (k i : ℕ) (r : List ℕ) →
+  get_elem? s k ≡ Some r → length r ≤ i → 0 ≡ row s k i
+cell-short s k i r h g = sym (ap (λ q. get_or q i 0) (item s k [] r h) ∙ get_or-eq_default r 0 g)
+
+pub cell-none : (s : List (List ℕ)) (k i : ℕ) → length s ≤ k → 0 ≡ row s k i
+cell-none s k i g = sym (ap (λ q. get_or q i 0) (get_or-eq_default s [] g))
+
+pub charge-ext : (t u : List Node) (r d s c : ℕ) → Ext t u → In t r → In t d → In t s → In t c →
+  Charge t r d s c → Charge u r d s c
+charge-ext t u r d s c e hr hd hs hc h env =
+  grind only (h env,e.1 r hr env,e.1 d hd env,e.1 s hs env,e.1 c hc env)
+
+pub either-ext : (t u : List Node) (r a b : ℕ) → Ext t u → In t r → In t a → In t b → Either t r a b → Either u r a b
+either-ext t u r a b e hr ha hb h env = grind only (h env,e.1 r hr env,e.1 a ha env,e.1 b hb env)
+
+pub judged : (u : List Node) (s : List (List ℕ)) (i a z h up one n0 : ℕ) →
+  Charge u a (row s 7 i) (row s 4 i) (row s 5 i) → Charge u z (row s 1 i) (row s 2 i) a →
+  Charge u h (row s 8 i) (row s 4 i) (row s 6 i) → Either u up (row s 3 i) h →
+  n0 ≡ neg (row s 0 i) → Both u one n0 up → Judged u s i (record { zero = z; one = one })
+judged u s i a z h up one n0 ha hz hh hup hn hone env =
+  let n = ap (den env u) hn ∙ neg-den env u (row s 0 i) in
+  (hz env ∙ ap (λ q. den env u (row s 1 i) || (not (den env u (row s 2 i)) && q)) (ha env),
+   hone env ∙ ap (λ q. q && den env u up) n ∙
+     ap (λ q. not (den env u (row s 0 i)) && q) (hup env ∙ ap (λ q. den env u (row s 3 i) || q) (hh env)))
+
+pub covers-ext : (env : Env) (t u : List Node) (w : List settle-Pair) (y : Wire) → Ext t u → Pairs t w →
+  Covers env t w y → Covers env u w y
+covers-ext env t u w y e p h n = pick (y n) (h n)
+  where
+    pick : (b : Bool) → den env t (cond b (pair w n).one (pair w n).zero) ≡ true →
+      den env u (cond b (pair w n).one (pair w n).zero) ≡ true
+    pick true g = e.1 (pair w n).one (p n).1 env ∙ g
+    pick false g = e.1 (pair w n).zero (p n).0 env ∙ g
+
+two : (b : Bool) (f g : Bool) → f ≡ true → g ≡ true → f && g ≡ true
+two b f g hf hg = grind only (hf,hg)
+
+pub meets-none : (t : List Node) (w : List settle-Pair) (n : ℕ) (p : settle-Pair) → Meets t t w w n p
+meets-none t w n p env y h a = h
+
+pub meets-set : (t t1 u : List Node) (w : List settle-Pair) (n z o : ℕ) (old p : settle-Pair) →
+  Ext t t1 → Ext t1 u → Pairs t w → In t p.zero → In t p.one → In t1 z → n < length w →
+  get_elem? w n ≡ Some old → Both t1 z old.zero p.zero → Both u o old.one p.one →
+  Meets t u w (set w n (record { zero = z; one = o })) n p
+meets-set t t1 u w n z o old p e f hw hz ho hz1 hn is bz bo env y h a k =
+  let new : settle-Pair = record { zero = z; one = o } in
+  let q = pair w n in
+  let q-is : q ≡ old = item w n any old is in
+  let both-zero : den env u z ≡ den env t q.zero && den env t p.zero =
+    f.1 z hz1 env ∙ bz env ∙ ap (λ r. den env t1 r.zero && den env t1 p.zero) (sym q-is) ∙
+      grind only (e.1 q.zero (hw n).0 env,e.1 p.zero hz env) in
+  let g = ext-trans t t1 u e f in
+  let both-one : den env u o ≡ den env t q.one && den env t p.one =
+    bo env ∙ ap (λ r. den env u r.one && den env u p.one) (sym q-is) ∙
+      grind only (g.1 q.one (hw n).1 env,g.1 p.one ho env) in
+  let here : (b : Bool) → den env t (cond b q.one q.zero) ≡ true → den env t (cond b p.one p.zero) ≡ true →
+      den env u (cond b o z) ≡ true =
+    λ b. bool-case (λ b. den env t (cond b q.one q.zero) ≡ true → den env t (cond b p.one p.zero) ≡ true →
+        den env u (cond b o z) ≡ true) (λ i j. both-one ∙ two true _ _ i j) (λ i j. both-zero ∙ two true _ _ i j) b in
+  let there = covers-ext env t u w y g hw h in
+  let split : (s : Bool) → eqb k n ≡ s → den env u (cond (y k) (cond s new (pair w k)).one (cond s new (pair w k)).zero) ≡ true =
+    λ s. bool-case (λ s. eqb k n ≡ s → den env u (cond (y k) (cond s new (pair w k)).one (cond s new (pair w k)).zero) ≡ true)
+      (λ same. let kn : k ≡ n = grind only same in
+        subst (λ m. den env u (cond (y m) o z) ≡ true) (sym kn) (here (y n) (h n) a))
+      (λ diff. there k) s in
+  subst (λ r. den env u (cond (y k) r.one r.zero) ≡ true) (sym (set-at w n k new any hn)) (split (eqb k n) refl)
+  where
+    bool-case : (P : Bool → Type 0) → P true → P false → (b : Bool) → P b
+    bool-case P t f true = t
+    bool-case P t f false = f
+
+pub pairs-set : (t : List Node) (w : List settle-Pair) (i : ℕ) (r : settle-Pair) → i < length w → Pairs t w →
+  In t r.zero → In t r.one → Pairs t (set w i r)
+pairs-set t w i r h refs z o k =
+  subst (λ q. In t q.zero × In t q.one) (sym (set-at w i k r any h)) (split (eqb k i))
+  where
+    split : (b : Bool) → In t (cond b r (pair w k)).zero × In t (cond b r (pair w k)).one
+    split true = (z,o)
+    split false = refs k
+
+pub joined-in : (b : net-Block) (on : Wire) (i j : ℕ) (hs : List ℕ) → Fits b → i < length b.nodes →
+  Walk b on i j hs → j < length b.nodes
+joined-in b on i j [] f h g = subst (λ n. n < length b.nodes) g h
+joined-in b on i j (n ∷ hs) f h g =
+  let l = g.0 in let q = f l.0 l.1 l.2 in
+  let there : n < length b.nodes = elim l.5 [
+      inl e ↦ subst (λ m. m < length b.nodes) e.1 q.1
+    | inr e ↦ subst (λ m. m < length b.nodes) e.1 q.0 ] in
+  joined-in b on n j hs f there g.1
+
+known-low : (env : Env) (t : List Node) (w : List settle-Pair) (y : Wire) (g : ℕ) → Covers env t w y →
+  den env t (pair w g).one ≡ false → y g ≡ false
+known-low env t w y g h off = pick (y g) (h g)
+  where
+    pick : (b : Bool) → den env t (cond b (pair w g).one (pair w g).zero) ≡ true → b ≡ false
+    pick true k = absurd (grind only (off,k))
+    pick false k = refl
+
+known-high : (env : Env) (t : List Node) (w : List settle-Pair) (y : Wire) (g : ℕ) → Covers env t w y →
+  den env t (pair w g).zero ≡ false → y g ≡ true
+known-high env t w y g h off = pick (y g) (h g)
+  where
+    pick : (b : Bool) → den env t (cond b (pair w g).one (pair w g).zero) ≡ true → b ≡ true
+    pick true k = refl
+    pick false k = absurd (grind only (off,k))
+
+-- A gate that is surely high is high, and one that is high possibly is.
+sure-on : (env : Env) (t : List Node) (w : List settle-Pair) (y : Wire) → Covers env t w y → (g : ℕ) →
+  gates env t w true g ≡ true → y g ≡ true
+sure-on env t w y h g k = known-high env t w y g h (grind only (neg-den env t (pair w g).zero,k))
+
+may-on : (env : Env) (t : List Node) (w : List settle-Pair) (y : Wire) → Covers env t w y → (g : ℕ) →
+  y g ≡ true → gates env t w false g ≡ true
+may-on env t w y h g k = subst (λ b. den env t (cond b (pair w g).one (pair w g).zero) ≡ true) k (h g)
+
+flag-true : (b : Bool) (env : Env) (t : List Node) → Table t → den env t (cond b 1 0) ≡ b
+flag-true true env t h = (zero-den env t h).1
+flag-true false env t h = (zero-den env t h).0
+
+or-split : (a b : Bool) → a || b ≡ true → (a ≡ true) ⊎ (b ≡ true)
+or-split true b h = inl refl
+or-split false b h = inr h
+
+not-true : (b : Bool) → (b ≡ true → ⊥) → b ≡ false
+not-true true h = absurd (h refl)
+not-true false h = refl
+
+-- A member that can't bring the level wasn't at it, and it stores.
+kept-high : (env : Env) (t : List Node) (v : List settle-Pair) (x : Wire) (b : net-Block) (j : ℕ) → Table t →
+  Covers env t v x → den env t (cond (stores b j) (pair v (node b j)).zero 1) ≡ false → Had b x true j
+kept-high env t v x b j h cv off = pick (stores b j) refl off
+  where
+    pick : (s : Bool) → stores b j ≡ s → den env t (cond s (pair v (node b j)).zero 1) ≡ false → Had b x true j
+    pick true e k = (e,known-high env t v x (node b j) cv k)
+    pick false e k = absurd (grind only ((zero-den env t h).1,k))
+
+kept-low : (env : Env) (t : List Node) (v : List settle-Pair) (x : Wire) (b : net-Block) (j : ℕ) → Table t →
+  Covers env t v x → den env t (cond (stores b j) (pair v (node b j)).one 1) ≡ false → Had b x false j
+kept-low env t v x b j h cv off = pick (stores b j) refl off
+  where
+    pick : (s : Bool) → stores b j ≡ s → den env t (cond s (pair v (node b j)).one 1) ≡ false → Had b x false j
+    pick true e k = (e,known-low env t v x (node b j) cv k)
+    pick false e k = absurd (grind only ((zero-den env t h).1,k))
+
+start-small : (b : net-Block) (v : List settle-Pair) (k j : ℕ) → (k ≡ 5) ⊎ (k ≡ 6) → 2 ≤ j → big b j ≡ false →
+  start b v k j ≡ bring b v k j
+start-small b v k j hk hj hb = grind only (hk,hj,hb)
+
+start-large : (b : net-Block) (v : List settle-Pair) (k j : ℕ) → (k ≡ 7) ⊎ (k ≡ 8) → 2 ≤ j → big b j ≡ true →
+  start b v k j ≡ bring b v k j
+start-large b v k j hk hj hb = grind only (hk,hj,hb)
+
+seen : (env : Env) (b : net-Block) (t : List Node) (v w : List settle-Pair) (s : List (List ℕ)) (x y : Wire) (i : ℕ) →
+  Table t → Fits b → i < length b.nodes → 2 ≤ i → Answers b t v w s 9 → Covers env t v x → Covers env t w y → Seen b x y i
+seen env b t v w s x y i ht f hi hi2 h cv cw =
+  let q = λ (k : ℕ). den env t (row s k i) in
+  let inside = λ (j : ℕ) (g : Joined b y i j). joined-in b y i j g.0 f hi g.1 in
+  let may = λ (j : ℕ) (g : Joined b y i j). joined-mono b y (gates env t w false) (may-on env t w y cw) i j g in
+  let must = λ (j : ℕ) (g : Joined b (gates env t w true) i j). joined-mono b (gates env t w true) y (sure-on env t w y cw) i j g in
+  let absent : (k j : ℕ) → k < 9 → surely k ≡ false → q k ≡ false → Joined b y i j → den env t (start b v k j) ≡ false =
+    λ k j lt hs off g. not-true (den env t (start b v k j)) (λ lit.
+      let g2 = subst (λ z. Joined b (gates env t w z) i j) (sym hs) (may j g) in
+      let on = ((h k lt).1 env i).1 j (inside j g) g2 lit in absurd (grind only (off,on))) in
+  record {
+    s0 = q 0; p0 = q 1; s1 = q 2; p1 = q 3; sb = q 4;
+    c = λ b. cond b (q 6) (q 5);
+    d = λ b. cond b (q 8) (q 7);
+    low = λ lit. let r = ((h 0 omega).1 env i).0 lit in
+      let z : r.0 ≡ 0 = zero-only env t r.0 ht r.2 in subst (λ j. Joined b y i j) z (must r.0 r.1);
+    lows = λ g. ((h 1 omega).1 env i).1 0 (omega hi) (may 0 g) (zero-den env t ht).1;
+    high = λ lit. let r = ((h 2 omega).1 env i).0 lit in
+      (r.0,must r.0 r.1,source r.0 (sym (flag-true (eqb r.0 1 || pulled b r.0) env t ht) ∙ r.2));
+    highs = λ g. ((h 3 omega).1 env i).1 g.0 (inside g.0 g.1) (may g.0 g.1)
+      (flag-true (eqb g.0 1 || pulled b g.0) env t ht ∙ back g.0 g.2);
+    bus = λ lit. let r = ((h 4 omega).1 env i).0 lit in
+      (r.0,must r.0 r.1,sym (flag-true (big b r.0) env t ht) ∙ r.2);
+    small = λ b1 off j hj g hb. small b1 off j hj g hb absent;
+    large = λ b1 off j hj g hb. large b1 off j hj g hb absent;
+  }
+  where
+    zero-only : (env : Env) (t : List Node) (j : ℕ) → Table t → den env t (start b v 0 j) ≡ true → j ≡ 0
+    zero-only env t zero ht lit = refl
+    zero-only env t (suc j) ht lit = absurd (grind only ((zero-den env t ht).0,lit))
+    source : (j : ℕ) → eqb j 1 || pulled b j ≡ true → (j ≡ 1) ⊎ (pulled b j ≡ true)
+    source j lit = elim (or-split (eqb j 1) (pulled b j) lit) [ inl e ↦ inl (grind only e) | inr e ↦ inr e ]
+    back : (j : ℕ) → (j ≡ 1) ⊎ (pulled b j ≡ true) → eqb j 1 || pulled b j ≡ true
+    back j h = elim h [ inl e ↦ grind only e | inr e ↦ grind only e ]
+    Absent : Type 0
+    Absent = (k j : ℕ) → k < 9 → surely k ≡ false → den env t (row s k i) ≡ false → Joined b y i j →
+      den env t (start b v k j) ≡ false
+    small : (b1 : Bool) → cond b1 (den env t (row s 6 i)) (den env t (row s 5 i)) ≡ false → (j : ℕ) → 2 ≤ j →
+      Joined b y i j → big b j ≡ false → Absent → Had b x (not b1) j
+    small true off j hj g hb a = kept-low env t v x b j ht cv
+      (ap (den env t) (sym (start-small b v 6 j (inr refl) hj hb)) ∙ a 6 j omega refl off g)
+    small false off j hj g hb a = kept-high env t v x b j ht cv
+      (ap (den env t) (sym (start-small b v 5 j (inl refl) hj hb)) ∙ a 5 j omega refl off g)
+    large : (b1 : Bool) → cond b1 (den env t (row s 8 i)) (den env t (row s 7 i)) ≡ false → (j : ℕ) → 2 ≤ j →
+      Joined b y i j → big b j ≡ true → Absent → Had b x (not b1) j
+    large true off j hj g hb a = kept-low env t v x b j ht cv
+      (ap (den env t) (sym (start-large b v 8 j (inr refl) hj hb)) ∙ a 8 j omega refl off g)
+    large false off j hj g hb a = kept-high env t v x b j ht cv
+      (ap (den env t) (sym (start-large b v 7 j (inl refl) hj hb)) ∙ a 7 j omega refl off g)
+
+-- The law's level is one that the judged pair allows.
+pub allowed : (env : Env) (b : net-Block) (t : List Node) (v w : List settle-Pair) (s : List (List ℕ)) (x y : Wire) (i : ℕ)
+  (p : settle-Pair) → Table t → Fits b → i < length b.nodes → 2 ≤ i → Answers b t v w s 9 → Covers env t v x → Covers env t w y →
+  Settled b x y i → Judged t s i p → den env t (cond (y (node b i)) p.one p.zero) ≡ true
+unfolding seen
+allowed env b t v w s x y i p ht f hi hi2 h cv cw law j = pick (y (node b i)) refl
+  where
+    pick : (l : Bool) → y (node b i) ≡ l → den env t (cond l p.one p.zero) ≡ true
+    pick true at = (j env).1 ∙ one-bit b x y i (seen env b t v w s x y i ht f hi hi2 h cv cw) law at
+    pick false at = (j env).0 ∙ zero-bit b x y i (seen env b t v w s x y i ht f hi hi2 h cv cw) law at
+
+pub answers-ext : (b : net-Block) (t u : List Node) (v w : List settle-Pair) (s : List (List ℕ)) (n : ℕ) → Table t →
+  Ext t u → Pairs t v → Pairs t w → Answers b t v w s n → Answers b u v w s n
+answers-ext b t u v w s n ht e pv pw h k lt = reached-ext b t u v w k (get_or s k []) ht e pv pw (h k lt)
+
+pub answers-push : (b : net-Block) (t : List Node) (v w : List settle-Pair) (s : List (List ℕ)) (r : List ℕ) (n : ℕ) →
+  length s ≡ n → Answers b t v w s n → Reached b t v w n r → Answers b t v w (s ++ [ r ]) (n + 1)
+answers-push b t v w s r n len h new k lt =
+  let cases : (k < n) ⊎ (k ≡ n) = omega in
+  elim cases [
+    inl less ↦ subst (Reached b t v w k) (sym (get_or-append s [ r ] [] k (omega (len,less)))) (h k less)
+  | inr now ↦
+      let none : k - length s ≡ 0 = omega (len,now) in
+      let at : get_or (s ++ [ r ]) k [] ≡ r =
+        get_or-append_right s [ r ] [] k (omega (len,now)) ∙ ap (λ i. get_or [ r ] i []) none in
+      subst (Reached b t v w k) (sym at) (subst (λ m. Reached b t v w m r) (sym now) new) ]
+
+pub answers-rows : (b : net-Block) (t : List Node) (v w : List settle-Pair) (s : List (List ℕ)) (n : ℕ) → Table t →
+  length s ≡ n → Answers b t v w s n → Rows t s
+answers-rows b t v w s n ht len h k i =
+  let cases : (k < n) ⊎ (n ≤ k) = omega in
+  elim cases [
+    inl lt ↦ (h k lt).0 i
+  | inr ge ↦ subst (In t) (cell-none s k i (omega (len,ge))) (omega (zero-den (λ n. false) t ht).2) ]
+
+pub follows-refl : (t u : List Node) (v w : List settle-Pair) (law : Wire → Wire → Type 0) → Ext t u → Pairs t w →
+  Follows t u v w w law
+follows-refl t u v w law e pw env x y cv cw l = covers-ext env t u w y e pw cw
+
+pub follows-trans : (t u z : List Node) (v w w2 w3 : List settle-Pair) (law : Wire → Wire → Type 0) → Ext t u → Pairs t v →
+  Follows t u v w w2 law → Follows u z v w2 w3 law → Follows t z v w w3 law
+follows-trans t u z v w w2 w3 law e pv f g env x y cv cw l =
+  g env x y (covers-ext env t u v x e pv cv) (f env x y cv cw l) l
+
+-- One judged node.
+pub follows-node : (b : net-Block) (t t1 t2 u : List Node) (v w0 w w2 : List settle-Pair) (s : List (List ℕ)) (i n : ℕ) (p : settle-Pair) →
+  Ext t t1 → Ext t1 t2 → Ext t2 u → Table t1 → Pairs t v → Pairs t w0 → Pairs t1 w → Fits b → i < length b.nodes → 2 ≤ i → n ≡ node b i →
+  Answers b t1 v w0 s 9 → Judged t2 s i p → Meets t2 u w w2 n p → Table t2 → Follows t t1 v w0 w (Obeys b) → Follows t u v w0 w2 (Obeys b)
+follows-node b t t1 t2 u v w0 w w2 s i n p e e1 e2 ht pv pw0 pw f hi hi2 hn a j m ht2 h env x y cv cw l =
+  let g = ext-trans t t1 t2 e e1 in
+  let a2 = answers-ext b t1 t2 v w0 s 9 ht e1 (pairs-ext t t1 v e pv) (pairs-ext t t1 w0 e pw0) a in
+  let ok = allowed env b t2 v w0 s x y i p ht2 f hi hi2 a2 (covers-ext env t t2 v x g pv cv) (covers-ext env t t2 w0 y g pw0 cw)
+    (l i hi2 hi) j in
+  m env y (covers-ext env t1 t2 w y e1 pw (h env x y cv cw l))
+    (subst (λ k. den env t2 (cond (y k) p.one p.zero) ≡ true) (sym hn) ok)
+
+pub sure-start : (t : List Node) (w : List settle-Pair) (ls : List net-Level) → Sure t 1 w ls 0
+sure-start t w ls env y h lit k l lt is = absurd omega
+
+pub sure-next : (t u : List Node) (w : List settle-Pair) (ls : List net-Level) (r r2 n c : ℕ) (l : net-Level) → Ext t u →
+  Pairs t w → In t r → get_elem? ls n ≡ Some l → c ≡ neg (cond l.high (pair w l.node).zero (pair w l.node).one) →
+  Both u r2 r c → Sure t r w ls n → Sure u r2 w ls (n + 1)
+sure-next t u w ls r r2 n c l e pw hr is hc hb h env y cw lit k l2 lt at =
+  let q = pair w l.node in
+  let both : (den env u r ≡ true) × (den env u c ≡ true) = split-and (den env u r) (den env u c) (sym (hb env) ∙ lit) in
+  let old : Covers env t w y = back in
+  let cases : (k < n) ⊎ (k ≡ n) = omega in
+  elim cases [
+    inl less ↦ h env y old (sym (e.1 r hr env) ∙ both.0) k l2 less at
+  | inr now ↦
+      let same : l2 ≡ l = grind only (at,is,now) in
+      let off : den env u (cond l.high q.zero q.one) ≡ false =
+        grind only (neg-den env u (cond l.high q.zero q.one),both.1,hc) in
+      ap (λ z. y z.node) same ∙ level-of l.high refl off ∙ ap (λ z. z.high) (sym same) ]
+  where
+    split-and : (a b : Bool) → a && b ≡ true → (a ≡ true) × (b ≡ true)
+    split-and true b h = (refl,h)
+    split-and false b h = absurd (grind only h)
+    pick : (n : ℕ) (b : Bool) → den env u (cond b (pair w n).one (pair w n).zero) ≡ true →
+      den env t (cond b (pair w n).one (pair w n).zero) ≡ true
+    pick n true g = sym (e.1 (pair w n).one (pw n).1 env) ∙ g
+    pick n false g = sym (e.1 (pair w n).zero (pw n).0 env) ∙ g
+    back : Covers env t w y
+    back n = pick n (y n) (cw n)
+    level-of : (b : Bool) → l.high ≡ b → den env u (cond b (pair w l.node).zero (pair w l.node).one) ≡ false → y l.node ≡ b
+    level-of true e2 off = known-high env u w y l.node cw off
+    level-of false e2 off = known-low env u w y l.node cw off
+
+abbrev pub keep-pair : Bool → ℕ → settle-Pair
+keep-pair h c = cond h (record { zero = neg c; one = 1 }) (record { zero = 1; one = neg c })
+
+-- One keeper loop.
+pub follows-kept : (k : net-Keep) (t t1 t2 t3 u : List Node) (v w w2 : List settle-Pair) (a b c : ℕ) (p : settle-Pair) →
+  Ext t t1 → Ext t1 t2 → Ext t2 t3 → Ext t3 u → Pairs t v → Pairs t w → In t1 a → Table t3 → In t2 b →
+  Sure t1 a v k.before (length k.before) → Sure t2 b w k.after (length k.after) → Both t3 c a b →
+  p ≡ keep-pair k.high c →
+  Meets t3 u w w2 k.node p → Follows t u v w w2 (Kept k)
+follows-kept k t t1 t2 t3 u v w w2 a b c p e e1 e2 e3 pv pw ha ht hb sa sb hc hp m env x y cv cw l =
+  let c1 = covers-ext env t t1 v x e pv cv in
+  let g2 = ext-trans t t1 t2 e e1 in
+  let c2 = covers-ext env t t2 w y g2 pw cw in
+  let g3 = ext-trans t t2 t3 g2 e2 in
+  let main : den env t3 (cond (y k.node) p.one p.zero) ≡ true = go (den env t3 c) refl c1 c2 in
+  m env y (covers-ext env t t3 w y g3 pw cw) main
+  where
+    inside : (ls : List net-Level) (j : ℕ) (q : net-Level) → get_elem? ls j ≡ Some q → j < length ls
+    inside [] j q h = absurd (grind h)
+    inside (z ∷ ls) zero q h = omega
+    inside (z ∷ ls) (suc j) q h = omega (inside ls j q h)
+    split-and : (a b : Bool) → a && b ≡ true → (a ≡ true) × (b ≡ true)
+    split-and true b h = (refl,h)
+    split-and false b h = absurd (grind only h)
+    shape : (h z : Bool) → (h ≡ z) ⊎ (den env t3 (neg c) ≡ true) →
+      den env t3 (cond z (keep-pair h c).one (keep-pair h c).zero) ≡ true
+    shape true true h = (zero-den env t3 ht).1
+    shape false false h = (zero-den env t3 ht).1
+    shape true false h = elim h [ inl e ↦ absurd (grind only e) | inr e ↦ e ]
+    shape false true h = elim h [ inl e ↦ absurd (grind only e) | inr e ↦ e ]
+    go : (z : Bool) → den env t3 c ≡ z → Covers env t1 v x → Covers env t2 w y → den env t3 (cond (y k.node) p.one p.zero) ≡ true
+    go z hz c1 c2 = subst (λ q. den env t3 (cond (y k.node) q.one q.zero) ≡ true) (sym hp) (shape k.high (y k.node) (fact z hz))
+      where
+        fact : (z : Bool) → den env t3 c ≡ z → (k.high ≡ y k.node) ⊎ (den env t3 (neg c) ≡ true)
+        fact true hz =
+          let q = split-and (den env t3 a) (den env t3 b) (sym (hc env) ∙ hz) in
+          let on-a : den env t1 a ≡ true = sym ((ext-trans t1 t2 t3 e1 e2).1 a ha env) ∙ q.0 in
+          let on-b : den env t2 b ≡ true = sym (e2.1 b hb env) ∙ q.1 in
+          inl (sym (l (λ j d is. sa env x c1 on-a j d (inside k.before j d is) is)
+            (λ j d is. sb env y c2 on-b j d (inside k.after j d is) is)))
+        fact false hz = inr (neg-den env t3 c ∙ ap not hz)
+
+-- A step sound for part of the chip's law is sound for the chip.
+pub follows-block : (net : net-Net) (q : ℕ) (b : net-Block) (t u : List Node) (v w w2 : List settle-Pair) →
+  get_elem? net.blocks q ≡ Some b → Follows t u v w w2 (Obeys b) → Follows t u v w w2 (Chip net)
+follows-block net q b t u v w w2 is h env x y cv cw l = h env x y cv cw (λ i hi hi2. l.2 q i b is hi hi2)
+
+pub follows-keep : (net : net-Net) (q : ℕ) (k : net-Keep) (t u : List Node) (v w w2 : List settle-Pair) →
+  get_elem? net.keeps q ≡ Some k → Follows t u v w w2 (Kept k) → Follows t u v w w2 (Chip net)
+follows-keep net q k t u v w w2 is h env x y cv cw l = h env x y cv cw (l.3 q k is)

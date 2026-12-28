@@ -1,0 +1,69 @@
+-- Binary and decimal paths share a binary zero test. In decimal
+-- subtraction all four condition flags come from the binary calculation.
+from RattleGenerated.Prelude use Bool, true, false, cond, not, refl, ℕ, ◌≡◌
+from std.Path use ap, ◌∙◌
+from Rattle.cpu.types use Cpu, Adc, Sbc
+from Rattle.cpu.specs.Ops use alu, adc_decimal, adc_binary, sbc_decimal, sbc_binary
+from Rattle.coupled.specs.Lemmas.EngineOne use n8, run
+from Rattle.pure.specs.Lemmas.EngineArithmetic use Bits, total, ripple, inv
+from Rattle.pure.specs.Lemmas.EngineDigits use dec-add, dec-sub, dec-carry, dec-sign, ovf
+from Rattle.pure.specs.Lemmas.EngineAddDecimal use add-decimal
+from Rattle.pure.specs.Lemmas.EngineAddBinary use add-binary
+from Rattle.pure.specs.Lemmas.EngineSubDecimal use sub-decimal
+from Rattle.pure.specs.Lemmas.EngineSubBinary use sub-binary
+from Rattle.pure.specs.Lemmas.EngineDOverflow use decimal-overflow
+from Rattle.pure.specs.Lemmas.EngineWord use is-zero, is-negative
+
+abbrev pub blend : Bool → Bits → Bits → Bits
+blend d a b i = cond d (a i) (b i)
+
+abbrev pub all-clear : Bits → Bool
+all-clear x = run (λ i. not (x i)) 0 8
+
+abbrev pub Effect : Cpu → Bits → Bool → Bool → Bool → Bool → Cpu → Type 0
+Effect c x k z v n r =
+  (n8 x ≡ r.a) × (k ≡ r.carry) × (z ≡ r.zero) × (v ≡ r.overflow) × (n ≡ r.negative) ×
+  (c.x ≡ r.x) × (c.y ≡ r.y) × (c.s ≡ r.s) × (c.irq_off ≡ r.irq_off) × (c.decimal ≡ r.decimal)
+
+select : (c : Cpu) (d e : Bool) (x y : Bits) (k l z v w n o : Bool) (r s : Cpu) →
+  d ≡ e → Effect c x k z v n r → Effect c y l z w o s →
+  Effect c (blend d x y) (cond d k l) z (cond d v w) (cond d n o) (cond e r s)
+select c true true x y k l z v w n o r s eq u q = u
+select c false false x y k l z v w n o r s eq u q = q
+select c true false x y k l z v w n o r s eq u q = absurd (grind only eq)
+select c false true x y k l z v w n o r s eq u q = absurd (grind only eq)
+
+pub acc-plus : (a b : Bits) (k d : Bool) (c : Cpu) (m : ℕ) →
+  n8 a ≡ c.a → n8 b ≡ m → k ≡ c.carry → d ≡ c.decimal →
+  let x = total a b k in let n = dec-sign a b k in
+  Effect c (blend d (dec-add a b k) x)
+    (cond d (dec-carry a b k) (ripple a b k 8)) (all-clear x)
+    (cond d (ovf (a 7) (b 7) n) (ovf (a 7) (b 7) (x 7))) (cond d n (x 7)) (alu Adc c m)
+acc-plus a b k d c m p q u h =
+  let decimal = add-decimal a b k c m p q u in
+  let binary = add-binary a b k c m p q u in
+  let x = total a b k in let n = dec-sign a b k in
+  let z = is-zero x (adc_binary c m).a binary.0 in
+  let over = ap (ovf (a 7) (b 7)) decimal.2 ∙ decimal-overflow a b c m p q in
+  select c d c.decimal (dec-add a b k) x (dec-carry a b k) (ripple a b k 8) (all-clear x)
+    (ovf (a 7) (b 7) n) (ovf (a 7) (b 7) (x 7)) n (x 7) (adc_decimal c m) (adc_binary c m) h
+    (decimal.0,decimal.1,z,over,decimal.2,refl,refl,refl,refl,refl)
+    (binary.0,binary.1,z,binary.2,is-negative x (adc_binary c m).a binary.0,refl,refl,refl,refl,refl)
+
+pub acc-minus : (a b : Bits) (k d : Bool) (c : Cpu) (m : ℕ) →
+  n8 a ≡ c.a → n8 b ≡ m → k ≡ c.carry → d ≡ c.decimal →
+  let x = total a (inv b) k in let cy = ripple a (inv b) k 8 in
+  let v = ovf (a 7) (not (b 7)) (x 7) in
+  Effect c (blend d (dec-sub a b k) x)
+    (cond d cy cy) (all-clear x) (cond d v v) (cond d (x 7) (x 7)) (alu Sbc c m)
+acc-minus a b k d c m p q u h =
+  let decimal = sub-decimal a b k c m p q u in
+  let binary = sub-binary a b k c m p q u in
+  let x = total a (inv b) k in let cy = ripple a (inv b) k 8 in
+  let v = ovf (a 7) (not (b 7)) (x 7) in
+  let z = is-zero x (sbc_binary c m).a binary.0 in
+  let n = is-negative x (sbc_binary c m).a binary.0 in
+  select c d c.decimal (dec-sub a b k) x cy cy (all-clear x) v v (x 7) (x 7)
+    (sbc_decimal c m) (sbc_binary c m) h
+    (decimal,binary.1,z,binary.2,n,refl,refl,refl,refl,refl)
+    (binary.0,binary.1,z,binary.2,n,refl,refl,refl,refl,refl)

@@ -1,0 +1,102 @@
+-- The projection retains precisely the bits observed by the CPU step.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, [], ◌∷◌, true, false, not, cond, length, refl, inl, inr,
+  ℕ, ◌+◌, ◌*◌, ◌-◌, ◌%◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌, None, Some
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or
+from Rattle.engine.types use Node
+from Rattle.engine.specs use Env, den
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use step
+from Rattle.coupled.specs.Lemmas.Processor use Pads, port, Cursor, Log
+from Rattle.coupled.specs.Lemmas.FetchCycle use instant
+from Rattle.coupled.specs.Lemmas.Bound use Fine
+from Rattle.coupled.specs.Lemmas.EngineOne use n8, n13
+from Rattle.coupled.specs.Lemmas.EnginePrior use prior, back
+from Rattle.coupled.specs.Lemmas.EngineState use state, state-same
+from Rattle.coupled.specs.Lemmas.EngineCycle use adr, byt
+from Rattle.coupled.specs.Lemmas.EngineRegisters use rv
+from Rattle.coupled.specs.Lemmas.EngineSeed use operand
+from Rattle.coupled.specs.Lemmas.EngineLift use regs
+from Rattle.coupled.specs.Lemmas.EngineRoute use codes
+from Rattle.coupled.specs.Lemmas.EngineTrail use trace, kind
+from Rattle.universal.specs.Lemmas.EngineUniversal use Case, path
+from Rattle.unified.specs.Lemmas.EngineFits use address-zero, Pure
+from Rattle.packet.specs.Lemmas.EngineView use
+  View, Values, Match, Projection, number, data8
+
+abbrev pub append : View → Env → ℕ → ℕ → ℕ → Log → Log
+append v f t pc zero rest = (t,pc % 8192,None) ∷ rest
+append v f t pc (suc j) rest =
+  let i = suc j in
+  (t + i,number f (v.a i),kind (v.wr i) (data8 f (v.d i))) ∷ rest
+
+abbrev pub events : View → Env → ℕ → ℕ → ℕ → Log
+events v f t pc zero = []
+events v f t pc (suc j) = append v f t pc j (events v f t pc j)
+
+item : (t a b : ℕ) (x y : Bool) (d h : ℕ) (rest : Log) →
+  a ≡ b → x ≡ y → (y ≡ true → d ≡ h) →
+  ((t,a,kind x d) ∷ rest) ≡ ((t,b,kind y h) ∷ rest)
+item t a b x true d h rest same flag equal = grind_qf only (same,flag,equal refl)
+item t a b x false d h rest same flag equal = grind_qf only (same,flag)
+
+event : (l : Case) (v : View) (e f : Env) (t pc : ℕ) →
+  Match l v e f → adr e prior back ≡ pc % 8192 →
+  (i : ℕ) → i < v.n → (rest : Log) →
+  ((t + i,adr e (l.tab i) (l.a i),kind (l.wr i) (byt e (l.tab i) (l.d i))) ∷ rest)
+    ≡ append v f t pc i rest
+event l v e f t pc h start zero small rest =
+  let z = ap (λ tab. adr e tab (l.a 0)) h.3 ∙ ap (adr e prior) h.4 ∙ start in
+  let base : t + 0 ≡ t = omega in
+  ap (λ k. (k,adr e (l.tab 0) (l.a 0),kind (l.wr 0) (byt e (l.tab 0) (l.d 0))) ∷ rest)
+    base ∙
+  item t (adr e (l.tab 0) (l.a 0)) (pc % 8192) (l.wr 0) false
+    (byt e (l.tab 0) (l.d 0)) (byt e (l.tab 0) (l.d 0)) rest z h.5 (λ _. refl)
+event l v e f t pc h start (suc j) small rest =
+  let i = suc j in
+  let x = h.9 i omega small in
+  item (t + i) (adr e (l.tab i) (l.a i)) (number f (v.a i)) (l.wr i) (v.wr i)
+    (byt e (l.tab i) (l.d i)) (data8 f (v.d i)) rest x.1 x.0 x.2
+
+event-log : (l : Case) (v : View) (e f : Env) (t pc : ℕ) →
+  Match l v e f → adr e prior back ≡ pc % 8192 →
+  (n : ℕ) → n ≤ v.n → trace e (path l) t n ≡ events v f t pc n
+event-log l v e f t pc h start zero small = refl
+event-log l v e f t pc h start (suc j) small =
+  event l v e f t pc h start j (omega only small) (trace e (path l) t j) ∙
+  ap (append v f t pc j) (event-log l v e f t pc h start j (omega only small))
+
+abbrev pub StepView : View → Env → Pads → Cpu → ℕ → Type 0
+StepView v f cpu c t =
+  let next = step Cursor (port cpu instant) c (t,[]) in
+  (f v.q ≡ true) ×
+  (next.1.1 ≡ events v f t c.pc v.n) × (next.1.0 ≡ t + v.n) ×
+  (Fine next.2 →
+    (number f v.next ≡ next.0.pc % 8192) ×
+    (state (λ k. f (regs v.after k)) ≡ next.0))
+
+abbrev pub Computed : (ℕ → View) → (ℕ → Node) → Type 0
+Computed views nodes = (i : ℕ) → i < length codes →
+  (cpu : Pads) (c : Cpu) (t : ℕ) (old f : Env) →
+  state (λ k. old (rv k)) ≡ c →
+  get_or codes i 0 ≡ (port cpu instant).value (t,[]) c.pc →
+  Values nodes (operand cpu t old) f →
+  (j : ℕ) × (j < 190) × ((views j).byte ≡ get_or codes i 0) × StepView (views j) f cpu c t
+
+pub pure : (cases : ℕ → Case) (views : ℕ → View) (nodes : ℕ → Node) →
+  Projection cases views nodes → Computed views nodes → Pure cases
+pure cases views nodes projection compute i small cpu c t old start op =
+  let e = operand cpu t old in let a = projection e in let f = a.0 in
+  let z = compute i small cpu c t old f start op a.1 in let j = z.0 in
+  let h = a.2 j z.1 in let l = cases j in let v = views j in
+  let log = event-log l v e f t c.pc h (address-zero cpu t old c start) v.n omega in
+  (j,z.1,h.0 ∙ z.2,(h.6 ∙ z.3.0,
+   z.3.1 ∙ sym log ∙ ap (trace e (path l) t) (sym h.1),
+   z.3.2 ∙ ap (λ n. t + n) (sym h.1),
+   λ fine.
+     let out = z.3.3 fine in
+     (h.7 ∙ out.0,
+      state-same (λ k. den e (l.tab 1) (regs l.exit.after k))
+        (λ k. f (regs v.after k)) h.8 ∙ out.1)))

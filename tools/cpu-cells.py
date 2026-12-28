@@ -4,6 +4,8 @@ Run after generating Ready and ResetVector into the output directory.
 Optional --audit checks the selected storage and keeper rules against
 an independent netlist directory and reports unmatched single-channel
 storage sites and new 1373 enable rules. No trace, cartridge or CPU evaluator is required.
+Optional --bne takes the engine template for opcode 208 and the switch
+union additions as JSON and emits the proofs for the first branch.
 """
 
 import argparse
@@ -29,7 +31,9 @@ if not __debug__:
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("source", type=Path)
 parser.add_argument("--audit", type=Path)
+parser.add_argument("--bne", type=Path, nargs=2, metavar=("ROW", "DELTA"))
 parser.add_argument("--output", type=Path, required=True)
+parser.add_argument("--network", type=Path, help="numeric channel input for the checked instruction paths")
 options = parser.parse_args()
 
 
@@ -70,6 +74,12 @@ adj = {
 }
 channels = {(g, min(a, b), max(a, b)) for _, g, a, b in edges if g != G and a != b}
 assert len(channels) == 3220
+if options.network:
+    with options.network.open("w") as output:
+        print(N, len(channels), file=output)
+        print(*(int(pulls.get(i, False)) for i in range(N)), file=output)
+        for channel in sorted(channels):
+            print(*channel, file=output)
 assert all(
     (g, a) in adj[b] for a in adj for g, b in adj[a] if b not in (G, V)
 )
@@ -1079,3 +1089,13 @@ write("CpuVector", cpu_vector.render(loading, buffers, adj, ref, prove, signal_t
 write("CpuReset", cpu_reset.render(reset, ref, prove, signal_terms))
 
 cpu_read.make(adj, pull, store, ks, series, product, both, bitstr, write)
+
+if options.bne:
+    import json
+
+    import cpu_bne
+
+    row, delta = (json.loads(p.read_text()) for p in options.bne)
+    cpu_bne.table(options.output, row)
+    cpu_bne.generator(write, row, delta, (adj, pull, store, ks), DB, pads, Y,
+                      fields, solve, closure, signal_terms, ref)

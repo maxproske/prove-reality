@@ -1,0 +1,73 @@
+-- A single assembly rule for every instruction family. Each append
+-- consumes one bus event at its own relative time.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, Option, None, Some, [], ◌∷◌, true, false, refl,
+  ℕ, ◌+◌, ◌%◌, ◌≡◌, ◌<◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.engine.specs use Env
+from Rattle.cpu.types use Cpu, Instr
+from Rattle.cpu.specs.Decode use decode
+from Rattle.cpu.specs.Step use step, exec, After
+from Rattle.coupled.specs.Lemmas.Processor use Pads, port, Cursor, Log
+from Rattle.coupled.specs.Lemmas.FetchCycle use instant
+from Rattle.coupled.specs.Lemmas.Bound use Fine
+from Rattle.coupled.specs.Lemmas.EngineTrail use kind
+from Rattle.coupled.specs.Lemmas.EngineState use state, state-of
+from Rattle.coupled.specs.Lemmas.EngineLift use regs
+from Rattle.packet.specs.Lemmas.EngineView use View, number, data8
+from Rattle.packing.specs.Lemmas.EngineLinkView use events, StepView
+
+abbrev pub end-at : View → Env → ℕ → ℕ → ℕ → Cursor
+end-at v f t pc j = (t + j,events v f t pc j)
+
+abbrev pub fetch : Pads → ℕ → ℕ → Cursor
+fetch cpu t pc = (port cpu instant).after_read (t,[]) pc
+
+pub fetched : (v : View) (f : Env) (cpu : Pads) (t pc : ℕ) →
+  fetch cpu t pc ≡ end-at v f t pc 1
+fetched v f cpu t pc = grind_qf
+
+pub take : (v : View) (f : Env) (cpu : Pads) (t pc j : ℕ) (z : Cursor) (a : ℕ) →
+  z ≡ end-at v f t pc (suc j) → v.wr (suc j) ≡ false →
+  number f (v.a (suc j)) ≡ a % 8192 →
+  (port cpu instant).after_read z a ≡ end-at v f t pc (suc (suc j))
+take v f cpu t pc j z a prev rd addr =
+  ap (λ q. (port cpu instant).after_read q a) prev ∙
+  exact (t + suc j) (t + suc (suc j)) (events v f t pc (suc j))
+    (v.wr (suc j)) (number f (v.a (suc j))) (data8 f (v.d (suc j))) omega rd addr
+  where
+    exact : (s u : ℕ) (log : Log) (w : Bool) (y d : ℕ) → s + 1 ≡ u → w ≡ false → y ≡ a % 8192 →
+      (port cpu instant).after_read (s,log) a ≡ (u,(s,y,kind w d) ∷ log)
+    exact s u log w y d same r x = grind_qf only (same,r,x)
+
+pub send : (v : View) (f : Env) (cpu : Pads) (t pc j : ℕ) (z : Cursor) (a d : ℕ) →
+  z ≡ end-at v f t pc (suc j) → v.wr (suc j) ≡ true →
+  number f (v.a (suc j)) ≡ a % 8192 → data8 f (v.d (suc j)) ≡ d →
+  (port cpu instant).after_write z a d ≡ end-at v f t pc (suc (suc j))
+send v f cpu t pc j z a d prev wr addr value =
+  ap (λ q. (port cpu instant).after_write q a d) prev ∙
+  exact (t + suc j) (t + suc (suc j)) (events v f t pc (suc j))
+    (v.wr (suc j)) (number f (v.a (suc j))) (data8 f (v.d (suc j))) omega wr addr value
+  where
+    exact : (s u : ℕ) (log : Log) (w : Bool) (y m : ℕ) → s + 1 ≡ u → w ≡ true → y ≡ a % 8192 → m ≡ d →
+      (port cpu instant).after_write (s,log) a d ≡ (u,(s,y,kind w m) ∷ log)
+    exact s u log w y m same r x y2 = grind_qf only (same,r,x,y2)
+
+abbrev pub Outcome : View → Env → Cpu → ℕ → After Cursor → Type 0
+Outcome v f c t a =
+  (a.bus ≡ end-at v f t c.pc v.n) × (number f v.next ≡ a.cpu.pc % 8192) ×
+  (state (λ k. f (regs v.after k)) ≡ a.cpu)
+
+pub accept : (v : View) (f : Env) (cpu : Pads) (t : ℕ) (c : Cpu) (op : Instr) →
+  decode ((port cpu instant).value (t,[]) c.pc) ≡ Some op → f v.q ≡ true →
+  Outcome v f c t (exec (port cpu instant) op c (fetch cpu t c.pc)) →
+  StepView v f cpu c t
+accept v f cpu t c op code chosen result =
+  let bus = port cpu instant in let a = exec bus op c (fetch cpu t c.pc) in
+  let s : step Cursor bus c (t,[]) ≡ (a.cpu,a.bus,Some a.cycles) = grind only code in
+  let P = λ (q : Cpu × Cursor × Option ℕ).
+    (f v.q ≡ true) × (q.1.1 ≡ events v f t c.pc v.n) × (q.1.0 ≡ t + v.n) ×
+    (Fine q.2 → (number f v.next ≡ q.0.pc % 8192) × (state (λ k. f (regs v.after k)) ≡ q.0)) in
+  subst P (sym s) (chosen,ap (λ (x : Cursor). x.1) result.0,
+    ap (λ (x : Cursor). x.0) result.0,λ _. (result.1,result.2))

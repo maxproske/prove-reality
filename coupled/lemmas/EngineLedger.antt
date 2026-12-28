@@ -1,0 +1,52 @@
+-- A literal consumer of the postconditions of path::advance,
+-- support::clear and cut::compare. The two booleans must both be
+-- true and each advance must return Done with the named cover.
+from RattleGenerated.Prelude use
+  Bool, List, [], ◌∷◌, true, false, length, ℕ, ◌≡◌, ◌<◌
+from std.Path use subst
+from Rattle.engine.types use Node, Bdd, net-Net, settle-Pair, path-Step, path-Advance, Done
+from Rattle.engine.specs use Ok, Ext
+from Rattle.engine.specs.Settle use Pairs
+from Rattle.engine.specs.Path use Runs, Live
+from Rattle.engine.specs.Support use Reads, on
+from Rattle.engine.specs.Cut use Compared
+from Rattle.engine.specs.Drive use whole, short, dextra
+from Rattle.coupled.specs.Lemmas.EngineWindow use Window, Advanced, advanced
+from Rattle.coupled.specs.Lemmas.EngineBus use Results, mask
+
+-- m and n are the before and after snapshots of the mutable BDD.
+-- The run and liveness clauses have exactly advance's quantifiers.
+abbrev pub Returned : net-Net → List Node → List Node → ℕ → List settle-Pair → List settle-Pair →
+  List path-Step → Type 0
+Returned net t u q x y ss =
+  (m : Bdd) × (n : Bdd) × (a : path-Advance) ×
+  (m.nodes ≡ t) × (n.nodes ≡ u) × Ok m × Ok n × Ext m.nodes n.nodes ×
+  ((z : List settle-Pair) → a ≡ Done z → Pairs n.nodes z ×
+    Runs m.nodes n.nodes net q x z ss (length ss)) ×
+  ((z : List settle-Pair) → a ≡ Done z → 0 < length ss → Live n.nodes q z) ×
+  (a ≡ Done y)
+
+pub returned : (net : net-Net) (t u : List Node) (q : ℕ) (x y : List settle-Pair) (ss : List path-Step) →
+  Returned net t u q x y ss → Advanced net t u q x y ss
+returned net t u q x y ss h =
+  let got = advanced net h.0 h.1 q x y ss h.2 h.5 h.6 h.7 h.8 h.9 h.10 in
+  subst (λ ns. Advanced net t ns q x y ss) h.4
+    (subst (λ ns. Advanced net ns h.1.nodes q x y ss) h.3 got)
+
+abbrev pub Receipt : net-Net → Window → ℕ → ℕ → List ℕ → List ℕ → List ℕ → List ℕ → List ℕ → List ℕ → Type 0
+Receipt net s q is next operand dat wires after xs =
+  (clear : Bool) × (compared : Bool) ×
+  (clear ≡ true → Reads s.base s.start [] (on mask)) ×
+  Returned net s.base s.mid 1 s.start s.seen (whole next dat false true) ×
+  Returned net s.mid s.final q s.seen s.finish (short operand dat (dextra wires after)) ×
+  Ext s.final s.top ×
+  (compared ≡ true → Compared s.top s.finish after xs (length xs) (0 ∷ []) (is ∷ []) q (length {A = ℕ} (0 ∷ []))) ×
+  (clear ≡ true) × (compared ≡ true)
+
+pub receipt : (net : net-Net) (s : Window) (q is : ℕ) (next operand dat wires after xs : List ℕ) →
+  Receipt net s q is next operand dat wires after xs →
+  Results net s q is next operand dat wires after xs
+receipt net s q is next operand dat wires after xs h =
+  (returned net s.base s.mid 1 s.start s.seen (whole next dat false true) h.3,
+   returned net s.mid s.final q s.seen s.finish (short operand dat (dextra wires after)) h.4,
+   h.5,h.6 h.8,h.2 h.7)

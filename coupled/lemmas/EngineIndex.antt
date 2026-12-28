@@ -1,0 +1,72 @@
+-- Project one actual selector of a full cut::compare call. The packed
+-- array is arbitrary except for the row read by the driver at the
+-- selected opcode. Every node, including a missing node, is preserved.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, [], ◌∷◌, true, false, take, drop, length, inl, inr, ℕ,
+  ◌+◌, ◌*◌, ◌≡◌, ◌<◌, ◌≤◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+from native.List use get_or, get_or-drop, get_or-take
+from Rattle.engine.types use Node, net-Net, settle-Pair
+from Rattle.engine.specs use Ext
+from Rattle.engine.specs.Settle use pair
+from Rattle.engine.specs.Drive use whole, short, dextra
+from Rattle.engine.specs.Support use Reads, on
+from Rattle.engine.specs.Cut use Compared, value, lit, Narrow, Under
+from Rattle.coupled.specs.Lemmas.EngineWindow use Window
+from Rattle.coupled.specs.Lemmas.EngineBus use mask
+from Rattle.coupled.specs.Lemmas.EngineLedger use Returned, Receipt
+
+abbrev pub Row : List ℕ → ℕ → List ℕ → Type 0
+Row ts byte xs = take (length xs) (drop (byte * length xs) ts) ≡ xs
+
+pub slot : (ts : List ℕ) (byte : ℕ) (xs : List ℕ) → Row ts byte xs → (k : ℕ) →
+  value ts (length xs) byte k ≡ value xs (length xs) 0 k
+slot ts byte xs row k =
+  let n = length xs in
+  let cases : (k < n) ⊎ (n ≤ k) = omega in
+  elim cases [
+    inl small ↦
+      let ok : get_or xs k 0 ≡ get_or ts (byte * n + k) 0 =
+        ap (λ ys. get_or ys k 0) (sym row) ∙
+        get_or-take n (drop (byte * n) ts) k 0 small ∙ get_or-drop (byte * n) ts k 0 in
+      grind only (small,ok)
+  | inr large ↦ grind only large ]
+
+abbrev Cell : List Node → List settle-Pair → List ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+Cell u cov after q is n x = (x < 111) ×
+  ((x ≡ 0) ⊎ ((g : ℕ) × Narrow u g (pair cov n) (lit (λ i. get_or after i 0) x) × Under u q is g))
+
+pub project : (u : List Node) (cov : List settle-Pair) (after ts xs codes guards : List ℕ)
+  (q is byte i : ℕ) → Row ts byte xs → i < length codes →
+  get_or codes i 0 ≡ byte → get_or guards i 0 ≡ is →
+  Compared u cov after ts (length xs) codes guards q (length codes) →
+  Compared u cov after xs (length xs) (0 ∷ []) (is ∷ []) q 1
+project u cov after ts xs codes guards q is byte i row lt code guard checks zero one n =
+  let x = value ts (length xs) (get_or codes i 0) n in
+  let change = ap (λ c. value ts (length xs) c n) code ∙ slot ts byte xs row n in
+  subst (Cell u cov after q is n) change
+    (subst (λ who. Cell u cov after q who n x) guard (checks i lt n))
+project u cov after ts xs codes guards q is byte i row lt code guard checks (suc k) one n =
+  absurd (omega only one)
+
+-- Just the unprojected return clauses from the same calls.
+abbrev pub Packed : net-Net → Window → ℕ → List ℕ → List ℕ → List ℕ → List ℕ → List ℕ →
+  List ℕ → ℕ → List ℕ → List ℕ → Type 0
+Packed net s q next operand dat wires after ts n codes guards =
+  (clear : Bool) × (compared : Bool) ×
+  (clear ≡ true → Reads s.base s.start [] (on mask)) ×
+  Returned net s.base s.mid 1 s.start s.seen (whole next dat false true) ×
+  Returned net s.mid s.final q s.seen s.finish (short operand dat (dextra wires after)) ×
+  Ext s.final s.top ×
+  (compared ≡ true → Compared s.top s.finish after ts n codes guards q (length codes)) ×
+  (clear ≡ true) × (compared ≡ true)
+
+pub indexed : (net : net-Net) (s : Window) (q is : ℕ)
+  (next operand dat wires after ts xs codes guards : List ℕ) (byte i : ℕ) →
+  Row ts byte xs → i < length codes → (get_or codes i 0 ≡ byte) × (get_or guards i 0 ≡ is) →
+  Packed net s q next operand dat wires after ts (length xs) codes guards →
+  Receipt net s q is next operand dat wires after xs
+indexed net s q is next operand dat wires after ts xs codes guards byte i row lt index h =
+  (h.0,h.1,h.2,h.3,h.4,h.5,
+   λ ok. project s.top s.finish after ts xs codes guards q is byte i row lt index.0 index.1 (h.6 ok),h.7,h.8)

@@ -1,0 +1,420 @@
+-- The instruction driver's runs as EngineStage.Lead and EngineStage.Tail.
+-- The driver (engine/tool/src/main.rt) builds its samples with cycle()
+-- from the pad lists of its input and runs them one at a time through
+-- engine::path::run. Here dstep is cycle() written out for the pad lists
+-- that allwr/all.txt holds, a chain joins single-sample runs, and a run
+-- is moved to steps that give no less and ask no more. Lead and Tail then
+-- follow for any references, any tables and any covers: nothing here
+-- knows an opcode.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, Option, Some, [], ◌∷◌, ◌++◌, true, false, cond, eqb, ltb, length, refl, inl, inr, ℕ,
+  ◌+◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌, ◌&&◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or, get_elem?
+from Rattle.engine.types use Node, net-Net, settle-Pair, path-Bind, path-Step
+from Rattle.engine.specs use Env, den, In, Ext, Table
+from Rattle.engine.specs.Law use Wire, Chip
+from Rattle.engine.specs.Settle use Covers, Pairs
+from Rattle.engine.specs.Path use Binds, Bound, Runs
+from Rattle.coupled.specs.Lemmas.BddTable use ext-refl, ext-trans
+from Rattle.coupled.specs.Lemmas.BddMeet use covers-ext
+from Rattle.coupled.specs.Lemmas.BddPath use bound-ext, bound-back, runs-start
+from Rattle.coupled.specs.Lemmas.BddChain use
+  All, all-none, all-more, all-first, all-join, all-split, all-bound, bound-all
+from Rattle.coupled.specs.Lemmas.Processor use Pads, pin
+from Rattle.coupled.specs.Lemmas.EngineCycle use bind, quiet, plain, last, cycle, address, lines
+from Rattle.coupled.specs.Lemmas.EngineTrail use Trail, Stop
+from Rattle.coupled.specs.Lemmas.EngineStage use five, Lead, Tail
+from Rattle.coupled.specs.Lemmas.EngineWays use feed, Lits, Scheme, feed-lines
+from Rattle.coupled.specs.Lemmas.EngineNumbers use slot, line, w
+from Rattle.coupled.specs.Lemmas.EngineRegisters use late, rest, late-numbered, rest-numbered
+from Rattle.coupled.specs.Lemmas.EngineQuiet use runs-under
+
+-- Part 1. Runs, whatever the steps are.
+
+-- Steps that give at least as much and ask at most as much.
+abbrev pub Looser : List Node → List path-Step → List path-Step → ℕ → Type 0
+Looser t ss ss2 n = (k : ℕ) → k < n → (s : path-Step) × (s2 : path-Step) ×
+  (get_elem? ss k ≡ Some s) × (get_elem? ss2 k ≡ Some s2) ×
+  ((env : Env) (y : Wire) → All env t s2.given y → All env t s.given y) ×
+  ((env : Env) (y : Wire) → All env t s.asks y → All env t s2.asks y)
+
+pub runs-loose : (t u : List Node) (net : net-Net) (care : ℕ) (v w : List settle-Pair)
+  (ss ss2 : List path-Step) (n : ℕ) → Runs t u net care v w ss n → Looser t ss ss2 n →
+  Runs t u net care v w ss2 n
+runs-loose t u net care v w ss ss2 n runs loose env h on c ob =
+  let r = runs env h on c (λ k s lt at.
+    let l = loose k lt in
+    let same : l.0 ≡ s = grind only (at,l.2) in
+    let o = ob k l.1 lt l.3 in
+    (o.0,subst (λ (q : path-Step). Bound env t q.given (length q.given) (h (k + 1))) same
+      (all-bound env t l.0.given (length l.0.given) (h (k + 1))
+        (l.4 env (h (k + 1)) (bound-all env t l.1.given (h (k + 1)) o.1))))) in
+  (λ k s2 lt at.
+     let l = loose k lt in
+     let same : l.1 ≡ s2 = grind only (at,l.3) in
+     subst (λ (q : path-Step). Bound env t q.asks (length q.asks) (h (k + 1))) same
+       (all-bound env t l.1.asks (length l.1.asks) (h (k + 1))
+         (l.5 env (h (k + 1)) (bound-all env t l.0.asks (h (k + 1)) (r.0 k l.0 lt l.2)))),
+   r.1)
+
+-- One more sample, run on its own in the grown table.
+pub runs-snoc : (t u x : List Node) (net : net-Net) (care : ℕ) (v w z : List settle-Pair)
+  (all : List path-Step) (n : ℕ) (s : path-Step) → get_elem? all n ≡ Some s → Ext t u → In t care →
+  Binds t s.given → Binds t s.asks → Runs t u net care v w all n →
+  Runs u x net care w z (s ∷ []) 1 → Runs t x net care v z all (n + 1)
+runs-snoc t u x net care v w z all n s is e inc bg ba r1 r2 env h on c ob =
+  let old = r1 env h on c (λ k q lt at. ob k q (omega only lt) at) in
+  let now = ob n s omega is in
+  let g : ℕ → Wire = λ i. h (n + i) in
+  let r = r2 env g (e.1 care inc env ∙ on) (subst (λ i. Covers env u w (h i)) omega old.1)
+    (λ k q lt at.
+      let z0 : k ≡ 0 = omega only lt in
+      let same : s ≡ q = grind only (at,z0) in
+      subst (λ (q2 : path-Step). Chip net (h (n + k)) (h (n + (k + 1))) ×
+          Bound env u q2.given (length q2.given) (h (n + (k + 1)))) same
+        (subst (λ i. Chip net (h i) (h (n + (k + 1)))) (omega only z0)
+           (subst (λ i. Chip net (h n) (h i)) (omega only z0) now.0),
+         subst (λ i. Bound env u s.given (length s.given) (h i)) (omega only z0)
+           (bound-ext env t u s.given (length s.given) (h (n + 1)) e bg now.1))) in
+  (λ k q lt at.
+     let cases : (k < n) ⊎ (k ≡ n) = omega only lt in
+     elim cases [
+       inl less ↦ old.0 k q less at
+     | inr here ↦
+         let same : q ≡ s = grind only (at,is,here) in
+         subst (λ (q2 : path-Step). Bound env t q2.asks (length q2.asks) (h (k + 1))) (sym same)
+           (subst (λ i. Bound env t s.asks (length s.asks) (h i)) (omega only here)
+             (bound-back env t u s.asks (length s.asks) (h (n + (0 + 1))) e ba (r.0 0 s omega refl))) ],
+   subst (λ i. Covers env x z (h i)) omega r.1)
+
+-- advance() looks at every pair after a run, which grows the table.
+-- The run still ends in the grown table.
+pub runs-ext : (t u x : List Node) (net : net-Net) (care : ℕ) (v w : List settle-Pair)
+  (ss : List path-Step) (n : ℕ) → Runs t u net care v w ss n → Ext u x → Pairs u w →
+  Runs t x net care v w ss n
+runs-ext t u x net care v w ss n runs e p env h on c ob =
+  let r = runs env h on c ob in
+  (r.0,covers-ext env u x w (h n) e p r.1)
+
+-- What the driver's advance() holds after k calls of run on one sample
+-- each: the contract of engine::path::run, once per sample.
+abbrev pub Singles : net-Net → ℕ → (ℕ → List Node) → (ℕ → List settle-Pair) → List path-Step → ℕ → Type 0
+Singles net care tab cov ss n = (k : ℕ) → k < n → (s : path-Step) × (get_elem? ss k ≡ Some s) ×
+  Ext (tab k) (tab (k + 1)) × Binds (tab 0) s.given × Binds (tab 0) s.asks ×
+  Runs (tab k) (tab (k + 1)) net care (cov k) (cov (k + 1)) (s ∷ []) 1
+
+pub chain : (net : net-Net) (care : ℕ) (tab : ℕ → List Node) (cov : ℕ → List settle-Pair)
+  (ss : List path-Step) (n : ℕ) → In (tab 0) care → Singles net care tab cov ss n →
+  Ext (tab 0) (tab n) × Runs (tab 0) (tab n) net care (cov 0) (cov n) ss n
+chain net care tab cov ss zero inc each = (ext-refl (tab 0),runs-start (tab 0) net care (cov 0) ss)
+chain net care tab cov ss (suc n) inc each =
+  let old = chain net care tab cov ss n inc (λ k lt. each k (omega only lt)) in
+  let e = each n omega in
+  let new : Ext (tab 0) (tab (n + 1)) × Runs (tab 0) (tab (n + 1)) net care (cov 0) (cov (n + 1)) ss (n + 1) =
+    (ext-trans (tab 0) (tab n) (tab (n + 1)) old.0 e.2,
+     runs-snoc (tab 0) (tab n) (tab (n + 1)) net care (cov 0) (cov n) (cov (n + 1)) ss n e.0 e.1
+       old.0 inc e.3 e.4 old.1 e.5) in
+  subst (λ i. Ext (tab 0) (tab i) × Runs (tab 0) (tab i) net care (cov 0) (cov i) ss i) omega new
+
+-- A stop's cover in the table that the fetch is run in.
+pub enter : (t u : List Node) (c : List settle-Pair) → Ext t u → Pairs t c →
+  (env : Env) (y : Wire) → Covers env t c y → Covers env u c y
+enter t u c e p env y h = covers-ext env t u c y e p h
+
+-- Part 2. The driver's cycle(), for the pads of allwr/all.txt:
+-- pins 1171 89 159 103 1297 1672 1156 539, sixteen address pads, eight
+-- data pads. addr[k] and dat[k] are get_or a k 0 and get_or d k 0.
+abbrev pub dadr : List ℕ → List path-Bind
+dadr a =
+  bind 268 (get_or a 0 0) ∷ bind 451 (get_or a 1 0) ∷ bind 1340 (get_or a 2 0) ∷
+  bind 211 (get_or a 3 0) ∷ bind 435 (get_or a 4 0) ∷ bind 736 (get_or a 5 0) ∷
+  bind 887 (get_or a 6 0) ∷ bind 1493 (get_or a 7 0) ∷ bind 230 (get_or a 8 0) ∷
+  bind 148 (get_or a 9 0) ∷ bind 1443 (get_or a 10 0) ∷ bind 399 (get_or a 11 0) ∷
+  bind 1237 (get_or a 12 0) ∷ bind 349 (get_or a 13 0) ∷ bind 672 (get_or a 14 0) ∷
+  bind 195 (get_or a 15 0) ∷ []
+
+abbrev pub ddat : List ℕ → List path-Bind
+ddat d =
+  bind 1005 (get_or d 0 0) ∷ bind 82 (get_or d 1 0) ∷ bind 945 (get_or d 2 0) ∷
+  bind 650 (get_or d 3 0) ∷ bind 1393 (get_or d 4 0) ∷ bind 175 (get_or d 5 0) ∷
+  bind 1591 (get_or d 6 0) ∷ bind 1349 (get_or d 7 0) ∷ []
+
+abbrev pub dgiven : List ℕ → Bool → Bool → ℕ → List path-Bind
+dgiven d write ready s =
+  (bind 1171 (cond (ltb s 3) 0 1) ∷ bind 159 1 ∷ bind 103 1 ∷ bind 1297 1 ∷ bind 1672 0 ∷ []) ++
+  cond (eqb s 5) (cond write [] (bind 89 (cond ready 1 0) ∷ cond ready (ddat d) [])) []
+
+abbrev pub dasks : List ℕ → List ℕ → Bool → Bool → Bool → ℕ → ℕ → List path-Bind
+dasks a d write sync ready s end =
+  cond (eqb s 5)
+    (bind 1156 (cond write 0 1) ∷ bind 539 (cond sync 1 0) ∷
+      (cond sync (bind 862 1 ∷ []) [] ++ (cond ready [] (bind 248 1 ∷ []) ++
+        (dadr a ++ cond write (ddat d) []))))
+    (cond (eqb s 4 && eqb end 5) (bind 1156 1 ∷ dadr a) [])
+
+abbrev pub dstep : List ℕ → List ℕ → Bool → Bool → Bool → ℕ → ℕ → path-Step
+dstep a d write sync ready s end =
+  record { given = dgiven d write ready s; asks = dasks a d write sync ready s end }
+
+-- cycle(.., 0, 6): a whole clock, RDY high.
+abbrev pub whole : List ℕ → List ℕ → Bool → Bool → List path-Step
+whole a d write sync =
+  dstep a d write sync true 0 6 ∷ dstep a d write sync true 1 6 ∷ dstep a d write sync true 2 6 ∷
+  dstep a d write sync true 3 6 ∷ dstep a d write sync true 4 6 ∷ dstep a d write sync true 5 6 ∷ []
+
+-- cycle(.., 5, 6): the first clock of a case, a read, after its template.
+abbrev pub tip : List ℕ → List ℕ → List path-Step
+tip a d = dstep a d false false true 5 6 ∷ []
+
+-- cycle(.., 0, 5) and settled(): the five samples to the cut, with the
+-- register asks on the last.
+abbrev pub short : List ℕ → List ℕ → List path-Bind → List path-Step
+short a d extra =
+  dstep a d false false true 0 5 ∷ dstep a d false false true 1 5 ∷ dstep a d false false true 2 5 ∷
+  dstep a d false false true 3 5 ∷
+  record { given = dgiven d false true 4; asks = dasks a d false false true 4 5 ++ extra } ∷ []
+
+-- Part 3. Pads and order: the driver's lists against EngineCycle's.
+
+-- The thirteen pads of EngineCycle.address are the driver's first
+-- thirteen, with the same reference each.
+adr-pre : (a : List ℕ) (k : ℕ) (b : path-Bind) → get_elem? (address a) k ≡ Some b →
+  get_elem? (dadr a) k ≡ Some b
+adr-pre a zero b at = at
+adr-pre a (suc zero) b at = at
+adr-pre a (suc (suc zero)) b at = at
+adr-pre a (suc (suc (suc zero))) b at = at
+adr-pre a (suc (suc (suc (suc zero)))) b at = at
+adr-pre a (suc (suc (suc (suc (suc zero))))) b at = at
+adr-pre a (suc (suc (suc (suc (suc (suc zero)))))) b at = at
+adr-pre a (suc (suc (suc (suc (suc (suc (suc zero))))))) b at = at
+adr-pre a (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) b at = at
+adr-pre a (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) b at = at
+adr-pre a (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))) b at = at
+adr-pre a (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))) b at = at
+adr-pre a (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))))) b at = at
+adr-pre a (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc k))))))))))))) b at = absurd (grind at)
+
+pub adr-shown : (env : Env) (t : List Node) (a : List ℕ) (y : Wire) → All env t (dadr a) y →
+  All env t (address a) y
+adr-shown env t a y h k b at = h k b (adr-pre a k b at)
+
+-- SYNC low is kept as the trail's extra ask.
+abbrev pub calm : List path-Bind
+calm = bind 539 0 ∷ []
+
+read-asks : (env : Env) (t : List Node) (a d : List ℕ) (y : Wire) →
+  All env t (dasks a d false false true 5 6) y → All env t (calm ++ (bind 1156 1 ∷ address a)) y
+read-asks env t a d y h =
+  let f = all-first env t (bind 1156 1) (bind 539 0 ∷ (dadr a ++ [])) y h in
+  let g = all-first env t (bind 539 0) (dadr a ++ []) y f.1 in
+  let s = all-split env t (dadr a) [] y g.1 in
+  all-more env t (bind 539 0) (bind 1156 1 ∷ address a) y g.0
+    (all-more env t (bind 1156 1) (address a) y f.0 (adr-shown env t a y s.0))
+
+write-asks : (env : Env) (t : List Node) (a d : List ℕ) (y : Wire) →
+  All env t (dasks a d true false true 5 6) y →
+  All env t (calm ++ (bind 1156 0 ∷ (address a ++ lines d))) y
+write-asks env t a d y h =
+  let f = all-first env t (bind 1156 0) (bind 539 0 ∷ (dadr a ++ ddat d)) y h in
+  let g = all-first env t (bind 539 0) (dadr a ++ ddat d) y f.1 in
+  let s = all-split env t (dadr a) (ddat d) y g.1 in
+  all-more env t (bind 539 0) (bind 1156 0 ∷ (address a ++ lines d)) y g.0
+    (all-more env t (bind 1156 0) (address a ++ lines d) y f.0
+      (all-join env t (address a) (lines d) y (adr-shown env t a y s.0) s.1))
+
+same : (t : List Node) (bs : List path-Bind) (env : Env) (y : Wire) → All env t bs y → All env t bs y
+same t bs env y h = h
+
+none : (t : List Node) (bs : List path-Bind) (env : Env) (y : Wire) → All env t bs y → All env t [] y
+none t bs env y h = all-none env t y
+
+-- A read clock is EngineTrail.reads, sample for sample.
+read-looser : (t : List Node) (a d : List ℕ) →
+  Looser t (whole a d false false) (cycle (bind 89 1 ∷ lines d) (calm ++ (bind 1156 1 ∷ address a))) 6
+read-looser t a d zero lt = (dstep a d false false true 0 6,plain 0,refl,refl,same t (quiet 0),same t [])
+read-looser t a d (suc zero) lt = (dstep a d false false true 1 6,plain 0,refl,refl,same t (quiet 0),same t [])
+read-looser t a d (suc (suc zero)) lt = (dstep a d false false true 2 6,plain 0,refl,refl,same t (quiet 0),same t [])
+read-looser t a d (suc (suc (suc zero))) lt = (dstep a d false false true 3 6,plain 1,refl,refl,same t (quiet 1),same t [])
+read-looser t a d (suc (suc (suc (suc zero)))) lt = (dstep a d false false true 4 6,plain 1,refl,refl,same t (quiet 1),same t [])
+read-looser t a d (suc (suc (suc (suc (suc zero))))) lt =
+  (dstep a d false false true 5 6,last (bind 89 1 ∷ lines d) (calm ++ (bind 1156 1 ∷ address a)),refl,refl,
+   same t (quiet 1 ++ (bind 89 1 ∷ lines d)),λ env y h. read-asks env t a d y h)
+read-looser t a d (suc (suc (suc (suc (suc (suc k)))))) lt = absurd (omega only lt)
+
+-- A write clock is EngineTrail.writes with nothing given but the clock.
+write-looser : (t : List Node) (a d : List ℕ) →
+  Looser t (whole a d true false) (cycle [] (calm ++ (bind 1156 0 ∷ (address a ++ lines d)))) 6
+write-looser t a d zero lt = (dstep a d true false true 0 6,plain 0,refl,refl,same t (quiet 0),same t [])
+write-looser t a d (suc zero) lt = (dstep a d true false true 1 6,plain 0,refl,refl,same t (quiet 0),same t [])
+write-looser t a d (suc (suc zero)) lt = (dstep a d true false true 2 6,plain 0,refl,refl,same t (quiet 0),same t [])
+write-looser t a d (suc (suc (suc zero))) lt = (dstep a d true false true 3 6,plain 1,refl,refl,same t (quiet 1),same t [])
+write-looser t a d (suc (suc (suc (suc zero)))) lt = (dstep a d true false true 4 6,plain 1,refl,refl,same t (quiet 1),same t [])
+write-looser t a d (suc (suc (suc (suc (suc zero))))) lt =
+  (dstep a d true false true 5 6,last [] (calm ++ (bind 1156 0 ∷ (address a ++ lines d))),refl,refl,
+   same t (quiet 1),λ env y h. write-asks env t a d y h)
+write-looser t a d (suc (suc (suc (suc (suc (suc k)))))) lt = absurd (omega only lt)
+
+-- The accepted fetch with SYNC asked is EngineStage's fetch with nothing asked.
+fetch-looser : (t : List Node) (a d : List ℕ) →
+  Looser t (whole a d false true) (cycle (bind 89 1 ∷ lines d) []) 6
+fetch-looser t a d zero lt = (dstep a d false true true 0 6,plain 0,refl,refl,same t (quiet 0),same t [])
+fetch-looser t a d (suc zero) lt = (dstep a d false true true 1 6,plain 0,refl,refl,same t (quiet 0),same t [])
+fetch-looser t a d (suc (suc zero)) lt = (dstep a d false true true 2 6,plain 0,refl,refl,same t (quiet 0),same t [])
+fetch-looser t a d (suc (suc (suc zero))) lt = (dstep a d false true true 3 6,plain 1,refl,refl,same t (quiet 1),same t [])
+fetch-looser t a d (suc (suc (suc (suc zero)))) lt = (dstep a d false true true 4 6,plain 1,refl,refl,same t (quiet 1),same t [])
+fetch-looser t a d (suc (suc (suc (suc (suc zero))))) lt =
+  (dstep a d false true true 5 6,last (bind 89 1 ∷ lines d) [],refl,refl,
+   same t (quiet 1 ++ (bind 89 1 ∷ lines d)),none t (dasks a d false true true 5 6))
+fetch-looser t a d (suc (suc (suc (suc (suc (suc k)))))) lt = absurd (omega only lt)
+
+-- The five samples to the cut, whatever is asked on the last.
+cut-looser : (t : List Node) (a d : List ℕ) (extra : List path-Bind) → Looser t (short a d extra) five 5
+cut-looser t a d extra zero lt = (dstep a d false false true 0 5,plain 0,refl,refl,same t (quiet 0),same t [])
+cut-looser t a d extra (suc zero) lt = (dstep a d false false true 1 5,plain 0,refl,refl,same t (quiet 0),same t [])
+cut-looser t a d extra (suc (suc zero)) lt = (dstep a d false false true 2 5,plain 0,refl,refl,same t (quiet 0),same t [])
+cut-looser t a d extra (suc (suc (suc zero))) lt = (dstep a d false false true 3 5,plain 1,refl,refl,same t (quiet 1),same t [])
+cut-looser t a d extra (suc (suc (suc (suc zero)))) lt =
+  (record { given = dgiven d false true 4; asks = dasks a d false false true 4 5 ++ extra },plain 1,refl,refl,
+   same t (quiet 1),none t (dasks a d false false true 4 5 ++ extra))
+cut-looser t a d extra (suc (suc (suc (suc (suc k))))) lt = absurd (omega only lt)
+
+-- The first sample of a case is the operand's last high sample.
+tip-looser : (t : List Node) (a d : List ℕ) →
+  Looser t (tip a d) (last (bind 89 1 ∷ lines d) (calm ++ (bind 1156 1 ∷ address a)) ∷ []) 1
+tip-looser t a d zero lt =
+  (dstep a d false false true 5 6,last (bind 89 1 ∷ lines d) (calm ++ (bind 1156 1 ∷ address a)),refl,refl,
+   same t (quiet 1 ++ (bind 89 1 ∷ lines d)),λ env y h. read-asks env t a d y h)
+tip-looser t a d (suc k) lt = absurd (omega only lt)
+
+-- Part 4. Lead and Tail.
+
+-- The trail of a driver case: nothing extra is given on a write, and
+-- SYNC low is the extra ask of every clock.
+abbrev pub dtrail : ℕ → (ℕ → List Node) → (ℕ → List settle-Pair) → (ℕ → Bool) → (ℕ → List ℕ) →
+  (ℕ → List ℕ) → Trail
+dtrail n tab cov wr a d =
+  record { n = n; tab = tab; cov = cov; wr = wr; a = a; d = d; x = λ j. []; more = λ j. calm }
+
+turn-of : (b : Bool) (t u : List Node) (net : net-Net) (care : ℕ) (v w : List settle-Pair) (a d : List ℕ) →
+  Runs t u net care v w (whole a d b false) 6 →
+  Runs t u net care v w
+    (cond b (cycle [] (calm ++ (bind 1156 0 ∷ (address a ++ lines d))))
+      (cycle (bind 89 1 ∷ lines d) (calm ++ (bind 1156 1 ∷ address a)))) 6
+turn-of true t u net care v w a d runs =
+  runs-loose t u net care v w (whole a d true false)
+    (cycle [] (calm ++ (bind 1156 0 ∷ (address a ++ lines d)))) 6 runs (write-looser t a d)
+turn-of false t u net care v w a d runs =
+  runs-loose t u net care v w (whole a d false false)
+    (cycle (bind 89 1 ∷ lines d) (calm ++ (bind 1156 1 ∷ address a))) 6 runs (read-looser t a d)
+
+-- Tail, from the driver's runs of one case under the path's care: the
+-- tip at clock 1 and a whole clock for each later one, read or write.
+pub tail-of : (net : net-Net) (care n : ℕ) (tab : ℕ → List Node) (cov : ℕ → List settle-Pair)
+  (wr : ℕ → Bool) (a d : ℕ → List ℕ) → 2 ≤ n → wr 0 ≡ false → wr 1 ≡ false →
+  Runs (tab 1) (tab 2) net care (cov 1) (cov 2) (tip (a 1) (d 1)) 1 →
+  ((j : ℕ) → 1 ≤ j → j < n → Table (tab j) × Ext (tab j) (tab (j + 1))) →
+  ((j : ℕ) → 2 ≤ j → j < n →
+    Runs (tab j) (tab (j + 1)) net care (cov j) (cov (j + 1)) (whole (a j) (d j) (wr j) false) 6) →
+  Tail net care (dtrail n tab cov wr a d)
+tail-of net care n tab cov wr a d two dry0 dry1 first tabs later =
+  (two,dry0,dry1,
+   runs-loose (tab 1) (tab 2) net care (cov 1) (cov 2) (tip (a 1) (d 1))
+     (last (bind 89 1 ∷ lines (d 1)) (calm ++ (bind 1156 1 ∷ address (a 1))) ∷ []) 1 first
+     (tip-looser (tab 1) (a 1) (d 1)),
+   tabs,
+   λ j lo hi. turn-of (wr j) (tab j) (tab (j + 1)) net care (cov j) (cov (j + 1)) (a j) (d j) (later j lo hi))
+
+-- Lead, from the driver's fetch under one care and its five samples
+-- under another, for a cut care q that implies both.
+pub lead-of : (net : net-Net) (q care care2 : ℕ) (L : Trail) (mid : List Node) (midc : List settle-Pair)
+  (next operand : List ℕ) (extra : List path-Bind) →
+  In (L.tab 0) q → Table (L.tab 0) → Table mid → Ext (L.tab 0) mid → Ext mid (L.tab 1) →
+  ((env : Env) → den env (L.tab 0) q ≡ true → den env (L.tab 0) care ≡ true) →
+  ((env : Env) → den env mid q ≡ true → den env mid care2 ≡ true) →
+  Runs (L.tab 0) mid net care (L.cov 0) midc (whole next (L.d 0) false true) 6 →
+  Runs mid (L.tab 1) net care2 midc (L.cov 1) (short operand (L.d 0) extra) 5 →
+  Lead net q L mid midc
+lead-of net q care care2 L mid midc next operand extra inq t0 tm e0 e1 u1 u2 r1 r2 =
+  (inq,t0,tm,e0,e1,
+   runs-under (L.tab 0) mid net care q (L.cov 0) midc (cycle (bind 89 1 ∷ lines (L.d 0)) []) 6
+     (runs-loose (L.tab 0) mid net care (L.cov 0) midc (whole next (L.d 0) false true)
+       (cycle (bind 89 1 ∷ lines (L.d 0)) []) 6 r1 (fetch-looser (L.tab 0) next (L.d 0))) u1,
+   runs-under mid (L.tab 1) net care2 q midc (L.cov 1) five 5
+     (runs-loose mid (L.tab 1) net care2 midc (L.cov 1) (short operand (L.d 0) extra) five 5 r2
+       (cut-looser mid operand (L.d 0) extra)) u2)
+
+-- Part 5. Slots. The data that the driver gives on the last sample of
+-- trail clock j are the pads at pin cpu (t + j + 1), once the variables
+-- of EngineNumbers.w j are fed. Clock 0 is the fetch.
+pub fed-read : (cpu : Pads) (t j : ℕ) (old : Env) (u : List Node) (d : List ℕ) → 1 ≤ j → j < 15 →
+  Lits u d (w j) → All (feed rest slot line cpu t old) u (ddat d) (pin cpu (t + j + 1))
+fed-read cpu t j old u d one small lits =
+  feed-lines rest slot line cpu t j old u d (w j) lits (rest-numbered j one small)
+
+pub fed-fetch : (cpu : Pads) (t : ℕ) (old : Env) (u : List Node) (d : List ℕ) →
+  Lits u d (w 0) → All (feed late slot line cpu t old) u (ddat d) (pin cpu (t + 0 + 1))
+fed-fetch cpu t old u d lits = feed-lines late slot line cpu t 0 old u d (w 0) lits late-numbered
+
+-- Part 6. How the parts meet: six single-sample runs of a whole clock,
+-- one of the tip, five to the cut, each as advance() leaves them.
+pub whole-run : (net : net-Net) (care : ℕ) (tb : ℕ → List Node) (cv : ℕ → List settle-Pair)
+  (a d : List ℕ) (write sync : Bool) → In (tb 0) care → Singles net care tb cv (whole a d write sync) 6 →
+  Ext (tb 0) (tb 6) × Runs (tb 0) (tb 6) net care (cv 0) (cv 6) (whole a d write sync) 6
+whole-run net care tb cv a d write sync inc each = chain net care tb cv (whole a d write sync) 6 inc each
+
+pub tip-run : (net : net-Net) (care : ℕ) (tb : ℕ → List Node) (cv : ℕ → List settle-Pair)
+  (a d : List ℕ) → In (tb 0) care → Singles net care tb cv (tip a d) 1 →
+  Ext (tb 0) (tb 1) × Runs (tb 0) (tb 1) net care (cv 0) (cv 1) (tip a d) 1
+tip-run net care tb cv a d inc each = chain net care tb cv (tip a d) 1 inc each
+
+pub short-run : (net : net-Net) (care : ℕ) (tb : ℕ → List Node) (cv : ℕ → List settle-Pair)
+  (a d : List ℕ) (extra : List path-Bind) → In (tb 0) care → Singles net care tb cv (short a d extra) 5 →
+  Ext (tb 0) (tb 5) × Runs (tb 0) (tb 5) net care (cv 0) (cv 5) (short a d extra) 5
+short-run net care tb cv a d extra inc each = chain net care tb cv (short a d extra) 5 inc each
+
+-- Part 7. The checker's side of EngineCut, as it is typed there.
+
+-- A trail for the lead alone: the fetch table and cover, the table and
+-- cover at the cut, and the byte that the fetch is given.
+abbrev pub dlead : List Node → List Node → List settle-Pair → List settle-Pair → List ℕ → Trail
+dlead t0 t1 c0 c1 d =
+  record { n = 1; tab = λ j. cond (eqb j 0) t0 t1; cov = λ j. cond (eqb j 0) c0 c1; wr = λ j. false;
+           a = λ j. []; d = λ j. d; x = λ j. []; more = λ j. [] }
+
+-- CutBook's entry, Lead, Lits and Scheme for the fetch at a stop i.
+pub cut-parts : (net : net-Net) (q care care2 : ℕ) (i : Stop) (t0 mid t1 : List Node)
+  (midc c1 : List settle-Pair) (next operand value : List ℕ) (extra : List path-Bind) →
+  Ext i.tab t0 → Pairs i.tab i.cov → In t0 q → Table t0 → Table mid → Ext t0 mid → Ext mid t1 →
+  ((env : Env) → den env t0 q ≡ true → den env t0 care ≡ true) →
+  ((env : Env) → den env mid q ≡ true → den env mid care2 ≡ true) →
+  Runs t0 mid net care i.cov midc (whole next value false true) 6 →
+  Runs mid t1 net care2 midc c1 (short operand value extra) 5 →
+  Lits t0 value (w 0) →
+  let L = dlead t0 t1 i.cov c1 value in
+  ((env : Env) (y : Wire) → Covers env i.tab i.cov y → Covers env (L.tab 0) (L.cov 0) y) ×
+  Lead net q L mid midc × Lits (L.tab 0) (L.d 0) (w 0) × Scheme late slot line (w 0) 0
+cut-parts net q care care2 i t0 mid t1 midc c1 next operand value extra e p inq tt tm e0 e1 u1 u2 r1 r2 lits =
+  (enter i.tab t0 i.cov e p,
+   lead-of net q care care2 (dlead t0 t1 i.cov c1 value) mid midc next operand extra inq tt tm e0 e1 u1 u2 r1 r2,
+   lits,late-numbered)
+
+-- PathCert's Tail, Lits with Scheme for the reads, and nothing given on
+-- the writes, for a driver case of fewer than fifteen clocks.
+pub path-parts : (net : net-Net) (care n : ℕ) (tab : ℕ → List Node) (cov : ℕ → List settle-Pair)
+  (wr : ℕ → Bool) (a d : ℕ → List ℕ) → 2 ≤ n → n ≤ 15 → wr 0 ≡ false → wr 1 ≡ false →
+  Runs (tab 1) (tab 2) net care (cov 1) (cov 2) (tip (a 1) (d 1)) 1 →
+  ((j : ℕ) → 1 ≤ j → j < n → Table (tab j) × Ext (tab j) (tab (j + 1))) →
+  ((j : ℕ) → 2 ≤ j → j < n →
+    Runs (tab j) (tab (j + 1)) net care (cov j) (cov (j + 1)) (whole (a j) (d j) (wr j) false) 6) →
+  ((j : ℕ) → 1 ≤ j → j < n → wr j ≡ false → Lits (tab j) (d j) (w j)) →
+  let T = dtrail n tab cov wr a d in
+  Tail net care T ×
+  ((j : ℕ) → 1 ≤ j → j < T.n → T.wr j ≡ false → Lits (T.tab j) (T.d j) (w j) × Scheme rest slot line (w j) j) ×
+  ((j : ℕ) → 1 ≤ j → j < T.n → T.wr j ≡ true → T.x j ≡ [])
+path-parts net care n tab cov wr a d two small dry0 dry1 first tabs later lits =
+  (tail-of net care n tab cov wr a d two dry0 dry1 first tabs later,
+   λ j one lt dry. (lits j one lt dry,rest-numbered j one (omega only (lt,small))),
+   λ j one lt wet. refl)

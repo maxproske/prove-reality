@@ -1,24 +1,85 @@
 # Dragster proof ledger
 
-## Premises left after dropping reads of unwritten RAM
+## 7 open families in [cold-television](Broadcast.antt)
 
-**10 open hardware and reception families** in [cold-television](Broadcast.antt)
-and the full two-lane result. Count each family once across both lanes
-and both decoders. The 17 outer proof arguments break down as follows.
+Count each physical input once across both lanes and both decoders.
+The net reduction from `19c28ce` is **34 of 41 (82.9%)**. The seven
+remaining families have different costs. This fraction measures the
+number removed, with no estimate of time to completion.
 
-| Outer arguments | Count | Names in declaration order |
-| --- | ---: | --- |
-| Checked on the original cartridge | 7 | `Bound`, `Lift`, `Fastest 167`, `Stages × Kernel`, `Font`, `Program`, `Hardware` |
-| Clock and reset | 3 | `Oscillator`, `Wiring`, `Pulse` |
-| CPU switches | 1 | `Powered` |
-| Running bus and CPU | 4 | `Installed`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
-| Beam and receiver | 2 | `TiaChip`, `Bounds` |
+| # | Open argument | What is still assumed |
+| ---: | --- | --- |
+| 1 | [Oscillator](TiaClock.antt) | CLK0 alternates from the first low sample. |
+| 2 | [Wiring](BoardNet.antt) | Board leads, pin levels, chip selects, clock and bus timing, including SO low. |
+| 3 | [Pulse](Broadcast.antt) | External reset stays low long enough for acquisition and rises once at `earliest-reset tv + delay`. Sample zero is free. |
+| 4 | [EnginePower](../unified/lemmas/EngineUnified.antt) | CPU rails, switch settling, charge retention, guarded feedback and priority of the heavy bus lines. |
+| 5 | [Installed](MemoryBoard.antt) | Cartridge responses and the write, storage and read behavior of 128 RAM rows. Reads before each first write are free. |
+| 6 | [TiaChip](../tools/terminals.py) | TIA switch and storage behavior on the raw sequence, including video generation. |
+| 7 | [Bounds](Filter.antt) | The receiver model uses gain 125 through 127 and noise at most 6 at each sample. |
 
-The remaining **10 outer** inputs need justification. The choice of
-`R` is data. Its three proof obligations count separately. There are
-**no additional nested hardware families** for the two screens. `FrameFor true` supplies the register
-probes for every combination of colour and decimal-point selection.
-The net reduction from 19c28ce is 31 of 41 (75.6%).
+### Order of attack, 2026-12-28 09:09 UTC
+
+Ranked by prospective net families per hour. No measured positive
+rate is available for any of these seven. Start with the cheapest
+test of independence in each case. Count a partial weakening as zero.
+Re-rank after every removal.
+
+| Rank | Test | Families at stake | Current obstacle |
+| ---: | --- | ---: | --- |
+| 1 | Isolate the receiver samples needed by each displayed finish | 1 | A calibrated decoding margin still has to follow from a physical receiver. |
+| 2 | Derive stray pin levels, restrict bus contacts to observable strobes and check the reset and clock conventions | 3 | The external drives and propagation delays do not come from either die. |
+| 3 | Derive cartridge and RAM responses from device circuits | 1 | The CPU and TIA netlists omit the RIOT bit cells and cartridge output drivers. |
+| 4 | Validate the CPU and TIA laws against independent transistor dynamics over all histories | 2 | A sample pair can be unsettled. The sampling and feedback rules need justification. |
+
+Check joint consistency in parallel. A concrete history can expose a
+bad law but cannot discharge a universal hardware premise.
+
+### Where the other arguments went
+
+The seven checked cartridge arguments are `Bound`, `Lift`, `Fastest 167`,
+`Stages × Kernel`, `Font`, `Program` and `Hardware`. The separate
+[total CPU checker](../driver/src/lib.rt) supplies the eighth checked
+argument [Certified](../driver/specs/Lib.antt). There are 15 outer
+proof inputs in all, with no extra nested hardware family. The two
+binaries must both accept. The three conditions on `k`, `n` and their
+program counters select a frame in the indexed theorem.
+
+The CPU certificate checks the packing against the same switch
+network, all 190 paths for 151 documented opcodes and the template
+row that starts the induction. [EngineBneBoard](EngineBneBoard.antt)
+connects the last clearing-loop branch to this relation. The proof
+now constructs `R` at instruction 1,028, `HeldRetain` and `HeldActive`,
+including arbitrary lengths of the allowed ready stalls. None of
+the three is an argument to the cold theorem. Opcode coverage uses
+the program proof to exclude undocumented instructions. The check
+does not select the opcodes by replaying a race.
+
+The three removals depend on **stronger physical coverage**. The CPU
+rule now names 1,319 storage sites and 1,526 guarded keeper clauses,
+up from 178 and 854. It includes both rails and 32 heavy bus lines.
+The priority rule applies after the initial sample. Contact 25
+sets SO low. Hardware correspondence for these conditions is open.
+Rejecting a false switch model matters even when its checker passes.
+The identity of the dump, netlist extraction, physical interpretation
+of pins and samples, receiver model, checker toolchain, executable
+input and verdict reporting remain trusted.
+
+### Acceptance of the CPU proof
+
+On 2026-12-28 the stock build of both targets took 937.763 seconds.
+The full CPU checker printed `all paths accepted` in 298 seconds.
+The original 2,048-byte cartridge printed `screen: proved` in 422
+seconds. The same CPU executable rejected 19 altered certificates
+and accepted the restored input. Regeneration from the staged files
+reproduced the certificate and all 602 stock inputs byte for byte.
+
+- SHA-256 of sorted input manifest `80d058bcd73f15ea92379a80b42238f154d48f4511f62b350c1f7993d4578ff8`
+- Certificate `88a763778f9e863eb1df10da9ca5a0ae47b99e103a2e5646e68d5875a730d7b3`
+- CPU executable `ebee6f93e844723aa29d7cd850ddeed0f41996a794c497d6f46ce40e68e16c03`
+- Screen executable `dfc73852e6d2aaa563e70ec57056efe476181f472c4d692f77d80acdcea0e65f`
+
+### Earlier reductions
+
 The board laws now derive the reset contacts of the old `ResetTrace`.
 `Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
 `StoreContacts` is now derived. One rule on the register switches
@@ -78,22 +139,6 @@ The cold proof derives the access used by that read from the switches.
 These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
-
-### Order of attack, 2026-12-28 08:29 UTC
-
-Estimated net families per hour, including acceptance. Recompute after
-each confirmed reduction. A replacement must be weaker or closer to the
-switch law. A replay or a change of grouping earns zero.
-
-| Work | Potential net reduction | Estimate per hour |
-| --- | ---: | ---: |
-| Prove the running CPU relation for every instruction and stall | 2 | 0.2–0.5 |
-| Carry a physical CPU boundary through instruction 1,028 | 1 | 0.1–0.3 |
-| Derive device behaviour from the memory circuits | 1 | unknown |
-| Match both switch models to physical settling over full histories | 2 | unknown |
-
-In parallel, falsify the switch law on boot, race and arbitrary stalls
-and check for a joint history. Neither is a substitute for a proof.
 
 The target is a lower bound of 557 hundredths for a **displayed finish**
 of the same lane that crossed the line without disqualification. A timer

@@ -1,0 +1,293 @@
+-- PH0 after synchronisation. GatedClock establishes Regular from the
+-- switch and retention laws, including across subsequent RSYNC writes.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, refl, true, false, not, ℕ, ◌≤◌, ◌≡◌, ◌+◌, ◌*◌, ◌%◌, ◌&&◌, ◌||◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.coupled.specs.Lemmas.Tia use Color, color, Four, four, CpuFour, Phase, count, Certificate, terminal, until-clear, divider-low, Wire, CpuEdge, CpuNet, third, cpu-low, cpu-edge
+
+abbrev lo : (ℕ → Wire) → ℕ → Wire
+lo beam i = beam (3 + 2 * i)
+
+abbrev hi : (ℕ → Wire) → ℕ → Wire
+hi beam i = beam (4 + 2 * i)
+
+-- Earlier backwards argument. This stronger hypothesis excludes a
+-- first pulse that changes 846 between the high and low samples.
+abbrev pub Edges : (ℕ → Wire) → Type 0
+Edges beam =
+  ((i : ℕ) → CpuEdge (lo beam i) (hi beam i) (lo beam (suc i))) ×
+  ((i : ℕ) → (lo beam i 2461 ≡ false) × (hi beam i 2461 ≡ true) ×
+    (hi beam i 1849 ≡ true → lo beam (suc i) 1849 ≡ true))
+
+-- Once locked, sync can be masked by RSYNC on the following low.
+-- Its high phase is still safe for the running CPU divider.
+abbrev pub Regular : (ℕ → Wire) → Type 0
+Regular beam =
+  ((i : ℕ) → CpuEdge (lo beam i) (hi beam i) (lo beam (suc i))) ×
+  ((i : ℕ) → (lo beam i 2461 ≡ false) × (hi beam i 2461 ≡ true) ×
+    (hi beam i 1849 ≡ true → third (lo beam i) ≡ true) ×
+    (hi beam i 1849 ≡ true → lo beam (suc i) 826 ≡ false → lo beam (suc i) 1849 ≡ true))
+
+abbrev pub Clock : (ℕ → Wire) → Type 0
+Clock beam = Regular beam × (third (lo beam 0) ≡ true)
+
+-- On CLK0 low, sync forces 1465 low and therefore 846 high. The
+-- preceding high sample retains that 846 level. Its 174 input must
+-- then be low, identifying the precise state of the preceding latch.
+pub aligned : (u v t : Wire) → CpuEdge u v t → CpuNet t →
+  u 2461 ≡ false → v 2461 ≡ true → t 2461 ≡ false →
+  (v 1849 ≡ true → t 1849 ≡ true) → v 1849 ≡ true → third u ≡ true
+aligned u v t e s low high next hold pulse =
+  let a : t 1942 ≡ not (t 2461) = s.0 in
+  let b : t 1132 ≡ not (t 1942) = s.1 in
+  let c : t 846 ≡ not (t 174 && t 1132 || t 1465) = s.10 in
+  let d : t 1465 ≡ not (t 109 && t 1132 || t 1849 || t 846) = s.11 in
+  let set : t 846 ≡ true = grind_qf only (a,b,c,d,next,hold pulse) in
+  let f : v 1942 ≡ not (v 2461) = e.1.0 in
+  let g : v 1132 ≡ not (v 1942) = e.1.1 in
+  let j : v 846 ≡ not (v 174 && v 1132 || v 1465) = e.1.10 in
+  grind_qf only (f,g,j,set,high,e.6,e.2,(cpu-low u e.0 low).0)
+
+safe : (beam : ℕ → Wire) (i : ℕ) → Edges beam →
+  hi beam i 1849 ≡ true → third (lo beam i) ≡ true
+safe beam i h =
+  let p = h.1 i in
+  aligned (lo beam i) (hi beam i) (lo beam (suc i)) (h.0 i)
+    (h.0 (suc i)).0 p.0 p.1 (h.1 (suc i)).0 p.2
+
+regular : (beam : ℕ → Wire) → Edges beam → Regular beam
+regular beam h = (h.0,λ i. ((h.1 i).0,(h.1 i).1,safe beam i h,λ e _. (h.1 i).2 e))
+
+-- Recover the old persistence condition wherever no RSYNC can mask a
+-- high pulse. This condition is not required to derive the waveform.
+pub unmasked : (beam : ℕ → Wire) → Clock beam →
+  ((i : ℕ) → hi beam i 1849 ≡ true → lo beam (suc i) 826 ≡ false) → Edges beam
+unmasked beam h clear =
+  (h.0.0,λ i. let p = h.0.1 i in (p.0,p.1,λ e. p.3 e (clear i e)))
+
+pub advance : (beam : ℕ → Wire) (i : ℕ) → Regular beam →
+  let u = lo beam i in let v = hi beam i in let t = lo beam (suc i) in
+  (t 846 ≡ third u) × (t 1968 ≡ u 846) × (u 1123 ≡ not (u 846)) × (v 1123 ≡ not (u 846 || third u))
+advance beam i h = cpu-edge (lo beam i) (hi beam i) (lo beam (suc i))
+  (h.0 i) (h.1 i).0 (h.1 i).1 (h.1 i).2
+
+cycle : (beam : ℕ → Wire) (n : ℕ) → Clock beam → third (lo beam (3 * n)) ≡ true
+cycle beam zero h = h.1
+cycle beam (suc n) h =
+  let i = 3 * n in
+  let p = cycle beam n h in
+  let a = advance beam i h.0 in
+  let b = advance beam (suc i) h.0 in
+  let c = advance beam (suc (suc i)) h.0 in
+  let r : third (lo beam (suc (suc (suc i)))) ≡ true =
+    grind_qf only (p,a.0,a.1,b.0,b.1,c.0,c.1) in
+  ap (λ j. third (lo beam j)) omega ∙ r
+
+pub levels : (beam : ℕ → Wire) (n : ℕ) → Clock beam →
+  let k = 6 * n in
+  (beam (k + 3) 1123 ≡ true) × (beam (k + 4) 1123 ≡ false) × (beam (k + 5) 1123 ≡ false)
+levels beam n h =
+  let i = 3 * n in
+  let p = cycle beam n h in
+  let a = advance beam i h.0 in
+  let b = advance beam (suc i) h.0 in
+  let x : lo beam i 1123 ≡ true = grind_qf only (p,a.2) in
+  let y : hi beam i 1123 ≡ false = grind_qf only (p,a.3) in
+  let z : lo beam (suc i) 1123 ≡ false = grind_qf only (p,a.0,b.2) in
+  (ap (λ j. beam j 1123) omega ∙ x,
+   ap (λ j. beam j 1123) omega ∙ y,
+   ap (λ j. beam j 1123) omega ∙ z)
+
+-- A divider pulse eleven cycles after the first sampled high identifies
+-- its phase retrospectively. No CPU pin observation is needed.
+back : (beam : ℕ → Wire) (n : ℕ) → Edges beam →
+  third (lo beam (3 * suc n)) ≡ true → third (lo beam (3 * n)) ≡ true
+back beam n h pulse =
+  let i = 3 * n in
+  let a = advance beam i (regular beam h) in
+  let b = advance beam (suc i) (regular beam h) in
+  let c = advance beam (suc (suc i)) (regular beam h) in
+  let r : third (lo beam (suc (suc (suc i)))) ≡ true =
+    ap (λ j. third (lo beam j)) omega ∙ pulse in
+  grind_qf only (r,a.0,a.1,b.0,b.1,c.0,c.1)
+
+rewind : (beam : ℕ → Wire) (n : ℕ) → Edges beam →
+  third (lo beam (3 * n)) ≡ true → Clock beam
+rewind beam zero h pulse = (regular beam h,pulse)
+rewind beam (suc n) h pulse = rewind beam n h (back beam n h pulse)
+
+pub oscillator : (beam : ℕ → Wire) → Edges beam → beam 70 1849 ≡ true → Clock beam
+oscillator beam h ref = rewind beam 11 h (safe beam 33 h ref)
+
+abbrev pub later : (ℕ → Wire) → ℕ → Wire
+later beam t = beam (66 + t)
+
+pub early : (beam : ℕ → Wire) → Edges beam → beam 10 1849 ≡ true → Clock beam
+early beam h ref = rewind beam 1 h (safe beam 3 h ref)
+
+abbrev pub skip : (ℕ → Wire) → ℕ → ℕ → Wire
+skip beam n t = beam (6 * n + t)
+
+pub shifted : (beam : ℕ → Wire) (n : ℕ) → Clock beam → Clock (skip beam n)
+shifted beam n h =
+  let b = skip beam n in
+  let x : (i : ℕ) → lo beam (3 * n + i) ≡ lo b i = λ i. ap beam omega in
+  let y : (i : ℕ) → hi beam (3 * n + i) ≡ hi b i = λ i. ap beam omega in
+  let z : (i : ℕ) → lo beam (suc (3 * n + i)) ≡ lo b (suc i) = λ i. ap beam omega in
+  ((λ i. subst (λ v. CpuEdge (lo b i) (hi b i) v) (z i)
+          (subst (λ v. CpuEdge (lo b i) v (lo beam (suc (3 * n + i)))) (y i)
+            (subst (λ v. CpuEdge v (hi beam (3 * n + i)) (lo beam (suc (3 * n + i)))) (x i) (h.0.0 (3 * n + i)))),
+    λ i. let p = h.0.1 (3 * n + i) in
+      (ap (λ v. v 2461) (sym (x i)) ∙ p.0,
+       ap (λ v. v 2461) (sym (y i)) ∙ p.1,
+       λ e. ap third (sym (x i)) ∙ p.2 (ap (λ v. v 1849) (y i) ∙ e),
+       λ e idle. ap (λ v. v 1849) (sym (z i)) ∙
+         p.3 (ap (λ v. v 1849) (y i) ∙ e) (ap (λ v. v 826) (z i) ∙ idle))),
+    ap third (sym (x 0)) ∙ ap (λ j. third (lo beam j)) omega ∙ cycle beam n h)
+
+pub running : (beam : ℕ → Wire) → Clock beam → Clock (later beam)
+running beam h = shifted beam 11 h
+
+-- The reset generator samples both half-clocks around RES release,
+-- including the last high before the first post-release rising edge.
+pub wave : (beam : ℕ → Wire) (n : ℕ) → Clock beam →
+  let k = 6 * n in
+  (beam (k + 3) 1123 ≡ true) × (beam (k + 4) 1123 ≡ false) ×
+  (beam (k + 5) 1123 ≡ false) × (beam (k + 6) 1123 ≡ false) ×
+  (beam (k + 7) 1123 ≡ true) × (beam (k + 8) 1123 ≡ true)
+wave beam n h =
+  let i = 3 * n in
+  let p = cycle beam n h in
+  let a = advance beam i h.0 in
+  let b = advance beam (suc i) h.0 in
+  let c = advance beam (suc (suc i)) h.0 in
+  let l = levels beam n h in
+  let x : hi beam (suc i) 1123 ≡ false = grind_qf only (p,a.0,b.3) in
+  let y : lo beam (suc (suc i)) 1123 ≡ true = grind_qf only (p,a.0,b.0,c.2) in
+  let z : hi beam (suc (suc i)) 1123 ≡ true = grind_qf only (p,a.0,b.0,b.1,c.3) in
+  (l.0,l.1,l.2,ap (λ j. beam j 1123) omega ∙ x,
+   ap (λ j. beam j 1123) omega ∙ y,ap (λ j. beam j 1123) omega ∙ z)
+
+-- Start with arbitrary values of the two divider bits. Their next
+-- state is (y, not x), so the next phase 00 is at most three steps away.
+abbrev offset : Bool → Bool → ℕ
+offset false false = 0
+offset true false = 2
+offset true true = 4
+offset false true = 6
+
+abbrev lead : (ℕ → Wire) → ℕ
+lead b = offset (b 3 56) (b 3 398)
+
+abbrev Colors : (ℕ → Wire) → Type 0
+Colors b = Color (b 3) (b 4) (b 5) × Color (b 5) (b 6) (b 7) × Color (b 7) (b 8) (b 9)
+
+select : (b : ℕ → Wire) (x y : Bool) → b 3 56 ≡ x → b 3 398 ≡ y → Colors b →
+  (offset x y ≤ 6) × Phase (b (offset x y + 3))
+select b false false a d h = (omega,(a,d))
+select b true false a d h =
+  let p = color (b 3) (b 4) (b 5) h.0 in
+  (omega,(p.0 ∙ d,p.1 ∙ ap not a))
+select b true true a d h =
+  let p = color (b 3) (b 4) (b 5) h.0 in
+  let q = color (b 5) (b 6) (b 7) h.1 in
+  (omega,(q.0 ∙ p.1 ∙ ap not a,q.1 ∙ ap not (p.0 ∙ d)))
+select b false true a d h =
+  let p = color (b 3) (b 4) (b 5) h.0 in
+  let q = color (b 5) (b 6) (b 7) h.1 in
+  let r = color (b 7) (b 8) (b 9) h.2 in
+  (omega,(r.0 ∙ q.1 ∙ ap not (p.0 ∙ d),r.1 ∙ ap not (q.0 ∙ p.1 ∙ ap not a)))
+
+abbrev Group : (ℕ → Wire) → ℕ → Type 0
+Group b i = Four (b (i + 3)) (b (i + 4)) (b (i + 5)) (b (i + 6)) (b (i + 7))
+  (b (i + 8)) (b (i + 9)) (b (i + 10)) (b (i + 8 + 3))
+
+-- Require normal scanning only up to the selected group. A global
+-- horizontal trace would contradict the program's later RSYNC writes.
+abbrev Groups : (ℕ → Wire) → ℕ → ℕ → Type 0
+Groups b i zero = true ≡ true
+Groups b i (suc n) = Group b i × Groups b (i + 8) n
+
+abbrev pub Hit : Wire → Type 0
+Hit v = Phase v × (terminal (count v) ≡ true)
+
+seek : (b : ℕ → Wire) (i n : ℕ) → Phase (b (i + 3)) →
+  Certificate (count (b (i + 3))) n → Groups b i n → Hit (b (i + 8 * n + 3))
+seek b i zero phase cert steps =
+  let eq : i + 3 ≡ i + 8 * 0 + 3 = omega in
+  subst (λ j. Hit (b j)) eq (phase,cert.0)
+seek b i (suc n) phase cert steps =
+  let q = four (b (i + 3)) (b (i + 4)) (b (i + 5)) (b (i + 6)) (b (i + 7))
+    (b (i + 8)) (b (i + 9)) (b (i + 10)) (b (i + 8 + 3)) steps.0 phase in
+  let tail = subst (λ x. Certificate x n) (sym q.1) cert.1 in
+  subst (λ j. Hit (b j)) omega (seek b (i + 8) n q.0 tail steps.1)
+
+abbrev distance : (ℕ → Wire) → ℕ
+distance b = (until-clear (count (b (lead b + 3)))).0
+
+abbrev pub origin : (ℕ → Wire) → ℕ
+origin b = lead b + 8 * distance b
+
+abbrev pub Before : (ℕ → Wire) → Type 0
+Before b = Colors b × Groups b (lead b) (distance b)
+
+even : (x y : Bool) → offset x y % 2 ≡ 0
+even false false = refl
+even false true = refl
+even true false = refl
+even true true = refl
+
+short : (x y : Bool) → offset x y ≤ 6
+short false false = omega
+short false true = omega
+short true false = omega
+short true true = omega
+
+-- This numerical bound is unconditional, even if an RSYNC disrupts
+-- the selected groups before a normal terminal count can be reached.
+pub latest : (b : ℕ → Wire) → origin b ≤ 502
+latest b = omega only (short (b 3 56) (b 3 398),(until-clear (count (b (lead b + 3)))).1)
+
+pub parity : (b : ℕ → Wire) → origin b % 2 ≡ 0
+parity b = omega only (even (b 3 56) (b 3 398))
+
+-- The sampled phase of each group is obtained from its predecessor.
+-- The switch model only needs to supply a group at this known phase.
+abbrev Supply : (ℕ → Wire) → Type 0
+Supply b = (i : ℕ) → i % 2 ≡ 0 → i ≤ origin b → Phase (b (i + 3)) → Group b i
+
+collect : (b : ℕ → Wire) → Supply b → (i n : ℕ) → i % 2 ≡ 0 →
+  i + 8 * n ≡ origin b → Phase (b (i + 3)) → Groups b i n
+collect b supply i zero low eq phase = refl
+collect b supply i (suc n) low eq phase =
+  let g = supply i low (omega only eq) phase in
+  let t = four (b (i + 3)) (b (i + 4)) (b (i + 5)) (b (i + 6)) (b (i + 7))
+    (b (i + 8)) (b (i + 9)) (b (i + 10)) (b (i + 8 + 3)) g phase in
+  (g,collect b supply (i + 8) n (omega only low) (omega only eq) t.0)
+
+pub prepare : (b : ℕ → Wire) → Colors b → Supply b → Before b
+prepare b colors supply =
+  let a = select b (b 3 56) (b 3 398) refl refl colors in
+  (colors,collect b supply (lead b) (distance b) (even (b 3 56) (b 3 398)) refl a.1)
+
+pub found : (b : ℕ → Wire) → Before b → (origin b ≤ 502) × Hit (b (origin b + 3))
+found b h =
+  let a = select b (b 3 56) (b 3 398) refl refl h.0 in
+  let c = until-clear (count (b (lead b + 3))) in
+  (omega only (a.0,c.1),seek b (lead b) (distance b) a.1 c.2 h.1)
+
+-- The terminal word drives 406 on the low sample. Follow the slave
+-- transfer and the preceding high sample's decoder back to pin 1849.
+pub reference : (p h q i r j s k t : Wire) → Four p h q i r j s k t →
+  CpuFour p h q i r j s k t → Hit p → k 1849 ≡ true
+reference p h q i r j s k t f c hit =
+  let step = four p h q i r j s k t f hit.0 in
+  let clear = step.2 ∙ hit.1 in
+  let gate : t 406 ≡ not (t 693 && t 1899) = f.8.6 in
+  let on : k 693 ≡ not (k 56 || k 398) = f.3.1.17 in
+  let mask : k 1131 ≡ not (k 1899 || k 693 && false) = c.4 in
+  let a : k 2371 ≡ not (k 693 && k 1131) = c.3.1.2 in
+  let b : k 1849 ≡ not (k 2371) = c.3.1.3 in
+  let low : t 693 ≡ true = grind_qf only ((divider-low t f.3.8).2,step.0.0,step.0.1) in
+  grind_qf only (low,clear,gate,on,mask,a,b,c.5,f.3.6,f.3.7,step.0.0,step.0.1)

@@ -1,0 +1,95 @@
+-- From clock-by-clock knowledge of the chip to HeldFetch.Retain and
+-- HeldFetch.Active. Nothing here mentions a netlist or a checker.
+-- K u is whatever is known at the sample pin cpu u. Each access may
+-- use only K at its own clock and RDY on its own clock. A read hands
+-- K on only with its RDY, a write hands it on with no RDY at all.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, Option, None, Some, [], ◌∷◌, true, false, refl, ℕ,
+  ◌+◌, ◌*◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌, inl, inr
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use step
+from Rattle.coupled.specs.Lemmas.Processor use Pads, pin, Log, Valid, Cursor, port
+from Rattle.coupled.specs.Lemmas.StartupBus use Store
+from Rattle.coupled.specs.Lemmas.Ready use pads
+from Rattle.coupled.specs.Lemmas.FetchCycle use Ready, Drive, instant
+from Rattle.coupled.specs.Lemmas.Bound use Fine
+from Rattle.coupled.specs.Lemmas.HeldFetch use
+  At, Frozen, Data, Boundary, Retain, Active
+
+-- The clock after a log that began at t.
+abbrev pub top : ℕ → Log → ℕ
+top t [] = t
+top t ((u,a,k) ∷ xs) = u + 1
+
+abbrev pub Steps : Pads → (ℕ → Type 0) → ℕ → Log → Type 0
+Steps cpu K t [] = true ≡ true
+Steps cpu K t ((u,a,None) ∷ xs) = Steps cpu K t xs × (u ≡ top t xs) ×
+  (K u → Ready cpu u →
+    (pin cpu (u + 1) 1156 ≡ true) × (pads (pin cpu (u + 1)) ≡ a) × K (u + 1))
+Steps cpu K t ((u,a,Some v) ∷ xs) = Steps cpu K t xs × (u ≡ top t xs) ×
+  (K u → (Ready cpu u → Store (pin cpu (u + 1)) a v) × K (u + 1))
+
+-- An output is owed only when the earlier accesses were valid, and
+-- K is rebuilt from exactly those. No later RDY or data is consulted.
+pub drive : (cpu : Pads) (K : ℕ → Type 0) (t : ℕ) (xs : Log) → Steps cpu K t xs → K t →
+  Drive cpu xs × (Valid cpu instant xs → K (top t xs))
+drive cpu K t [] h k = (refl,λ _. k)
+drive cpu K t ((u,a,None) ∷ xs) h k =
+  let old = drive cpu K t xs h.0 k in
+  let at = λ (valid : Valid cpu instant xs). subst K (sym h.1) (old.1 valid) in
+  ((old.0,λ valid ready. let r = h.2 (at valid) ready in (r.0,r.1)),
+   λ valid.
+    let ready : Ready cpu u = ap (λ i. pin cpu i 89) omega ∙ valid.1.2 in
+    (h.2 (at valid.0) ready).2)
+drive cpu K t ((u,a,Some v) ∷ xs) h k =
+  let old = drive cpu K t xs h.0 k in
+  let at = λ (valid : Valid cpu instant xs). subst K (sym h.1) (old.1 valid) in
+  ((old.0,λ valid ready. (h.2 (at valid)).0 ready),λ valid. (h.2 (at valid.0)).1)
+
+-- The data relation: some boundary state i is known at pin cpu t.
+abbrev pub Reg : (I : Type 0) → (I → Cpu → ℕ → Type 0) → Data
+Reg I B c t = (i : I) × B i c t
+
+-- A held fetch shows SYNC and leaves a boundary state for the same registers.
+abbrev pub Held : (I : Type 0) → Pads → ℕ → (I → Cpu → ℕ → Type 0) → Type 0
+Held I cpu z B = (i : I) (c : Cpu) (t : ℕ) → z ≤ t → B i c t → pin cpu (t + 1) 89 ≡ false →
+  (pin cpu (t + 1) 862 ≡ true) × Reg I B c (t + 1)
+
+-- An accepted fetch shows SYNC and starts a trail of clocks. The log is
+-- the model's own, so every opcode and variant is under this one clause.
+abbrev pub Path : (I : Type 0) → Pads → ℕ → (I → Cpu → ℕ → Type 0) → Type 1
+Path I cpu z B = (i : I) (c : Cpu) (t : ℕ) → z ≤ t → B i c t → Ready cpu t →
+  let next = step Cursor (port cpu instant) c (t,[]) in
+  (pin cpu (t + 1) 862 ≡ true) × ((K : ℕ → Type 0) × K t × Steps cpu K t next.1.1 ×
+    (next.1.0 ≡ top t next.1.1) × (K next.1.0 → Fine next.2 → Reg I B next.0 next.1.0))
+
+pub sync : (I : Type 0) (cpu : Pads) (z : ℕ) (B : I → Cpu → ℕ → Type 0) →
+  Held I cpu z B → Path I cpu z B →
+  (i : I) (c : Cpu) (t : ℕ) → z ≤ t → B i c t → pin cpu (t + 1) 862 ≡ true
+sync I cpu z B hold path i c t le b =
+  let split : Ready cpu t ⊎ (pin cpu (t + 1) 89 ≡ false) = grind_qf in
+  elim split [
+    inl go ↦ (path i c t le b go).0
+  | inr stop ↦ (hold i c t le b stop).0 ]
+
+pub retain : (I : Type 0) (cpu : Pads) (z : ℕ) (B : I → Cpu → ℕ → Type 0) →
+  Held I cpu z B → Retain cpu z (Reg I B)
+retain I cpu z B hold c t at frozen r = (hold r.0 c t at.0 r.1 frozen.0).1
+
+pub active : (I : Type 0) (cpu : Pads) (z : ℕ) (B : I → Cpu → ℕ → Type 0) →
+  Held I cpu z B → Path I cpu z B → Active cpu z (Reg I B)
+active I cpu z B hold path c t state go =
+  let next = step Cursor (port cpu instant) c (t,[]) in
+  let p = (path state.1.0 c t state.0.0 state.1.1 go).1 in
+  let d = drive cpu p.0 t next.1.1 p.2 p.1 in
+  (d.0,λ valid fine.
+    let end = p.4 (subst p.0 (sym p.3) (d.1 valid)) fine in
+    let le : z ≤ next.1.0 = omega only (state.0.0,p.3,later p.0 t next.1.1 p.2) in
+    (sync I cpu z B hold path end.0 next.0 next.1.0 le end.1,end))
+  where
+    later : (K : ℕ → Type 0) (t : ℕ) (xs : Log) → Steps cpu K t xs → t ≤ top t xs
+    later K t [] h = omega
+    later K t ((u,a,None) ∷ xs) h = omega only (h.1,later K t xs h.0)
+    later K t ((u,a,Some v) ∷ xs) h = omega only (h.1,later K t xs h.0)

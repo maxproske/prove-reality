@@ -1,0 +1,78 @@
+-- Decimal SBC: the bit circuit dec-sub of EngineDigits against
+-- sbc_decimal of the CPU specs, for arbitrary bytes a and b, valid
+-- and invalid BCD digits alike. The low nibble sum is
+-- val a 4 + val (inv b) 4 + b1 k, which is L of EngineBcdSub at
+-- c.a, m and borrow 1 - b1 c.carry; the high nibble sum is the
+-- same shape at the top nibbles with the low carry-in, which is H.
+-- Each nibble is corrected by fix-sub with the leb 16 digit test,
+-- and sbc-decimal-a (EngineBcdSub) states the specification in
+-- the same fix/H/L terms.
+from RattleGenerated.Prelude use
+  Bool, true, false, leb, ltb, refl, ℕ,
+  ◌+◌, ◌-◌, ◌*◌, ◌≡◌, ◌<◌
+from std.Path use ap, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Ops use sbc_decimal
+from Rattle.pure.specs.Lemmas.EngineArithmetic use Bits, ripple, total, inv
+from Rattle.coupled.specs.Lemmas.EngineOne use b1, val, n8, val-lt
+from Rattle.pure.specs.Lemmas.EngineSplit use n8-val, n8-mod16, n8-div16
+from Rattle.pure.specs.Lemmas.EngineDigit use inv4, total4, carry4
+from Rattle.pure.specs.Lemmas.EngineDecimalFix use fix-sub-val, fix-sub
+from Rattle.pure.specs.Lemmas.EngineJoin4 use n8-join4
+from Rattle.pure.specs.Lemmas.EngineDigits use top, dec-sub
+from Rattle.pure.specs.Lemmas.EngineBcdSub use sbc-decimal-a, L, H, b1 as b1s
+
+n8-bound : (f : Bits) → n8 f < 256
+n8-bound f = omega only (n8-val f, val-lt f 8)
+
+b1-bound : (x : Bool) → b1 x < 2
+b1-bound true = omega
+b1-bound false = omega
+
+b1-cong : (x y : Bool) → x ≡ y → b1 x ≡ b1 y
+b1-cong true true h = refl
+b1-cong true false h = absurd (grind only h)
+b1-cong false true h = absurd (grind only h)
+b1-cong false false h = refl
+
+b1-eq : (x : Bool) → b1 x ≡ b1s x
+b1-eq x = refl
+
+b1-leb-ltb : (n : ℕ) → b1 (leb 16 n) + b1 (ltb n 16) ≡ 1
+b1-leb-ltb n = grind
+
+pub sub-decimal : (a b : Bits) (k : Bool) (c : Cpu) (m : ℕ) →
+  n8 a ≡ c.a → n8 b ≡ m → k ≡ c.carry →
+  n8 (dec-sub a b k) ≡ (sbc_decimal c m).a
+sub-decimal a b k c m ha hb hk =
+  let ha256 : c.a < 256 = omega only (ha, n8-bound a) in
+  let hm256 : m < 256 = omega only (hb, n8-bound b) in
+  let leq : val a 4 + val (inv b) 4 + b1 k ≡ L c.a m (1 - b1 c.carry) =
+    omega only (inv4 b, n8-mod16 a, n8-mod16 b, ha, hb,
+      b1-cong k c.carry hk, b1-eq c.carry, val-lt b 4, b1-bound k) in
+  let ht : ripple a (inv b) k 4 ≡ leb 16 (L c.a m (1 - b1 c.carry)) =
+    carry4 a (inv b) k ∙ ap (leb 16) leq in
+  let heq : val (top a) 4 + val (inv (top b)) 4 + b1 (ripple a (inv b) k 4) ≡
+      H c.a m (1 - b1 c.carry) =
+    omega only (inv4 (top b), n8-div16 a, n8-div16 b, ha, hb,
+      b1-cong (ripple a (inv b) k 4) (leb 16 (L c.a m (1 - b1 c.carry))) ht,
+      b1-eq c.carry, b1-leb-ltb (L c.a m (1 - b1 c.carry)),
+      val-lt (top b) 4, ha256, hm256) in
+  let lowfix = fix-sub-val (total a (inv b) k) (ripple a (inv b) k 4)
+    (val a 4 + val (inv b) 4 + b1 k)
+    (total4 a (inv b) k) (carry4 a (inv b) k) in
+  let highfix = fix-sub-val (total (top a) (inv (top b)) (ripple a (inv b) k 4))
+    (ripple (top a) (inv (top b)) (ripple a (inv b) k 4) 4)
+    (val (top a) 4 + val (inv (top b)) 4 + b1 (ripple a (inv b) k 4))
+    (total4 (top a) (inv (top b)) (ripple a (inv b) k 4))
+    (carry4 (top a) (inv (top b)) (ripple a (inv b) k 4)) in
+  let joined : n8 (dec-sub a b k) ≡
+      val (fix-sub (total (top a) (inv (top b)) (ripple a (inv b) k 4))
+        (ripple (top a) (inv (top b)) (ripple a (inv b) k 4) 4)) 4 * 16 +
+      val (fix-sub (total a (inv b) k) (ripple a (inv b) k 4)) 4 =
+    n8-join4 (fix-sub (total a (inv b) k) (ripple a (inv b) k 4))
+      (fix-sub (total (top a) (inv (top b)) (ripple a (inv b) k 4))
+        (ripple (top a) (inv (top b)) (ripple a (inv b) k 4) 4)) in
+  let spec = sbc-decimal-a c m ha256 hm256 in
+  grind only (joined, lowfix, highfix, spec, leq, heq, ha, hb, hk,
+    b1-eq c.carry, b1-bound k, b1-bound c.carry)

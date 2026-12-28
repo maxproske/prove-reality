@@ -1,0 +1,194 @@
+-- Compose the switched interpreter for all documented opcodes and every
+-- hold count. Separate checker outputs from pure instruction equations.
+from RattleGenerated.Prelude use
+  Bool, List, Option, None, Some, [], ◌∷◌, true, false, length, refl, ℕ,
+  ◌+◌, ◌*◌, ◌%◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌, inl, inr
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or
+from Rattle.cpu.types use Cpu, Instr
+from Rattle.cpu.specs.Decode use decode
+from Rattle.cpu.specs.Step use step
+from Rattle.engine.types use Node, net-Net, settle-Pair
+from Rattle.engine.specs use Env, den, In, Ext, Table
+from Rattle.engine.specs.Settle use Covers
+from Rattle.engine.specs.Drive use tip, whole
+from Rattle.coupled.specs.Lemmas.BddChain use all-none
+from Rattle.bridge.types use Cut
+from Rattle.bridge.specs use stop
+from Rattle.matrix.specs use Wait
+from Rattle.coupled.specs.Lemmas.Processor use Pads, pin, Log, Valid, Cursor, port
+from Rattle.coupled.specs.Lemmas.FetchCycle use Ready, Drive, instant
+from Rattle.coupled.specs.Lemmas.Bound use Fine
+from Rattle.coupled.specs.Lemmas.HeldFetch use Data, Boundary, Active, Retain
+from Rattle.coupled.specs.Lemmas.DriverBridge use top, Steps, drive
+from Rattle.coupled.specs.Lemmas.EngineCycle use Board, Lawful, adr
+from Rattle.coupled.specs.Lemmas.EngineTrail use Trail, trace
+from Rattle.coupled.specs.Lemmas.EngineStage use Shows, Tail, Given, Seen, trail
+from Rattle.coupled.specs.Lemmas.EngineDrive use dtrail, tail-of, fed-read
+from Rattle.coupled.specs.Lemmas.EngineWays use Lits
+from Rattle.coupled.specs.Lemmas.EngineNumbers use w
+from Rattle.coupled.specs.Lemmas.EngineRegisters use rv
+from Rattle.coupled.specs.Lemmas.EngineState use state
+from Rattle.coupled.specs.Lemmas.EngineLift use regs, template, freshened
+from Rattle.coupled.specs.Lemmas.EngineWindow use cut
+from Rattle.coupled.specs.Lemmas.EngineLedger use Returned, returned
+from Rattle.coupled.specs.Lemmas.EngineRoute use codes, registers
+from Rattle.coupled.specs.Lemmas.EngineSeed use operand
+from Rattle.universal.specs.Lemmas.EngineDecode use documented
+from Rattle.universal.specs.Lemmas.EngineResume use bank, Fits, R, retain, Proceed, fetch, sync
+from Rattle.universal.specs.Lemmas.EngineAdmit use Source, registers-in, inherited, admit
+from Rattle.coupled.specs.Lemmas.EngineCapture use readout
+
+-- One of 190 variants. The entry at j = 0 is only used to state the
+-- fetch address. The first actual event at j = 1 is the operand tip.
+pub record Case : Type 0 where
+  pub byte : ℕ
+  pub n : ℕ
+  pub tab : ℕ → List Node
+  pub cov : ℕ → List settle-Pair
+  pub wr : ℕ → Bool
+  pub a : ℕ → List ℕ
+  pub d : ℕ → List ℕ
+  pub xs : List ℕ
+  pub reg : ℕ → ℕ
+  pub q : ℕ
+  pub exit : Cut
+
+abbrev pub path : Case → Trail
+path l = dtrail l.n l.tab l.cov l.wr l.a l.d
+
+-- A concrete run of the switched checker. Reads use the supplied data
+-- literals. Writes require no CPU inputs beyond the four quiet pins and clock.
+abbrev pub Checked : net-Net → List ℕ → Case → Type 0
+Checked net ts l =
+  Source ts l.byte l.xs (l.tab 1) l.reg ×
+  (l.cov 1 ≡ template l.reg l.xs) × (2 ≤ l.n) × (l.n ≤ 15) ×
+  (l.wr 0 ≡ false) × (l.wr 1 ≡ false) × In (l.tab 1) l.q ×
+  Returned net (l.tab 1) (l.tab 2) l.q (l.cov 1) (l.cov 2) (tip (l.a 1) (l.d 1)) ×
+  ((j : ℕ) → 2 ≤ j → j < l.n →
+    Returned net (l.tab j) (l.tab (j + 1)) l.q (l.cov j) (l.cov (j + 1))
+      (whole (l.a j) (l.d j) (l.wr j) false)) ×
+  ((j : ℕ) → 1 ≤ j → j < l.n → l.wr j ≡ false → Lits (l.tab j) (l.d j) (w j)) ×
+  Wait net (bank ts) l.q l.exit (stop (l.tab l.n) (l.cov l.n))
+
+-- Only the data levels of cpu are read by these instruction equations.
+-- No netlist, chip law, covers, SYNC, Ready, Drive, validity, or R.
+abbrev pub Model : Case → Pads → Cpu → ℕ → Env → Type 0
+Model l cpu c t old =
+  let next = step Cursor (port cpu instant) c (t,[]) in
+  let e = operand cpu t old in
+  (den e (l.tab 1) l.q ≡ true) ×
+  (adr e (l.tab 0) (l.a 0) ≡ c.pc % 8192) ×
+  (next.1.1 ≡ trace e (path l) t l.n) × (next.1.0 ≡ t + l.n) ×
+  (Fine next.2 → Fits l.q l.exit (l.tab l.n) e next.0)
+
+-- The model must use an in-range, checked case with the byte actually
+-- fetched. Covers every CPU value represented by the incoming registers.
+abbrev pub Select : (ℕ → Case) → Type 0
+Select cases = (i : ℕ) → i < length codes →
+  (cpu : Pads) (c : Cpu) (t : ℕ) (old : Env) →
+  state (λ k. old (rv k)) ≡ c →
+  get_or codes i 0 ≡ (port cpu instant).value (t,[]) c.pc →
+  (j : ℕ) × (j < 190) × ((cases j).byte ≡ get_or codes i 0) × Model (cases j) cpu c t old
+
+abbrev pub CheckedAll : net-Net → List ℕ → (ℕ → Case) → Type 0
+CheckedAll net ts cases = (j : ℕ) → j < 190 → Checked net ts (cases j)
+
+pub tail : (net : net-Net) (ts : List ℕ) (l : Case) → Checked net ts l → Tail net l.q (path l)
+tail net ts l ok =
+  let first = returned net (l.tab 1) (l.tab 2) l.q (l.cov 1) (l.cov 2) (tip (l.a 1) (l.d 1)) ok.7 in
+  let whole-at = λ (j : ℕ) (lo : 2 ≤ j) (lt : j < l.n).
+    returned net (l.tab j) (l.tab (j + 1)) l.q (l.cov j) (l.cov (j + 1))
+      (whole (l.a j) (l.d j) (l.wr j) false) (ok.8 j lo lt) in
+  let P : ℕ → Type 0 = λ j. Table (l.tab j) × Ext (l.tab j) (l.tab (j + 1)) in
+  let tabs : (j : ℕ) → 1 ≤ j → j < l.n → P j = λ j lo lt.
+    let split : (j ≡ 1) ⊎ (2 ≤ j) = omega only lo in
+    elim split [
+      inl one ↦ subst P (sym one) (first.0,first.2)
+    | inr later ↦ let a = whole-at j later lt in (a.0,a.2) ] in
+  tail-of net l.q l.n l.tab l.cov l.wr l.a l.d ok.2 ok.4 ok.5 first.4 tabs
+    (λ j lo lt. (whole-at j lo lt).4)
+
+pub inputs : (net : net-Net) (ts : List ℕ) (l : Case) (cpu : Pads) (t : ℕ) (old : Env) →
+  Checked net ts l → Given cpu (operand cpu t old) (path l) t
+inputs net ts l cpu t old ok j lo lt =
+  (λ read. fed-read cpu t j old (l.tab j) (l.d j) lo (omega only (lt,ok.3)) (ok.9 j lo lt read),
+   λ wr seen. all-none (operand cpu t old) (l.tab j) (pin cpu (t + j + 1)))
+
+abbrev pub Goal : net-Net → List ℕ → Pads → Cpu → ℕ → Type 0
+Goal net ts cpu c t =
+  let next = step Cursor (port cpu instant) c (t,[]) in
+  Drive cpu next.1.1 × (Valid cpu instant next.1.1 → Fine next.2 →
+    (pin cpu (next.1.0 + 1) 862 ≡ true) × R net ts cpu next.0 next.1.0)
+
+-- Feed only data. An accepted log advances the evidence clock by clock,
+-- and hands the same body assignment to the next boundary without guessing.
+pub execute : (net : net-Net) (ts : List ℕ) (l : Case) (cpu : Pads) (z t : ℕ) (c : Cpu) (old : Env) →
+  Lawful net cpu z → Board cpu z → z ≤ 6 * t + 3 → Shows cpu c t →
+  Checked net ts l → Model l cpu c t old →
+  Covers (operand cpu t old) (l.tab 1) (template l.reg l.xs) (cut cpu t) →
+  Goal net ts cpu c t
+execute net ts l cpu z t c old law board le shows ok model covered =
+  let e = operand cpu t old in let T = path l in let next = step Cursor (port cpu instant) c (t,[]) in
+  let begin = subst (λ xs. Covers e (l.tab 1) xs (cut cpu t)) (sym ok.1) covered in
+  let run = trail cpu z net l.q e T c t law board le (tail net ts l ok) ok.6 model.0
+    (inputs net ts l cpu t old ok) shows model.1 begin l.n omega in
+  let K = Seen cpu e T t in
+  let steps : Steps cpu K t next.1.1 =
+    subst (λ (log : Log). Steps cpu K t log) (sym model.2) run.0 in
+  let clock : next.1.0 ≡ top t next.1.1 = model.3 ∙ run.1 ∙ ap (top t) (sym model.2) in
+  let start : K t =
+    (λ eq. absurd (omega only eq),λ far. absurd (omega only far),λ j eq wet. absurd (omega only eq)) in
+  let d = drive cpu K t next.1.1 steps start in
+  (d.0,λ valid fine.
+    let k = subst K (sym clock) (d.1 valid) in
+    let cover : Covers e (l.tab l.n) (l.cov l.n) (pin cpu next.1.0) =
+      subst (λ i. Covers e (l.tab i) (l.cov i) (pin cpu next.1.0)) (omega only model.3)
+        (k.1 (omega only (model.3,ok.2))) in
+    let r : R net ts cpu next.0 next.1.0 =
+      (l.q,l.exit,e,stop (l.tab l.n) (l.cov l.n),ok.10,model.4 fine,cover) in
+    (sync net ts cpu z next.1.0 next.0 law board (omega only (le,model.3)) r,r))
+
+pub accepts : (net : net-Net) (ts : List ℕ) (cases : ℕ → Case) (cpu : Pads) (z t : ℕ)
+  (c : Cpu) (op : Instr) → Lawful net cpu z → Board cpu z → z ≤ 6 * t + 3 →
+  CheckedAll net ts cases → Select cases → Shows cpu c t → Proceed net ts cpu c t →
+  decode ((port cpu instant).value (t,[]) c.pc) ≡ Some op →
+  (readout registers (cut cpu t) ≡ c) × Goal net ts cpu c t
+accepts net ts cases cpu z t c op law board le checked select shows h dec =
+  let i = documented ((port cpu instant).value (t,[]) c.pc) op dec in
+  let old = registers-in h.3 h.1 h.2 in
+  let branch = select i.0 i.1 cpu c t old (inherited net ts cpu c t h) i.2 in
+  let l = cases branch.0 in let ok = checked branch.0 branch.1 in
+  let src = subst (λ b. Source ts b l.xs (l.tab 1) l.reg) branch.2 ok.0 in
+  let got = admit net ts cpu z t c i.0 h l.xs (l.tab 1) l.reg law board le i.1 i.2 src in
+  (got.1,execute net ts l cpu z t c old law board le shows ok branch.3 got.0)
+
+select-step : (net : net-Net) (ts : List ℕ) (cases : ℕ → Case) (cpu : Pads) (z t : ℕ)
+  (c : Cpu) → Lawful net cpu z → Board cpu z → z ≤ 6 * t + 3 →
+  CheckedAll net ts cases → Select cases → Shows cpu c t → Proceed net ts cpu c t →
+  (out : Option Instr) → decode ((port cpu instant).value (t,[]) c.pc) ≡ out → Goal net ts cpu c t
+select-step net ts cases cpu z t c law board le checked select shows h (Some op) dec =
+  (accepts net ts cases cpu z t c op law board le checked select shows h dec).1
+select-step net ts cases cpu z t c law board le checked select shows h None dec =
+  let m = port cpu instant in
+  let shape : step Cursor m c (t,[]) ≡ (c,m.after_read (t,[]) c.pc,None) = grind only dec in
+  let log : (step Cursor m c (t,[])).1.1 ≡ (t,c.pc % 8192,None) ∷ [] =
+    ap (λ (z : Cpu × Cursor × Option ℕ). z.1.1) shape in
+  let d : Drive cpu ((t,c.pc % 8192,None) ∷ []) = (refl,λ valid ready. (shows.1,shows.2)) in
+  (subst (λ (l : Log). Drive cpu l) (sym log) d,
+   λ valid fine. absurd (grind_qf only (sym fine.1 ∙ ap (λ (z : Cpu × Cursor × Option ℕ). z.2) shape)))
+
+pub active : (net : net-Net) (ts : List ℕ) (cases : ℕ → Case) (cpu : Pads) (z : ℕ) →
+  Lawful net cpu (6 * z + 3) → Board cpu (6 * z + 3) → CheckedAll net ts cases → Select cases →
+  Active cpu z (R net ts cpu)
+active net ts cases cpu z law board checked select c t state go =
+  let le : 6 * z + 3 ≤ 6 * t + 3 = omega only state.0.0 in
+  let h = fetch net ts cpu (6 * z + 3) t c law board le go state.1 in
+  select-step net ts cases cpu (6 * z + 3) t c law board le checked select h.0 h.1
+    (decode ((port cpu instant).value (t,[]) c.pc)) refl
+
+pub interface : (net : net-Net) (ts : List ℕ) (cases : ℕ → Case) (cpu : Pads) (z : ℕ) →
+  Lawful net cpu (6 * z + 3) → Board cpu (6 * z + 3) → CheckedAll net ts cases → Select cases →
+  Retain cpu z (R net ts cpu) × Active cpu z (R net ts cpu)
+interface net ts cases cpu z law board checked select =
+  (retain net ts cpu z law board,active net ts cases cpu z law board checked select)

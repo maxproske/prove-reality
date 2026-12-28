@@ -1,0 +1,156 @@
+-- The die law is in global Visual6502 node numbers. The checker uses
+-- local indices, with ground and supply duplicated at the start of each
+-- block. Translate walks in both directions, including arbitrarily many
+-- pass gates. List the additional physical facts separately.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, [], ◌∷◌, Some, true, false, length, refl, inl, inr,
+  ℕ, ◌+◌, ◌-◌, ◌*◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_elem?
+from Rattle.engine.types use net-Net, net-Block, net-Keep, net-Level
+from Rattle.engine.specs.Law use
+  Wire, Chip, Link, Walk, Joined, node, pulled, stores, big, Low, High, Had, Settled, Levels, Kept
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  Net, Chip as Die, live, on, Walk as Route, Joined as JoinedOnDie, Low as Grounded, High as Raised,
+  Levels as Tests, Test, Keeper, Keeps
+from Rattle.coupled.specs.Lemmas.Processor use Pads
+from Rattle.coupled.specs.Lemmas.EngineCycle use Lawful
+
+-- These facts are about finite data. No chip history or voltage
+-- transition occurs here. Rails have no outgoing conducting channels.
+abbrev pub Wiring : Net → net-Block → Type 0
+Wiring g b =
+  (node b 0 ≡ 558) ×
+  ((i : ℕ) → i < length b.nodes → node b i ≡ 558 → i ≡ 0) ×
+  ((i : ℕ) → i < length b.nodes → (g (node b i)).1 ≡ true →
+    (i ≡ 1) ⊎ (pulled b i ≡ true)) ×
+  ((i : ℕ) → i < length b.nodes → (i ≡ 1) ⊎ (pulled b i ≡ true) → (g (node b i)).1 ≡ true) ×
+  ((i : ℕ) → 2 ≤ i → i < length b.nodes → live (g (node b i)).0 ≡ true) ×
+  ((w : Wire) (i j : ℕ) → i < length b.nodes → Link b w i j →
+    (j < length b.nodes) × (on w (node b j) (g (node b i)).0 false ≡ true)) ×
+  ((w : Wire) (i n : ℕ) → i < length b.nodes → on w n (g (node b i)).0 false ≡ true →
+    (j : ℕ) × (j < length b.nodes) × (node b j ≡ n) × Link b w i j)
+
+-- Map any local chain to global node numbers.
+outwards : (g : Net) (b : net-Block) (w : Wire) (i j : ℕ) (xs : List ℕ) →
+  Wiring g b → i < length b.nodes → Walk b w i j xs →
+  (j < length b.nodes) × JoinedOnDie g w (node b i) (node b j)
+outwards g b w i j [] match lt path =
+  (omega only (lt,path),([],ap (node b) path))
+outwards g b w i j (h ∷ hs) match lt path =
+  let first = match.5 w i h lt path.0 in
+  let tail = outwards g b w h j hs match first.0 path.1 in
+  (tail.0,(node b h ∷ tail.1.0,(first.1,tail.1.1)))
+
+-- Each step in a global path lifts to another local index in the
+-- same block. This is why no omitted incident channel is permitted.
+inwards : (g : Net) (b : net-Block) (w : Wire) (i n : ℕ) (xs : List ℕ) →
+  Wiring g b → i < length b.nodes → Route g w (node b i) n xs →
+  (j : ℕ) × (j < length b.nodes) × (node b j ≡ n) × Joined b w i j
+inwards g b w i n [] match lt path = (i,lt,path,([],refl))
+inwards g b w i n (h ∷ hs) match lt path =
+  let first = match.6 w i h lt path.0 in
+  let tail = inwards g b w first.0 n hs match first.1
+    (subst (λ k. Route g w k n hs) (sym first.2) path.1) in
+  (tail.0,tail.1,tail.2,(first.0 ∷ tail.3.0,(first.3,tail.3.1)))
+
+pub topology : (g : Net) (b : net-Block) (w : Wire) (i : ℕ) → Wiring g b → i < length b.nodes →
+  (Grounded g w (node b i) → Low b w i) × (Low b w i → Grounded g w (node b i)) ×
+  (Raised g w (node b i) → High b w i) × (High b w i → Raised g w (node b i))
+topology g b w i match lt =
+  (λ low. let p = inwards g b w i 558 low.0 match lt low.1 in
+     subst (Joined b w i) (match.1 p.0 p.1 p.2) p.3,
+   λ low. let p = outwards g b w i 0 low.0 match lt low.1 in
+     subst (JoinedOnDie g w (node b i)) match.0 p.1,
+   λ hi. let p = inwards g b w i hi.0 hi.1.0 match lt hi.1.1 in
+     (p.0,p.3,match.2 p.0 p.1 (ap (λ k. (g k).1) p.2 ∙ hi.2)),
+   λ hi. let p = outwards g b w i hi.0 hi.1.0 match lt hi.1.1 in
+     (node b hi.0,p.1,match.3 hi.0 p.0 hi.2))
+
+-- Only floating groups need any additional charge rule. When every
+-- participating label is already marked as storing charge on the die,
+-- use the die law itself. A large bus group has a second priority rule.
+abbrev pub Supplement : Net → net-Block → Wire → Wire → ℕ → Type 0
+Supplement g b v w i = (Low b w i → ⊥) → (High b w i → ⊥) →
+  (((j : ℕ) → Joined b w i j → stores b j ≡ true → (g (node b j)).2 ≡ true) ⊎
+   ((h : Bool) → ((j : ℕ) → Joined b w i j → Had b v h j) → w (node b i) ≡ h)) ×
+  ((h : Bool) (m : ℕ) → Joined b w i m → big b m ≡ true →
+    ((j : ℕ) → Joined b w i j → big b j ≡ true → Had b v h j) → w (node b i) ≡ h)
+
+pub settled : (g : Net) (b : net-Block) (v w : Wire) (i : ℕ) → Wiring g b →
+  Die g v w → Supplement g b v w i → 2 ≤ i → i < length b.nodes → Settled b v w i
+settled g b v w i match law charge lo lt =
+  let map = topology g b w i match lt in
+  elim (law.0 (node b i) (match.4 i lo lt)) [
+    inl down ↦ inl (map.0 down.0,down.1)
+  | inr other ↦ inr (elim other [
+      inl rise ↦ inl (λ p. rise.0 (map.1 p),map.2 rise.1,rise.2)
+    | inr rest ↦
+      let low = λ (p : Low b w i). rest.0 (map.1 p) in
+      let high = λ (p : High b w i). rest.1 (map.3 p) in
+      let extra = charge low high in
+      inr (low,high,(λ h stored.
+        elim extra.0 [
+          inl known ↦ rest.2 h (λ n path.
+            let p = inwards g b w i n path.0 match lt path.1 in
+            let val = stored p.0 p.3 in
+            (sym (ap (λ j. (g j).2) p.2) ∙ known p.0 p.3 val.0,sym (ap v p.2) ∙ val.1))
+        | inr new ↦ new h stored ],extra.1)) ]) ]
+
+-- A keeper can be projected from a row at any position, with its
+-- before and after pins in any order. The old bit must occur as well.
+abbrev pub Contains : List net-Level → ℕ → Bool → Type 0
+Contains ls n b = (j : ℕ) × (l : net-Level) × (get_elem? ls j ≡ Some l) ×
+  (l.node ≡ n) × (l.high ≡ b)
+
+abbrev pub Subset : Tests → List net-Level → Type 0
+Subset [] ls = true ≡ true
+Subset (x ∷ xs) ls = Contains ls x.0 x.1 × Subset xs ls
+
+abbrev pub Matched : Net → net-Keep → Type 0
+Matched g k = (i : ℕ) × (a : Tests) × (b : Tests) ×
+  (get_elem? (g k.node).3 i ≡ Some (k.high,a,b)) ×
+  Contains k.before k.node k.high × Subset a k.before × Subset b k.after
+
+at-level : (w : Wire) (ls : List net-Level) (n : ℕ) (b : Bool) →
+  Levels w ls → Contains ls n b → w n ≡ b
+at-level w ls n b levels x = sym (ap w x.3) ∙ levels x.0 x.1 x.2 ∙ x.4
+
+at-tests : (w : Wire) (xs : Tests) (ls : List net-Level) → Levels w ls → Subset xs ls → Test w xs
+at-tests w [] ls levels sub = refl
+at-tests w (x ∷ xs) ls levels sub =
+  (at-level w ls x.0 x.1 levels sub.0,at-tests w xs ls levels sub.1)
+
+at-index : (v w : Wire) (n : ℕ) (ks : List Keeper) (i : ℕ) (k : Keeper) →
+  Keeps v w n ks → get_elem? ks i ≡ Some k → v n ≡ k.0 → Test v k.1 → Test w k.2 → w n ≡ k.0
+at-index v w n [] i k law at = absurd (grind_qf only at)
+at-index v w n (x ∷ xs) zero k law at =
+  subst (λ (z : Keeper). v n ≡ z.0 → Test v z.1 → Test w z.2 → w n ≡ z.0)
+    (let eq : x ≡ k = grind_qf only at in eq) law.0
+at-index v w n (x ∷ xs) (suc i) k law at = at-index v w n xs i k law.1 at
+
+pub keeper : (g : Net) (k : net-Keep) (v w : Wire) → Die g v w → Matched g k → Kept k v w
+keeper g k v w law same before after =
+  at-index v w k.node (g k.node).3 same.0 (k.high,same.1,same.2) (law.1 k.node) same.3
+    (at-level v k.before k.node k.high before same.4)
+    (at-tests v same.1 k.before before same.5)
+    (at-tests w same.2 k.after after same.6)
+
+abbrev pub Connected : Net → net-Net → Type 0
+Connected g net = (net.ground ≡ 558) × (net.supply ≡ 657) ×
+  ((q : ℕ) (b : net-Block) → get_elem? net.blocks q ≡ Some b → Wiring g b)
+
+abbrev pub Additional : Net → net-Net → Wire → Wire → Type 0
+Additional g net v w =
+  (w 558 ≡ false) × (w 657 ≡ true) ×
+  ((q i : ℕ) (b : net-Block) → get_elem? net.blocks q ≡ Some b →
+    2 ≤ i → i < length b.nodes → Supplement g b v w i) ×
+  ((q : ℕ) (k : net-Keep) → get_elem? net.keeps q ≡ Some k → Matched g k ⊎ Kept k v w)
+
+pub physical : (g : Net) (net : net-Net) (v w : Wire) →
+  Connected g net → Die g v w → Additional g net v w → Chip net v w
+physical g net v w same law extra =
+  (ap w same.0 ∙ extra.0,ap w same.1 ∙ extra.1,
+   λ q i b at lo lt. settled g b v w i (same.2 q b at) law (extra.2 q i b at lo lt) lo lt,
+   λ q k at. elim (extra.3 q k at) [ inl old ↦ keeper g k v w law old | inr plus ↦ plus ])

@@ -1,0 +1,84 @@
+-- One law for every node of an nMOS chip, with the netlist as data.
+--
+-- A sample is taken when the chip has settled after a clock edge. A
+-- block is a set of nodes that transistor channels join, so nothing
+-- outside a block can conduct into it. In a block, local node 0 is
+-- ground and local node 1 is the supply. Current doesn't pass through
+-- either of them.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, [], cond, eqb, false, true, length, not, ℕ,
+    ◌+◌, ◌<◌, ◌≤◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from native.List use get_or, get_elem?
+from Rattle.engine.types use net-Channel, net-Level, net-Keep, net-Block, net-Net
+
+abbrev pub Wire : Type 0
+Wire = ℕ → Bool
+
+-- A conducting channel, seen from an end that is not a rail.
+abbrev pub Link : net-Block → Wire → ℕ → ℕ → Type 0
+Link b on i j = (k : ℕ) × (c : net-Channel) ×
+  (get_elem? b.channels k ≡ Some c) × (on c.gate ≡ true) × (2 ≤ i) ×
+  (((c.a ≡ i) × (c.b ≡ j)) ⊎ ((c.b ≡ i) × (c.a ≡ j)))
+
+abbrev pub Walk : net-Block → Wire → ℕ → ℕ → List ℕ → Type 0
+Walk b on i j [] = i ≡ j
+Walk b on i j (h ∷ hs) = Link b on i h × Walk b on h j hs
+
+abbrev pub Joined : net-Block → Wire → ℕ → ℕ → Type 0
+Joined b on i j = (hs : List ℕ) × Walk b on i j hs
+
+abbrev pub pulled : net-Block → ℕ → Bool
+pulled b i = get_or b.pull i false
+
+abbrev pub stores : net-Block → ℕ → Bool
+stores b i = get_or b.store i false
+
+abbrev pub big : net-Block → ℕ → Bool
+big b i = get_or b.big i false
+
+abbrev pub node : net-Block → ℕ → ℕ
+node b i = get_or b.nodes i 0
+
+-- Joined to ground.
+abbrev pub Low : net-Block → Wire → ℕ → Type 0
+Low b on i = Joined b on i 0
+
+-- Joined to the supply, or to a node with a depletion pull-up.
+abbrev pub High : net-Block → Wire → ℕ → Type 0
+High b on i = (j : ℕ) × Joined b on i j × ((j ≡ 1) ⊎ (pulled b j ≡ true))
+
+-- A node that keeps its charge had this level before.
+abbrev pub Had : net-Block → Wire → Bool → ℕ → Type 0
+Had b v h j = (stores b j ≡ true) × (v (node b j) ≡ h)
+
+-- Nothing drives the group. It keeps a level that all of it had. If it
+-- holds bus lines, whose charge outweighs the rest, theirs is enough.
+-- Where neither is the case, nothing is said.
+abbrev pub Rest : net-Block → Wire → Wire → ℕ → Type 0
+Rest b v w i =
+  ((h : Bool) → ((j : ℕ) → Joined b w i j → Had b v h j) → w (node b i) ≡ h) ×
+  ((h : Bool) → (m : ℕ) → Joined b w i m → big b m ≡ true →
+    ((j : ℕ) → Joined b w i j → big b j ≡ true → Had b v h j) → w (node b i) ≡ h)
+
+-- Ground wins over a pull-up or the supply. Either wins over charge.
+abbrev pub Settled : net-Block → Wire → Wire → ℕ → Type 0
+Settled b v w i =
+  (Low b w i × (w (node b i) ≡ false)) ⊎
+  ((Low b w i → ⊥) × High b w i × (w (node b i) ≡ true)) ⊎
+  ((Low b w i → ⊥) × (High b w i → ⊥) × Rest b v w i)
+
+abbrev pub Levels : Wire → List net-Level → Type 0
+Levels w ls = (k : ℕ) (l : net-Level) → get_elem? ls k ≡ Some l → w l.node ≡ l.high
+
+-- A closed loop of gates keeps its level while nothing breaks it.
+-- `before` holds the whole loop and `after` the gates that could.
+abbrev pub Kept : net-Keep → Wire → Wire → Type 0
+Kept k v w = Levels v k.before → Levels w k.after → w k.node ≡ k.high
+
+abbrev pub Chip : net-Net → Wire → Wire → Type 0
+Chip net v w =
+  (w net.ground ≡ false) × (w net.supply ≡ true) ×
+  ((q i : ℕ) (b : net-Block) → get_elem? net.blocks q ≡ Some b →
+    2 ≤ i → i < length b.nodes → Settled b v w i) ×
+  ((q : ℕ) (k : net-Keep) → get_elem? net.keeps q ≡ Some k → Kept k v w)

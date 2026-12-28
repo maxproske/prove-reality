@@ -22,6 +22,9 @@ modules+=(CpuLoopCells CpuLoopAlu CpuLoopFlag CpuLoopLatch CpuLoopState CpuLoopI
 modules+=(CpuLoopFetch CpuLoopWake CpuLoopStep CpuLoopTake CpuLoopExit CpuLoopWalk)
 modules+=(FrameCuts FrameSteps FramePins TimerWrites ReceiverEvent FrameRam StripRank StripPins StripLive)
 modules+=(TiaNetwork TiaClock BoardNet ColdPins ColdEdges ColdOrigin)
+modules+=(EngineBneBoard EngineBneFixed EngineBneFold EngineBneMatch)
+modules+=(EngineBneRun EngineBneSeed EngineBneStart)
+
 for module in "${modules[@]}"; do
     if [[ -e proofs/$module.antt ]] || grep -qx "pub mod $module" proofs/Lib.antt; then
         echo "Use a clean checkout. Found $module" >&2
@@ -36,7 +39,9 @@ uv run --no-project python tools/reset-start.py "$1" >"$temp/ResetStart.antt"
 uv run --no-project python tools/clock-pad.py "$1" >"$temp/ClockPad.antt"
 uv run --no-project python tools/next-pc.py "$1" >"$temp/NextPc.antt"
 uv run --no-project python tools/cpu-ready.py "$1" >"$temp/Ready.antt"
-uv run --no-project python tools/cpu-cells.py "$1" --output "$temp"
+uv run --no-project python tools/make-union.py "$temp"
+uv run --no-project python tools/cpu-cells.py "$1" --output "$temp" \
+    --network "$temp/net.txt" --bne hardware/engine/bne.json hardware/engine/delta.json
 uv run --no-project python tools/tia-timing.py "$2" >"$temp/Tia.antt"
 uv run --no-project python tools/graphics.py "$2" >"$temp/Graphics.antt"
 uv run --no-project python tools/terminals.py "$2" >"$temp/TiaNetwork.antt"
@@ -48,5 +53,8 @@ for module in "${modules[@]}"; do
         cp "hardware/$module.antt" "$temp/"
     fi
 done
+uv run --no-project python tools/share-cpu.py "$temp"
+uv run --no-project python tools/engine-prior.py
+uv run --no-project python -B tools/instructions/proofs.py "$temp/net.txt" cards.txt
 cp "$temp"/*.antt proofs/
 sd -F 'pub mod Runs' "$(printf 'pub mod %s\n' "${modules[@]}" Runs)" proofs/Lib.antt

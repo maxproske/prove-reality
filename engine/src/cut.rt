@@ -1,0 +1,87 @@
+//! The comparison at the cut. A path ends with a cover in its own table.
+//! The opcodes that may have been fetched each have a template: per node
+//! no claim, a constant, or a register after the path or its negation.
+//! `compare` answers true only if, for every opcode and node, the cover
+//! under care and that opcode allows no level but the template's.
+//!
+//! Meant as engine/src/cut.rs of the engine crate (`pub mod cut;` in
+//! lib.rt). The calls are those of the driver's loop in tool/src/main.rt.
+use crate::settle::{find, Pair};
+use crate::{both, negate, Bdd};
+
+ghost { from Rattle.engine.specs use In };
+ghost { from Rattle.engine.specs.Settle use Pairs };
+ghost { from Rattle.engine.specs.Cut use Refs, Narrow, lit as lit_at, value as value_at, Compared };
+ghost { from native.List use get_or };
+
+/// Under g, p allows no level but that of to.
+#[total]
+pub fn agree(m: &mut Bdd, g: usize, p: Pair, to: usize) -> bool
+    requires ok { specs.Ok m.old }
+    requires g { In m.old.nodes g }
+    requires to { In m.old.nodes to }
+    requires p { In m.old.nodes p.zero × In m.old.nodes p.one }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures is { result ≡ true → Narrow m.new.nodes g p to }
+{
+    let a = both(m, to, p.zero);
+    let b = both(m, negate(to), p.one);
+    let x = both(m, g, a);
+    let y = both(m, g, b);
+    x == 0 && y == 0
+}
+
+/// The reference of template value t over the registers: 1 and 2 are low
+/// and high, 3 + 2k is register k and 4 + 2k its negation.
+#[total]
+pub fn lit(after: &[usize], t: usize) -> usize
+    requires { 1 ≤ t }
+    ensures { result ≡ lit_at (λ k. get_or after.now k 0) t }
+{
+    if t < 3 { return t - 1; }
+    let k = (t - 3) / 2;
+    let r = if k < after.len() { after[k] } else { 0 };
+    if (t - 3) % 2 == 1 { negate(r) } else { r }
+}
+
+/// Template value of node k for opcode code. None past the last node.
+#[total]
+pub fn value(templates: &[usize], n: usize, code: usize, k: usize) -> usize
+    requires { code * n + k < 18446744073709551616 }
+    ensures { result ≡ value_at templates.now n code k }
+{
+    if k >= n { return 0; }
+    let i = code * n + k;
+    if i < templates.len() { templates[i] } else { 0 }
+}
+
+/// Every opcode in `code`, with `is` saying it was fetched, against the
+/// cover w under care. Form the guard once per opcode.
+
+#[total]
+pub fn compare(m: &mut Bdd, care: usize, w: &[Pair], after: &[usize], templates: &[usize], n: usize, code: &[usize], is: &[usize]) -> bool
+    requires ok { specs.Ok m.old }
+    requires care { In m.old.nodes care }
+    requires w { Pairs m.old.nodes w.now }
+    requires after { Refs m.old.nodes after.now × (length after.now ≡ 54) }
+    requires is { Refs m.old.nodes is.now × (length is.now ≡ length code.now) }
+    requires small { (n < 65536) × ((c : ℕ) → get_or code.now c 0 < 256) }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures is { result ≡ true → Compared m.new.nodes w.now after.now templates.now n code.now is.now care (length code.now) }
+{
+    for c in 0..code.len() {
+        let guard = both(m, care, is[c]);
+        for k in 0..n {
+            let t = value(templates, n, code[c], k);
+            if t >= 111 { return false; }
+            if t != 0 {
+                let p = find(w, k);
+                let to = lit(after, t);
+                if !agree(m, guard, p, to) { return false; }
+            }
+        }
+    }
+    true
+}

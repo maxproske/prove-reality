@@ -1,6 +1,7 @@
 -- Separate a stalled opcode fetch from the rest of the instruction.
 -- After an accepted fetch only the last write can reach WSYNC. Use
 -- that fact before asking the horizontal counter for any timing.
+pub from Rattle.coupled.specs.Lemmas.FetchCycle use Ready, instant, Drive
 from Prim.Native.Nat use zero, suc
 from RattleGenerated.Prelude use
   List, Option, None, Some, [], ◌∷◌, true, false, not, refl, ℕ,
@@ -26,9 +27,6 @@ from Rattle.dragster.crate.proofs.Bound use Fine
 from Rattle.dragster.crate.proofs.BranchPad use Sampled as ReadCircuit
 from Rattle.dragster.crate.proofs.ChipPad use clocks
 
-abbrev pub Ready : Pads → ℕ → Type 0
-Ready cpu t = pin cpu (t + 1) 89 ≡ true
-
 abbrev pub Open : Pads → Type 0
 Open cpu = (t : ℕ) → Ready cpu t → wsync (pin cpu (t + 1)) ≡ false → Ready cpu (t + 1)
 
@@ -41,20 +39,6 @@ propagate b cpu clk cable net wire fb t enabled quiet =
   let off : b (6 * (t + 1) + 9) 1482 ≡ false = grind_qf only (old,quiet,h.2) in
   let slot : b (6 * (t + 1 + 1) + 3) 1482 ≡ false = ap (λ i. b i 1482) omega ∙ off in
   (law (t + 1 + 1)).0 ∙ ap not slot
-
-abbrev pub instant : ℕ → ℕ
-instant t = 0
-
--- This describes only CPU outputs, one clock at a time. For each
--- output the premise can use just earlier successful transactions
--- and the current RDY input. It says nothing when RDY is low.
-abbrev pub Drive : Pads → Log → Type 0
-Drive cpu [] = true ≡ true
-Drive cpu ((t,a,None) ∷ xs) =
-  Drive cpu xs × (Valid cpu instant xs → Ready cpu t →
-    (pin cpu (t + 1) 1156 ≡ true) × (pads (pin cpu (t + 1)) ≡ a))
-Drive cpu ((t,a,Some v) ∷ xs) =
-  Drive cpu xs × (Valid cpu instant xs → Ready cpu t → Store (pin cpu (t + 1)) a v)
 
 abbrev Pass : Pads → ℕ → Cursor → Type 0
 Pass cpu stop d = Drive cpu d.1 → d.0 ≤ stop →
@@ -88,13 +72,13 @@ clock cpu stop advance =
 
 -- Get the two ROM bytes needed for the final-write guard without
 -- assuming that the whole instruction has run or will run.
-abbrev Act : Pads → Cursor → Type 0
+abbrev pub Act : Pads → Cursor → Type 0
 Act cpu d = Drive cpu d.1
 
-prefix : (cpu : Pads) → Closed (port cpu instant) (Act cpu)
+pub prefix : (cpu : Pads) → Closed (port cpu instant) (Act cpu)
 prefix cpu = (λ d a h. h.0,λ d a v h. h.0)
 
-at-pc : (cpu : Pads) (c : Cpu) (d : Cursor) →
+pub at-pc : (cpu : Pads) (c : Cpu) (d : Cursor) →
   let m = port cpu instant in Act cpu (step Cursor m c d).1 → Act cpu (m.after_read d c.pc)
 at-pc cpu c d =
   let m = port cpu instant in let h = prefix cpu in
@@ -104,7 +88,7 @@ at-pc cpu c d =
      λ x y a v e _. ap (λ z. m.after_write z a v) e) in
   first Cursor Cursor m m (Act cpu) (λ x y. x ≡ y) eq c d d
 
-read-now : (cpu : Pads) (d : Cursor) (a : ℕ) → Act cpu ((port cpu instant).after_read d a) →
+pub read-now : (cpu : Pads) (d : Cursor) (a : ℕ) → Act cpu ((port cpu instant).after_read d a) →
   Valid cpu instant d.1 → Ready cpu d.0 → Read cpu d.0 0 (a % 8192)
 read-now cpu d a drive valid enabled =
   let rd = drive.1 valid enabled in

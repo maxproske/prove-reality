@@ -1,0 +1,251 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, [], cond, eqb, false, true, length, not, refl, inl, inr, ℕ,
+    ◌+◌, ◌/◌, ◌%◌, ◌-◌, ◌<◌, ◌≤◌, ◌&&◌, ◌||◌, ◌∷◌, ◌++◌, ◌≡◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or, get_elem?, set, lengths
+from Rattle.engine.types use Node, net-Channel, net-Block, settle-Pair
+from Rattle.engine.specs use Env, den, In, Ext, neg, Both, Either
+from Rattle.engine.specs.Law use Wire, Link, Walk, Joined
+from Rattle.engine.specs.Settle use
+    any, pair, level, gates, at, Refs, Pairs, Fits, Grown, More, Crossed, Shut, Flow, Spread
+
+pub level-in : (t : List Node) (w : List settle-Pair) (g : ℕ) (sure : Bool) → Pairs t w → In t (level w g sure)
+level-in t w g true h = subst (λ r. r < length t) (half (pair w g).zero) (h g).0
+  where
+    half : (r : ℕ) → r / 2 ≡ neg r / 2
+    half r = grind
+level-in t w g false h = (h g).1
+
+pub gates-ext : (env : Env) (t u : List Node) (w : List settle-Pair) (sure : Bool) (g : ℕ) →
+  Ext t u → Pairs t w → gates env u w sure g ≡ gates env t w sure g
+gates-ext env t u w sure g x h = x.1 (level w g sure) (level-in t w g sure h) env
+
+pub at-ext : (env : Env) (t u : List Node) (x : List ℕ) (i : ℕ) → Ext t u → Refs t x →
+  at env u x i ≡ at env t x i
+at-ext env t u x i e h = e.1 (get_or x i 0) (h i) env
+
+pub refs-ext : (t u : List Node) (x : List ℕ) → Ext t u → Refs t x → Refs u x
+refs-ext t u x e h i = omega (e.0,h i)
+
+pub pairs-ext : (t u : List Node) (x : List settle-Pair) → Ext t u → Pairs t x → Pairs u x
+pairs-ext t u x e h i = (omega (e.0,(h i).0),omega (e.0,(h i).1))
+
+walk-same : (b : net-Block) (p q : Wire) → ((g : ℕ) → q g ≡ p g) → (i j : ℕ) (hs : List ℕ) →
+  Walk b p i j hs → Walk b q i j hs
+walk-same b p q e i j [] h = h
+walk-same b p q e i j (n ∷ hs) h = let l = h.0 in
+  ((l.0,l.1,l.2,e l.1.gate ∙ l.3,l.4,l.5),walk-same b p q e n j hs h.1)
+
+pub joined-same : (b : net-Block) (p q : Wire) → ((g : ℕ) → q g ≡ p g) → (i j : ℕ) →
+  Joined b p i j → Joined b q i j
+joined-same b p q e i j h = (h.0,walk-same b p q e i j h.0 h.1)
+
+walk-join : (b : net-Block) (on : Wire) (i j k : ℕ) (hs ks : List ℕ) →
+  Walk b on i j hs → Walk b on j k ks → Walk b on i k (hs ++ ks)
+walk-join b on i j k [] ks h l = subst (λ n. Walk b on n k ks) (sym h) l
+walk-join b on i j k (n ∷ hs) ks h l = (h.0,walk-join b on n j k hs ks h.1 l)
+
+pub grown-ext : (b : net-Block) (t u : List Node) (w : List settle-Pair) (sure : Bool) (x y : List ℕ) →
+  Ext t u → Pairs t w → Refs t x → Refs t y → Grown b t w sure x y → Grown b u w sure x y
+grown-ext b t u w sure x y e p rx ry h env i lit =
+  let g = h env i (sym (at-ext env t u y i e ry) ∙ lit) in
+  (g.0,joined-same b (gates env t w sure) (gates env u w sure)
+    (λ n. gates-ext env t u w sure n e p) i g.0 g.1,at-ext env t u x g.0 e rx ∙ g.2)
+
+pub more-ext : (t u : List Node) (x y : List ℕ) → Ext t u → Refs t x → Refs t y → More t x y → More u x y
+more-ext t u x y e rx ry h env i lit =
+  at-ext env t u y i e ry ∙ h env i (sym (at-ext env t u x i e rx) ∙ lit)
+
+pub crossed-ext : (t u : List Node) (w : List settle-Pair) (sure : Bool) (x : List ℕ) (c : net-Channel) →
+  Ext t u → Pairs t w → Refs t x → Crossed t w sure x c → Crossed u w sure x c
+crossed-ext t u w sure x c e p r h env on =
+  let k = h env (sym (gates-ext env t u w sure c.gate e p) ∙ on) in
+  let s = λ (i : ℕ). at-ext env t u x i e r in
+  (λ big lit. s c.a ∙ k.0 big (sym (s c.b) ∙ lit),λ big lit. s c.b ∙ k.1 big (sym (s c.a) ∙ lit))
+
+pub grown-refl : (b : net-Block) (t : List Node) (w : List settle-Pair) (sure : Bool) (x : List ℕ) →
+  Grown b t w sure x x
+grown-refl b t w sure x env i h = (i,([],refl),h)
+
+pub grown-trans : (b : net-Block) (t : List Node) (w : List settle-Pair) (sure : Bool) (x y z : List ℕ) →
+  Grown b t w sure x y → Grown b t w sure y z → Grown b t w sure x z
+grown-trans b t w sure x y z f g env i h =
+  let q = g env i h in let p = f env q.0 q.2 in
+  (p.0,(q.1.0 ++ p.1.0,walk-join b (gates env t w sure) i q.0 p.0 q.1.0 p.1.0 q.1.1 p.1.1),p.2)
+
+pub more-trans : (t : List Node) (x y z : List ℕ) → More t x y → More t y z → More t x z
+more-trans t x y z f g env i h = g env i (f env i h)
+
+pub flow-more : (t : List Node) (x y : List ℕ) (g i j : ℕ) → Flow t x y g i j → More t x y
+flow-more t x y g i j f env k h = f env k ∙ grind only h
+
+or-cases : (p a q r : Bool) → (p || (a && q && r)) ≡ true →
+  (p ≡ true) ⊎ ((a ≡ true) × (q ≡ true) × (r ≡ true))
+or-cases true a q r h = inl refl
+or-cases false true true true h = inr (refl,refl,refl)
+or-cases false true true false h = absurd (grind only h)
+or-cases false true false r h = absurd (grind only h)
+or-cases false false q r h = absurd (grind only h)
+
+-- A flow through one end of channel k.
+pub flow-grown : (b : net-Block) (t : List Node) (w : List settle-Pair) (sure : Bool) (x y : List ℕ)
+  (k : ℕ) (c : net-Channel) (i j : ℕ) → get_elem? b.channels k ≡ Some c → 2 ≤ i →
+  (((c.a ≡ i) × (c.b ≡ j)) ⊎ ((c.b ≡ i) × (c.a ≡ j))) →
+  Flow t x y (level w c.gate sure) i j → Grown b t w sure x y
+flow-grown b t w sure x y k c i j here big ends f env n h =
+  elim (or-cases (at env t x n) (eqb n i) (gates env t w sure c.gate) (at env t x j) (sym (f env n) ∙ h)) [
+    inl old ↦ (n,([],refl),old)
+  | inr new ↦
+      let same : i ≡ n = grind only new.0 in
+      let link : Link b (gates env t w sure) n j =
+        subst (λ m. Link b (gates env t w sure) m j) same (k,c,here,new.1,big,ends) in
+      (j,([ j ],(link,refl)),new.2) ]
+
+-- A closed table misses no walk.
+walk-lit : (b : net-Block) (t : List Node) (w : List settle-Pair) (sure : Bool) (x : List ℕ) (env : Env) →
+  ((k : ℕ) (c : net-Channel) → get_elem? b.channels k ≡ Some c → Crossed t w sure x c) →
+  (i j : ℕ) (hs : List ℕ) → Walk b (gates env t w sure) i j hs → at env t x j ≡ true → at env t x i ≡ true
+walk-lit b t w sure x env all i j [] h lit = ap (at env t x) h ∙ lit
+walk-lit b t w sure x env all i j (n ∷ hs) h lit =
+  let next = walk-lit b t w sure x env all n j hs h.1 lit in
+  let l = h.0 in let c = l.1 in let go = all l.0 c l.2 env l.3 in
+  elim l.5 [
+    inl e ↦ subst (λ m. at env t x m ≡ true) e.0
+      (go.0 (subst (λ m. 2 ≤ m) (sym e.0) l.4) (ap (at env t x) e.1 ∙ next))
+  | inr e ↦ subst (λ m. at env t x m ≡ true) e.0
+      (go.1 (subst (λ m. 2 ≤ m) (sym e.0) l.4) (ap (at env t x) e.1 ∙ next)) ]
+
+inside : {A : Type 0} (l : List A) (i : ℕ) (x : A) → get_elem? l i ≡ Some x → i < length l
+inside [] i x h = absurd (grind h)
+inside (y ∷ l) zero x h = omega
+inside (y ∷ l) (suc i) x h = omega (inside l i x h)
+
+pub spread-all : (b : net-Block) (t : List Node) (w : List settle-Pair) (sure : Bool) (x y : List ℕ) →
+  Spread b t w sure x y → (env : Env) (i j : ℕ) → Joined b (gates env t w sure) i j →
+  at env t x j ≡ true → at env t y i ≡ true
+spread-all b t w sure x y s env i j g lit =
+  walk-lit b t w sure y env (λ k c h. s.2 k c (inside b.channels k c h) h) i j g.0 g.1 (s.1 env j lit)
+
+pub item : {A : Type 0} (l : List A) (i : ℕ) (d v : A) → get_elem? l i ≡ Some v → get_or l i d ≡ v
+item [] i d v h = absurd (grind h)
+item (y ∷ l) zero d v h = grind h
+item (y ∷ l) (suc i) d v h = item l i d v h
+
+pub item-in : (t : List Node) (x : List ℕ) (i v : ℕ) → Refs t x → get_elem? x i ≡ Some v → In t v
+item-in t x i v h e = subst (In t) (item x i 0 v e) (h i)
+
+pub set-at : {A : Type 0} (x : List A) (i k : ℕ) (r d : A) → i < length x →
+  get_or (set x i r) k d ≡ cond (eqb k i) r (get_or x k d)
+set-at [] i k r d h = absurd omega
+set-at (y ∷ x) zero zero r d h = let same : eqb 0 0 ≡ true = grind in ap (λ q. cond q r y) (sym same)
+set-at (y ∷ x) zero (suc k) r d h = let off : eqb (suc k) 0 ≡ false = grind in ap (λ q. cond q r (get_or x k d)) (sym off)
+set-at (y ∷ x) (suc i) zero r d h = let off : eqb 0 (suc i) ≡ false = grind in ap (λ q. cond q r y) (sym off)
+set-at (y ∷ x) (suc i) (suc k) r d h = set-at x i k r d (omega h) ∙
+  (let same : eqb k i ≡ eqb (suc k) (suc i) = grind in ap (λ q. cond q r (get_or x k d)) same)
+
+pub refs-set : (t : List Node) (x : List ℕ) (i r : ℕ) → i < length x → Refs t x → In t r → Refs t (set x i r)
+refs-set t x i r h refs new k =
+  subst (In t) (sym (set-at x i k r 0 h)) (split (eqb k i))
+  where
+    split : (b : Bool) → In t (cond b r (get_or x k 0))
+    split true = new
+    split false = refs k
+
+pub flow-is : (t u : List Node) (x : List ℕ) (g i j a b p r : ℕ) → Refs t x →
+  In t g → In t p → i < length x → get_elem? x i ≡ Some a → get_elem? x j ≡ Some b →
+  Both t p g b → Either u r a p → Ext t u → Flow u x (set x i r) g i j
+flow-is t u x g i j a b p r refs ig ip long ai bj con dis e env k =
+  let xa : get_or x i 0 ≡ a = item x i 0 a ai in
+  let xb : get_or x j 0 ≡ b = item x j 0 b bj in
+  let ib : In t b = subst (In t) xb (refs j) in
+  let pv : den env u p ≡ (den env u g && den env u b) =
+    e.1 p ip env ∙ con env ∙ ap (λ v. v && den env t b) (sym (e.1 g ig env)) ∙
+      ap (λ v. den env u g && v) (sym (e.1 b ib env)) in
+  let rv : den env u r ≡ (den env u (get_or x i 0) || (den env u g && den env u (get_or x j 0))) =
+    dis env ∙ ap (λ v. den env u a || v) pv ∙ ap (λ v. den env u v || (den env u g && den env u b)) (sym xa) ∙
+      ap (λ v. den env u (get_or x i 0) || (den env u g && den env u v)) (sym xb) in
+  ap (den env u) (set-at x i k r 0 long) ∙ split (eqb k i) refl rv
+  where
+    split : (q : Bool) → eqb k i ≡ q →
+      den env u r ≡ (den env u (get_or x i 0) || (den env u g && den env u (get_or x j 0))) →
+      den env u (cond q r (get_or x k 0)) ≡
+        (den env u (get_or x k 0) || (q && den env u g && den env u (get_or x j 0)))
+    split true q v =
+      let same : k ≡ i = grind only q in
+      v ∙ ap (λ n. den env u (get_or x n 0) || (den env u g && den env u (get_or x j 0))) (sym same)
+    split false q v = grind
+
+-- Nothing new came through, so the channel has been crossed one way.
+pub flow-still : (t : List Node) (x y : List ℕ) (g i j : ℕ) → Flow t x y g i j → y ≡ x →
+  (env : Env) → den env t g ≡ true → at env t x j ≡ true → at env t x i ≡ true
+flow-still t x y g i j f same env on lit =
+  let v = f env i in let self : eqb i i ≡ true = grind in
+  sym (ap (λ l. at env t l i) same) ∙ v ∙ grind only (self,on,lit)
+
+pub set-same : {A : Type 0} (x : List A) (i : ℕ) (a : A) → get_elem? x i ≡ Some a → set x i a ≡ x
+set-same [] i a h = absurd (grind h)
+set-same (y ∷ x) zero a h = grind h
+set-same (y ∷ x) (suc i) a h = ap (λ l. y ∷ l) (set-same x i a h)
+
+abbrev Two : ℕ → ℕ → ℕ → ℕ → Type 0
+Two a b i j = ((a ≡ i) × (b ≡ j)) ⊎ ((b ≡ i) × (a ≡ j))
+
+-- One flow, or none where the end is a rail.
+pub record Half (b : net-Block) (t : List Node) (w : List settle-Pair) (sure : Bool)
+    (x y : List ℕ) (c : net-Channel) (i j : ℕ) (new : Bool) : Type 0 where
+  pub grown : Grown b t w sure x y
+  pub more : More t x y
+  pub still : new ≡ false → (y ≡ x) × ((env : Env) → gates env t w sure c.gate ≡ true → 2 ≤ i →
+    at env t x j ≡ true → at env t x i ≡ true)
+
+pub half-flow : (b : net-Block) (t : List Node) (w : List settle-Pair) (sure : Bool)
+  (x y : List ℕ) (k : ℕ) (c : net-Channel) (i j : ℕ) (new : Bool) →
+  get_elem? b.channels k ≡ Some c → 2 ≤ i → Two c.a c.b i j → Flow t x y (level w c.gate sure) i j →
+  (new ≡ false → y ≡ x) → Half b t w sure x y c i j new
+half-flow b t w sure x y k c i j new here big ends f same = record {
+  grown = flow-grown b t w sure x y k c i j here big ends f;
+  more = flow-more t x y (level w c.gate sure) i j f;
+  still = λ q. (same q,λ env on _ lit. flow-still t x y (level w c.gate sure) i j f (same q) env on lit); }
+
+pub half-none : (b : net-Block) (t : List Node) (w : List settle-Pair) (sure : Bool)
+  (x : List ℕ) (c : net-Channel) (i j : ℕ) → i < 2 → Half b t w sure x x c i j false
+half-none b t w sure x c i j small = record {
+  grown = grown-refl b t w sure x;
+  more = λ env n h. h;
+  still = λ q. (refl,λ env on big lit. absurd (omega (small,big))); }
+
+-- Carry the first half over the table that the second one leaves.
+pub half-ext : (b : net-Block) (t u : List Node) (w : List settle-Pair) (sure : Bool)
+  (x y : List ℕ) (c : net-Channel) (i j : ℕ) (new : Bool) →
+  Ext t u → Pairs t w → Refs t x → Refs t y → Half b t w sure x y c i j new → Half b u w sure x y c i j new
+half-ext b t u w sure x y c i j new e p rx ry h = record {
+  grown = grown-ext b t u w sure x y e p rx ry h.grown;
+  more = more-ext t u x y e rx ry h.more;
+  still = λ q. let s = h.still q in (s.0,λ env on big lit.
+    at-ext env t u x i e rx ∙
+      s.1 env (sym (gates-ext env t u w sure c.gate e p) ∙ on) big (sym (at-ext env t u x j e rx) ∙ lit)); }
+
+pub cross-both : (b : net-Block) (t : List Node) (w : List settle-Pair) (sure : Bool)
+  (x y z : List ℕ) (c : net-Channel) (p q : Bool) →
+  Half b t w sure x y c c.a c.b p → Half b t w sure y z c c.b c.a q →
+  Grown b t w sure x z × More t x z ×
+  ((p || q) ≡ false → (z ≡ x) × Crossed t w sure z c)
+cross-both b t w sure x y z c p q f g =
+  (grown-trans b t w sure x y z f.grown g.grown,more-trans t x y z f.more g.more,λ off.
+    let r = f.still (grind only off) in let s = g.still (grind only off) in
+    let zx : z ≡ x = s.0 ∙ r.0 in
+    (zx,λ env on.
+      (λ big lit. ap (λ l. at env t l c.a) zx ∙ r.1 env on big (sym (ap (λ l. at env t l c.b) zx) ∙ lit),
+       λ big lit. ap (λ l. at env t l c.b) s.0 ∙ s.1 env on big (sym (ap (λ l. at env t l c.a) s.0) ∙ lit))))
+
+pub shut-next : (b : net-Block) (t u : List Node) (w : List settle-Pair) (sure : Bool) (x y : List ℕ) (k n : ℕ) →
+  Ext t u → Pairs t w → Refs t x → n ≡ k + 1 → y ≡ x → Shut b t w sure x k →
+  ((c : net-Channel) → get_elem? b.channels k ≡ Some c → Crossed u w sure y c) →
+  Shut b u w sure y n
+shut-next b t u w sure x y k n e p rx nk same old new j c lt here =
+  let cases : (j < k) ⊎ (j ≡ k) = omega (nk,lt) in
+  elim cases [
+    inl less ↦ subst (λ l. Crossed u w sure l c) (sym same)
+      (crossed-ext t u w sure x c e p rx (old j c less here))
+  | inr now ↦ new c (subst (λ i. get_elem? b.channels i ≡ Some c) now here) ]

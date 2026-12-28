@@ -1,0 +1,48 @@
+-- A forward simulation of the stock CPU decoder by the solver's sorted
+-- selector index. No hypothesis on the fetched byte is needed.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use cond, Option
+from RattleGenerated.Prelude use List, [], ◌∷◌, true, false, Bool, Some, ℕ, length, inl, inr, ◌⊎◌, eqb, ◌||◌, ◌&&◌, ◌≡◌, ◌<◌, refl
+from std.Path use subst
+from native.List use get_or
+from Rattle.cpu.types use Instr
+from Rattle.cpu.specs.Decode use lookup, table, decode
+from Rattle.coupled.specs.Lemmas.EngineRoute use codes
+
+abbrev has : List ℕ → ℕ → Bool
+has [] k = false
+has (x ∷ xs) k = eqb x k || has xs k
+
+abbrev includes : List ℕ → List (ℕ × Instr) → Bool
+includes xs [] = true
+includes xs (x ∷ ys) = has xs x.0 && includes xs ys
+
+abbrev pub Points : List ℕ → ℕ → Type 0
+Points xs k = (i : ℕ) × (i < length xs) × (get_or xs i 0 ≡ k)
+
+points : (xs : List ℕ) (k : ℕ) → has xs k ≡ true → Points xs k
+points [] k on = absurd (grind_qf only on)
+points (x ∷ xs) k on =
+  let choice : (x ≡ k) ⊎ (has xs k ≡ true) = grind only on in
+  elim choice [ inl here ↦ (0,omega,here) | inr tail ↦ let h = points xs k tail in (suc h.0,omega only h.1,h.2) ]
+
+branch : (x k : ℕ) (first rest answer : Option Instr) → cond (eqb k x) first rest ≡ answer →
+  (x ≡ k) ⊎ (rest ≡ answer)
+branch x k first rest answer hit =
+  let split : (x ≡ k) ⊎ (eqb k x ≡ false) = grind in
+  elim split [ inl e ↦ inl e | inr n ↦ inr (subst (λ p. cond p first rest ≡ answer) n hit) ]
+
+covered : (xs : List ℕ) (rows : List (ℕ × Instr)) (k : ℕ) (op : Instr) →
+  includes xs rows ≡ true → lookup k rows ≡ Some op → Points xs k
+covered xs [] k op all hit = absurd (grind_qf only hit)
+covered xs (x ∷ ys) k op all hit =
+  let choice = branch x.0 k (Some x.1) (lookup k ys) (Some op) hit in
+  elim choice [
+    inl here ↦ subst (Points xs) here (points xs x.0 (grind_qf only all))
+  | inr tail ↦ covered xs ys k op (grind_qf only all) tail ]
+
+pub documented : (k : ℕ) (op : Instr) → decode k ≡ Some op → Points codes k
+documented k op hit = covered codes table k op refl hit
+
+pub count : length codes ≡ 151
+count = refl

@@ -1,0 +1,177 @@
+//! Run the chip over a list of samples and confirm what it must do.
+use crate::net::Net;
+use crate::run::{settle, Plan};
+use crate::settle::{find, meet, Pair};
+use crate::{both, either, negate, Bdd};
+
+ghost { from Rattle.engine.specs use In };
+ghost { from Rattle.engine.specs.Settle use Pairs, Sound };
+ghost { from Rattle.engine.specs.Path use Binds, Steps, Drives, Shows, Blank, After, Runs, LiveTo, Live };
+
+/// A node at the level of a reference.
+#[derive(Clone, Copy)]
+pub struct Bind {
+    pub node: usize,
+    pub to: usize,
+}
+
+/// One sample: what the board drives, and what the chip must show.
+#[derive(Drop)]
+pub struct Step {
+    pub given: Vec<Bind>,
+    pub asks: Vec<Bind>,
+}
+
+/// Nothing known but that care holds.
+#[total]
+fn blank(care: usize, n: usize) -> Vec<Pair>
+    requires { n < 1048576 }
+    ensures { Blank result care }
+{
+    let mut w: Vec<Pair> = Vec::new();
+    let mut i: usize = 0;
+    while i < n {
+        w.push(Pair { zero: care, one: care });
+        i += 1;
+    }
+    w
+}
+
+#[total]
+fn drive(m: &mut Bdd, w: &mut Vec<Pair>, bs: &[Bind])
+    requires ok { specs.Ok m.old }
+    requires w { Pairs m.old.nodes w.old }
+    requires bs { Binds m.old.nodes bs.now }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures w { Pairs m.new.nodes w.new }
+    ensures is { Drives m.old.nodes m.new.nodes w.old w.new bs.now (length bs.now) }
+{
+    let mut k: usize = 0;
+    while k < bs.len() {
+        let b = bs[k];
+        meet(m, w, b.node, Pair { zero: negate(b.to), one: b.to });
+        k += 1;
+    }
+}
+
+#[total]
+fn confirm(m: &mut Bdd, w: &[Pair], bs: &[Bind]) -> bool
+    requires ok { specs.Ok m.old }
+    requires w { Pairs m.old.nodes w.now }
+    requires bs { Binds m.old.nodes bs.now }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures is { result ≡ true → Shows m.new.nodes w.now bs.now (length bs.now) }
+{
+    let mut k: usize = 0;
+    while k < bs.len() {
+        let b = bs[k];
+        let p = find(w, b.node);
+        if both(m, b.to, p.zero) != 0 { return false; }
+        if both(m, negate(b.to), p.one) != 0 { return false; }
+        k += 1;
+    }
+    true
+}
+
+/// The sample after v.
+#[total]
+pub fn sample(m: &mut Bdd, net: &Net, p: &Plan, care: usize, v: &[Pair], bs: &[Bind]) -> Vec<Pair>
+    requires ok { specs.Ok m.old }
+    requires v { Pairs m.old.nodes v.now }
+    requires care { In m.old.nodes care }
+    requires bs { Binds m.old.nodes bs.now }
+    requires net { Sound net.now }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures w { Pairs m.new.nodes result }
+    ensures is { After m.old.nodes m.new.nodes net.now care v.now bs.now result }
+{
+    let mut w = blank(care, if v.len() < 1048576 { v.len() } else { 0 });
+    drive(m, &mut w, bs);
+    settle(m, net, p, v, &mut w);
+    w
+}
+
+/// Every sample in order. None if an answer isn't sure.
+#[total]
+pub fn run(m: &mut Bdd, net: &Net, p: &Plan, care: usize, start: Vec<Pair>, steps: &[Step]) -> Option<Vec<Pair>>
+    requires ok { specs.Ok m.old }
+    requires start { Pairs m.old.nodes start }
+    requires care { In m.old.nodes care }
+    requires steps { Steps m.old.nodes steps.now }
+    requires net { Sound net.now }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures is { (w : List types.settle-Pair) → result ≡ Some w → Pairs m.new.nodes w × Runs m.old.nodes m.new.nodes net.now care start w steps.now (length steps.now) }
+{
+    let mut v = start;
+    let mut k: usize = 0;
+    while k < steps.len() {
+        let w = sample(m, net, p, care, &v, &steps[k].given);
+        if !confirm(m, &w, &steps[k].asks) { return None; }
+        v = w;
+        k += 1;
+    }
+    Some(v)
+}
+
+/// What `advance` found.
+#[derive(Drop)]
+pub enum Advance {
+    /// Every sample was confirmed. The cover of the last one.
+    Done(Vec<Pair>),
+    /// An answer wasn't sure.
+    Refused,
+    /// This node of this sample may have no level left under care.
+    Empty(usize, usize),
+}
+
+/// The first node that may have no level left under care.
+#[total]
+fn live(m: &mut Bdd, care: usize, w: &[Pair]) -> Option<usize>
+    requires ok { specs.Ok m.old }
+    requires care { In m.old.nodes care }
+    requires w { Pairs m.old.nodes w.now }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures is { result ≡ None → Live m.new.nodes care w.now }
+    ensures at { (n : ℕ) → result ≡ Some n → n < length w.now }
+{
+    let mut n: usize = 0;
+    while n < w.len() {
+        let x = find(w, n);
+        let exists = either(m, x.zero, x.one);
+        if both(m, care, negate(exists)) != 0 { return Some(n); }
+        n += 1;
+    }
+    None
+}
+
+/// Every sample in order, each run on its own, with a look at every node
+/// of its cover before the next one starts from it.
+#[total]
+pub fn advance(m: &mut Bdd, net: &Net, p: &Plan, care: usize, start: Vec<Pair>, steps: &[Step]) -> Advance
+    requires ok { specs.Ok m.old }
+    requires start { Pairs m.old.nodes start }
+    requires care { In m.old.nodes care }
+    requires steps { Steps m.old.nodes steps.now }
+    requires net { Sound net.now }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures is { (w : List types.settle-Pair) → result ≡ types.Done w → Pairs m.new.nodes w × Runs m.old.nodes m.new.nodes net.now care start w steps.now (length steps.now) }
+    ensures live { (w : List types.settle-Pair) → result ≡ types.Done w → 0 < length steps.now → Live m.new.nodes care w }
+    ensures at { (n i : ℕ) → result ≡ types.Empty n i → i < length steps.now }
+{
+    let mut v = start;
+    let mut i: usize = 0;
+    while i < steps.len() {
+        let w = sample(m, net, p, care, &v, &steps[i].given);
+        if !confirm(m, &w, &steps[i].asks) { return Advance::Refused; }
+        match live(m, care, &w) { Some(n) => return Advance::Empty(n, i), None => {} }
+        v = w;
+        i += 1;
+    }
+    Advance::Done(v)
+}

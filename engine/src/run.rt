@@ -1,0 +1,200 @@
+//! A whole settled sample. Each step is sound from any table, so the
+//! plan below only decides how fast the answer comes.
+use crate::net::Net;
+use crate::settle::{find, hold, infer, Pair};
+use crate::{both, Bdd};
+
+ghost { from Rattle.engine.specs.Settle use Pairs, Follows, Sound };
+ghost { from Rattle.engine.specs.Law use Chip };
+
+/// Task t is block t, or a keeper loop after the blocks.
+#[derive(Drop)]
+pub struct Plan {
+    /// The tasks that read a node's new level.
+    pub users: Vec<Vec<usize>>,
+    /// The nodes a task may teach.
+    pub gives: Vec<Vec<usize>>,
+    /// How many nodes a task reads.
+    pub reads: Vec<usize>,
+    /// What a task costs.
+    pub cost: Vec<usize>,
+}
+
+#[derive(Drop)]
+struct Queue {
+    todo: Vec<bool>,
+    waits: Vec<usize>,
+    known: Vec<bool>,
+    ready: Vec<usize>,
+}
+
+#[total]
+fn num(x: &[usize], i: usize) -> usize {
+    if i < x.len() { x[i] } else { 0 }
+}
+
+#[total]
+fn yes(x: &[bool], i: usize) -> bool {
+    if i < x.len() { x[i] } else { false }
+}
+
+#[total]
+fn mark(x: &mut Vec<bool>, i: usize, b: bool) {
+    if i < x.len() { x[i] = b; }
+}
+
+/// The next task: one with every gate known, or else the cheapest.
+#[total]
+fn next(q: &mut Queue, p: &Plan) -> Option<usize> {
+    let mut fuel: usize = q.ready.len();
+    while fuel > 0 {
+        match q.ready.pop() {
+            Some(t) => {
+                if yes(&q.todo, t) { mark(&mut q.todo, t, false); return Some(t); }
+            }
+            None => {}
+        }
+        fuel -= 1;
+    }
+    let mut best: Option<usize> = None;
+    let mut least: usize = 0;
+    let mut t: usize = 0;
+    while t < q.todo.len() {
+        if yes(&q.todo, t) {
+            let c = num(&p.cost, t);
+            match best {
+                None => { best = Some(t); least = c; }
+                Some(_) => { if c < least { best = Some(t); least = c; } }
+            }
+        }
+        t += 1;
+    }
+    match best {
+        Some(t) => mark(&mut q.todo, t, false),
+        None => {}
+    }
+    best
+}
+
+/// Queue the tasks that read a node which changed. The first time its
+/// level is fixed they wait for one node less.
+#[total]
+fn wake(q: &mut Queue, users: &[usize], first: bool) {
+    let mut i: usize = 0;
+    while i < users.len() {
+        let t = users[i];
+        mark(&mut q.todo, t, true);
+        if t < q.waits.len() {
+            if first && q.waits[t] > 0 { q.waits[t] = q.waits[t] - 1; }
+            if q.waits[t] == 0 { q.ready.push(t); }
+        }
+        i += 1;
+    }
+}
+
+#[total]
+fn stir(q: &mut Queue, p: &Plan, n: usize, fixed: bool) {
+    let first = fixed && !yes(&q.known, n);
+    if first { mark(&mut q.known, n, true); }
+    if n < p.users.len() { wake(q, &p.users[n], first); }
+}
+
+/// Look for news among the nodes a task may teach.
+#[total]
+fn tell(m: &mut Bdd, q: &mut Queue, p: &Plan, gives: &[usize], old: &[Pair], w: &[Pair])
+    requires ok { specs.Ok m.old }
+    requires w { Pairs m.old.nodes w.now }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+{
+    let mut i: usize = 0;
+    while i < gives.len() {
+        let n = gives[i];
+        let a = find(w, n);
+        let news = if i < old.len() { a.zero != old[i].zero || a.one != old[i].one } else { true };
+        if news {
+            let c = both(m, a.zero, a.one);
+            stir(q, p, n, c == 0);
+        }
+        i += 1;
+    }
+}
+
+#[total]
+fn peek(gives: &[usize], w: &[Pair]) -> Vec<Pair> {
+    let mut old: Vec<Pair> = Vec::new();
+    let mut i: usize = 0;
+    while i < gives.len() {
+        old.push(find(w, gives[i]));
+        i += 1;
+    }
+    old
+}
+
+/// Do one task. Tasks out of range do nothing.
+#[total]
+fn work(m: &mut Bdd, net: &Net, v: &[Pair], w: &mut Vec<Pair>, t: usize)
+    requires ok { specs.Ok m.old }
+    requires v { Pairs m.old.nodes v.now }
+    requires w { Pairs m.old.nodes w.old }
+    requires net { Sound net.now }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures w { Pairs m.new.nodes w.new }
+    ensures len { length w.new ≡ length w.old }
+    ensures is { Follows m.old.nodes m.new.nodes v.now w.old w.new (Chip net.now) }
+{
+    if t < net.blocks.len() {
+        infer(m, &net.blocks[t], v, w);
+    } else {
+        let k = t - net.blocks.len();
+        if k < net.keeps.len() { hold(m, &net.keeps[k], v, w); }
+    }
+}
+
+/// Narrow a table to what the law allows after the sample v.
+#[total]
+pub fn settle(m: &mut Bdd, net: &Net, p: &Plan, v: &[Pair], w: &mut Vec<Pair>)
+    requires ok { specs.Ok m.old }
+    requires v { Pairs m.old.nodes v.now }
+    requires w { Pairs m.old.nodes w.old }
+    requires net { Sound net.now }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures w { Pairs m.new.nodes w.new }
+    ensures len { length w.new ≡ length w.old }
+    ensures is { Follows m.old.nodes m.new.nodes v.now w.old w.new (Chip net.now) }
+{
+    let mut q = Queue { todo: Vec::new(), waits: Vec::new(), known: Vec::new(), ready: Vec::new() };
+    let mut t: usize = 0;
+    while t < p.reads.len() {
+        q.todo.push(true);
+        q.waits.push(p.reads[t]);
+        if p.reads[t] == 0 { q.ready.push(t); }
+        t += 1;
+    }
+    let mut n: usize = 0;
+    while n < p.users.len() {
+        q.known.push(false);
+        n += 1;
+    }
+    let mut j: usize = 0;
+    while j < w.len() {
+        let a = find(w, j);
+        if both(m, a.zero, a.one) == 0 { stir(&mut q, p, j, true); }
+        j += 1;
+    }
+    let mut fuel: u32 = 100000;
+    while fuel > 0 {
+        match next(&mut q, p) {
+            None => return,
+            Some(t) => {
+                if t >= p.gives.len() { return; }
+                let old = peek(&p.gives[t], w);
+                work(m, net, v, w, t);
+                tell(m, &mut q, p, &p.gives[t], &old, w);
+            }
+        }
+        fuel -= 1;
+    }
+}

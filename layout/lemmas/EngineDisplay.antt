@@ -1,0 +1,75 @@
+-- Only the low thirteen address bits and actual written data are projected.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, [], true, false, cond, eqb, take, drop, length, refl,
+  ℕ, ◌+◌, ◌*◌, ◌-◌, ◌≡◌, ◌≤◌, ◌<◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or, get_or-drop, get_or-take
+from Rattle.engine.types use Node
+from Rattle.bridge.specs use Stop
+from Rattle.lane.types use Clock, Sheet
+from Rattle.packet.specs.Lemmas.EngineView use View
+from Rattle.coupled.specs.Lemmas.EngineLift use regs
+from Rattle.packet.specs.Lemmas.EnginePacket use clock, event
+from Rattle.packing.specs.Lemmas.EngineConstants use at-line, Line
+from Rattle.packing.specs.Lemmas.EnginePacking use summary, lines, at, offset, entry
+from Rattle.packet.specs.Lemmas.EngineProjection use Ref, Refs, Maps, Describes
+
+abbrev pub Span : List Node → List ℕ → ℕ → List ℕ → List ℕ → ℕ → Type 0
+Span v ids n xs row a = (k : ℕ) → k < n → Ref v ids (regs xs k) (get_or row (a + k) 0)
+
+abbrev pub Position : List Node → List ℕ → Clock → List ℕ → ℕ → Type 0
+Position v ids c row j =
+  (c.write ≡ eqb (get_or row j 0) 1) × Span v ids 13 c.addr row (j + 1) ×
+  (c.write ≡ true → Span v ids 8 c.data row (j + 14))
+
+abbrev pub Following : List Node → List ℕ → Sheet → List ℕ → ℕ → Type 0
+Following v ids t row n =
+  (i : ℕ) → i < n → Position v ids (clock t.later i) row (offset (suc i))
+
+abbrev pub Shown : List Node → List ℕ → Sheet → List ℕ → Type 0
+Shown v ids t row =
+  (t.byte ≡ get_or row 0 0) × (suc (suc (length t.later)) ≡ get_or row 1 0) ×
+  Ref v ids t.q (get_or row 2 0) ×
+  Span v ids 13 t.exit.addr row 3 × Span v ids 54 t.exit.after row 16 ×
+  (get_or row 70 0 ≡ 0) × Span v ids 13 t.a1 row 71 × Following v ids t row (length t.later)
+
+slice : (v : List Node) (ids : List ℕ) (n : ℕ) (xs row : List ℕ) (j : ℕ) →
+  Span v ids n xs row j → Refs v ids n xs (take n (drop j row))
+slice v ids n xs row j all k lt =
+  subst (Ref v ids (regs xs k)) (sym (get_or-take n (drop j row) k 0 lt ∙ get_or-drop j row k 0)) (all k lt)
+
+abbrev pub DescribesLine : List Node → List ℕ → Clock → Line → Type 0
+DescribesLine v ids c line =
+  (c.write ≡ line.0) × Refs v ids 13 c.addr line.1 ×
+  (line.0 ≡ true → Refs v ids 8 c.data line.2)
+
+describe : (v : List Node) (ids : List ℕ) (c : Clock) (row : List ℕ) (j : ℕ) →
+  j < get_or row 1 0 - 1 → Position v ids c row (offset j) →
+  DescribesLine v ids c (at-line (lines row 0 (get_or row 1 0 - 1)) (suc j))
+describe v ids c row j lt p =
+  let n = get_or row 1 0 - 1 in let start = offset j in
+  let found = at row 0 n j lt ∙ ap (entry row) (let e : 0 + j ≡ j = omega in e) in
+  subst (DescribesLine v ids c) (sym found)
+    (p.0,slice v ids 13 c.addr row (start + 1) p.1,
+     λ wr. let xs = take 8 (drop (start + 14) row) in
+       let e : xs ≡ cond (eqb (get_or row start 0) 1) xs [] = ap (λ b. cond b xs []) (sym wr) in
+       subst (Refs v ids 8 c.data) e (slice v ids 8 c.data row (start + 14) (p.2 (p.0 ∙ wr))))
+
+cycles : (v : List Node) (ids : List ℕ) (t : Sheet) (row : List ℕ) (path : ℕ → Stop) →
+  Shown v ids t row → let l = event t v path in let desc = summary row in
+  (j : ℕ) → 0 < j → j < desc.n → (l.wr j ≡ desc.wr j) ×
+    Refs v ids 13 (l.a j) (desc.a j) ×
+    (desc.wr j ≡ true → Refs v ids 8 (l.d j) (desc.d j))
+cycles v ids t row path h zero lo hi = absurd (omega only lo)
+cycles v ids t row path h (suc zero) lo hi =
+  describe v ids (record { addr = t.a1; write = false; «data» = t.d1 }) row 0 (omega only hi)
+    ((grind only h.5),h.6,λ bad. absurd (grind only bad))
+cycles v ids t row path h (suc (suc j)) lo hi =
+  describe v ids (clock t.later j) row (suc j) (omega only hi) (h.7 j (omega only (hi,h.1)))
+
+pub described : (v common : List Node) (ids : List ℕ) (t : Sheet) (row : List ℕ) (path : ℕ → Stop) →
+  Maps v common ids → Shown v ids t row → Describes common ids (event t v path) (summary row)
+described v common ids t row path maps h =
+  (maps,h.0,h.1,refl,refl,h.2,slice v ids 13 t.exit.addr row 3 h.3,
+    slice v ids 54 t.exit.after row 16 h.4,cycles v ids t row path h)

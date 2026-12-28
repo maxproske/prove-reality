@@ -1,0 +1,39 @@
+from RattleGenerated.Prelude use
+  List, Option, None, Some, [], ◌∷◌, false, true, ℕ, ◌≡◌, ◌+◌, ◌*◌, ◌%◌, ◌<◌
+from Rattle.cpu.specs.Step use Bus
+from Rattle.coupled.specs.Lemmas.Tia use Wire
+from Rattle.coupled.specs.Lemmas.Ready use pads, pad-byte
+from Rattle.coupled.specs.Lemmas.StartupBus use Store
+
+abbrev pub Pads : Type 0
+Pads = ℕ → Wire
+
+abbrev pub pin : Pads → ℕ → Wire
+pin cpu t = cpu (6 * t + 3)
+
+-- Each retry is a separate clock. RDY is sampled on reads, never
+-- used to delay a write. Time is the count of completed clocks.
+abbrev pub Read : Pads → ℕ → ℕ → ℕ → Type 0
+Read cpu t wait a =
+  let v = pin cpu (t + wait + 1) in
+  ((j : ℕ) → j < wait → let h = pin cpu (t + j + 1) in
+    (h 1156 ≡ true) × (h 89 ≡ false)) ×
+  (v 1156 ≡ true) × (v 89 ≡ true) × (pads v ≡ a)
+
+abbrev pub Log : Type 0
+Log = List (ℕ × ℕ × Option ℕ)
+
+abbrev pub Cursor : Type 0
+Cursor = ℕ × Log
+
+abbrev pub port : Pads → (ℕ → ℕ) → Bus Cursor
+port cpu wait = record {
+  value = λ z _. pad-byte (pin cpu (z.0 + wait z.0 + 1));
+  after_read = λ z a. (z.0 + wait z.0 + 1, (z.0,a % 8192,None) ∷ z.1);
+  after_write = λ z a v. (z.0 + 1, (z.0,a % 8192,Some v) ∷ z.1);
+}
+
+abbrev pub Valid : Pads → (ℕ → ℕ) → Log → Type 0
+Valid cpu wait [] = true ≡ true
+Valid cpu wait ((t,a,None) ∷ xs) = Valid cpu wait xs × Read cpu t (wait t) a
+Valid cpu wait ((t,a,Some v) ∷ xs) = Valid cpu wait xs × Store (pin cpu (t + 1)) a v

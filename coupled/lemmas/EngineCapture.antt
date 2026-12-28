@@ -1,0 +1,82 @@
+-- Read physical register storage at the two cuts. The expected bit is
+-- obtained from the comparison with the template, even when its reference
+-- in the receiving table differs from the previous table's reference.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use Bool, List, true, false, cond, ℕ, ◌+◌, ◌*◌, ◌≡◌, ◌<◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.engine.types use Node, settle-Pair
+from Rattle.engine.specs use Env, den, In, Ext, neg
+from Rattle.engine.specs.Law use Wire
+from Rattle.engine.specs.Settle use pair, Covers
+from Rattle.coupled.specs.Lemmas.BddTable use neg-den
+from Rattle.coupled.specs.Lemmas.Processor use Pads
+from Rattle.coupled.specs.Lemmas.EngineRegisters use rv
+from Rattle.coupled.specs.Lemmas.EngineRebase use lit, tpair
+from Rattle.coupled.specs.Lemmas.EngineLift use template, templated, freshened, fresh-reg, mapped, mapped-at, regs
+from Rattle.coupled.specs.Lemmas.EngineState use state, state-same, bits, sees-state
+from Rattle.coupled.specs.Lemmas.EngineOne use Seen, seen-same
+
+abbrev pub Marked : List ℕ → List ℕ → Type 0
+Marked wires xs = (k : ℕ) → k < 54 → regs xs (regs wires k) ≡ 3 + 2 * k
+
+abbrev pub readout : List ℕ → Wire → Cpu
+readout wires y = state (λ r. y (regs wires r))
+
+-- The positive encoding of a register k is 3 + 2*k.
+tag : (r : ℕ → ℕ) (k : ℕ) → tpair r (3 + 2 * k) ≡
+  record { zero = neg (r k); one = r k }
+tag r k =
+  let n = suc (2 + 2 * k) in
+  let eq : lit r n ≡ r k = grind in
+  ap (tpair r) (let e : 3 + 2 * k ≡ n = omega in e) ∙
+    ap (λ x. record { zero = neg x; one = x }) eq
+
+level : (env : Env) (v : List Node) (b : Bool) (p : settle-Pair) (r : ℕ) →
+  p ≡ record { zero = neg r; one = r } →
+  den env v (cond b p.one p.zero) ≡ true → b ≡ den env v r
+level env v true p r eq set = sym (sym (ap (λ (q : settle-Pair). den env v q.one) eq) ∙ set)
+level env v false p r eq set = grind_qf only (eq,set,neg-den env v r)
+
+pub measured : (env : Env) (v : List Node) (r : ℕ → ℕ) (wires xs : List ℕ) (y : Wire) →
+  Marked wires xs → Covers env v (template r xs) y →
+  (k : ℕ) → k < 54 → y (regs wires k) ≡ den env v (r k)
+measured env v r wires xs y marked cover k lt =
+  let n = regs wires k in
+  level env v (y n) (pair (template r xs) n) (r k)
+    (templated r xs n ∙ ap (tpair r) (marked k lt) ∙ tag r k) (cover n)
+
+-- Transport to the old table at the start of the accepted fetch, where
+-- the 54 post-instruction references are stored. No reference is fixed.
+pub capture : (cpu : Pads) (t : ℕ) (u top v : List Node) (env : Env)
+  (after r : ℕ → ℕ) (wires xs : List ℕ) (y : Wire) →
+  Marked wires xs → Ext u top → ((k : ℕ) → k < 54 → In u (after k)) →
+  ((k : ℕ) → k < 54 → (e : Env) → den e v (r k) ≡ e (rv k)) →
+  Covers (freshened cpu t top after env) v (template r xs) y →
+  readout wires y ≡ state (λ k. den env u (after k))
+capture cpu t u top v env after r wires xs y known grow ins lits cover =
+  let e = freshened cpu t top after env in
+  state-same (λ k. y (regs wires k)) (λ k. den env u (after k)) (λ k lt.
+    measured e v r wires xs y known cover k lt ∙ lits k lt e ∙
+    fresh-reg cpu t top after env k lt ∙ grow.1 (after k) (ins k lt) env)
+
+pub captured-input : (e : Env) (v : List Node) (mp : ℕ → ℕ) (before wires xs : List ℕ) (y : Wire) →
+  mp 0 ≡ 0 → Marked wires xs → Covers e v (template (regs (mapped mp before)) xs) y →
+  Seen (bits e v mp before) (readout wires y)
+captured-input e v mp before wires xs y zero-ref marks cover =
+  let g = λ (k : ℕ). y (regs wires k) in
+  seen-same g (bits e v mp before) (readout wires y)
+    (λ k lt. measured e v (regs (mapped mp before)) wires xs y marks cover k lt ∙
+      ap (den e v) (mapped-at mp before zero-ref k)) (sees-state g)
+
+pub captured-output : (cpu : Pads) (t : ℕ) (u top v : List Node) (env : Env)
+  (mp : ℕ → ℕ) (after : List ℕ) (r : ℕ → ℕ) (wires xs : List ℕ) (y : Wire) →
+  mp 0 ≡ 0 → Marked wires xs → Ext u top →
+  ((k : ℕ) → k < 54 → In u (regs (mapped mp after) k)) →
+  ((k : ℕ) → k < 54 → (e : Env) → den e v (r k) ≡ e (rv k)) →
+  Covers (freshened cpu t top (regs (mapped mp after)) env) v (template r xs) y →
+  readout wires y ≡ state (bits env u mp after)
+captured-output cpu t u top v env mp after r wires xs y base marks grow ins lits cover =
+  capture cpu t u top v env (regs (mapped mp after)) r wires xs y marks grow ins lits cover ∙
+  state-same (λ k. den env u (regs (mapped mp after) k)) (bits env u mp after)
+    (λ k lt. ap (den env u) (mapped-at mp after base k))

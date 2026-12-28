@@ -1,0 +1,59 @@
+-- Indexed operations first add the low byte and preserve the old
+-- page on the extra read. The chip sees only the low thirteen pins.
+from RattleGenerated.Prelude use
+  Bool, true, false, not, cond, eqb, leb, refl, ℕ,
+  ◌+◌, ◌*◌, ◌%◌, ◌/◌, ◌≡◌, ◌<◌, ◌||◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.engine.specs use Env
+from Rattle.cpu.types use Cpu, Read
+from Rattle.cpu.specs.Ops use alu
+from Rattle.cpu.specs.Step use word, low, high, ahead, jump, After, Found
+from Rattle.coupled.specs.Lemmas.Processor use Pads, Cursor, port
+from Rattle.coupled.specs.Lemmas.FetchCycle use instant
+from Rattle.pure.specs.Lemmas.EngineArithmetic use Bits, ripple
+from Rattle.pure.specs.Lemmas.EngineRipple use carry8
+from Rattle.pure.specs.Lemmas.EngineByte use n8-lt256
+from Rattle.coupled.specs.Lemmas.EngineOne use n8
+from Rattle.pure.specs.Lemmas.EngineStepView use Outcome
+from Rattle.packet.specs.Lemmas.EngineView use View
+
+abbrev pub crosses : ℕ → ℕ → Bool
+crosses base index = not (eqb (high ((base + index) % 65536)) (high base))
+
+pub cross : (a b d : Bits) (x y z : ℕ) →
+  n8 a ≡ x → n8 b ≡ y → n8 d ≡ z →
+  ripple a d false 8 ≡ crosses (word x y) z
+cross a b d x y z p q r =
+  carry8 a d false ∙ arith (n8 a) (n8 b) (n8 d) (n8-lt256 a) (n8-lt256 b) (n8-lt256 d)
+    ∙ ap (λ i. crosses (word i (n8 b)) (n8 d)) p
+    ∙ ap (λ i. crosses (word x i) (n8 d)) q ∙ ap (crosses (word x y)) r
+  where
+    arith : (l h i : ℕ) → l < 256 → h < 256 → i < 256 →
+      leb 256 (l + i + 0) ≡ crosses (word l h) i
+    arith l h i hl hh hi = grind only (hl,hh,hi)
+
+abbrev pub test : Bool → Bool → Bool
+test true b = b
+test false b = not b
+
+pub resolve : (which s g a : Bool) → g ≡ test which s → s ≡ a → g ≡ true → a ≡ which
+resolve true s g a at exact ok = sym exact ∙ sym at ∙ ok
+resolve false s g a at exact ok = grind_qf only (at,exact,ok)
+
+abbrev pub read-end : Pads → Cpu → Read → ℕ → Cursor → ℕ → ℕ → Bool → After Cursor
+read-end cpu c op n b base index extra =
+  let m = port cpu instant in
+  let addr = (base + index) % 65536 in
+  let f : Found Cursor = cond extra
+    (record { addr = addr; bus = m.after_read b (word (low addr) (high base)); cycles = 1 })
+    (record { addr = addr; bus = b; cycles = 0 }) in
+  record { cpu = jump (alu op c (m.value f.bus f.addr)) (ahead c.pc n);
+    bus = m.after_read f.bus f.addr; cycles = 0 }
+
+pub indexed-done : (v : View) (f : Env) (cpu : Pads) (t : ℕ) (c : Cpu) (op : Read)
+  (n : ℕ) (b : Cursor) (base index : ℕ) (extra : Bool) →
+  crosses base index ≡ extra →
+  Outcome v f c t (read-end cpu c op n b base index extra) →
+  Outcome v f c t (read-end cpu c op n b base index (crosses base index))
+indexed-done v f cpu t c op n b base index extra e =
+  subst (λ a. Outcome v f c t (read-end cpu c op n b base index a)) (sym e)

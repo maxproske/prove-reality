@@ -1,0 +1,106 @@
+-- Start at a physically measured template for any documented opcode.
+-- Only nonzero entries constrain a wire. The checked call determines
+-- the path and supplies the matching row of the shared bank.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  List, Bool, [], ◌∷◌, Some, true, false, cond, eqb, ltb, not, refl, length, take, drop,
+  ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌≡◌, ◌≤◌, ◌<◌
+from native.List use get_or, get_or-eq_default
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.engine.types use Node, net-Net, settle-Pair
+from Rattle.engine.specs use Env, den, Table
+from Rattle.engine.specs.Law use Wire
+from Rattle.engine.specs.Settle use Covers, pair
+from Rattle.coupled.specs.Lemmas.BddTable use zero-den, neg-den
+from Rattle.cpu.types use Cpu, Instr
+from Rattle.cpu.specs.Decode use decode
+from Rattle.cpu.specs.Step use step
+from Rattle.coupled.specs.Lemmas.Processor use Pads, Cursor, port, Valid
+from Rattle.coupled.specs.Lemmas.FetchCycle use instant
+from Rattle.coupled.specs.Lemmas.Bound use Fine
+from Rattle.coupled.specs.Lemmas.EngineCycle use Board, Lawful
+from Rattle.coupled.specs.Lemmas.EngineStage use Shows
+from Rattle.coupled.specs.Lemmas.EngineState use state
+from Rattle.coupled.specs.Lemmas.EngineRegisters use rv
+from Rattle.coupled.specs.Lemmas.EngineRebase use lit, tpair
+from Rattle.coupled.specs.Lemmas.EngineLift use template, templated
+from Rattle.coupled.specs.Lemmas.EngineSeed use bounded, keep, operand
+from Rattle.coupled.specs.Lemmas.EngineWindow use cut
+from Rattle.coupled.specs.Lemmas.EngineRoute use codes
+from Rattle.coupled.specs.Lemmas.EngineIndex use Row
+from Rattle.universal.specs.Lemmas.EngineDecode use documented
+from Rattle.universal.specs.Lemmas.EngineResume use R
+from Rattle.universal.specs.Lemmas.EngineUniversal use Case, Select, CheckedAll, Goal, execute
+
+abbrev pub expected : Env → ℕ → Bool
+expected old x = cond (ltb x 3) (eqb x 2)
+  (cond (eqb ((x - 3) % 2) 1) (not (old (rv ((x - 3) / 2)))) (old (rv ((x - 3) / 2))))
+
+abbrev pub Wires : List ℕ → Env → Wire → Type 0
+Wires xs old y = (n : ℕ) → n < 1725 → let x = get_or xs n 0 in 1 ≤ x → y n ≡ expected old x
+
+small : (xs : List ℕ) → bounded xs ≡ true → (n : ℕ) → get_or xs n 0 < 111
+small [] bound n = omega
+small (x ∷ xs) bound zero = grind only bound
+small (x ∷ xs) bound (suc n) = small xs (grind_qf only bound) n
+
+literal : (v : List Node) (r : ℕ → ℕ) (old : Env) (x : ℕ) → Table v →
+  ((k : ℕ) → k < 54 → (e : Env) → den e v (r k) ≡ e (rv k)) →
+  1 ≤ x → x < 111 → den old v (lit r x) ≡ expected old x
+literal v r old zero tab regs lo hi = absurd (omega only lo)
+literal v r old (suc zero) tab regs lo hi = (zero-den old v tab).0
+literal v r old (suc (suc zero)) tab regs lo hi = (zero-den old v tab).1
+literal v r old (suc (suc (suc k))) tab regs lo hi =
+  let x = suc (suc (suc k)) in let j = (x - 3) / 2 in
+  let low : ltb x 3 ≡ false = grind in
+  let same = regs j (omega only hi) old in
+  grind_qf only (low,same,neg-den old v (r j))
+
+allows : (v : List Node) (r : ℕ → ℕ) (old : Env) (b : Bool) (x : ℕ) → Table v →
+  ((k : ℕ) → k < 54 → (e : Env) → den e v (r k) ≡ e (rv k)) →
+  x < 111 → (1 ≤ x → b ≡ expected old x) →
+  den old v (cond b (tpair r x).one (tpair r x).zero) ≡ true
+allows v r old b zero tab regs hi wire = grind_qf only (zero-den old v tab).1
+allows v r old b (suc k) tab regs hi wire =
+  let val = wire omega ∙ sym (literal v r old (suc k) tab regs omega hi) in
+  grind_qf only (val,neg-den old v (lit r (suc k)))
+
+pub from-wires : (v : List Node) (r : ℕ → ℕ) (xs : List ℕ) (old : Env) (y : Wire) →
+  Table v → ((k : ℕ) → k < 54 → (e : Env) → den e v (r k) ≡ e (rv k)) →
+  length xs ≡ 1725 → bounded xs ≡ true → Wires xs old y → Covers old v (template r xs) y
+from-wires v r xs old y tab regs len bound wires n =
+  let P = λ (p : settle-Pair). den old v (cond (y n) p.one p.zero) ≡ true in
+  let here : 1 ≤ get_or xs n 0 → n < 1725 = λ lo.
+    let late : 1725 ≤ n → get_or xs n 0 ≡ 0 = λ hi. get_or-eq_default xs 0 (omega only (len,hi)) in
+    grind only (late,lo) in
+  subst P (sym (templated r xs n))
+    (allows v r old (y n) (get_or xs n 0) tab regs (small xs bound n) (λ lo. wires n (here lo) lo))
+
+same-row : (ts : List ℕ) (byte : ℕ) (xs ys : List ℕ) →
+  Row ts byte xs → length xs ≡ 1725 → Row ts byte ys → length ys ≡ 1725 → xs ≡ ys
+same-row ts byte xs ys x nx y ny =
+  sym x ∙ ap (λ n. take n (drop (byte * n) ts)) (nx ∙ sym ny) ∙ y
+
+pub initialize : (net : net-Net) (ts : List ℕ) (cases : ℕ → Case) (cpu : Pads)
+  (z t : ℕ) (c : Cpu) (old : Env) (byte : ℕ) (op : Instr) (xs : List ℕ) →
+  Lawful net cpu z → Board cpu z → z ≤ 6 * t + 3 →
+  CheckedAll net ts cases → Select cases → Shows cpu c t →
+  state (λ k. old (rv k)) ≡ c → byte ≡ (port cpu instant).value (t,[]) c.pc →
+  decode byte ≡ Some op → Row ts byte xs → length xs ≡ 1725 → bounded xs ≡ true →
+  Wires xs old (cut cpu t) → Goal net ts cpu c t
+initialize net ts cases cpu z t c old byte op xs law board le checked select shows start hit dec row len bound wires =
+  let i = documented byte op dec in
+  let chosen = select i.0 i.1 cpu c t old start (i.2 ∙ hit) in
+  let l = cases chosen.0 in let ok = checked chosen.0 chosen.1 in let src = ok.0 in
+  let exact = subst (λ b. Row ts b l.xs) (chosen.2 ∙ i.2) src.0 in
+  let eq = same-row ts byte xs l.xs row len exact src.1 in
+  let cap = from-wires (l.tab 1) l.reg xs old (cut cpu t) src.3 src.4 len bound wires in
+  let fed = keep cpu t (l.tab 1) l.reg xs src.3 bound src.4 old (cut cpu t) cap in
+  execute net ts l cpu z t c old law board le shows ok chosen.3
+    (subst (λ ys. Covers (operand cpu t old) (l.tab 1) (template l.reg ys) (cut cpu t)) eq fed)
+
+pub restored : (net : net-Net) (ts : List ℕ) (cpu : Pads) (t : ℕ) (c : Cpu) →
+  Goal net ts cpu c t →
+  let next = step Cursor (port cpu instant) c (t,[]) in
+  Valid cpu instant next.1.1 → Fine next.2 → R net ts cpu next.0 next.1.0
+restored net ts cpu t c goal valid fine = (goal.1 valid fine).1

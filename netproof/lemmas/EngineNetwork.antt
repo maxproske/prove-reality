@@ -1,0 +1,180 @@
+-- Finite and constructive recognition of a local block of the switched
+-- die. Check every local edge in both directions and every incident edge
+-- of every global row, including duplicates of the rail endpoints.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, [], ◌∷◌, true, false, cond, eqb, ltb, not, length, refl, inl, inr, Some,
+  ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌, ◌&&◌, ◌||◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or, get_elem?
+from Rattle.engine.types use net-Net, net-Channel, net-Block, net-Keep, net-Level
+from Rattle.engine.specs.Law use Wire, Link, node, pulled, stores, big
+from Rattle.physical.specs.Lemmas.CpuConduction use Net, Edges, Levels, Keeper, on, live
+from Rattle.physical.specs.Lemmas.EnginePhysical use Wiring, Matched, Contains, Subset
+from Rattle.unified.specs.Lemmas.EngineUnified use Labels
+
+abbrev pub every : {A : Type 0} → (A → Bool) → List A → Bool
+every test [] = true
+every test (x ∷ xs) = test x && every test xs
+
+abbrev pub any : {A : Type 0} → (A → Bool) → List A → Bool
+any test [] = false
+any test (x ∷ xs) = test x || any test xs
+
+abbrev pub through : ℕ → (ℕ → Bool) → Bool
+through zero test = true
+through (suc n) test = test n && through n test
+
+pub member : {A : Type 0} → (test : A → Bool) (xs : List A) →
+  every test xs ≡ true → (i : ℕ) (x : A) → get_elem? xs i ≡ Some x → test x ≡ true
+member test [] all i x at = absurd (grind only at)
+member test (a ∷ xs) all zero x at = grind only (at,all)
+member test (a ∷ xs) all (suc i) x at = member test xs (grind only all) i x at
+
+pub some : {A : Type 0} → (test : A → Bool) (xs : List A) →
+  any test xs ≡ true → (i : ℕ) × (x : A) × (get_elem? xs i ≡ Some x) × (test x ≡ true)
+some test [] found = absurd (grind only found)
+some test (a ∷ xs) found =
+  let ways : (test a ≡ true) ⊎ (any test xs ≡ true) = grind_qf only found in
+  elim ways [
+    inl first ↦ (0,a,refl,first)
+  | inr later ↦ let h = some test xs later in (suc h.0,h.1,h.2,h.3) ]
+
+pub position : (n : ℕ) (test : ℕ → Bool) → through n test ≡ true →
+  (i : ℕ) → i < n → test i ≡ true
+position zero test all i lt = absurd (omega only lt)
+position (suc n) test all i lt =
+  let ways : (i ≡ n) ⊎ (i < n) = omega only lt in
+  elim ways [
+    inl last ↦ grind only (all,last)
+  | inr early ↦ position n test (grind only all) i early ]
+
+abbrev pub eq : Bool → Bool → Bool
+eq p q = cond p q (not q)
+
+abbrev pub marked : ℕ → Bool → net-Level → Bool
+marked n v x = eqb n x.node && eq v x.high
+
+abbrev pub covers : List net-Level → Levels → Bool
+covers ls tests = every (λ p. any (marked p.0 p.1) ls) tests
+
+abbrev pub exact : net-Keep → Keeper → Bool
+exact k p = eq k.high p.0 && covers k.before p.1 && covers k.after p.2
+
+abbrev pub keep : Net → net-Keep → Bool
+keep g k = any (marked k.node k.high) k.before && any (exact k) (g k.node).3
+
+pub hit : (ls : List net-Level) (n : ℕ) (v : Bool) →
+  any (marked n v) ls ≡ true → Contains ls n v
+hit ls n v eq =
+  let p = some (marked n v) ls eq in
+  (p.0,p.1,p.2,grind only p.3,grind only p.3)
+
+pub part : (ls : List net-Level) (tests : Levels) →
+  covers ls tests ≡ true → Subset tests ls
+part ls [] ok = refl
+part ls (p ∷ ps) ok =
+  (hit ls p.0 p.1 (grind only ok),part ls ps (grind only ok))
+
+pub matched : (g : Net) (k : net-Keep) → keep g k ≡ true → Matched g k
+matched g k ok =
+  let p = some (exact k) (g k.node).3 (grind only ok) in
+  let a = p.1.1 in let b = p.1.2 in
+  let equal : k.high ≡ p.1.0 = grind_qf only p.3 in
+  (p.0,a,b,p.2 ∙ ap (λ v. Some (v,a,b)) (sym equal),
+    hit k.before k.node k.high (grind only ok),
+    part k.before a (grind only p.3),part k.after b (grind only p.3))
+
+abbrev pub pinned : ℕ → ℕ → (ℕ × ℕ) → Bool
+pinned gate target p = eqb gate p.0 && eqb target p.1
+
+abbrev pub outbound : Net → net-Block → ℕ → ℕ → ℕ → Bool
+outbound g b gate i j =
+  ltb j (length b.nodes) &&
+  (ltb i 2 || any (pinned gate (node b j)) (g (node b i)).0)
+
+abbrev pub external : Net → net-Block → net-Channel → Bool
+external g b c = outbound g b c.gate c.a c.b && outbound g b c.gate c.b c.a
+
+abbrev pub side : net-Block → ℕ → ℕ → ℕ → ℕ → Bool
+side b i target x y = eqb i x && ltb y (length b.nodes) && eqb target (node b y)
+
+abbrev pub joins : net-Block → ℕ → (ℕ × ℕ) → net-Channel → Bool
+joins b i e c = eqb e.0 c.gate && (side b i e.1 c.a c.b || side b i e.1 c.b c.a)
+
+abbrev pub incoming : net-Block → ℕ → (ℕ × ℕ) → Bool
+incoming b i p = ltb 1 i && any (joins b i p) b.channels
+
+abbrev pub local : Net → (ℕ → Bool) → net-Block → ℕ → Bool
+local g heavy b i =
+  let row = g (node b i) in
+  (not (eqb (node b i) 558) || eqb i 0) &&
+  eq row.1 (eqb i 1 || pulled b i) &&
+  (ltb i 2 || live row.0) &&
+  (ltb i 2 || not (stores b i) || row.2) &&
+  eq (big b i) (heavy (node b i)) &&
+  every (incoming b i) row.0
+
+abbrev pub aligned : Net → (ℕ → Bool) → net-Block → Bool
+aligned g heavy b = eqb (node b 0) 558 &&
+  through (length b.nodes) (local g heavy b) && every (external g b) b.channels
+
+activate : (w : Wire) (gate n : ℕ) (es : Edges) (a : Bool) → w gate ≡ true →
+  (a ≡ true) ⊎ (any (pinned gate n) es ≡ true) → on w n es a ≡ true
+activate w gate n [] a active selected = grind only selected
+activate w gate n (x ∷ xs) a active selected =
+  let next = cond (eqb n x.1) (a || w x.0) a in
+  let fires : pinned gate n x ≡ true → w x.0 ≡ true = λ m.
+    sym (ap w (let e : gate ≡ x.0 = grind only m in e)) ∙ active in
+  activate w gate n xs next active (grind only (selected,fires))
+
+pass : (g : Net) (b : net-Block) (w : Wire) (gate i j : ℕ) →
+  outbound g b gate i j ≡ true → w gate ≡ true → 2 ≤ i →
+  (j < length b.nodes) × (on w (node b j) (g (node b i)).0 false ≡ true)
+pass g b w gate i j checked active pos =
+  (grind only checked,activate w gate (node b j) (g (node b i)).0 false active
+    (inr (grind only (checked,pos))))
+
+abbrev Found : net-Block → Wire → ℕ → ℕ → Type 0
+Found b w i n = (j : ℕ) × (j < length b.nodes) × (node b j ≡ n) × Link b w i j
+
+reach : (b : net-Block) (w : Wire) (i n : ℕ) (p : ℕ × ℕ) →
+  incoming b i p ≡ true → w p.0 ≡ true → n ≡ p.1 → Found b w i n
+reach b w i n p checked active same =
+  let c = some (joins b i p) b.channels (grind only checked) in let edge = c.1 in
+  let pos : 2 ≤ i = grind only checked in
+  let high : w edge.gate ≡ true = sym (ap w (let e : p.0 ≡ edge.gate = grind only c.3 in e)) ∙ active in
+  let ways : (side b i p.1 edge.a edge.b ≡ true) ⊎ (side b i p.1 edge.b edge.a ≡ true) = grind_qf only c.3 in
+  elim ways [
+    inl ab ↦ (edge.b,grind only ab,grind only (same,ab),
+      (c.0,edge,c.2,high,pos,inl (grind only ab,refl)))
+  | inr ba ↦ (edge.a,grind only ba,grind only (same,ba),
+      (c.0,edge,c.2,high,pos,inr (grind only ba,refl))) ]
+
+search : (b : net-Block) (w : Wire) (i n : ℕ) (es : Edges) →
+  every (incoming b i) es ≡ true → on w n es false ≡ true → Found b w i n
+search b w i n [] checked active = absurd (grind only active)
+search b w i n (p ∷ es) checked active =
+  let t = cond (eqb n p.1) (false || w p.0) false in
+  let choices : (t ≡ true) ⊎ (t ≡ false) = grind_qf in
+  elim choices [
+    inl high ↦ reach b w i n p (grind only checked) (grind only high) (grind only high)
+  | inr off ↦ search b w i n es (grind only checked) (sym (ap (on w n es) off) ∙ active) ]
+
+pub wired : (g : Net) (heavy : ℕ → Bool) (b : net-Block) →
+  aligned g heavy b ≡ true → Wiring g b × Labels g heavy b
+wired g heavy b checked =
+  let at = position (length b.nodes) (local g heavy b) (grind only checked) in
+  let edge = member (external g b) b.channels (grind only checked) in
+  ((grind only checked,
+    λ i lt same. grind only (same,at i lt),
+    λ i lt up. grind only (up,at i lt),
+    λ i lt expected. grind only (expected,at i lt),
+    λ i pos lt. grind only (pos,at i lt),
+    λ w i j lt link.
+      let c = link.1 in let ok = edge link.0 c link.2 in
+      let fits : outbound g b c.gate i j ≡ true = grind only (ok,link.5) in
+      pass g b w c.gate i j fits link.3 link.4,
+    λ w i n lt active. search b w i n (g (node b i)).0 (grind only (at i lt)) active),
+   (λ j pos lt yes-bit. grind only (pos,yes-bit,at j lt),
+    λ j lt. grind only (at j lt)))

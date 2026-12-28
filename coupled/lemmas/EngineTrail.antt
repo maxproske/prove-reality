@@ -1,0 +1,275 @@
+-- Checked runs of the switch checker, one per CPU clock, turned into
+-- HeldFetch.Retain and HeldFetch.Active. The data relation is explicit:
+-- at pin cpu t some certified table of pairs covers the sample, under
+-- an environment whose register references stand for the Cpu record.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, Option, None, Some, [], ◌∷◌, ◌++◌, true, false, not, cond, refl, ℕ,
+  ◌+◌, ◌-◌, ◌*◌, ◌≡◌, ◌≤◌, ◌<◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or, get_elem?
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use step
+from Rattle.engine.types use Node, net-Net, settle-Pair, path-Bind, path-Step
+from Rattle.engine.specs use Env, den, In, Ext, Table
+from Rattle.engine.specs.Settle use Covers
+from Rattle.engine.specs.Path use Runs
+from Rattle.coupled.specs.Lemmas.BddTable use zero-den
+from Rattle.coupled.specs.Lemmas.BddChain use
+  All, all-none, all-more, all-first, all-join, all-split, Wider, covers-wider
+from Rattle.coupled.specs.Lemmas.Tia use Wire
+from Rattle.coupled.specs.Lemmas.Ready use pads, pad-byte
+from Rattle.coupled.specs.Lemmas.Processor use Pads, pin, Log, Cursor, port
+from Rattle.coupled.specs.Lemmas.StartupBus use Store
+from Rattle.coupled.specs.Lemmas.FetchCycle use Ready, instant
+from Rattle.coupled.specs.Lemmas.Bound use Fine
+from Rattle.coupled.specs.Lemmas.HeldFetch use Boundary, Retain, Active
+from Rattle.coupled.specs.Lemmas.DriverBridge use
+  top, Steps, Reg, Held, Path, retain, active
+from Rattle.coupled.specs.Lemmas.EngineCycle use
+  bind, cycle, Board, Lawful, turn, address, lines, adr, byt, shown-address, shown-lines
+
+-- One instruction as the checker saw it. Clock j runs from pin cpu
+-- (t + j) to pin cpu (t + j + 1), and clock 0 is the opcode fetch.
+pub record Trail : Type 0 where
+  pub n : ℕ
+  pub tab : ℕ → List Node
+  pub cov : ℕ → List settle-Pair
+  pub wr : ℕ → Bool
+  pub a : ℕ → List ℕ
+  pub d : ℕ → List ℕ
+  pub x : ℕ → List path-Bind
+  pub more : ℕ → List path-Bind
+
+-- A read is given RDY high and the data pads, and must show the read
+-- level and the address. A write is given only x, and must show the
+-- write level, the address and the data.
+abbrev pub reads : Trail → ℕ → List path-Step
+reads T j = cycle (bind 89 1 ∷ lines (T.d j)) (T.more j ++ (bind 1156 1 ∷ address (T.a j)))
+
+abbrev pub writes : Trail → ℕ → List path-Step
+writes T j = cycle (T.x j) (T.more j ++ (bind 1156 0 ∷ (address (T.a j) ++ lines (T.d j))))
+
+abbrev pub turns : Trail → ℕ → List path-Step
+turns T j = cond (T.wr j) (writes T j) (reads T j)
+
+abbrev pub Checked : net-Net → ℕ → Trail → Type 0
+Checked net care T = In (T.tab 0) care × ((j : ℕ) → j < T.n →
+  Runs (T.tab j) (T.tab (j + 1)) net care (T.cov j) (T.cov (j + 1)) (turns T j) 6 ×
+  Table (T.tab j) × Ext (T.tab j) (T.tab (j + 1)))
+
+pub cares : (env : Env) (care : ℕ) (T : Trail) → In (T.tab 0) care →
+  ((j : ℕ) → j < T.n → Ext (T.tab j) (T.tab (j + 1))) → den env (T.tab 0) care ≡ true →
+  (j : ℕ) → j ≤ T.n → In (T.tab j) care × (den env (T.tab j) care ≡ true)
+cares env care T first ext on zero le = (first,on)
+cares env care T first ext on (suc j) le =
+  let old = cares env care T first ext on j (omega only le) in
+  let e = ext j (omega only le) in
+  let new : In (T.tab (j + 1)) care × (den env (T.tab (j + 1)) care ≡ true) =
+    (omega only (e.0,old.0),e.1 care old.0 env ∙ old.1) in
+  subst (λ i. In (T.tab i) care × (den env (T.tab i) care ≡ true)) omega new
+
+abbrev pub kind : Bool → ℕ → Option ℕ
+kind true v = Some v
+kind false v = None
+
+-- The accesses that the trail stands for, newest first.
+abbrev pub trace : Env → Trail → ℕ → ℕ → Log
+trace env T t zero = []
+trace env T t (suc j) =
+  (t + j,adr env (T.tab j) (T.a j),kind (T.wr j) (byt env (T.tab j) (T.d j))) ∷ trace env T t j
+
+-- What is known at pin cpu u: the cover, and that a read just before
+-- it was accepted. Nothing is kept of RDY on a write.
+abbrev pub Know : Pads → Env → Trail → ℕ → ℕ → Type 0
+Know cpu env T t u =
+  Covers env (T.tab (u - t)) (T.cov (u - t)) (pin cpu u) ×
+  ((j : ℕ) → u ≡ t + j + 1 → T.wr j ≡ false → Ready cpu (t + j) × (pin cpu u 1156 ≡ true))
+
+-- The givens that only the board can settle. Data on a read are the
+-- pads themselves. The extra givens of a write may use what is known
+-- before it, and never RDY on the write.
+abbrev pub Fed : Pads → Env → Trail → ℕ → Type 0
+Fed cpu env T t = (j : ℕ) → j < T.n →
+  (T.wr j ≡ false → All env (T.tab j) (lines (T.d j)) (pin cpu (t + j + 1))) ×
+  (T.wr j ≡ true → Know cpu env T t (t + j) → All env (T.tab j) (T.x j) (pin cpu (t + j + 1)))
+
+link : (cpu : Pads) (z : ℕ) (net : net-Net) (care : ℕ) (env : Env) (T : Trail) (t m : ℕ) (xs : Log) →
+  Lawful net cpu z → Board cpu z → z ≤ 6 * t + 3 → Checked net care T →
+  den env (T.tab m) care ≡ true → Fed cpu env T t → m < T.n →
+  Steps cpu (Know cpu env T t) t xs → t + m ≡ top t xs → (b : Bool) → T.wr m ≡ b →
+  Steps cpu (Know cpu env T t) t
+    ((t + m,adr env (T.tab m) (T.a m),kind b (byt env (T.tab m) (T.d m))) ∷ xs)
+link cpu z net care env T t m xs law board le checked on fed lt old at false e =
+  (old,at,λ k ready.
+    let c = checked.1 m lt in
+    let runs : Runs (T.tab m) (T.tab (m + 1)) net care (T.cov m) (T.cov (m + 1)) (reads T m) 6 =
+      subst (λ (q : Bool). Runs (T.tab m) (T.tab (m + 1)) net care (T.cov m) (T.cov (m + 1))
+        (cond q (writes T m) (reads T m)) 6) e c.0 in
+    let cover : Covers env (T.tab m) (T.cov m) (pin cpu (t + m)) =
+      subst (λ i. Covers env (T.tab i) (T.cov i) (pin cpu (t + m))) omega k.0 in
+    let y = pin cpu (t + m + 1) in
+    let one = (zero-den env (T.tab m) c.1).1 in
+    let rdy : All env (T.tab m) (bind 89 1 ∷ lines (T.d m)) y =
+      all-more env (T.tab m) (bind 89 1) (lines (T.d m)) y (ready ∙ sym one) ((fed m lt).0 e) in
+    let r = turn (T.tab m) (T.tab (m + 1)) net care (T.cov m) (T.cov (m + 1))
+      (bind 89 1 ∷ lines (T.d m)) (T.more m ++ (bind 1156 1 ∷ address (T.a m)))
+      cpu z (t + m) env runs law board (omega only le) c.1 on cover rdy in
+    let core = (all-split env (T.tab m) (T.more m) (bind 1156 1 ∷ address (T.a m)) y r.0).1 in
+    let parts = all-first env (T.tab m) (bind 1156 1) (address (T.a m)) y core in
+    let read : y 1156 ≡ true = parts.0 ∙ one in
+    let next : Covers env (T.tab (t + m + 1 - t)) (T.cov (t + m + 1 - t)) y =
+      subst (λ i. Covers env (T.tab i) (T.cov i) y) omega r.1 in
+    (read,shown-address env (T.tab m) (T.a m) y parts.1,
+     (next,λ j eq dry. (subst (λ i. Ready cpu (t + i)) (omega only eq) ready,read))))
+link cpu z net care env T t m xs law board le checked on fed lt old at true e =
+  (old,at,λ k.
+    let c = checked.1 m lt in
+    let runs : Runs (T.tab m) (T.tab (m + 1)) net care (T.cov m) (T.cov (m + 1)) (writes T m) 6 =
+      subst (λ (q : Bool). Runs (T.tab m) (T.tab (m + 1)) net care (T.cov m) (T.cov (m + 1))
+        (cond q (writes T m) (reads T m)) 6) e c.0 in
+    let cover : Covers env (T.tab m) (T.cov m) (pin cpu (t + m)) =
+      subst (λ i. Covers env (T.tab i) (T.cov i) (pin cpu (t + m))) omega k.0 in
+    let y = pin cpu (t + m + 1) in
+    let r = turn (T.tab m) (T.tab (m + 1)) net care (T.cov m) (T.cov (m + 1))
+      (T.x m) (T.more m ++ (bind 1156 0 ∷ (address (T.a m) ++ lines (T.d m))))
+      cpu z (t + m) env runs law board (omega only le) c.1 on cover ((fed m lt).1 e k) in
+    let core = (all-split env (T.tab m) (T.more m)
+      (bind 1156 0 ∷ (address (T.a m) ++ lines (T.d m))) y r.0).1 in
+    let parts = all-first env (T.tab m) (bind 1156 0) (address (T.a m) ++ lines (T.d m)) y core in
+    let both = all-split env (T.tab m) (address (T.a m)) (lines (T.d m)) y parts.1 in
+    let write : y 1156 ≡ false = parts.0 ∙ (zero-den env (T.tab m) c.1).0 in
+    let next : Covers env (T.tab (t + m + 1 - t)) (T.cov (t + m + 1 - t)) y =
+      subst (λ i. Covers env (T.tab i) (T.cov i) y) omega r.1 in
+    (λ _. (shown-address env (T.tab m) (T.a m) y both.0,
+       shown-lines env (T.tab m) (T.d m) y both.1,write),
+     (next,λ j eq dry.
+       let same : j ≡ m = omega only eq in absurd (grind only (e,dry,same)))))
+
+-- Every prefix of the trail. Clock m uses the runs of clocks before
+-- it and its own, so no output waits on a later RDY or a later byte.
+pub trail : (cpu : Pads) (z : ℕ) (net : net-Net) (care : ℕ) (env : Env) (T : Trail) (t : ℕ) →
+  Lawful net cpu z → Board cpu z → z ≤ 6 * t + 3 → Checked net care T →
+  den env (T.tab 0) care ≡ true → Fed cpu env T t → (m : ℕ) → m ≤ T.n →
+  Steps cpu (Know cpu env T t) t (trace env T t m) × (t + m ≡ top t (trace env T t m))
+trail cpu z net care env T t law board le checked on fed zero small = (refl,omega)
+trail cpu z net care env T t law board le checked on fed (suc m) small =
+  let old = trail cpu z net care env T t law board le checked on fed m (omega only small) in
+  let here = (cares env care T checked.0 (λ j lt. (checked.1 j lt).2) on m (omega only small)).1 in
+  (link cpu z net care env T t m (trace env T t m) law board le checked here fed
+    (omega only small) old.0 old.1 (T.wr m) refl,omega)
+
+-- A certified table of pairs at a fetch boundary.
+pub record Stop : Type 0 where
+  pub tab : List Node
+  pub cov : List settle-Pair
+
+-- The explicit data relation at pin cpu t.
+abbrev pub Rests : Pads → ℕ → (Stop → Type 0) → (Stop → Env → Cpu → Type 0) → Stop → Cpu → ℕ → Type 0
+Rests cpu care Good Sees i c t = Good i ×
+  ((env : Env) × (den env i.tab care ≡ true) × Covers env i.tab i.cov (pin cpu t) × Sees i env c)
+
+-- A held fetch from any certified stop: one checked cycle with RDY
+-- low that shows SYNC, and a certified stop that is at least as wide.
+abbrev pub Holds : net-Net → ℕ → (Stop → Type 0) → (Stop → Env → Cpu → Type 0) → Type 0
+Holds net care Good Sees = (i : Stop) → Good i →
+  (j : Stop) × (g : List settle-Pair) × Good j × Table i.tab × In i.tab care × Ext i.tab j.tab ×
+  Runs i.tab j.tab net care i.cov g (cycle (bind 89 0 ∷ []) (bind 862 1 ∷ [])) 6 ×
+  Wider j.tab g j.cov × ((env : Env) (c : Cpu) → Sees i env c → Sees j env c)
+
+pub held-of : (cpu : Pads) (z : ℕ) (net : net-Net) (care : ℕ) (Good : Stop → Type 0)
+  (Sees : Stop → Env → Cpu → Type 0) →
+  Lawful net cpu (6 * z + 3) → Board cpu (6 * z + 3) → Holds net care Good Sees →
+  Held Stop cpu z (Rests cpu care Good Sees)
+held-of cpu z net care Good Sees law board holds i c t le b stop =
+  let h = holds i b.0 in let s = b.1 in
+  let j = h.0 in let env = s.0 in
+  let y = pin cpu (t + 1) in
+  let z0 = zero-den env i.tab h.3 in
+  let low : All env i.tab (bind 89 0 ∷ []) y =
+    all-more env i.tab (bind 89 0) [] y (stop ∙ sym z0.0) (all-none env i.tab y) in
+  let r = turn i.tab j.tab net care i.cov h.1 (bind 89 0 ∷ []) (bind 862 1 ∷ [])
+    cpu (6 * z + 3) t env h.6 law board (omega only le) h.3 s.1 s.2 low in
+  let sync : y 862 ≡ true = r.0 0 (bind 862 1) refl ∙ z0.1 in
+  (sync,(j,(h.2,(env,h.5.1 care h.4 env ∙ s.1,covers-wider env j.tab h.1 j.cov y h.7 r.1,
+    h.8 env c s.3))))
+
+-- What is still owed for an accepted fetch, for each certified stop,
+-- register record and clock. The environment may be chosen again, as
+-- long as the stop's cover survives. Then: checked runs for every clock
+-- of a trail whose first clock is a read showing SYNC, board data for
+-- them, the model's own log equal to the trail's, and a certified stop
+-- at the end.
+abbrev pub Catalog : Pads → ℕ → net-Net → ℕ → (Stop → Type 0) → (Stop → Env → Cpu → Type 0) → Type 0
+Catalog cpu z net care Good Sees =
+  (i : Stop) (c : Cpu) (t : ℕ) (old : Env) → z ≤ t → Good i →
+  den old i.tab care ≡ true → Covers old i.tab i.cov (pin cpu t) → Sees i old c → Ready cpu t →
+  let next = step Cursor (port cpu instant) c (t,[]) in
+  (T : Trail) × (env : Env) ×
+  (T.tab 0 ≡ i.tab) × (T.cov 0 ≡ i.cov) × (0 < T.n) × (T.wr 0 ≡ false) ×
+  (T.more 0 ≡ bind 862 1 ∷ []) ×
+  (den env i.tab care ≡ true) × Covers env i.tab i.cov (pin cpu t) ×
+  Checked net care T × Fed cpu env T t ×
+  (next.1.1 ≡ trace env T t T.n) × (next.1.0 ≡ t + T.n) ×
+  (Fine next.2 → (j : Stop) × Good j × (j.tab ≡ T.tab T.n) × (j.cov ≡ T.cov T.n) × Sees j env next.0)
+
+pub path-of : (cpu : Pads) (z : ℕ) (net : net-Net) (care : ℕ) (Good : Stop → Type 0)
+  (Sees : Stop → Env → Cpu → Type 0) →
+  Lawful net cpu (6 * z + 3) → Board cpu (6 * z + 3) → Catalog cpu z net care Good Sees →
+  Path Stop cpu z (Rests cpu care Good Sees)
+path-of cpu z net care Good Sees law board catalog i c t le b go =
+  let next = step Cursor (port cpu instant) c (t,[]) in
+  let s = b.1 in
+  let q = catalog i c t s.0 le b.0 s.1 s.2 s.3 go in
+  let T = q.0 in let env = q.1 in
+  let on : den env (T.tab 0) care ≡ true = subst (λ l. den env l care ≡ true) (sym q.2) q.7 in
+  let c0 : Covers env (T.tab 0) (T.cov 0) (pin cpu t) =
+    subst (λ l. Covers env (T.tab 0) l (pin cpu t)) (sym q.3)
+      (subst (λ l. Covers env l i.cov (pin cpu t)) (sym q.2) q.8) in
+  let start : Know cpu env T t t =
+    (subst (λ k. Covers env (T.tab k) (T.cov k) (pin cpu t)) omega c0,
+     λ j eq dry. absurd (omega only eq)) in
+  let run = trail cpu (6 * z + 3) net care env T t law board (omega only le) q.9 on q.10 T.n omega in
+  let first = q.9.1 0 q.4 in
+  let y = pin cpu (t + 1) in
+  let one = (zero-den env (T.tab 0) first.1).1 in
+  let runs : Runs (T.tab 0) (T.tab (0 + 1)) net care (T.cov 0) (T.cov (0 + 1)) (reads T 0) 6 =
+    subst (λ (w : Bool). Runs (T.tab 0) (T.tab (0 + 1)) net care (T.cov 0) (T.cov (0 + 1))
+      (cond w (writes T 0) (reads T 0)) 6) q.5 first.0 in
+  let rdy : All env (T.tab 0) (bind 89 1 ∷ lines (T.d 0)) y =
+    all-more env (T.tab 0) (bind 89 1) (lines (T.d 0)) y (go ∙ sym one)
+      (subst (λ k. All env (T.tab 0) (lines (T.d 0)) (pin cpu k)) omega ((q.10 0 q.4).0 q.5)) in
+  let r = turn (T.tab 0) (T.tab (0 + 1)) net care (T.cov 0) (T.cov (0 + 1))
+    (bind 89 1 ∷ lines (T.d 0)) (T.more 0 ++ (bind 1156 1 ∷ address (T.a 0)))
+    cpu (6 * z + 3) t env runs law board (omega only le) first.1 on c0 rdy in
+  let extra : All env (T.tab 0) (T.more 0) y =
+    (all-split env (T.tab 0) (T.more 0) (bind 1156 1 ∷ address (T.a 0)) y r.0).0 in
+  let shown : All env (T.tab 0) (bind 862 1 ∷ []) y =
+    subst (λ (l : List path-Bind). All env (T.tab 0) l y) q.6 extra in
+  let sync : y 862 ≡ true = shown 0 (bind 862 1) refl ∙ one in
+  let steps : Steps cpu (Know cpu env T t) t next.1.1 =
+    subst (λ (l : Log). Steps cpu (Know cpu env T t) t l) (sym q.11) run.0 in
+  let clock : next.1.0 ≡ top t next.1.1 = q.12 ∙ run.1 ∙ ap (top t) (sym q.11) in
+  (sync,(Know cpu env T t,start,steps,clock,λ k fine.
+    let e = q.13 fine in
+    let last = cares env care T q.9.0 (λ j lt. (q.9.1 j lt).2) on T.n omega in
+    let cover : Covers env (T.tab T.n) (T.cov T.n) (pin cpu next.1.0) =
+      subst (λ k. Covers env (T.tab k) (T.cov k) (pin cpu next.1.0)) (omega only q.12) k.0 in
+    (e.0,(e.1,(env,subst (λ l. den env l care ≡ true) (sym e.2) last.1,
+      subst (λ l. Covers env e.0.tab l (pin cpu next.1.0)) (sym e.3)
+        (subst (λ l. Covers env l (T.cov T.n) (pin cpu next.1.0)) (sym e.2) cover),e.4)))))
+
+pub engine-retain : (cpu : Pads) (z : ℕ) (net : net-Net) (care : ℕ) (Good : Stop → Type 0)
+  (Sees : Stop → Env → Cpu → Type 0) →
+  Lawful net cpu (6 * z + 3) → Board cpu (6 * z + 3) → Holds net care Good Sees →
+  Retain cpu z (Reg Stop (Rests cpu care Good Sees))
+engine-retain cpu z net care Good Sees law board holds =
+  retain Stop cpu z (Rests cpu care Good Sees) (held-of cpu z net care Good Sees law board holds)
+
+pub engine-active : (cpu : Pads) (z : ℕ) (net : net-Net) (care : ℕ) (Good : Stop → Type 0)
+  (Sees : Stop → Env → Cpu → Type 0) →
+  Lawful net cpu (6 * z + 3) → Board cpu (6 * z + 3) → Holds net care Good Sees →
+  Catalog cpu z net care Good Sees → Active cpu z (Reg Stop (Rests cpu care Good Sees))
+engine-active cpu z net care Good Sees law board holds catalog =
+  active Stop cpu z (Rests cpu care Good Sees) (held-of cpu z net care Good Sees law board holds)
+    (path-of cpu z net care Good Sees law board catalog)

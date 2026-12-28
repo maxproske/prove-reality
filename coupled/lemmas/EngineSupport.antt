@@ -1,0 +1,92 @@
+-- A cover reads an environment only through the rows that its
+-- references reach. Chain.covers-same asks two environments to agree on
+-- every row of the table. A path's table also holds rows that the cover
+-- never reaches, such as the ones on the next opcode's byte, and those
+-- variables are fed only when that opcode is fetched.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, Option, Some, [], ◌∷◌, true, false, cond, eqb, not, length, refl, ℕ,
+  ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌≡◌, ◌≤◌, ◌<◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or, get_elem?
+from Rattle.engine.types use Node, settle-Pair
+from Rattle.engine.specs use Env, flip, vals, den, In, Table
+from Rattle.engine.specs.Settle use pair, Covers, Pairs
+from Rattle.coupled.specs.Lemmas.BddTable use zero-den, row
+from Rattle.coupled.specs.Lemmas.BddChain use patch
+
+-- A set of rows that holds the rows its members point at.
+abbrev pub Closed : List Node → (ℕ → Bool) → Type 0
+Closed t mark = (i : ℕ) (n : Node) → get_elem? t i ≡ Some n → mark i ≡ true →
+  (mark (n.lo / 2) ≡ true) × (mark (n.hi / 2) ≡ true)
+
+-- Two environments that agree on the variables of the marked rows.
+abbrev pub Alike : List Node → (ℕ → Bool) → Env → Env → Type 0
+Alike t mark env other = (i : ℕ) (n : Node) → get_elem? t i ≡ Some n → mark i ≡ true →
+  env n.var ≡ other n.var
+
+even-val : (env : Env) (t : List Node) (i : ℕ) →
+  den env t (i * 2) ≡ get_or (vals env [] t) i false
+even-val env t i =
+  let half : i * 2 / 2 ≡ i = grind in
+  let even : eqb (i * 2 % 2) 1 ≡ false = grind in
+  ap (λ b. cond b (not (get_or (vals env [] t) (i * 2 / 2) false))
+      (get_or (vals env [] t) (i * 2 / 2) false)) even
+    ∙ ap (λ j. get_or (vals env [] t) j false) half
+
+lookup : (t : List Node) (i : ℕ) → i < length t → (n : Node) × (get_elem? t i ≡ Some n)
+lookup [] i lt = absurd (grind lt)
+lookup (x ∷ t) zero lt = (x,refl)
+lookup (x ∷ t) (suc i) lt = lookup t i (grind lt)
+
+marked : (t : List Node) (mark : ℕ → Bool) (env other : Env) → Table t → Closed t mark →
+  Alike t mark env other → (k i : ℕ) → i < k → i < length t → mark i ≡ true →
+  get_or (vals env [] t) i false ≡ get_or (vals other [] t) i false
+marked t mark env other tab closed alike zero i lt len on = absurd (omega only lt)
+marked t mark env other tab closed alike (suc k) zero lt len on =
+  (zero-den env t tab).0 ∙ sym (zero-den other t tab).0
+marked t mark env other tab closed alike (suc k) (suc j) lt len on =
+  let nd = lookup t (suc j) len in
+  let n = nd.0 in
+  let low = tab.1 (suc j) n omega nd.1 in
+  let cl = closed (suc j) n nd.1 on in
+  let glo = marked t mark env other tab closed alike k (n.lo / 2)
+    (omega only (low.0,lt)) (omega only (low.0,len)) cl.0 in
+  let ghi = marked t mark env other tab closed alike k (n.hi / 2)
+    (omega only (low.1,lt)) (omega only (low.1,len)) cl.1 in
+  let dlo : den env t n.lo ≡ den other t n.lo = ap (λ (b : Bool). flip n.lo b) glo in
+  let dhi : den env t n.hi ≡ den other t n.hi = ap (λ (b : Bool). flip n.hi b) ghi in
+  sym (even-val env t (suc j)) ∙ row env t (suc j) n nd.1 low.0 low.1 ∙
+    ap (λ (b : Bool). cond b (den env t n.hi) (den env t n.lo)) (alike (suc j) n nd.1 on) ∙
+    ap (λ (b : Bool). cond (other n.var) b (den env t n.lo)) dhi ∙
+    ap (λ (b : Bool). cond (other n.var) (den other t n.hi) b) dlo ∙
+    sym (row other t (suc j) n nd.1 low.0 low.1) ∙ even-val other t (suc j)
+
+-- A reference whose row is marked has one value under both.
+pub den-marked : (t : List Node) (mark : ℕ → Bool) (env other : Env) → Table t → Closed t mark →
+  Alike t mark env other → (r : ℕ) → In t r → mark (r / 2) ≡ true → den env t r ≡ den other t r
+den-marked t mark env other tab closed alike r inside on =
+  ap (λ (b : Bool). flip r b)
+    (marked t mark env other tab closed alike (r / 2 + 1) (r / 2) omega inside on)
+
+-- What makes a cover blind to the variables picked out by late: a
+-- closed set of rows that holds every reference of the cover and has
+-- no row on such a variable.
+abbrev pub Clear : List Node → List settle-Pair → (ℕ → Bool) → Type 0
+Clear t w late = (mark : ℕ → Bool) × Table t × Pairs t w × Closed t mark ×
+  ((i : ℕ) (n : Node) → get_elem? t i ≡ Some n → mark i ≡ true → late n.var ≡ false) ×
+  ((n : ℕ) → (mark ((pair w n).zero / 2) ≡ true) × (mark ((pair w n).one / 2) ≡ true))
+
+-- Such a cover survives any new choice of those variables.
+pub clear-covers : (t : List Node) (w : List settle-Pair) (late : ℕ → Bool) → Clear t w late →
+  (env new : Env) (y : ℕ → Bool) → Covers env t w y → Covers (patch late new env) t w y
+clear-covers t w late clear env new y c n = pick (y n) (c n)
+  where
+    alike : Alike t clear.0 env (patch late new env)
+    alike i m at on = grind only (clear.4 i m at on)
+    pick : (b : Bool) → den env t (cond b (pair w n).one (pair w n).zero) ≡ true →
+      den (patch late new env) t (cond b (pair w n).one (pair w n).zero) ≡ true
+    pick true g = sym (den-marked t clear.0 env (patch late new env) clear.1 clear.3 alike
+      (pair w n).one (clear.2 n).1 (clear.5 n).1) ∙ g
+    pick false g = sym (den-marked t clear.0 env (patch late new env) clear.1 clear.3 alike
+      (pair w n).zero (clear.2 n).0 (clear.5 n).0) ∙ g

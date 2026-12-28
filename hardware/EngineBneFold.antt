@@ -1,0 +1,37 @@
+-- Split a whole-bank contact proof at any physical label. Empty slots
+-- put no condition on the wire and still consume the full label.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  List, [], ◌∷◌, ◌++◌, true, length, ℕ, ◌+◌, ◌≡◌, ◌≤◌
+from std.Path use subst
+from native.List use get_or
+from Rattle.engine.specs use Env
+from Rattle.engine.specs.Law use Wire
+from Rattle.unified.specs.Lemmas.EngineInitialize use expected, Wires
+
+abbrev pub Chunk : Wire → Env → ℕ → List ℕ → Type 0
+Chunk v old i [] = true ≡ true
+Chunk v old i (zero ∷ xs) = Chunk v old (i + 1) xs
+Chunk v old i (suc x ∷ xs) = (v i ≡ expected old (suc x)) × Chunk v old (i + 1) xs
+
+pub join : (v : Wire) (old : Env) (i : ℕ) (xs ys : List ℕ) →
+  Chunk v old i xs → Chunk v old (i + length xs) ys → Chunk v old i (xs ++ ys)
+join v old i [] ys l r = subst (λ j. Chunk v old j ys) omega r
+join v old i (zero ∷ xs) ys l r =
+  join v old (i + 1) xs ys l (subst (λ j. Chunk v old j ys) omega r)
+join v old i (suc x ∷ xs) ys l r =
+  (l.0,join v old (i + 1) xs ys l.1 (subst (λ j. Chunk v old j ys) omega r))
+
+locate : (v : Wire) (old : Env) (i : ℕ) (xs : List ℕ) →
+  Chunk v old i xs → (n : ℕ) → 1 ≤ get_or xs n 0 → v (i + n) ≡ expected old (get_or xs n 0)
+locate v old i [] h n occupied = absurd (omega only occupied)
+locate v old i (zero ∷ xs) h zero occupied = absurd (omega only occupied)
+locate v old i (suc x ∷ xs) h zero occupied = subst (λ j. v j ≡ expected old (suc x)) omega h.0
+locate v old i (zero ∷ xs) h (suc n) occupied =
+  subst (λ j. v j ≡ expected old (get_or xs n 0)) omega (locate v old (i + 1) xs h n occupied)
+locate v old i (suc x ∷ xs) h (suc n) occupied =
+  subst (λ j. v j ≡ expected old (get_or xs n 0)) omega (locate v old (i + 1) xs h.1 n occupied)
+
+pub match : (v : Wire) (old : Env) (xs : List ℕ) → Chunk v old 0 xs → Wires xs old v
+match v old xs h n bound occupied =
+  subst (λ j. v j ≡ expected old (get_or xs n 0)) omega (locate v old 0 xs h n occupied)

@@ -1,0 +1,268 @@
+//! The samples that the instruction driver gives to `path::run`. This is
+//! `cycle()` and `settled()` of tool/src/main.rt with the pad lists of
+//! allwr/all.txt written out: pins 1171 89 159 103 1297 1672 1156 539,
+//! sixteen address pads and eight data pads. The references stay free.
+//! A reference that a list doesn't hold is 0, where the driver would
+//! stop, and `settled` leaves an empty list alone.
+//!
+//! Only `get`, `pick` and `choose` branch, `join`, `cycle` and `extra`
+//! loop, and `settled` matches. Every other body is a straight line of
+//! calls, so that its contract follows by rewriting with theirs.
+use crate::path::{Bind, Step};
+
+ghost { from native.List use get_or };
+ghost { from Rattle.engine.specs.Drive use bind, dadr, ddat, dgiven, dasks, dstep, dsteps, dextra };
+ghost { from Rattle.engine.specs.Drive use settle as settle_is, whole as whole_is, tip as tip_is, short as short_is };
+
+/// `xs[k]`, or 0 past the end.
+#[total]
+fn get(xs: &[usize], k: usize) -> usize
+    ensures { result ≡ get_or xs.now k 0 }
+{
+    if k < xs.len() { xs[k] } else { 0 }
+}
+
+#[total]
+fn pick(c: bool, yes: usize, no: usize) -> usize
+    ensures { result ≡ cond c yes no }
+{
+    if c { yes } else { no }
+}
+
+#[total]
+fn choose(c: bool, yes: Vec<Bind>, no: Vec<Bind>) -> Vec<Bind>
+    ensures { result ≡ cond c yes no }
+{
+    if c { yes } else { no }
+}
+
+/// `more` if `on`.
+#[total]
+fn when(on: bool, more: Vec<Bind>) -> Vec<Bind>
+    ensures { result ≡ cond on more [] }
+{
+    let none: Vec<Bind> = Vec::new();
+    choose(on, more, none)
+}
+
+/// `more` unless `off`.
+#[total]
+fn unless(off: bool, more: Vec<Bind>) -> Vec<Bind>
+    ensures { result ≡ cond off [] more }
+{
+    let none: Vec<Bind> = Vec::new();
+    choose(off, none, more)
+}
+
+/// `more` after `out`.
+#[total]
+fn join(out: &mut Vec<Bind>, more: Vec<Bind>)
+    ensures { out.new ≡ out.old ++ more }
+{
+    for b in more {
+        out.push(b);
+    }
+}
+
+/// The address pads at `a`.
+#[total]
+fn adr(a: &[usize]) -> Vec<Bind>
+    ensures { result ≡ dadr a.now }
+{
+    vec![
+        Bind { node: 268, to: get(a, 0) },
+        Bind { node: 451, to: get(a, 1) },
+        Bind { node: 1340, to: get(a, 2) },
+        Bind { node: 211, to: get(a, 3) },
+        Bind { node: 435, to: get(a, 4) },
+        Bind { node: 736, to: get(a, 5) },
+        Bind { node: 887, to: get(a, 6) },
+        Bind { node: 1493, to: get(a, 7) },
+        Bind { node: 230, to: get(a, 8) },
+        Bind { node: 148, to: get(a, 9) },
+        Bind { node: 1443, to: get(a, 10) },
+        Bind { node: 399, to: get(a, 11) },
+        Bind { node: 1237, to: get(a, 12) },
+        Bind { node: 349, to: get(a, 13) },
+        Bind { node: 672, to: get(a, 14) },
+        Bind { node: 195, to: get(a, 15) },
+    ]
+}
+
+/// The data pads at `d`.
+#[total]
+fn lines(d: &[usize]) -> Vec<Bind>
+    ensures { result ≡ ddat d.now }
+{
+    vec![
+        Bind { node: 1005, to: get(d, 0) },
+        Bind { node: 82, to: get(d, 1) },
+        Bind { node: 945, to: get(d, 2) },
+        Bind { node: 650, to: get(d, 3) },
+        Bind { node: 1393, to: get(d, 4) },
+        Bind { node: 175, to: get(d, 5) },
+        Bind { node: 1591, to: get(d, 6) },
+        Bind { node: 1349, to: get(d, 7) },
+    ]
+}
+
+/// What the board drives on sample `s` of a clock: the clock, RES, IRQ,
+/// NMI and SO, and at the pin of a read RDY and, if it is high, the data.
+#[total]
+fn gives(d: &[usize], write: bool, ready: bool, s: usize) -> Vec<Bind>
+    ensures { result ≡ dgiven d.now write ready s }
+{
+    let rdy = pick(ready, 1, 0);
+    let bus = lines(d);
+    let fed = when(ready, bus);
+    let mut read = vec![Bind { node: 89, to: rdy }];
+    join(&mut read, fed);
+    let pinned = unless(write, read);
+    let more = when(s == 5, pinned);
+    let clock = pick(s < 3, 0, 1);
+    let mut g = vec![
+        Bind { node: 1171, to: clock },
+        Bind { node: 159, to: 1 },
+        Bind { node: 103, to: 1 },
+        Bind { node: 1297, to: 1 },
+        Bind { node: 1672, to: 0 },
+    ];
+    join(&mut g, more);
+    g
+}
+
+/// What the chip must show at a pin: R/W, SYNC, the first cycle of a
+/// fetch if SYNC is high, the hold if RDY is low, the address, and the
+/// data of a write.
+#[total]
+fn pin(a: &[usize], d: &[usize], write: bool, sync: bool, ready: bool) -> Vec<Bind>
+    ensures { (end : ℕ) → result ≡ dasks a.now d.now write sync ready 5 end }
+{
+    let bus = lines(d);
+    let fed = when(write, bus);
+    let mut tail = adr(a);
+    join(&mut tail, fed);
+    let hold = vec![Bind { node: 248, to: 1 }];
+    let mut held = unless(ready, hold);
+    join(&mut held, tail);
+    let fetch = vec![Bind { node: 862, to: 1 }];
+    let mut first = when(sync, fetch);
+    join(&mut first, held);
+    let rw = pick(write, 0, 1);
+    let sy = pick(sync, 1, 0);
+    let mut q = vec![Bind { node: 1156, to: rw }, Bind { node: 539, to: sy }];
+    join(&mut q, first);
+    q
+}
+
+/// What the chip must show on the last low sample before a cut: a read
+/// at the address.
+#[total]
+fn low(a: &[usize]) -> Vec<Bind>
+    ensures { result ≡ bind 1156 1 ∷ dadr a.now }
+{
+    let pads = adr(a);
+    let mut q = vec![Bind { node: 1156, to: 1 }];
+    join(&mut q, pads);
+    q
+}
+
+/// What the chip must show on sample `s` of a clock that stops before
+/// `end`.
+#[total]
+fn asks(a: &[usize], d: &[usize], write: bool, sync: bool, ready: bool, s: usize, end: usize) -> Vec<Bind>
+    ensures { result ≡ dasks a.now d.now write sync ready s end }
+{
+    let c5 = pin(a, d, write, sync, ready);
+    let c4 = low(a);
+    let cut = when(end == 5, c4);
+    let rest = when(s == 4, cut);
+    choose(s == 5, c5, rest)
+}
+
+/// Sample `s` of a clock that stops before `end`.
+#[total]
+pub fn step(a: &[usize], d: &[usize], write: bool, sync: bool, ready: bool, s: usize, end: usize) -> Step
+    ensures { result ≡ dstep a.now d.now write sync ready s end }
+{
+    let g = gives(d, write, ready, s);
+    let q = asks(a, d, write, sync, ready, s, end);
+    Step { given: g, asks: q }
+}
+
+/// From a pin to the next pin: the samples `start` to `end - 1`.
+#[total]
+pub fn cycle(steps: &mut Vec<Step>, a: &[usize], write: bool, sync: bool, d: &[usize], ready: bool, start: usize, end: usize)
+    ensures { steps.new ≡ steps.old ++ dsteps a.now d.now write sync ready end start (end - start) }
+{
+    let mut s: usize = start;
+    while s < end {
+        let x = step(a, d, write, sync, ready, s, end);
+        steps.push(x);
+        s += 1;
+    }
+}
+
+/// The 54 registers at the references of `after`.
+#[total]
+fn extra(regs: &[usize], after: &[usize]) -> Vec<Bind>
+    ensures { result ≡ dextra regs.now after.now }
+{
+    let mut x: Vec<Bind> = Vec::new();
+    let mut k: usize = 0;
+    while k < 54 {
+        let r = get(regs, k);
+        let t = get(after, k);
+        x.push(Bind { node: r, to: t });
+        k += 1;
+    }
+    x
+}
+
+/// Ask the registers of the last sample.
+#[total]
+pub fn settled(steps: &mut Vec<Step>, regs: &[usize], after: &[usize])
+    ensures { steps.new ≡ settle_is steps.old (dextra regs.now after.now) }
+{
+    let top = steps.pop();
+    match top {
+        None => {}
+        Some(last) => {
+            let Step { given: g, asks: mut q } = last;
+            let more = extra(regs, after);
+            join(&mut q, more);
+            steps.push(Step { given: g, asks: q });
+        }
+    }
+}
+
+/// `cycle(.., 0, 6)`: a whole clock with RDY high.
+#[total]
+pub fn whole(a: &[usize], d: &[usize], write: bool, sync: bool) -> Vec<Step>
+    ensures { result ≡ whole_is a.now d.now write sync }
+{
+    let mut v: Vec<Step> = Vec::new();
+    cycle(&mut v, a, write, sync, d, true, 0, 6);
+    v
+}
+
+/// `cycle(.., 5, 6)`: the pin sample of a read, after a template.
+#[total]
+pub fn tip(a: &[usize], d: &[usize]) -> Vec<Step>
+    ensures { result ≡ tip_is a.now d.now }
+{
+    let mut v: Vec<Step> = Vec::new();
+    cycle(&mut v, a, false, false, d, true, 5, 6);
+    v
+}
+
+/// `cycle(.., 0, 5)` and `settled()`: the five samples to the cut.
+#[total]
+pub fn short(a: &[usize], d: &[usize], regs: &[usize], after: &[usize]) -> Vec<Step>
+    ensures { result ≡ short_is a.now d.now (dextra regs.now after.now) }
+{
+    let mut v: Vec<Step> = Vec::new();
+    cycle(&mut v, a, false, false, d, true, 0, 5);
+    settled(&mut v, regs, after);
+    v
+}

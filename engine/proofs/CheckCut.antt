@@ -1,0 +1,87 @@
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use List, Bool, true, false, refl, ℕ, ◌≡◌, ◌<◌, ◌≤◌, ◌+◌, ◌-◌, ◌%◌, ◌/◌, ◌*◌,
+    ◌⊎◌, inl, inr, length, cond, eqb, ltb
+from std.Path use ap, sym, subst, ◌∙◌
+from native.Nat use mul-le-mul_right
+from native.List use get_or
+from Rattle.engine.types use Node, settle-Pair
+from Rattle.engine.specs use Env, den, In, Ext, Table, Both, neg
+from Rattle.engine.specs.Settle use Pairs, pair
+from Rattle.engine.specs.Cut use Refs, Narrow, Under, lit, value, Compared, Cells, Columns
+from Rattle.engine.crate.proofs.Table use neg-half, inside
+
+pub template-in : (t : List Node) (after : List ℕ) (x : ℕ) →
+  Table t → Refs t after → In t (lit (λ i. get_or after i 0) x)
+template-in t after x tab rs =
+  let i = (x - 3) / 2 in let r = get_or after i 0 in
+  let pos = inside t 0 (record { var = 0; lo = 0; hi = 0 }) tab.0 in
+  let q : (x < 3) ⊎ (3 ≤ x) = omega in
+  elim q [
+    inl low ↦ grind only (pos,low)
+  | inr high ↦ grind only (high,rs i,neg-half r) ]
+
+pub narrow-ext : (t u : List Node) (g : ℕ) (p : settle-Pair) (v : ℕ) →
+  Ext t u → In t g → In t p.zero → In t p.one → In t v → Narrow t g p v → Narrow u g p v
+narrow-ext t u g p v e ig iz io iv h env on =
+  let l = e.1 in let k = h env (sym (l g ig env) ∙ on) in
+  (λ b. l v iv env ∙ k.0 (sym (l p.zero iz env) ∙ b),
+   λ b. l v iv env ∙ k.1 (sym (l p.one io env) ∙ b))
+
+pub cells-ext : (t u : List Node) (w : List settle-Pair) (a ts : List ℕ) (n op g m : ℕ) →
+  Table t → Ext t u → Pairs t w → Refs t a → In t g → Cells t w a ts n op g m → Cells u w a ts n op g m
+cells-ext t u w a ts n op g m tab e pw ra ig h j lt =
+  let v = value ts n op j in let k = h j lt in let p = pw j in
+  (k.0,elim k.1 [
+    inl z ↦ inl z
+  | inr b ↦ inr (narrow-ext t u g (pair w j) (lit (λ i. get_or a i 0) v) e ig p.0 p.1 (template-in t a v tab ra) b) ])
+
+pub cells-next : (u : List Node) (w : List settle-Pair) (a ts : List ℕ) (n op g k : ℕ) →
+  Cells u w a ts n op g k → value ts n op k < 111 →
+  ((value ts n op k ≡ 0) ⊎ Narrow u g (pair w k) (lit (λ i. get_or a i 0) (value ts n op k))) →
+  Cells u w a ts n op g (k + 1)
+cells-next u w a ts n op g k h small check j lt =
+  let split : (j < k) ⊎ (j ≡ k) = omega only lt in
+  elim split [
+    inl prev ↦ h j prev
+  | inr last ↦ subst (λ i. (value ts n op i < 111) ×
+      ((value ts n op i ≡ 0) ⊎ Narrow u g (pair w i) (lit (λ x. get_or a x 0) (value ts n op i))))
+      (sym last) (small,check) ]
+
+pub columns-next : (t u : List Node) (w : List settle-Pair) (a ts : List ℕ) (n : ℕ) (ops is : List ℕ) (care g c : ℕ) →
+  Table t → Ext t u → Pairs t w → Refs t a → In t care → Refs t is →
+  Columns t w a ts n ops is care c →
+  In u g → Under u care (get_or is c 0) g → Cells u w a ts n (get_or ops c 0) g n →
+  Columns u w a ts n ops is care (c + 1)
+columns-next t u w a ts n ops is care g c tab e pw ra ic ri h ig guards cells j lt =
+  let split : (j < c) ⊎ (j ≡ c) = omega only lt in
+  elim split [
+    inl prev ↦
+      let r = h j prev in let z = r.0 in let iz = r.1.0 in
+      (z,(omega only (e.0,iz),
+        λ env hc hi. e.1 z iz env ∙ r.1.1 env
+          (sym (e.1 care ic env) ∙ hc) (sym (e.1 (get_or is j 0) (ri j) env) ∙ hi),
+        cells-ext t u w a ts n (get_or ops j 0) z n tab e pw ra iz r.1.2))
+  | inr last ↦
+    (g,(ig,subst (λ i. Under u care (get_or is i 0) g) (sym last) guards,
+      subst (λ i. Cells u w a ts n (get_or ops i 0) g n) (sym last) cells)) ]
+
+pub guarded : (t u : List Node) (care i g : ℕ) →
+  In t care → In t i → In t g → Both t g care i → Ext t u → Under u care i g
+guarded t u care i g ic ii ig h e env hc hi =
+  let on = sym (e.1 care ic env) ∙ hc in
+  let hit = sym (e.1 i ii env) ∙ hi in
+  e.1 g ig env ∙ h env ∙ (grind only (on,hit))
+
+pub end-columns : (u : List Node) (w : List settle-Pair) (a ts : List ℕ) (n : ℕ) (ops is : List ℕ) (care m : ℕ) →
+  Columns u w a ts n ops is care m → Compared u w a ts n ops is care m
+end-columns u w a ts n ops is care m h c lt k =
+  let r = h c lt in let q : (k < n) ⊎ (n ≤ k) = omega in
+  elim q [
+    inl bound ↦
+      let p = r.1.2 k bound in
+      (p.0,elim p.1 [ inl z ↦ inl z | inr b ↦ inr (r.0,b,r.1.1) ])
+  | inr outside ↦ (grind only outside,inl (grind only outside)) ]
+
+pub small-index : (op n k : ℕ) → op < 256 → n < 65536 → k < n → op * n + k < 18446744073709551616
+small-index op n k h l j =
+  let u : op ≤ 256 = omega only h in omega only (mul-le-mul_right n u,l,j)

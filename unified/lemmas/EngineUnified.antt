@@ -1,0 +1,157 @@
+-- A single global net and transistor rule for both consumers.
+-- Big bus priority is needed only when both power sources are absent.
+-- At the first sample no voltage is inferred from a prior bus sample.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, [], ◌∷◌, ◌++◌, Some, true, false, length, refl, inl, inr,
+  ℕ, ◌+◌, ◌-◌, ◌*◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_elem?
+from Rattle.engine.types use net-Net, net-Block, net-Keep
+from Rattle.engine.specs.Law use
+  Wire, Chip, Link, Walk, Joined, node, stores, big, Low, High, Had, Kept
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  Net, Chip as Die, live, Walk as Route, Joined as Reachable, Low as Grounded, High as Raised,
+  Settled as Level, Keeper, Keeps
+from Rattle.physical.specs.Lemmas.CpuSilicon use switches as original
+from Rattle.unified.specs.Lemmas.EngineUnion use Delta, merge, extra, switches, bus
+from Rattle.coupled.specs.Lemmas.Processor use Pads
+from Rattle.coupled.specs.Lemmas.EngineCycle use Lawful
+from Rattle.physical.specs.Lemmas.EnginePhysical use Wiring, Connected, Matched, Supplement, topology, physical
+
+-- Same literal switch topology and pull labels. Only storage and
+-- feedback clauses were added. Preserve the global walks both ways.
+to-large : (g : Net) (plus : ℕ → Delta) (w : Wire) (i j : ℕ) (xs : List ℕ) →
+  Route g w i j xs → Route (merge g plus) w i j xs
+to-large g plus w i j [] h = h
+to-large g plus w i j (n ∷ ns) h = (h.0,to-large g plus w n j ns h.1)
+
+to-small : (g : Net) (plus : ℕ → Delta) (w : Wire) (i j : ℕ) (xs : List ℕ) →
+  Route (merge g plus) w i j xs → Route g w i j xs
+to-small g plus w i j [] h = h
+to-small g plus w i j (n ∷ ns) h = (h.0,to-small g plus w n j ns h.1)
+
+weaker : (g : Net) (plus : ℕ → Delta) (v w : Wire) (i : ℕ) →
+  Level (merge g plus) v w i → Level g v w i
+weaker g plus v w i dc =
+  let h = merge g plus in
+  let unground : Grounded g w i → Grounded h w i = λ down. (down.0,to-large g plus w i 558 down.0 down.1) in
+  elim dc [
+    inl down ↦ inl ((down.0.0,to-small g plus w i 558 down.0.0 down.0.1),down.1)
+  | inr other ↦ inr (elim other [
+      inl hi ↦ inl (λ p. hi.0 (unground p),
+        (hi.1.0,(hi.1.1.0,to-small g plus w i hi.1.0 hi.1.1.0 hi.1.1.1),hi.1.2),hi.2)
+    | inr rest ↦ inr (λ p. rest.0 (unground p),
+        λ p. rest.1 (p.0,(p.1.0,to-large g plus w i p.0 p.1.0 p.1.1),p.2),
+        λ bit all. rest.2 bit (λ n p.
+          let old = all n (p.0,to-small g plus w i n p.0 p.1) in
+          (grind_qf only old.0,old.1))) ]) ]
+
+prefix : (v w : Wire) (i : ℕ) (ks added : List Keeper) → Keeps v w i (ks ++ added) → Keeps v w i ks
+prefix v w i [] added law = refl
+prefix v w i (k ∷ ks) added law = (law.0,prefix v w i ks added law.1)
+
+pub shrink : (g : Net) (plus : ℕ → Delta) (v w : Wire) → Die (merge g plus) v w → Die g v w
+shrink g plus v w law =
+  (λ i present. weaker g plus v w i (law.0 i present),
+   λ i. prefix v w i (g i).3 (plus i).2 (law.1 i))
+
+abbrev pub Priority : Net → (ℕ → Bool) → Wire → Wire → Type 0
+Priority g heavy v w =
+  (i : ℕ) → live (g i).0 ≡ true → (Grounded g w i → ⊥) → (Raised g w i → ⊥) →
+  (h : Bool) (m : ℕ) → Reachable g w i m → heavy m ≡ true →
+  ((j : ℕ) → Reachable g w i j → heavy j ≡ true → ((g j).2 ≡ true) × (v j ≡ h)) →
+  w i ≡ h
+
+abbrev pub Transistors : Net → (ℕ → Bool) → ℕ → Wire → Wire → Type 0
+Transistors g heavy k v w =
+  (w 558 ≡ false) × (w 657 ≡ true) × Die g v w × (0 < k → Priority g heavy v w)
+
+abbrev pub Powered : Pads → Type 0
+Powered die = (k : ℕ) → Transistors switches bus k (die (k - 1)) (die k)
+
+pub conventional : (die : Pads) → Powered die →
+  (k : ℕ) → Die switches (die (k - 1)) (die k)
+conventional die power k = (power k).2
+
+-- Exactly the old Broadcast.Powered contract on the original loop-b net.
+pub legacy : (die : Pads) → Powered die → (k : ℕ) → Die original (die (k - 1)) (die k)
+legacy die power k = shrink original extra (die (k - 1)) (die k) (power k).2
+
+-- Only static properties of the local packing. No samples occur here.
+abbrev pub Labels : Net → (ℕ → Bool) → net-Block → Type 0
+Labels g heavy b =
+  ((j : ℕ) → 2 ≤ j → j < length b.nodes → stores b j ≡ true → (g (node b j)).2 ≡ true) ×
+  ((j : ℕ) → j < length b.nodes → big b j ≡ heavy (node b j))
+
+abbrev pub Packed : Net → (ℕ → Bool) → net-Net → Type 0
+Packed g heavy net =
+  Connected g net ×
+  ((q : ℕ) (b : net-Block) → get_elem? net.blocks q ≡ Some b → Labels g heavy b) ×
+  ((q : ℕ) (k : net-Keep) → get_elem? net.keeps q ≡ Some k → Matched g k)
+
+-- Map any local chain to global node numbers.
+outwards : (g : Net) (b : net-Block) (w : Wire) (i j : ℕ) (xs : List ℕ) →
+  Wiring g b → i < length b.nodes → Walk b w i j xs →
+  (j < length b.nodes) × Reachable g w (node b i) (node b j)
+outwards g b w i j [] match lt path =
+  (omega only (lt,path),([],ap (node b) path))
+outwards g b w i j (h ∷ hs) match lt path =
+  let first = match.5 w i h lt path.0 in
+  let tail = outwards g b w h j hs match first.0 path.1 in
+  (tail.0,(node b h ∷ tail.1.0,(first.1,tail.1.1)))
+
+-- Each step in a global path lifts to another local index in the
+-- same block. This is why no omitted incident channel is permitted.
+inwards : (g : Net) (b : net-Block) (w : Wire) (i n : ℕ) (xs : List ℕ) →
+  Wiring g b → i < length b.nodes → Route g w (node b i) n xs →
+  (j : ℕ) × (j < length b.nodes) × (node b j ≡ n) × Joined b w i j
+inwards g b w i n [] match lt path = (i,lt,path,([],refl))
+inwards g b w i n (h ∷ hs) match lt path =
+  let first = match.6 w i h lt path.0 in
+  let tail = inwards g b w first.0 n hs match first.1
+    (subst (λ k. Route g w k n hs) (sym first.2) path.1) in
+  (tail.0,tail.1,tail.2,(first.0 ∷ tail.3.0,(first.3,tail.3.1)))
+
+priority : (g : Net) (heavy : ℕ → Bool) (b : net-Block) (v w : Wire) (i : ℕ) →
+  Wiring g b → Labels g heavy b → Priority g heavy v w → 2 ≤ i → i < length b.nodes →
+  Supplement g b v w i
+priority g heavy b v w i same labels rule lo lt low high =
+  let map = topology g b w i same lt in
+  let internal : (j : ℕ) → Joined b w i j → 2 ≤ j = λ j path.
+    let split : (2 ≤ j) ⊎ ((j ≡ 0) ⊎ (j ≡ 1)) = omega in
+    elim split [ inl ok ↦ ok | inr rail ↦ elim rail [
+      inl ground ↦ absurd (low (subst (Joined b w i) ground path))
+    | inr supply ↦ absurd (high (j,path,inl supply)) ] ] in
+  let store : (j : ℕ) → Joined b w i j → stores b j ≡ true → (g (node b j)).2 ≡ true =
+    λ j path marked. labels.0 j (internal j path)
+      (outwards g b w i j path.0 same lt path.1).0 marked in
+  (inl store,λ bit m path large all.
+    let mm = outwards g b w i m path.0 same lt path.1 in
+    rule (node b i) (same.4 i lo lt) (λ p. low (map.0 p)) (λ p. high (map.2 p))
+      bit (node b m) mm.1 (sym (labels.1 m mm.0) ∙ large)
+      (λ n conn bus-n.
+        let p = inwards g b w i n conn.0 same lt conn.1 in
+        let mark = labels.1 p.0 p.1 ∙ ap heavy p.2 ∙ bus-n in
+        let h = all p.0 p.3 mark in
+        (sym (ap (λ j. (g j).2) p.2) ∙ store p.0 p.3 h.0,sym (ap v p.2) ∙ h.1)))
+
+pub project : (g : Net) (heavy : ℕ → Bool) (net : net-Net) (v w : Wire) (k : ℕ) →
+  Packed g heavy net → Transistors g heavy k v w → 0 < k → Chip net v w
+project g heavy net v w k packed law pos =
+  physical g net v w packed.0 law.2
+    (law.0,law.1,
+     λ q i b at lo lt. priority g heavy b v w i (packed.0.2 q b at) (packed.1 q b at) (law.3 pos) lo lt,
+     λ q k at. inl (packed.2 q k at))
+
+-- Use any absolute start. This includes either acquisition start (0
+-- or 16) and any number of extra complete clock cycles.
+abbrev pub suffix : Pads → ℕ → Pads
+suffix die begin k = die (begin + k)
+
+pub lawful : (net : net-Net) (die : Pads) (begin z : ℕ) →
+  Packed switches bus net → Powered die → Lawful net (suffix die begin) z
+lawful net die begin z tied power k le =
+  let next = begin + (k + 1) in
+  let event = project switches bus net (die (next - 1)) (die next) next tied (power next) omega in
+  subst (λ j. Chip net (die j) (die next)) omega event

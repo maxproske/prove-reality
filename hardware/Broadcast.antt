@@ -36,7 +36,7 @@ from Rattle.dragster.crate.proofs.TiaNetwork use Chip as TiaChip, suffix as tia-
 from Rattle.dragster.crate.proofs.RegisterNet use from-chip as registers-from-chip
 from Rattle.dragster.crate.proofs.ResetBoard use Board as ResetBoard, later as running-lines
 from Rattle.dragster.crate.proofs.BoardNet use Wiring, Off as ClockLow, cut as board-cut,
-  mounted, interrupts, leads as clock-leads, suffix as wired-suffix
+  mounted, interrupts, overflow as board-so, leads as clock-leads, suffix as wired-suffix
 from Rattle.dragster.crate.proofs.ColdOrigin use begin, even as even-start, power as powered-suffix, quiet as acquired-quiet
 from Rattle.dragster.crate.proofs.ColdEdges use oscillator as oscillator-suffix
 from Rattle.dragster.crate.proofs.VerticalSync use model as clear-window
@@ -55,8 +55,7 @@ from Rattle.dragster.crate.proofs.Untimed use cut as reached-state
 from Rattle.dragster.crate.proofs.FetchCycle use Core as ProcessorCore, propagate as propagate-ready
 from Rattle.dragster.crate.proofs.LastSeed use finish as final-seed
 from Rattle.dragster.crate.proofs.HeldFetch use
-  Circuit as HeldCircuit, Data as HeldData, Retain as HeldRetain,
-  Active as HeldActive, Live as HeldBoundary, At as HeldAt,
+  Circuit as HeldCircuit, Live as HeldBoundary, At as HeldAt,
   Return as HeldReturn, guarded as held-core
 from Rattle.dragster.crate.proofs.ReadDirection use sync as pad-sync
 from Rattle.dragster.crate.proofs.Processor use System, From, At as Live, total, live, onward, output as all-writes, pin, continue
@@ -86,7 +85,12 @@ from Rattle.dragster.crate.proofs.CpuHold use Power, Asserted, pins as hold-pins
   window as reset-window-circuit, direction as reset-direction
 from Rattle.dragster.crate.proofs.CpuVectorHead use reads as vector-directions
 from Rattle.dragster.crate.proofs.CpuVector use load as vector-switches
-from Rattle.dragster.crate.proofs.CpuFirstClock use start as vector-start, running as running-switches
+from Rattle.dragster.crate.proofs.CpuFirstClock use Start as SeedStart, start as vector-start, running as running-switches
+from Rattle.driver.specs use Certified
+from Rattle.unified.specs.Lemmas.EngineUnified use Powered as EnginePower, legacy as engine-legacy
+from Rattle.universal.specs.Lemmas.EngineBoard use Inputs as EngineContacts
+from Rattle.dragster.crate.proofs.EngineBneBoard use Tables as EngineTables, connect as connect-engine
+from Rattle.universal.specs.Lemmas.EngineResume use R as EngineData
 from Rattle.dragster.crate.proofs.CpuFirst use first as first-switches
 from Rattle.dragster.specs.Position use LoopBytes
 from Rattle.dragster.crate.proofs.CpuEntry use loop-start as loop-seed
@@ -5696,7 +5700,7 @@ pub early-pins : (rom : List ℕ) (initial : Machine) (tia chip : ℕ → Wire) 
   PinEntry cpu × HeldReturn (cpu 51) (cpu 53) × EntryTime d extra ×
   Mask rom keys c d (startup vector-cpu 3) cpu beam ×
   ((n : ℕ) → n ≤ 11 → pin cpu n 1156 ≡ true) ×
-  ClearBoundary rom (run Machine (bus rom keys) 4 c d).0 beam cpu w 0
+  ClearBoundary rom (run Machine (bus rom keys) 4 c d).0 beam cpu w 0 × SeedStart vector-cpu
 early-pins rom initial tia chip extra bound vector-value bytes before edges common warm
     reset networks laws circuit loop continuous silicon sock cell ready gates wires =
   let s = window tia tia in let r = cpu-window tia chip in
@@ -5874,7 +5878,7 @@ early-pins rom initial tia chip extra bound vector-value bytes before edges comm
    let cases : (n ≡ 0) ⊎ (1 ≤ n) = omega in
    elim cases [
      inl at ↦ ap (λ j. pin cpu j 1156) at ∙ first-read
-   | inr pos ↦ entry n pos hi ],start)
+   | inr pos ↦ entry n pos hi ],start,seed)
 
 -- In the first line, a prior failed attempt provides the CPU pins
 -- for the next read. This extends the RSYNC-free prefix far enough to
@@ -6398,6 +6402,22 @@ acquired b p m r tick tracks le line drive net =
    rebase-pulse p k (r - k) (subst (Pulse p) (omega only le) line),
    powered-suffix p k drive,tia-suffix b k net)
 
+-- The vector at absolute sample begin + start-index + 6*m + 69
+-- supplies the running trace nine samples later. All six possible
+-- raw release positions have already reached RES high by then.
+engine-inputs : (tv die : ℕ → Wire) (r m : ℕ) →
+  let chip = board-cut die (begin tv) in let tia = board-cut tv (begin tv) in
+  let cpu = running (vector-phase (skip (cpu-window tia chip) (suc (suc m)))) in
+  TiaChip tv → Wiring tv die → Pulse die r → r ≤ reset-edge tv m → EngineContacts cpu 0
+engine-inputs tv die r m net leads line le k _ =
+  let tia = board-cut tv (begin tv) in
+  let t = begin tv + start-index tia + 6 * m + 78 + k in
+  let now = interrupts tv die net leads t in
+  let hi : die t 159 ≡ true = line t omega ∙ (grind only le) in
+  let pins = λ (v : Wire).
+    (v 159 ≡ true) × (v 103 ≡ true) × (v 1297 ≡ true) × (v 1672 ≡ false) in
+  subst pins (ap die omega) (hi,now.0,now.1,board-so tv die net leads t)
+
 cold-catalogue : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
   (initial : Machine) (die tv : ℕ → Wire) (delay : ℕ) (gain noise : Stream) →
@@ -6410,22 +6430,20 @@ cold-catalogue : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   let cpu = running vector-cpu in let w = startup-waits extra in let keys = samples cpu in
   let d = cold-state initial extra beam in let c = registers (cpu 5) in
   let row = (extra + 46) / 76 in let phase = (extra + 46) % 76 in
-  Oscillator tv → Wiring tv die → Pulse die res-at → Powered die →
-  let b = bus rom keys in let after = run Machine b 1028 c d in
+  Oscillator tv → Wiring tv die → Pulse die res-at → EnginePower die →
   Installed rom die →
-  (R : HeldData) → HeldRetain cpu 9 R → HeldActive cpu 9 R →
-  R after.0 after.1.beam.now →
+  (checked : Certified) →
   TiaChip tv → Bounds gain noise →
   Catalogue rom keys c d vector-cpu beam gain noise ×
   (epoch rom keys c d ≡ elapsed w 67 + 13) × Clearing cpu w
 cold-catalogue rom bound lift fastest checks font program hw initial die tv delay gain noise
     oscillator lines pin-drive charge
-    socket R save execute seed raw-net limits =
+    socket checked raw-net limits =
   let res-at = earliest-reset tv + delay in
   let extra = reset-delay tv res-at in
   let chip = board-cut die (begin tv) in let tia = board-cut tv (begin tv) in
   let slot = sampled-release tv res-at omega in
-  let h = acquired tv die extra res-at oscillator lines slot.1 pin-drive charge raw-net in
+  let h = acquired tv die extra res-at oscillator lines slot.1 pin-drive (engine-legacy die charge) raw-net in
   let cold = h.0 in let tick = h.1 in let tracks = h.2 in
   let pulse = h.3 in let powered = h.4 in let network = h.5 in
   let edges = gated-clock tia network tick in
@@ -6542,6 +6560,17 @@ cold-catalogue rom bound lift fastest checks font program hw initial die tv dela
       let stamp = elapsed-time extra w (elapsed w) time in
       let distance : cut.1.beam.now ≡ q + 2073 = omega only (low,prefix.5,stamp 255,stamp 67) in
       let tracks = pin-tracks beam cpu cpu 0 board.0 board.1 silicon (λ j. ap cpu omega) in
+      let v = vector-phase (skip (cpu-window tia chip) (suc (suc extra))) in
+      let base = begin tv + start-index tia + 6 * extra + 69 in
+      let entries = engine-inputs tv die res-at extra raw-net lines pin-drive slot.0 in
+      let pack = checked.0 in let ts = checked.1 in let cases = checked.2.0 in
+      let tables : EngineTables pack ts cases = (checked.2.1,checked.2.2,checked.2.3,checked.2.4) in
+      let proof = connect-engine pack ts cases rom keys c d die v beam base
+        tables charge (λ k. ap die omega) board.0 board.1 entries early.13
+        prefix.6 early.12.0.5 (propagate-ready beam cpu board.0 board.1 gates wires ready)
+        (start,early.9.0,prefix.1) early.11 refl in
+      let R = EngineData pack ts cpu in
+      let save = proof.0 in let execute = proof.1 in let seed = proof.2 in
       let B = HeldBoundary cpu 9 R in
       let proc = held-core cpu 9 R tracks cell save execute in
       -- The final fetch is the wrap fetch at 255. Its SYNC level gives 862.
@@ -6701,23 +6730,21 @@ pub cold-requests : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 
   let cpu = running vector-cpu in let w = startup-waits extra in let keys = samples cpu in
   let d = cold-state initial extra beam in let c = registers (cpu 5) in
   let row = (extra + 46) / 76 in let phase = (extra + 46) % 76 in
-  Oscillator tv → Wiring tv die → Pulse die res-at → Powered die →
-  let b = bus rom keys in let after = run Machine b 1028 c d in
+  Oscillator tv → Wiring tv die → Pulse die res-at → EnginePower die →
   Installed rom die →
-  (R : HeldData) → HeldRetain cpu 9 R → HeldActive cpu 9 R →
-  R after.0 after.1.beam.now →
+  (checked : Certified) →
   TiaChip tv → Bounds gain noise →
   Airing rom keys c d vector-cpu beam gain noise ×
   ((e f l : ℕ) (dot tuned : Bool) → RegisterSwitches beam e f l dot tuned)
 cold-requests rom bound lift fastest checks font program hw initial die tv delay gain noise
     tick tracks pulse powered
-    socket R save execute seed io limits =
+    socket checked io limits =
   let res-at = earliest-reset tv + delay in
   let extra = reset-delay tv res-at in
   let chip = board-cut die (begin tv) in let tia = board-cut tv (begin tv) in
   ((cold-catalogue rom bound lift fastest checks font program hw initial die tv delay gain noise
     tick tracks pulse powered
-    socket R save execute seed io limits).0.0,
+    socket checked io limits).0.0,
    registers-from-chip (later (skip (window tia tia) (suc (suc extra))))
      (running-tia (window tia tia) extra (window-tia tia (tia-suffix tv (begin tv) io))))
 
@@ -6735,16 +6762,14 @@ pub cold-observations : (rom : List ℕ) → Bound rom → Lift rom → Fastest 
   let cpu = running vector-cpu in let w = startup-waits extra in let keys = samples cpu in
   let d = cold-state initial extra beam in let c = registers (cpu 5) in
   let row = (extra + 46) / 76 in let phase = (extra + 46) % 76 in
-  Oscillator tv → Wiring tv die → Pulse die res-at → Powered die →
-  let b = bus rom keys in let after = run Machine b 1028 c d in
+  Oscillator tv → Wiring tv die → Pulse die res-at → EnginePower die →
   Installed rom die →
-  (R : HeldData) → HeldRetain cpu 9 R → HeldActive cpu 9 R →
-  R after.0 after.1.beam.now →
+  (checked : Certified) →
   TiaChip tv → Bounds gain noise →
   ObservationFor true beam cpu gain noise d.ram (elapsed w 67 + 13)
 cold-observations rom bound lift fastest checks font program hw initial die tv delay gain noise
     tick tracks pulse powered
-    socket R save execute seed io limits =
+    socket checked io limits =
   let res-at = earliest-reset tv + delay in
   let extra = reset-delay tv res-at in
   let chip = board-cut die (begin tv) in let tia = board-cut tv (begin tv) in
@@ -6752,7 +6777,7 @@ cold-observations rom bound lift fastest checks font program hw initial die tv d
   let cpu = running (vector-phase (skip (cpu-window tia chip) (suc (suc extra)))) in
   let h = cold-catalogue rom bound lift fastest checks font program hw initial die tv delay gain noise
     tick tracks pulse powered
-    socket R save execute seed io limits in
+    socket checked io limits in
   let e = elapsed (startup-waits extra) 67 + 13 in
   let old = subst (Observation beam cpu gain noise initial.ram) h.1 h.0.0.9 in
   let physical = running-tia (window tia tia) extra (window-tia tia (tia-suffix tv (begin tv) io)) in
@@ -6776,16 +6801,14 @@ pub cold-rows : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   let cpu = running vector-cpu in let w = startup-waits extra in let keys = samples cpu in
   let d = cold-state initial extra beam in let c = registers (cpu 5) in
   let row = (extra + 46) / 76 in let phase = (extra + 46) % 76 in
-  Oscillator tv → Wiring tv die → Pulse die res-at → Powered die →
-  let b = bus rom keys in let after = run Machine b 1028 c d in
+  Oscillator tv → Wiring tv die → Pulse die res-at → EnginePower die →
   Installed rom die →
-  (R : HeldData) → HeldRetain cpu 9 R → HeldActive cpu 9 R →
-  R after.0 after.1.beam.now →
+  (checked : Certified) →
   TiaChip tv → Bounds gain noise →
   ReceptionAtRowFor true beam cpu gain noise d.ram (elapsed w 67 + 13)
 cold-rows rom bound lift fastest checks font program hw initial die tv delay gain noise
     tick tracks pulse powered
-    socket R save execute seed io limits =
+    socket checked io limits =
   let res-at = earliest-reset tv + delay in
   let extra = reset-delay tv res-at in
   let chip = board-cut die (begin tv) in let tia = board-cut tv (begin tv) in
@@ -6793,7 +6816,7 @@ cold-rows rom bound lift fastest checks font program hw initial die tv delay gai
   let cpu = running (vector-phase (skip (cpu-window tia chip) (suc (suc extra)))) in
   let h = cold-catalogue rom bound lift fastest checks font program hw initial die tv delay gain noise
     tick tracks pulse powered
-    socket R save execute seed io limits in
+    socket checked io limits in
   let e = elapsed (startup-waits extra) 67 + 13 in
   let old = subst (ReceptionAtRow beam cpu gain noise initial.ram) h.1 h.0.0.10 in
   let physical = running-tia (window tia tia) extra (window-tia tia (tia-suffix tv (begin tv) io)) in
@@ -6818,16 +6841,14 @@ pub cold-receiver : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 
   let cpu = running vector-cpu in let w = startup-waits extra in let keys = samples cpu in
   let d = cold-state initial extra beam in let c = registers (cpu 5) in
   let row = (extra + 46) / 76 in let phase = (extra + 46) % 76 in
-  Oscillator tv → Wiring tv die → Pulse die res-at → Powered die →
-  let b = bus rom keys in let after = run Machine b 1028 c d in
+  Oscillator tv → Wiring tv die → Pulse die res-at → EnginePower die →
   Installed rom die →
-  (R : HeldData) → HeldRetain cpu 9 R → HeldActive cpu 9 R →
-  R after.0 after.1.beam.now →
+  (checked : Certified) →
   TiaChip tv → Bounds gain noise →
   ReceiverFor true beam cpu gain noise d.ram (elapsed w 67 + 13) × ColdWindows cpu w
 cold-receiver rom bound lift fastest checks font program hw initial die tv delay gain noise
     tick tracks pulse powered
-    socket R save execute seed io limits =
+    socket checked io limits =
   let res-at = earliest-reset tv + delay in
   let extra = reset-delay tv res-at in
   let chip = board-cut die (begin tv) in let tia = board-cut tv (begin tv) in
@@ -6837,7 +6858,7 @@ cold-receiver rom bound lift fastest checks font program hw initial die tv delay
   let d = cold-state initial extra beam in let e = epoch rom keys c d in
   let h = cold-catalogue rom bound lift fastest checks font program hw initial die tv delay gain noise
     tick tracks pulse powered
-    socket R save execute seed io limits in
+    socket checked io limits in
   let pre = windows cpu (startup-waits extra) h.2 in
   let late : (u w : ℕ) → RowMarker cpu u w → e ≤ u = λ u w marker.
     omega only (pre.3 u w marker,h.1) in
@@ -6864,11 +6885,9 @@ pub cold-finish : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 �
   let cpu = running vector-cpu in let w = startup-waits extra in let keys = samples cpu in
   let d = cold-state initial extra beam in let c = registers (cpu 5) in
   let row = (extra + 46) / 76 in let phase = (extra + 46) % 76 in
-  Oscillator tv → Wiring tv die → Pulse die res-at → Powered die →
-  let b = bus rom keys in let after = run Machine b 1028 c d in
+  Oscillator tv → Wiring tv die → Pulse die res-at → EnginePower die →
   Installed rom die →
-  (R : HeldData) → HeldRetain cpu 9 R → HeldActive cpu 9 R →
-  R after.0 after.1.beam.now →
+  (checked : Certified) →
   TiaChip tv → Bounds gain noise →
   let signal = output (λ k. mix (beam k)) gain noise in
   let e = elapsed w 67 + 13 in
@@ -6885,13 +6904,13 @@ pub cold-finish : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 �
     Recorded f × (0 < f.off) × (v ≡ time f / 100) × (557 ≤ v)))
 cold-finish rom bound lift fastest checks font program hw initial die tv delay gain noise
     tick tracks pulse powered
-    socket R save execute seed io limits u k q v y marker seen low top lo hi =
+    socket checked io limits u k q v y marker seen low top lo hi =
   let res-at = earliest-reset tv + delay in
   let extra = reset-delay tv res-at in
   let chip = board-cut die (begin tv) in let tia = board-cut tv (begin tv) in
   let h = cold-receiver rom bound lift fastest checks font program hw initial die tv delay gain noise
     tick tracks pulse powered
-    socket R save execute seed io limits in
+    socket checked io limits in
   let row = h.0.0 u k marker in
   (row.0,row.1,row.3,λ clean over.
     let strip = row.4 clean over in
@@ -6917,11 +6936,9 @@ pub cold-decoded : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 �
   let cpu = running vector-cpu in let w = startup-waits extra in let keys = samples cpu in
   let d = cold-state initial extra beam in let c = registers (cpu 5) in
   let row = (extra + 46) / 76 in let phase = (extra + 46) % 76 in
-  Oscillator tv → Wiring tv die → Pulse die res-at → Powered die →
-  let b = bus rom keys in let after = run Machine b 1028 c d in
+  Oscillator tv → Wiring tv die → Pulse die res-at → EnginePower die →
   Installed rom die →
-  (R : HeldData) → HeldRetain cpu 9 R → HeldActive cpu 9 R →
-  R after.0 after.1.beam.now →
+  (checked : Certified) →
   TiaChip tv → Bounds gain noise →
   let signal = output (λ k. mix (beam k)) gain noise in
   let e = elapsed w 67 + 13 in
@@ -6953,7 +6970,7 @@ pub cold-decoded : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 �
     Relative signal cpu t o q v f))
 cold-decoded rom bound lift fastest checks font program hw initial die tv delay gain noise
     tick tracks pulse powered
-    socket R save execute seed io limits q v seen =
+    socket checked io limits q v seen =
   let res-at = earliest-reset tv + delay in
   let extra = reset-delay tv res-at in
   let chip = board-cut die (begin tv) in let tia = board-cut tv (begin tv) in
@@ -6963,10 +6980,10 @@ cold-decoded rom bound lift fastest checks font program hw initial die tv delay 
   let d = cold-state initial extra beam in
   let receiver = cold-receiver rom bound lift fastest checks font program hw initial die tv delay gain noise
     tick tracks pulse powered
-    socket R save execute seed io limits in
+    socket checked io limits in
   let read = cold-finish rom bound lift fastest checks font program hw initial die tv delay gain noise
     tick tracks pulse powered
-    socket R save execute seed io limits in
+    socket checked io limits in
   let which : (detector cpu q ≡ false) ⊎ (detector cpu q ≡ true) = grind_qf in
   (λ u k marker hit.
      let row = read u k q v hit.0 marker seen hit.1 hit.2 hit.3 hit.4 in
@@ -7005,18 +7022,16 @@ pub cold-television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 16
   let cpu = running vector-cpu in let w = startup-waits extra in let keys = samples cpu in
   let d = cold-state initial extra beam in let c = registers (cpu 5) in
   let row = (extra + 46) / 76 in let phase = (extra + 46) % 76 in
-  Oscillator tv → Wiring tv die → Pulse die res-at → Powered die →
-  let b = bus rom keys in let after = run Machine b 1028 c d in
+  Oscillator tv → Wiring tv die → Pulse die res-at → EnginePower die →
   Installed rom die →
-  (R : HeldData) → HeldRetain cpu 9 R → HeldActive cpu 9 R →
-  R after.0 after.1.beam.now →
+  (checked : Certified) →
   TiaChip tv → Bounds gain noise →
-  (k n : ℕ) → let pc = λ (i : ℕ). (run Machine b i c d).0.pc in
+  (k n : ℕ) → let pc = λ (i : ℕ). (run Machine (bus rom keys) i c d).0.pc in
   k ≤ n → pc k ≡ TOP → pc n ≡ 0xF226 →
   FrameFor true rom keys c d vector-cpu beam gain noise n
 cold-television rom bound lift fastest checks font program hw initial die tv delay gain noise
     tick tracks pulse powered
-    socket R save execute seed io limits k n le top end =
+    socket checked io limits k n le top end =
   let res-at = earliest-reset tv + delay in
   let extra = reset-delay tv res-at in
   let chip = board-cut die (begin tv) in let tia = board-cut tv (begin tv) in
@@ -7025,6 +7040,6 @@ cold-television rom bound lift fastest checks font program hw initial die tv del
   let cpu = running v in
   let report = (cold-catalogue rom bound lift fastest checks font program hw initial die tv delay gain noise
     tick tracks pulse powered
-    socket R save execute seed io limits).0.1 k n le top end in
+    socket checked io limits).0.1 k n le top end in
   from-chip-frame rom (samples cpu) (registers (cpu 5)) (cold-state initial extra beam) v beam gain noise n
     (running-tia (window tia tia) extra (window-tia tia (tia-suffix tv (begin tv) io))) report

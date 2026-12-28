@@ -1,0 +1,60 @@
+-- Numeric records used by the executable structural checker.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, [], ◌∷◌, ◌++◌, true, false, cond, eqb, take, drop, length, refl, inl, inr,
+  ℕ, ◌+◌, ◌*◌, ◌-◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or, get_or-append, get_or-append_right, lengths
+from Rattle.engine.types use Node
+from Rattle.coupled.specs.Lemmas.EngineOne use nd
+from Rattle.packet.specs.Lemmas.EngineView use View
+from Rattle.packing.specs.Lemmas.EngineConstants use Line, at-line, vue
+
+abbrev pub triple : List ℕ → Node
+triple xs = nd (get_or xs 0 0) (get_or xs 1 0) (get_or xs 2 0)
+
+abbrev pub offset : ℕ → ℕ
+offset i = 70 + 22 * i
+
+abbrev pub entry : List ℕ → ℕ → Line
+entry xs i =
+  let j = offset i in let wr = eqb (get_or xs j 0) 1 in
+  (wr,take 13 (drop (j + 1) xs),cond wr (take 8 (drop (j + 14) xs)) [])
+
+abbrev pub lines : List ℕ → ℕ → ℕ → List Line
+lines xs i zero = []
+lines xs i (suc n) = entry xs i ∷ lines xs (suc i) n
+
+abbrev pub summary : List ℕ → View
+summary xs = vue (get_or xs 0 0) (get_or xs 1 0) (get_or xs 2 0)
+  (take 13 (drop 3 xs)) (take 54 (drop 16 xs)) (lines xs 0 (get_or xs 1 0 - 1))
+
+pub at : (xs : List ℕ) (i n j : ℕ) → j < n →
+  get_or (lines xs i n) j (false,[],[]) ≡ entry xs (i + j)
+at xs i zero j lt = absurd (omega only lt)
+at xs i (suc n) zero lt = ap (entry xs) (let e : i ≡ i + 0 = omega in e)
+at xs i (suc n) (suc j) lt =
+  at xs (suc i) n j (omega only lt) ∙ ap (entry xs) (let e : suc i + j ≡ i + suc j = omega in e)
+
+abbrev pub Block : {A : Type 0} → (List ℕ → A) → (ℕ → A) → List (List ℕ) → ℕ → Type 0
+Block decode expected rows start = (i : ℕ) → i < length rows →
+  decode (get_or rows i []) ≡ expected (start + i)
+
+pub combine : {A : Type 0} → (decode : List ℕ → A) (expected : ℕ → A)
+  (xs ys : List (List ℕ)) (start : ℕ) →
+  Block decode expected xs start → Block decode expected ys (start + length xs) →
+  Block decode expected (xs ++ ys) start
+combine decode expected xs ys start l r i lt =
+  let cases : (i < length xs) ⊎ (length xs ≤ i) = omega in
+  elim cases [
+    inl early ↦ ap decode (get_or-append xs ys [] i early) ∙ l i early
+  | inr later ↦
+    let j = i - length xs in
+    ap decode (get_or-append_right xs ys [] i later) ∙ r j (grind only (lt,later,lengths)) ∙
+      ap expected (let e : start + length xs + j ≡ start + i = omega only later in e) ]
+
+pub indexed : {A : Type 0} → (decode : List ℕ → A) (expected : ℕ → A)
+  (xs : List (List ℕ)) → Block decode expected xs 0 →
+  (i : ℕ) → i < length xs → decode (get_or xs i []) ≡ expected i
+indexed decode expected xs facts i lt =
+  facts i lt ∙ ap expected (let e : 0 + i ≡ i = omega in e)

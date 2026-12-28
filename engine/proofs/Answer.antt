@@ -1,0 +1,110 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, [], cond, eqb, ltb, leb, false, true, length, not, refl, inl, inr, ℕ,
+    ◌+◌, ◌/◌, ◌%◌, ◌-◌, ◌<◌, ◌≤◌, ◌&&◌, ◌||◌, ◌∷◌, ◌++◌, ◌≡◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from std.Bool use beq
+from native.List use get_or, get_elem?, set, lengths, get_or-eq_default, get_or-append, get_or-append_right
+from Rattle.engine.types use Node, net-Channel, net-Block, settle-Pair
+from Rattle.engine.specs use Env, den, In, Ext, neg, Table
+from Rattle.engine.specs.Law use
+  Wire, Link, Walk, Joined, stores, pulled, big, node, Low, High, Had, Settled
+from Rattle.engine.specs.Settle use
+    any, pair, level, gates, at, Refs, Pairs, Fits, Grown, More, Crossed, Shut, Flow, Spread,
+    surely, bring, start, Reached, row, Answers, Judged, Obeys, Follows, Allows, Covers
+from Rattle.engine.crate.proofs.Table use zero-den, neg-den
+from Rattle.engine.crate.proofs.Spread use
+    spread-all, gates-ext, at-ext, refs-ext, pairs-ext, joined-same, item
+from Rattle.engine.crate.proofs.Judge use Seen, zero-bit, one-bit, joined-mono
+
+pub zero-in : (t : List Node) → Table t → In t 0 × In t 1
+zero-in t h = let l = (zero-den (λ _. false) t h).2 in (grind only l,grind only l)
+
+cond-in : (t : List Node) (b : Bool) (p q : ℕ) → In t p → In t q → In t (cond b p q)
+cond-in t true p q a b = a
+cond-in t false p q a b = b
+
+pub start-in : (b : net-Block) (t : List Node) (v : List settle-Pair) (k i : ℕ) → Table t → Pairs t v →
+  In t (start b v k i)
+start-in b t v k i h p =
+  let z = zero-in t h in
+  let bit = λ (c : Bool). cond-in t c 1 0 z.1 z.0 in
+  let q = p (node b i) in
+  let br : In t (bring b v k i) = cond-in t (stores b i) _ 1
+    (cond-in t (eqb (k % 2) 1) (pair v (node b i)).zero (pair v (node b i)).one q.0 q.1) z.1 in
+  cond-in t (ltb k 2) _ _ (bit (eqb i 0))
+    (cond-in t (ltb k 4) _ _ (bit (eqb i 1 || pulled b i))
+      (cond-in t (ltb k 5) _ _ (bit (big b i))
+        (cond-in t (ltb i 2) 0 _ z.0
+          (cond-in t (eqb (cond (big b i) 1 0) (cond (ltb k 7) 0 1)) (bring b v k i) 0 br z.0))))
+
+-- A list of seeds is the start of its question, and false outside.
+pub seeds-in : (b : net-Block) (t : List Node) (v : List settle-Pair) (k : ℕ) (s : List ℕ) → Table t → Pairs t v →
+  length s ≡ length b.nodes → ((j : ℕ) → j < length b.nodes → get_or s j 0 ≡ start b v k j) → Refs t s
+seeds-in b t v k s h p len is i =
+  let cases : (i < length b.nodes) ⊎ (length b.nodes ≤ i) = omega in
+  elim cases [
+    inl lt ↦ subst (In t) (sym (is i lt)) (start-in b t v k i h p)
+  | inr ge ↦ subst (In t) (sym (get_or-eq_default s 0 (omega (len,ge)))) (zero-in t h).0 ]
+
+pub reached : (b : net-Block) (t : List Node) (v w : List settle-Pair) (k : ℕ) (s x : List ℕ) → Table t →
+  length s ≡ length b.nodes → ((j : ℕ) → j < length b.nodes → get_or s j 0 ≡ start b v k j) →
+  Refs t x → Spread b t w (surely k) s x → Reached b t v w k x
+reached b t v w k s x h len is refs sp = (refs,λ env i.
+  (λ lit. let g = sp.0 env i lit in
+    let cases : (g.0 < length b.nodes) ⊎ (length b.nodes ≤ g.0) = omega in
+    elim cases [
+      inl lt ↦ (g.0,g.1,ap (den env t) (sym (is g.0 lt)) ∙ g.2)
+    | inr ge ↦
+        let off : den env t (get_or s g.0 0) ≡ false =
+          ap (den env t) (get_or-eq_default s 0 (omega (len,ge))) ∙ (zero-den env t h).0 in
+        absurd (grind only (off,g.2)) ],
+   λ j lt walk lit. spread-all b t w (surely k) s x sp env i j walk (ap (den env t) (is j lt) ∙ lit)))
+
+pub reached-ext : (b : net-Block) (t u : List Node) (v w : List settle-Pair) (k : ℕ) (x : List ℕ) → Table t →
+  Ext t u → Pairs t v → Pairs t w → Reached b t v w k x → Reached b u v w k x
+reached-ext b t u v w k x h e pv pw r = (refs-ext t u x e r.0,λ env i.
+  let s = λ (j : ℕ). e.1 (start b v k j) (start-in b t v k j h pv) env in
+  let g = λ (n : ℕ). gates-ext env t u w (surely k) n e pw in
+  let a = at-ext env t u x i e r.0 in
+  (λ lit. let q = (r.1 env i).0 (sym a ∙ lit) in
+     (q.0,joined-same b (gates env t w (surely k)) (gates env u w (surely k)) g i q.0 q.1,s q.0 ∙ q.2),
+   λ j lt walk lit. a ∙ (r.1 env i).1 j lt
+     (joined-same b (gates env u w (surely k)) (gates env t w (surely k)) (λ n. sym (g n)) i j walk) (sym (s j) ∙ lit)))
+
+pub seeds-next : (s : List ℕ) (v : ℕ) (f : ℕ → ℕ) (n : ℕ) → length s ≡ n →
+  ((j : ℕ) → j < n → get_or s j 0 ≡ f j) → v ≡ f n → (j : ℕ) → j < n + 1 → get_or (s ++ [ v ]) j 0 ≡ f j
+seeds-next s v f n len old new j lt =
+  let cases : (j < n) ⊎ (j ≡ n) = omega in
+  elim cases [
+    inl less ↦ get_or-append s [ v ] 0 j (omega (len,less)) ∙ old j less
+  | inr now ↦
+      let none : j - length s ≡ 0 = omega (len,now) in
+      get_or-append_right s [ v ] 0 j (omega (len,now)) ∙ ap (λ i. get_or [ v ] i 0) none ∙ new ∙ ap f (sym now) ]
+
+bits : (g l : Bool) → beq g l ≡ true → eqb (cond g 1 0) (cond (not l) 0 1) ≡ true
+bits true true h = grind
+bits true false h = absurd (grind only h)
+bits false true h = absurd (grind only h)
+bits false false h = grind
+
+pub seed-is : (b : net-Block) (v : List settle-Pair) (k i : ℕ) → 5 ≤ k → 2 ≤ i →
+  beq (big b i) (leb 7 k) ≡ true → stores b i ≡ true →
+  start b v k i ≡ cond (eqb (k % 2) 1) (pair v (node b i)).zero (pair v (node b i)).one
+seed-is b v k i hk hi hb hs =
+  let k2 : ltb k 2 ≡ false = grind only hk in
+  let k4 : ltb k 4 ≡ false = grind only hk in
+  let k5 : ltb k 5 ≡ false = grind only hk in
+  let i2 : ltb i 2 ≡ false = grind only hi in
+  let k7 : ltb k 7 ≡ not (leb 7 k) = grind in
+  let g : eqb (cond (big b i) 1 0) (cond (ltb k 7) 0 1) ≡ true =
+    ap (λ q. eqb (cond (big b i) 1 0) (cond q 0 1)) k7 ∙ bits (big b i) (leb 7 k) hb in
+  let v0 = cond (eqb (k % 2) 1) (pair v (node b i)).zero (pair v (node b i)).one in
+  let w0 = cond (eqb i 0) 1 0 in
+  let w1 = cond (eqb i 1 || pulled b i) 1 0 in
+  let w2 = cond (big b i) 1 0 in
+  let r = cond (eqb (cond (big b i) 1 0) (cond (ltb k 7) 0 1)) (bring b v k i) 0 in
+  ap (λ q. cond q w0 (cond (ltb k 4) w1 (cond (ltb k 5) w2 (cond (ltb i 2) 0 r)))) k2 ∙
+    ap (λ q. cond q w1 (cond (ltb k 5) w2 (cond (ltb i 2) 0 r))) k4 ∙
+    ap (λ q. cond q w2 (cond (ltb i 2) 0 r)) k5 ∙ ap (λ q. cond q 0 r) i2 ∙
+    ap (λ q. cond q (bring b v k i) 0) g ∙ ap (λ q. cond q v0 1) hs

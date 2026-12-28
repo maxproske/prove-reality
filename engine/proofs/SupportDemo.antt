@@ -1,0 +1,124 @@
+-- One small table that meets every premise of the sweep together. Row
+-- 1 is on a late variable and nothing that the cover reads points at
+-- it, so the table is not apart from the late variables and the cover
+-- is clear all the same. A cover that does read row 1 is not clear.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+  Bool, List, Option, Some, [], ◌∷◌, true, false, cond, ltb, length, refl, ℕ,
+  ◌+◌, ◌/◌, ◌≡◌, ◌≤◌, ◌<◌, ◌&&◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or, get_elem?
+from Rattle.engine.types use Node, settle-Pair
+from Rattle.engine.specs use Env, den, In, Table
+from Rattle.engine.specs.Settle use pair, Covers
+from Rattle.engine.specs.Support use on, touch, Grows, Closed, Quiet, Swept, Hits, Roots, Clear, Reads
+from Rattle.engine.crate.proofs.Table use inside
+from Rattle.engine.crate.proofs.Support use
+  grows-refl, swept-top, swept-skip, swept-mark, swept-held, hits-start, hits-step, roots-start, roots-step,
+  reads-of, reads-clear, clear-same, reads-same
+
+abbrev late : ℕ → Bool
+late x = ltb 5 x && ltb x 14
+
+abbrev r0 : Node
+r0 = record { var = 0; lo = 0; hi = 0 }
+
+abbrev r1 : Node
+r1 = record { var = 7; lo = 0; hi = 1 }
+
+abbrev r2 : Node
+r2 = record { var = 20; lo = 0; hi = 1 }
+
+abbrev r3 : Node
+r3 = record { var = 3; lo = 0; hi = 4 }
+
+abbrev t : List Node
+t = r0 ∷ r1 ∷ r2 ∷ r3 ∷ []
+
+-- Node 0 of the cover is row 3 or its negation, and the list is row 2.
+abbrev p0 : settle-Pair
+p0 = record { zero = 7; one = 6 }
+
+abbrev w : List settle-Pair
+w = p0 ∷ []
+
+abbrev roots : List ℕ
+roots = 4 ∷ []
+
+low : (i : ℕ) (n : Node) → 0 < i → get_elem? t i ≡ Some n → (n.lo / 2 < i) × (n.hi / 2 < i)
+low zero n lt at = absurd (omega only lt)
+low (suc zero) n lt at =
+  let e : r1 ≡ n = grind only at in
+  subst (λ (q : Node). (q.lo / 2 < 1) × (q.hi / 2 < 1)) e (omega,omega)
+low (suc (suc zero)) n lt at =
+  let e : r2 ≡ n = grind only at in
+  subst (λ (q : Node). (q.lo / 2 < 2) × (q.hi / 2 < 2)) e (omega,omega)
+low (suc (suc (suc zero))) n lt at =
+  let e : r3 ≡ n = grind only at in
+  subst (λ (q : Node). (q.lo / 2 < 3) × (q.hi / 2 < 3)) e (omega,omega)
+low (suc (suc (suc (suc i)))) n lt at = absurd (omega only (inside t (suc (suc (suc (suc i)))) n at))
+
+tab : Table t
+tab = (refl,low)
+
+-- The marks as clear makes them: none, row 0, the pair, the list.
+abbrev m0 : List Bool
+m0 = false ∷ false ∷ false ∷ false ∷ []
+
+abbrev m1 : List Bool
+m1 = touch m0 0
+
+abbrev m2 : List Bool
+m2 = touch (touch m1 (p0.zero / 2)) (p0.one / 2)
+
+abbrev m3 : List Bool
+m3 = touch m2 (4 / 2)
+
+-- Then the sweep: rows 3 and 2 are marked, row 1 is not, row 0 is.
+abbrev m4 : List Bool
+m4 = touch (touch m3 (r3.lo / 2)) (r3.hi / 2)
+
+abbrev m5 : List Bool
+m5 = touch (touch m4 (r2.lo / 2)) (r2.hi / 2)
+
+abbrev m6 : List Bool
+m6 = touch (touch m5 (r0.lo / 2)) (r0.hi / 2)
+
+swept : Swept t (on m6) late 0
+swept =
+  let s4 : Swept t (on m3) late 4 = swept-top t (on m3) late 4 omega in
+  let s3 : Swept t (on m4) late 3 = swept-mark t m3 late 3 r3 refl refl omega omega omega s4 in
+  let s2 : Swept t (on m5) late 2 = swept-mark t m4 late 2 r2 refl refl omega omega omega s3 in
+  let s1 : Swept t (on m5) late 1 = swept-skip t m5 late 1 refl s2 in
+  swept-mark t m5 late 0 r0 refl refl omega omega omega s1
+
+-- Every premise of reads-of at once, each from the lemma that the
+-- loop of clear uses for it.
+pub demo : Reads t w roots late
+demo =
+  let a = hits-start t w m0 m1 refl refl refl in
+  let b = hits-step t w m1 (touch m1 (p0.zero / 2)) m2 0 p0 refl a.0 a.1 refl refl refl refl a.2 in
+  let c = roots-step t w roots m2 m3 0 4 refl b.0 b.1 refl refl b.2 (roots-start t roots (on m2)) in
+  reads-of t w roots m3 m6 late tab c.1 c.2 c.3 (λ i h. h) (swept-held t (on m6) late swept)
+
+-- The marks did not move in the sweep, and row 1 has none.
+pub unread : (on m6 1 ≡ false) × (get_elem? t 1 ≡ Some r1) × (late r1.var ≡ true)
+unread = (refl,refl,refl)
+
+-- So the cover allows the same samples when variable 7 is set anew,
+-- and row 2 keeps its value.
+pub demo-same : (env other : Env) → ((x : ℕ) → late x ≡ false → env x ≡ other x) →
+  ((y : ℕ → Bool) → Covers env t w y → Covers other t w y) × (den env t 4 ≡ den other t 4)
+demo-same env other same =
+  (clear-same t w late (reads-clear t w roots late demo) env other same,
+   reads-same t w roots late demo env other same 0 omega)
+
+-- A cover whose node 0 may be high only where row 1 is: not clear.
+abbrev v : List settle-Pair
+v = record { zero = 1; one = 2 } ∷ []
+
+pub demo-not : Clear t v late → ⊥
+demo-not c =
+  let on1 : c.0 1 ≡ true = (c.5 0).1 in
+  let off : late r1.var ≡ false = c.4 1 r1 refl on1 in
+  absurd (grind only off)

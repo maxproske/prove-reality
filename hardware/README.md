@@ -1,16 +1,36 @@
 # Switch-level checks
 
-The [proof ledger](LEDGER.md) tracks the outer and nested premises of
-`Broadcast.television`, failed approaches, controls and measurements.
+The [proof ledger](LEDGER.md) tracks the open premises of
+`Broadcast.cold-television`, failed approaches, controls and measurements.
 
 The generated proofs use pinned local copies of
 [Visual6502](https://github.com/trebonian/visual6502/tree/d8ecc129b34e0eaf320e0400fcf33329475bdb1e)
 and [Sim2600](https://github.com/gregjames/Sim2600/tree/af3bc453e253172503967ffb826377517b95a62a).
-The generators use Bash, uv and sd. From the root of a disposable
+The generators use Bash, uv, sd and clang++ with C++20. From the root of a disposable
 checkout on this branch, with both paths absolute, run
 
     bash hardware/generate.sh /path/to/visual6502 /path/to/Sim2600
-    bazel build //...
+    bazel build //:dragster //fullcheck:fullcheck
+    bazel-bin/fullcheck/fullcheck < cards.txt
+    od -An -v -tu1 "$ROM" | bazel-bin/dragster screen
+
+Set `ROM` to the path of the original 2,048-byte cartridge dump.
+Require both `all paths accepted` and `screen: proved`. The first
+checks a CPU certificate independent of the cartridge. The second
+checks the game on those bytes. The physical assumptions in the
+ledger remain open even when both checks pass.
+
+The [generator](../tools/instructions/proofs.py) uses the local
+switch extraction and instruction templates, including shared
+column proposals in `tools/instructions/family/classes.txt`.
+The [checker](../driver/src/lib.rt) verifies a proposed network,
+the instruction cases and the seed row. The command-line reader
+and verdict printing are outside its total proof. To exercise the
+rejection controls and then check the original input again, use a
+fresh output directory.
+
+    uv run --no-project python -B tools/instructions/verify.py --controls \
+        --input cards.txt --logs /path/to/new-directory -- bazel-bin/fullcheck/fullcheck
 
 For repeated edits in that generated checkout, use
 `bazel run //:dragster.dev`. Edit the copies under `proofs/` there

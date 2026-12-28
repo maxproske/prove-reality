@@ -1,0 +1,174 @@
+-- Runs read off a real history, one stretch at a time. A stretch ends
+-- at a sample where the board must answer, so what is shown there
+-- never leans on a later sample.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, [], cond, eqb, true, false, length, not, refl, inl, inr, ℕ,
+    ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌&&◌, ◌||◌, ◌∷◌, ◌++◌, ◌≡◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or, get_elem?
+from Rattle.engine.types use Node, net-Net, settle-Pair, path-Bind, path-Step
+from Rattle.engine.specs use Env, neg, ref, value, vals, den, In, Ext, Table, Either
+from Rattle.engine.specs.Law use Wire, Chip
+from Rattle.engine.specs.Settle use any, pair, Covers, Allows, Pairs
+from Rattle.engine.specs.Path use Binds, Steps, Bound, Obeyed, Shown, Runs
+from Rattle.coupled.specs.Lemmas.BddTable use zero-den, neg-den, inside, zero-row
+
+-- Every binding of a list holds of a sample.
+abbrev pub All : Env → List Node → List path-Bind → Wire → Type 0
+All env t bs y = (k : ℕ) (b : path-Bind) → get_elem? bs k ≡ Some b → y b.node ≡ den env t b.to
+
+pub all-none : (env : Env) (t : List Node) (y : Wire) → All env t [] y
+all-none env t y k b h = absurd (grind h)
+
+pub all-more : (env : Env) (t : List Node) (b : path-Bind) (bs : List path-Bind) (y : Wire) →
+  y b.node ≡ den env t b.to → All env t bs y → All env t (b ∷ bs) y
+all-more env t b bs y here rest zero c h = subst (λ (q : path-Bind). y q.node ≡ den env t q.to) (grind h) here
+all-more env t b bs y here rest (suc k) c h = rest k c h
+
+pub all-first : (env : Env) (t : List Node) (b : path-Bind) (bs : List path-Bind) (y : Wire) →
+  All env t (b ∷ bs) y → (y b.node ≡ den env t b.to) × All env t bs y
+all-first env t b bs y h = (h 0 b refl,λ k c at. h (suc k) c at)
+
+pub all-join : (env : Env) (t : List Node) (xs bs : List path-Bind) (y : Wire) →
+  All env t xs y → All env t bs y → All env t (xs ++ bs) y
+all-join env t [] bs y p q = q
+all-join env t (a ∷ xs) bs y p q =
+  all-more env t a (xs ++ bs) y (p 0 a refl) (all-join env t xs bs y (λ k c at. p (suc k) c at) q)
+
+pub all-split : (env : Env) (t : List Node) (xs bs : List path-Bind) (y : Wire) →
+  All env t (xs ++ bs) y → All env t xs y × All env t bs y
+all-split env t [] bs y h = (all-none env t y,h)
+all-split env t (a ∷ xs) bs y h =
+  let r = all-split env t xs bs y (λ k c at. h (suc k) c at) in
+  (all-more env t a xs y (h 0 a refl) r.0,r.1)
+
+pub all-bound : (env : Env) (t : List Node) (bs : List path-Bind) (n : ℕ) (y : Wire) →
+  All env t bs y → Bound env t bs n y
+all-bound env t bs n y h k b lt at = h k b at
+
+pub bound-all : (env : Env) (t : List Node) (bs : List path-Bind) (y : Wire) →
+  Bound env t bs (length bs) y → All env t bs y
+bound-all env t bs y h k b at = h k b (inside bs k b at) at
+
+-- A run applied to the samples o, o + 1, ... of any history. Only the
+-- n samples after o are asked to obey the law and the givens.
+pub window : (t u : List Node) (net : net-Net) (care : ℕ) (v w : List settle-Pair)
+  (ss : List path-Step) (n : ℕ) (p : ℕ → Wire) (o : ℕ) (env : Env) →
+  Runs t u net care v w ss n →
+  ((k : ℕ) → k < n → Chip net (p (o + k)) (p (o + k + 1))) →
+  den env t care ≡ true → Covers env t v (p o) →
+  ((k : ℕ) (s : path-Step) → k < n → get_elem? ss k ≡ Some s → All env t s.given (p (o + k + 1))) →
+  ((k : ℕ) (s : path-Step) → k < n → get_elem? ss k ≡ Some s → All env t s.asks (p (o + k + 1))) ×
+  Covers env u w (p (o + n))
+window t u net care v w ss n p o env runs law on cover given =
+  let h : ℕ → Wire = λ k. p (o + k) in
+  let r = runs env h on (subst (λ i. Covers env t v (p i)) omega cover)
+    (λ k s lt at.
+      (subst (λ i. Chip net (p (o + k)) (p i)) omega (law k lt),
+       all-bound env t s.given (length s.given) (h (k + 1))
+         (subst (λ i. All env t s.given (p i)) omega (given k s lt at)))) in
+  (λ k s lt at. subst (λ i. All env t s.asks (p i)) omega
+     (bound-all env t s.asks (h (k + 1)) (r.0 k s lt at)),r.1)
+
+-- One table of pairs allows whatever another does.
+abbrev pub Wider : List Node → List settle-Pair → List settle-Pair → Type 0
+Wider t g h = (env : Env) (n : ℕ) →
+  (den env t (pair g n).zero ≡ true → den env t (pair h n).zero ≡ true) ×
+  (den env t (pair g n).one ≡ true → den env t (pair h n).one ≡ true)
+
+pub covers-wider : (env : Env) (t : List Node) (g h : List settle-Pair) (y : Wire) →
+  Wider t g h → Covers env t g y → Covers env t h y
+covers-wider env t g h y wide c n = pick (y n) (c n)
+  where
+    pick : (b : Bool) → den env t (cond b (pair g n).one (pair g n).zero) ≡ true →
+      den env t (cond b (pair h n).one (pair h n).zero) ≡ true
+    pick true k = (wide env n).1 k
+    pick false k = (wide env n).0 k
+
+-- The test that a widening loop makes on one reference: joining a
+-- into b gave b back.
+pub wider-either : (t : List Node) (a b : ℕ) → Either t b a b →
+  (env : Env) → den env t a ≡ true → den env t b ≡ true
+wider-either t a b h env on = grind only (h env,on)
+
+-- Two environments that agree on every variable of a table give its
+-- references the same values, so a cover survives a new choice of the
+-- variables that the table never mentions.
+abbrev pub Agree : List Node → Env → Env → Type 0
+Agree t env other = (i : ℕ) (n : Node) → get_elem? t i ≡ Some n → env n.var ≡ other n.var
+
+vals-same : (env other : Env) (s : List Bool) (t : List Node) → Agree t env other →
+  vals env s t ≡ vals other s t
+vals-same env other s [] h = refl
+vals-same env other s (n ∷ t) h =
+  ap (λ (b : Bool). vals env (s ++ [ cond b (ref s n.hi) (ref s n.lo) ]) t) (h 0 n refl) ∙
+    vals-same env other (s ++ [ value other s n ]) t (λ i m at. h (suc i) m at)
+
+pub den-same : (env other : Env) (t : List Node) (r : ℕ) → Agree t env other →
+  den env t r ≡ den other t r
+den-same env other t r h = ap (λ (l : List Bool). ref l r) (vals-same env other [] t h)
+
+pub covers-same : (env other : Env) (t : List Node) (w : List settle-Pair) (y : Wire) →
+  Agree t env other → Covers env t w y → Covers other t w y
+covers-same env other t w y h c n =
+  sym (den-same env other t (cond (y n) (pair w n).one (pair w n).zero) h) ∙ c n
+
+-- The variables picked out by fresh are set again and the rest are kept.
+abbrev pub patch : (ℕ → Bool) → Env → Env → Env
+patch fresh new env v = cond (fresh v) (new v) (env v)
+
+pub agree-patch : (t : List Node) (fresh : ℕ → Bool) (new env : Env) →
+  ((i : ℕ) (n : Node) → get_elem? t i ≡ Some n → fresh n.var ≡ false) →
+  Agree t env (patch fresh new env)
+agree-patch t fresh new env apart i n at = grind only (apart i n at)
+
+-- Why one run of a whole path cannot serve its earlier samples. Here
+-- the second sample is given two levels for node 5, so the run of two
+-- holds with nothing to obey, and it asks for node 5 high on the first
+-- sample. A history that stops after one sample need not show that.
+abbrev empty : net-Net
+empty = record { ground = 0; supply = 1; blocks = []; keeps = [] }
+
+abbrev one-row : List Node
+one-row = [ record { var = 0; lo = 0; hi = 0 } ]
+
+abbrev clash : List path-Step
+clash =
+  record { given = []; asks = record { node = 5; to = 1 } ∷ [] } ∷
+  record { given = record { node = 5; to = 0 } ∷ record { node = 5; to = 1 } ∷ []; asks = [] } ∷ []
+
+pub whole-holds : Runs one-row one-row empty 1 [] [] clash 2
+whole-holds env h on c g =
+  let z = zero-den env one-row zero-row in
+  let b = (g 1 (record { given = record { node = 5; to = 0 } ∷ record { node = 5; to = 1 } ∷ []; asks = [] })
+    omega refl).1 in
+  let low : h (1 + 1) 5 ≡ den env one-row 0 = b 0 (record { node = 5; to = 0 }) omega refl in
+  let high : h (1 + 1) 5 ≡ den env one-row 1 = b 1 (record { node = 5; to = 1 }) omega refl in
+  absurd (grind only (low,high,z.0,z.1))
+
+pub prefix-fails :
+  ((env : Env) (h : ℕ → Wire) → den env one-row 1 ≡ true → Covers env one-row [] (h 0) →
+    Obeyed env one-row empty clash 1 h → Shown env one-row clash 1 h) → ⊥
+prefix-fails claim =
+  let env : Env = λ v. false in
+  let h : ℕ → Wire = λ k n. eqb n 1 in
+  let z = zero-den env one-row zero-row in
+  let shown = claim env h z.1 (λ n. pick (eqb n 1)) (obeyed z.1) in
+  let high : h (0 + 1) 5 ≡ den env one-row 1 =
+    shown 0 (record { given = []; asks = record { node = 5; to = 1 } ∷ [] }) omega refl
+      0 (record { node = 5; to = 1 }) omega refl in
+  absurd (grind only (high,z.1))
+  where
+    pick : (b : Bool) → den (λ v. false) one-row (cond b (pair [] 0).one (pair [] 0).zero) ≡ true
+    pick true = (zero-den (λ v. false) one-row zero-row).1
+    pick false = (zero-den (λ v. false) one-row zero-row).1
+    obeyed : den (λ v. false) one-row 1 ≡ true →
+      Obeyed (λ v. false) one-row empty clash 1 (λ k n. eqb n 1)
+    obeyed on zero s lt at =
+      let same : record { given = []; asks = record { node = 5; to = 1 } ∷ [] } ≡ s = grind at in
+      subst (λ (q : path-Step). Chip empty (λ n. eqb n 1) (λ n. eqb n 1) ×
+          Bound (λ v. false) one-row q.given (length q.given) (λ n. eqb n 1)) same
+        ((refl,refl,λ q i b at2. absurd (grind at2),λ q k at2. absurd (grind at2)),
+         λ k b small at2. absurd (grind at2))
+    obeyed on (suc k) s lt at = absurd (omega only lt)

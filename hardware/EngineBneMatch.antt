@@ -1,0 +1,142 @@
+-- The certified transfer from the first BNE to the cut at 1028.
+-- Use the register machine's instruction count, and recover each
+-- physical clock from the same release and stall observations.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  List, true, false, not, eqb, refl, ℕ, ◌+◌, ◌%◌, ◌≡◌, ◌<◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use Bus, run, step
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.specs.Ntsc use stall
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.FetchCycle use Ready
+from Rattle.dragster.crate.proofs.HeldFetch use Data
+from Rattle.dragster.crate.proofs.StartupMatch use
+  Code, prologue, loaded, setup, fixed, same, lap, extend, state, written, index, Retries
+from Rattle.dragster.crate.proofs.EngineBneRun use
+  Trial, System, before, compared, back, after, store, held, approach, taken, finish
+
+abbrev pub initial : Cpu → Cpu
+initial c = compared (record c { irq_off = true; decimal = false }) 0
+
+abbrev pub Clock : List ℕ → Inputs → Cpu → Machine → Pads → Type 0
+Clock rom keys c d cpu =
+  (c.pc ≡ 0xF000) × (release d.beam ≡ 0) ×
+  ((i : ℕ) → i < 256 → Retries rom keys c d cpu i)
+
+abbrev At : List ℕ → Inputs → Cpu → Machine → Pads → Data → ℕ → Type 0
+At rom keys c d cpu B i =
+  let b = bus rom keys in let r = run Machine b (index i) c d in
+  let t = release (step Machine b r.0 r.1).1.beam + 4 in
+  Trial cpu B (compared r.0 i) t × Ready cpu t
+
+align : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Code rom → c.pc ≡ 0xF000 →
+  let r = run Machine (bus rom keys) 4 c d in
+  compared r.0 0 ≡ initial c
+align rom keys c d code pc =
+  let b = bus rom keys in let x = record c { pc = 0xF000 } in
+  let eq : c ≡ x = λ i. record c { pc = pc i } in
+  ap (λ t. compared (run Machine t 4 c d).0 0) (sym (setup rom keys (prologue rom code))) ∙
+    ap (λ y. compared (run Machine (loaded b) 4 y d).0 0) eq
+
+take-eq : (b : Bus Machine) (c : Cpu) (d : Machine) (i : ℕ) →
+  fixed b ≡ b → i < 255 → c.pc ≡ 0xF006 → c.x ≡ i → c.a ≡ 0 →
+  (run Machine b 4 c d).0 ≡ back c i
+take-eq b c d i known lt pc x a =
+  let eq : c ≡ before c i = λ k. record c { pc = pc k; x = x k; a = a k } in
+  ap (λ t. (run Machine t 4 c d).0) (sym known) ∙
+    ap (λ y. (run Machine (fixed b) 4 y d).0) eq ∙
+      grind only (show i lt)
+  where
+    show : (n : ℕ) → n < 255 → not (eqb ((n + 1) % 256) 0) ≡ true
+    show n lt = grind only lt
+
+exit-eq : (b : Bus Machine) (c : Cpu) (d : Machine) →
+  fixed b ≡ b → c.pc ≡ 0xF006 → c.x ≡ 255 → c.a ≡ 0 →
+  (run Machine b 4 c d).0 ≡ after c
+exit-eq b c d known pc x a =
+  let eq : c ≡ before c 255 = λ k. record c { pc = pc k; x = x k; a = a k } in
+  ap (λ t. (run Machine t 4 c d).0) (sym known) ∙
+    ap (λ y. (run Machine (fixed b) 4 y d).0) eq
+
+resume : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (cpu : Pads) (B : Data) (i : ℕ) →
+  System rom cpu B → Clock rom keys c d cpu → i < 256 →
+  let r = run Machine (bus rom keys) (index i) c d in
+  B r.0 r.1.beam.now → Ready cpu r.1.beam.now → At rom keys c d cpu B i
+resume rom keys c d cpu B i h w lt before_ ready =
+  let b = bus rom keys in let r = run Machine b (index i) c d in
+  let z = (step Machine b r.0 r.1).1.beam in
+  let stamps = written rom keys c d h.0 w.0 i lt in let live = stamps.0.1 in
+  let at : r.0 ≡ before r.0 i = λ k. record r.0 { pc = live.1 k; x = live.3 k; a = live.2 k } in
+  let time : z.now ≡ r.1.beam.now + 4 = omega only (stamps.0.2,stamps.2) in
+  let start = subst (λ x. B x r.1.beam.now) at before_ in
+  let out = store rom cpu B r.0 i r.1.beam.now h start ready in
+  let attempts = w.2 i lt in
+  let on = held cpu B (record (before r.0 i) { pc = 0xF008 }) z.now (stall z)
+    h.3 (subst (B (record (before r.0 i) { pc = 0xF008 })) (sym time) out)
+    (λ j short. ap (λ k. cpu k 89) omega ∙ attempts.0 j short) in
+  let go : Ready cpu (release z) = ap (λ k. cpu k 89) omega ∙ attempts.1 in
+  approach rom cpu B r.0 i (release z) h on go
+
+advance : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (cpu : Pads) (B : Data) (i : ℕ) →
+  System rom cpu B → Clock rom keys c d cpu → i < 255 →
+  At rom keys c d cpu B i → At rom keys c d cpu B (suc i)
+advance rom keys c d cpu B i h w lt old =
+  let b = bus rom keys in let r = run Machine b (index i) c d in
+  let q = run Machine b (index (suc i)) c d in
+  let z = (step Machine b r.0 r.1).1.beam in
+  let known = same rom keys h.0 in let small : i < 256 = omega only lt in
+  let at = state rom keys c d h.0 w.0 i small in let live = at.1 in
+  let body = lap b r.0 r.1 i known small live.1 live.3 live.2 in
+  let again = body.4 lt in
+  let both = extend b c d i 11 at.0 again.4 in
+  let eq : q.0 ≡ back r.0 i =
+    ap (λ t. t.0) both ∙ take-eq b r.0 r.1 i known lt live.1 live.3 live.2 in
+  let time : q.1.beam.now ≡ release z + 4 + 3 =
+    ap (λ t. t.1.beam.now) both ∙ ap (λ a. a.beam.now) again.3 ∙
+      omega ∙ sym (ap (λ a. release a.beam + 4 + 3) body.0) in
+  let done = taken rom cpu B r.0 i (release z + 4) h lt old.0 old.1 in
+  let next = subst (B (back r.0 i)) (sym time) done.0 in
+  resume rom keys c d cpu B (suc i) h w (omega only lt)
+    (subst (λ a. B a q.1.beam.now) (sym eq) next) (subst (Ready cpu) (sym time) done.1)
+
+walk : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (cpu : Pads) (B : Data) →
+  System rom cpu B → Clock rom keys c d cpu →
+  Trial cpu B (initial c) 16 → Ready cpu 16 →
+  (i : ℕ) → i < 256 → At rom keys c d cpu B i
+walk rom keys c d cpu B h w trial ready zero lt =
+  let b = bus rom keys in let r = run Machine b 4 c d in
+  let z = (step Machine b r.0 r.1).1.beam in
+  let fact = written rom keys c d h.0 w.0 0 lt in
+  let time : release z + 4 ≡ 16 = omega only (fact.2,fact.3,w.1) in
+  let start = subst (λ a. Trial cpu B a 16) (sym (align rom keys c d h.0 w.0)) trial in
+  (subst (Trial cpu B (compared r.0 0)) (sym time) start,subst (Ready cpu) (sym time) ready)
+walk rom keys c d cpu B h w trial ready (suc i) lt =
+  advance rom keys c d cpu B i h w (omega only lt)
+    (walk rom keys c d cpu B h w trial ready i (omega only lt))
+
+pub complete : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (cpu : Pads) (B : Data) →
+  System rom cpu B → Clock rom keys c d cpu →
+  Trial cpu B (initial c) 16 → Ready cpu 16 →
+  let q = run Machine (bus rom keys) 1028 c d in B q.0 q.1.beam.now
+complete rom keys c d cpu B h w trial ready =
+  let b = bus rom keys in let r = run Machine b (index 255) c d in
+  let q = run Machine b 1028 c d in let z = (step Machine b r.0 r.1).1.beam in
+  let old = walk rom keys c d cpu B h w trial ready 255 omega in
+  let known = same rom keys h.0 in let at = state rom keys c d h.0 w.0 255 omega in
+  let live = at.1 in let body = lap b r.0 r.1 255 known omega live.1 live.3 live.2 in
+  let last = body.5 refl in let both = extend b c d 255 10 at.0 last.4 in
+  let eq : q.0 ≡ after r.0 =
+    ap (λ t. t.0) both ∙ exit-eq b r.0 r.1 known live.1 live.3 live.2 in
+  let time : q.1.beam.now ≡ release z + 4 + 2 =
+    ap (λ t. t.1.beam.now) both ∙ ap (λ a. a.beam.now) last.3 ∙
+      omega ∙ sym (ap (λ a. release a.beam + 4 + 2) body.0) in
+  let done = finish rom cpu B r.0 (release z + 4) h old.0 old.1 in
+  subst (λ a. B a q.1.beam.now) (sym eq) (subst (B (after r.0)) (sym time) done)

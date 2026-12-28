@@ -1,0 +1,45 @@
+from RattleGenerated.Prelude use
+  [], true, false, not, ℕ, ◌≡◌, ◌+◌, ◌*◌, ◌≤◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use step
+from Rattle.coupled.specs.Lemmas.Tia use Wire
+from Rattle.coupled.specs.Lemmas.Processor use Pads, pin, Cursor, port, Valid
+from Rattle.coupled.specs.Lemmas.FetchCycle use Ready, Drive, instant
+from Rattle.coupled.specs.Lemmas.Fetch use ir
+from Rattle.coupled.specs.Lemmas.Bound use Fine
+
+abbrev pub low : Pads → ℕ → Wire
+low cpu i = cpu (6 * i + 5)
+
+-- The fetch boundary precedes the addressed high by one clock in
+-- Processor.Cursor. 862 is the internal timing signal driving SYNC.
+abbrev pub At : Pads → ℕ → ℕ → Type 0
+At cpu z t = (z ≤ t) × (pin cpu (t + 1) 862 ≡ true)
+
+abbrev pub Polarity : Wire → Wire → Type 0
+Polarity v q =
+  (v 539 ≡ true) × (v 1156 ≡ true) × (v 248 ≡ not (v 89)) ×
+  (q 879 ≡ v 89) × (v 223 ≡ false) × (v 17 ≡ true)
+
+abbrev pub Frozen : Pads → ℕ → Type 0
+Frozen cpu t =
+  let v = pin cpu (t + 1) in let q = low cpu (t + 1) in let w = pin cpu (t + 1 + 1) in
+  (v 89 ≡ false) × (v 248 ≡ true) × (q 248 ≡ true) × (q 879 ≡ false) ×
+  (ir w ≡ ir v) × Polarity v q × Polarity w (low cpu (t + 1 + 1))
+
+abbrev pub Data : Type 1
+Data = Cpu → ℕ → Type 0
+
+abbrev pub Boundary : Pads → ℕ → Data → Data
+Boundary cpu z R c t = At cpu z t × R c t
+
+-- All control evidence is supplied to the storage proof. Retain
+-- only concerns the extra state chosen by the instruction refinement.
+abbrev pub Retain : Pads → ℕ → Data → Type 0
+Retain cpu z R = (c : Cpu) (t : ℕ) → At cpu z t → Frozen cpu t → R c t → R c (t + 1)
+
+abbrev pub Active : Pads → ℕ → Data → Type 0
+Active cpu z R = (c : Cpu) (t : ℕ) → Boundary cpu z R c t → Ready cpu t →
+  let next = step Cursor (port cpu instant) c (t,[]) in
+  Drive cpu next.1.1 × (Valid cpu instant next.1.1 → Fine next.2 →
+    (pin cpu (next.1.0 + 1) 862 ≡ true) × R next.0 next.1.0)

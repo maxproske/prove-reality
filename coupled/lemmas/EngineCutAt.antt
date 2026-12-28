@@ -1,0 +1,177 @@
+-- EngineCut again with one more link between the two sides: the byte of
+-- an opcode. A Code names its byte, the model's part of a book says
+-- that the byte fetched is that of the code it picked, and a path's
+-- model may then use it. Without it a path's model is asked for the log
+-- of an instruction whose opcode nothing in its premises fixes: Sees has
+-- no clock, and the reads it is given start after the fetch.
+-- Everything else is EngineCut, word for word, and Front is unchanged.
+--
+-- Front from the driver's own comparison. A case of the driver runs
+-- from the template of its opcode at the cut to the template of the
+-- next opcode at the next cut. So the stop at a fetch is in the table
+-- of the path that ended there, the accepted fetch and the five samples
+-- to the cut are run in that table, and at the cut the cover is rebased
+-- onto the template of the opcode that was fetched. The paths of that
+-- opcode then start from its template, in a table of their own.
+--
+-- Two feedings. The opcode's byte is fed into the old table before the
+-- fetch. The register variables of the new table are then bound by
+-- EngineRebase.rebind, and the operand bytes are fed on top of that.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, Option, Some, [], ◌∷◌, true, false, refl, ℕ, ◌+◌, ◌%◌, ◌≡◌, ◌≤◌, ◌<◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu, Instr
+from Rattle.cpu.specs.Decode use decode
+from Rattle.cpu.specs.Step use step
+from Rattle.engine.types use Node, net-Net, settle-Pair, path-Bind
+from Rattle.engine.specs use Env, den, In, Ext, Table
+from Rattle.engine.specs.Settle use Covers, Pairs
+from Rattle.coupled.specs.Lemmas.BddTable use zero-den
+from Rattle.coupled.specs.Lemmas.BddChain use All, all-none, Agree, covers-same
+from Rattle.coupled.specs.Lemmas.Processor use Pads, pin, Cursor, port
+from Rattle.coupled.specs.Lemmas.FetchCycle use Ready, instant
+from Rattle.coupled.specs.Lemmas.Bound use Fine
+from Rattle.coupled.specs.Lemmas.EngineCycle use lines, adr
+from Rattle.coupled.specs.Lemmas.EngineTrail use Trail, trace, Stop
+from Rattle.coupled.specs.Lemmas.EngineStage use Lead, Tail, Given
+from Rattle.coupled.specs.Lemmas.EngineRebase use Slot, rebind, rebase-from
+from Rattle.coupled.specs.Lemmas.EngineSupport use Clear, clear-covers
+from Rattle.coupled.specs.Lemmas.EngineWays use
+  feed, feed-agree, feed-lines, Apart, Lits, Scheme, Joins, some-way, Lands, Front
+
+-- One opcode that may be fetched at a stop: the reference that says it
+-- was, its template, and its paths with the chain that joins them.
+pub record Code : Type 0 where
+  pub byte : ℕ
+  pub is : ℕ
+  pub stop : Stop
+  pub u : List Node
+  pub n : ℕ
+  pub way : ℕ → Trail
+  pub q : ℕ → ℕ
+  pub acc : ℕ → ℕ
+
+-- The accepted fetch from a stop to the cut, under q, and what the
+-- comparison at the cut reads: the grown table, the registers after
+-- the path that ended at the stop, and the m opcodes.
+pub record Fetch : Type 0 where
+  pub q : ℕ
+  pub L : Trail
+  pub mid : List Node
+  pub midc : List settle-Pair
+  pub top : List Node
+  pub after : ℕ → ℕ
+  pub m : ℕ
+  pub code : ℕ → Code
+
+-- What the checker and the table say of path k of an opcode. It starts
+-- at the cut from the opcode's template. No Cpu and no pads.
+abbrev pub PathCert : net-Net → (ℕ → Bool) → (ℕ → ℕ) → (ℕ → ℕ) → (ℕ → ℕ → ℕ) → Code → ℕ → Type 0
+PathCert net fresh slot line w K k =
+  let T = K.way k in
+  In K.u (K.q k) × Ext K.u (T.tab 1) ×
+  ((env : Env) (y : ℕ → Bool) → Covers env K.stop.tab K.stop.cov y →
+    Covers env (T.tab 1) (T.cov 1) y) ×
+  Tail net (K.q k) T ×
+  ((j : ℕ) → 1 ≤ j → j < T.n → T.wr j ≡ false →
+    Lits (T.tab j) (T.d j) (w j) × Scheme fresh slot line (w j) j) ×
+  ((j : ℕ) → 1 ≤ j → j < T.n → T.wr j ≡ true → T.x j ≡ [])
+
+-- What the model owes for path k: under its condition, with the reads
+-- after the fetch fed, the log is the trail's and the trail lands.
+abbrev pub PathModelAt : Pads → ℕ → (Stop → ℕ) → (Stop → Type 0) → (Stop → Env → Cpu → Type 0) → Code → ℕ →
+  Type 0
+PathModelAt cpu z care Good Sees K k =
+  let T = K.way k in
+  (c : Cpu) (t : ℕ) (env : Env) → z ≤ t → Sees K.stop env c →
+  den env (T.tab 1) (K.q k) ≡ true →
+  ((j : ℕ) → 1 ≤ j → j < T.n → T.wr j ≡ false →
+    All env (T.tab j) (lines (T.d j)) (pin cpu (t + j + 1))) →
+  Ready cpu t → (port cpu instant).value (t,[]) c.pc ≡ K.byte →
+  let next = step Cursor (port cpu instant) c (t,[]) in
+  (adr env (T.tab 0) (T.a 0) ≡ c.pc % 8192) ×
+  (next.1.1 ≡ trace env T t T.n) × (next.1.0 ≡ t + T.n) ×
+  (Fine next.2 → Lands care Good Sees env (T.tab T.n) (T.cov T.n) next.0)
+
+-- Everything owed at one stop. late is the variables of the opcode's
+-- byte, fresh those of the later reads, and idx finds a register from
+-- its variable. The stop's table may hold rows on late variables, as
+-- the driver's does, so long as its cover reaches none of them. The last part is the model's: the fetch is under q, a
+-- documented opcode is one of the m, the template sees the registers,
+-- and some path of the opcode holds once its reads are fed.
+abbrev pub CutBookAt : Pads → ℕ → net-Net → (Stop → ℕ) → (Stop → Type 0) → (Stop → Env → Cpu → Type 0) →
+  (ℕ → Bool) → (ℕ → Bool) → (ℕ → ℕ) → (ℕ → ℕ) → (ℕ → ℕ → ℕ) → (ℕ → ℕ) → Stop → Type 0
+CutBookAt cpu z net care Good Sees late fresh slot line w idx i =
+  (F : Fetch) × Clear i.tab i.cov late ×
+  ((env : Env) (y : ℕ → Bool) → Covers env i.tab i.cov y →
+    Covers env (F.L.tab 0) (F.L.cov 0) y) ×
+  Lead net F.q F.L F.mid F.midc ×
+  Lits (F.L.tab 0) (F.L.d 0) (w 0) × Scheme late slot line (w 0) 0 ×
+  Ext (F.L.tab 1) F.top × Pairs (F.L.tab 1) (F.L.cov 1) ×
+  ((e : ℕ) → e < F.m →
+    Table (F.code e).stop.tab × In (F.L.tab 1) (F.code e).is × Apart (F.code e).stop.tab fresh ×
+    ((n : ℕ) → Slot (F.L.tab 1) F.top (F.code e).stop.tab (rebind (F.L.tab 1) F.after idx)
+      (F.L.cov 1) (F.code e).stop.cov F.q (F.code e).is n) ×
+    Table (F.code e).u × ((F.code e).acc 0 ≡ 0) ×
+    Joins (F.code e).u (F.code e).q (F.code e).acc (F.code e).n ×
+    ((k : ℕ) → k < (F.code e).n → PathCert net fresh slot line w (F.code e) k ×
+      PathModelAt cpu z care Good Sees (F.code e) k)) ×
+  ((c : Cpu) (t : ℕ) (old : Env) (op : Instr) → z ≤ t → Sees i old c →
+    den old i.tab (care i) ≡ true → Ready cpu t →
+    decode ((port cpu instant).value (t,[]) c.pc) ≡ Some op →
+    let first = feed late slot line cpu t old in
+    let env = feed fresh slot line cpu t (rebind (F.L.tab 1) F.after idx first) in
+    (den first (F.L.tab 0) F.q ≡ true) × (e : ℕ) × (e < F.m) ×
+    (den first (F.L.tab 1) (F.code e).is ≡ true) × Sees (F.code e).stop env c ×
+    (den env (F.code e).u ((F.code e).acc (F.code e).n) ≡ true) ×
+    ((port cpu instant).value (t,[]) c.pc ≡ (F.code e).byte))
+
+-- Front, with the driver's comparison at the cut. The opcode is picked
+-- under the first environment and its path under the second.
+pub front-cut-at : (cpu : Pads) (z : ℕ) (net : net-Net) (care : Stop → ℕ) (Good : Stop → Type 0)
+  (Sees : Stop → Env → Cpu → Type 0) (late fresh : ℕ → Bool) (slot line : ℕ → ℕ)
+  (w : ℕ → ℕ → ℕ) (idx : ℕ → ℕ) →
+  ((i : Stop) → Good i → CutBookAt cpu z net care Good Sees late fresh slot line w idx i) →
+  Front cpu z net care Good Sees
+front-cut-at cpu z net care Good Sees late fresh slot line w idx books i c t old le good on cover sees go op code =
+  let bk = books i good in
+  let F = bk.0 in let L = F.L in let lead = bk.3 in
+  let first = feed late slot line cpu t old in
+  let f = rebind (L.tab 1) F.after idx in
+  let env = feed fresh slot line cpu t (f first) in
+  let c0 : Covers first (L.tab 0) (L.cov 0) (pin cpu t) =
+    bk.2 first (pin cpu t) (clear-covers i.tab i.cov late bk.1 old
+      (λ x. pin cpu (t + slot x + 1) (line x)) (pin cpu t) cover) in
+  let lines0 : All first (L.tab 0) (lines (L.d 0)) (pin cpu (t + 1)) =
+    subst (λ x. All first (L.tab 0) (lines (L.d 0)) (pin cpu x)) omega
+      (feed-lines late slot line cpu t 0 old (L.tab 0) (L.d 0) (w 0) bk.4 bk.5) in
+  let md = bk.9 c t old op le sees on go code in
+  let onq = md.0 in let e = md.1 in let K = F.code e in
+  let ck = bk.8 e md.2 in
+  let inm : In F.mid F.q = omega only (lead.3.0,lead.0) in
+  let in1 : In (L.tab 1) F.q = omega only (lead.4.0,inm) in
+  let on1 : den first (L.tab 1) F.q ≡ true =
+    lead.4.1 F.q inm first ∙ lead.3.1 F.q lead.0 first ∙ onq in
+  let agree2 : Agree K.stop.tab (f first) env =
+    feed-agree fresh slot line cpu t (f first) K.stop.tab ck.2 in
+  let base : den env K.u (K.acc 0) ≡ false = ap (den env K.u) ck.5 ∙ (zero-den env K.u ck.4).0 in
+  let ch = some-way K.u K.q K.acc env base K.n ck.6 md.5 in
+  let k = ch.0 in let T = K.way k in
+  let pm = ck.7 k ch.1 in let pc = pm.0 in
+  let onp : den env (T.tab 1) (K.q k) ≡ true = pc.1.1 (K.q k) pc.0 env ∙ ch.2 in
+  let inp : In (T.tab 1) (K.q k) = omega only (pc.1.0,pc.0) in
+  let fedr : (j : ℕ) → 1 ≤ j → j < T.n → T.wr j ≡ false →
+      All env (T.tab j) (lines (T.d j)) (pin cpu (t + j + 1)) =
+    λ j one lt dry. let l = pc.4 j one lt dry in
+      feed-lines fresh slot line cpu t j (f first) (T.tab j) (T.d j) (w j) l.0 l.1 in
+  let given : Given cpu env T t = λ j one lt.
+    (λ dry. fedr j one lt dry,
+     λ wet seen. subst (λ (l : List path-Bind). All env (T.tab j) l (pin cpu (t + j + 1)))
+       (sym (pc.5 j one lt wet)) (all-none env (T.tab j) (pin cpu (t + j + 1)))) in
+  let m = pm.1 c t env le md.4 onp fedr go md.6 in
+  (F.q,L,F.mid,F.midc,first,onq,c0,lead,lines0,K.q k,T,env,
+   λ y cut. pc.2 env y (covers-same (f first) env K.stop.tab K.stop.cov y agree2
+     (rebase-from (L.tab 1) F.top K.stop.tab f (L.cov 1) K.stop.cov F.q K.is ck.0 bk.6 bk.7
+       in1 ck.1 ck.3 first y on1 md.3 cut)),
+   inp,onp,pc.3,given,m.0,m.1,m.2,m.3)

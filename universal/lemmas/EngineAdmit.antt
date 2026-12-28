@@ -1,0 +1,102 @@
+-- Recover a selected template from one successful resume. The incoming
+-- path care and outgoing cut care are independent. A measured 54-bit
+-- readout ties the CPU record to the actual 6507 storage wires.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  List, [], ◌∷◌, ◌++◌, false, true, length, refl, ℕ, ◌+◌, ◌*◌, ◌≡◌, ◌≤◌, ◌<◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or
+from Rattle.cpu.types use Cpu
+from Rattle.bridge.types use Cut
+from Rattle.bridge.specs use Window
+from Rattle.engine.types use Node, net-Net, path-Bind
+from Rattle.engine.specs use Env, den, Ext, Table
+from Rattle.engine.specs.Drive use whole, short, dextra, dstep, dgiven, dasks
+from Rattle.engine.specs.Settle use Covers
+from Rattle.engine.specs.Cut use Compared
+from Rattle.coupled.specs.Lemmas.BddChain use all-none
+from Rattle.coupled.specs.Lemmas.BddTable use ext-trans
+from Rattle.coupled.specs.Lemmas.Processor use Pads, pin, port
+from Rattle.coupled.specs.Lemmas.FetchCycle use instant
+from Rattle.coupled.specs.Lemmas.EngineCycle use Board, Lawful, plain
+from Rattle.coupled.specs.Lemmas.EngineStage use fall, five
+from Rattle.coupled.specs.Lemmas.EngineDrive use Looser, runs-loose
+from Rattle.coupled.specs.Lemmas.EngineIndex use Row, project
+from Rattle.coupled.specs.Lemmas.EngineRegisters use rv, idx, found
+from Rattle.coupled.specs.Lemmas.EngineRebase use rebind, rebase-from
+from Rattle.coupled.specs.Lemmas.EngineLift use regs, template, freshened, fresh-slots
+from Rattle.coupled.specs.Lemmas.EngineWindow use cut, slice-checked
+from Rattle.coupled.specs.Lemmas.EngineLedger use returned
+from Rattle.coupled.specs.Lemmas.EngineCapture use Marked, readout, capture
+from Rattle.coupled.specs.Lemmas.EngineState use state, state-same
+from Rattle.coupled.specs.Lemmas.EngineRoute use codes, registers
+from Rattle.universal.specs.Lemmas.EngineResume use Proceed
+
+-- Only the cover obtained at the end of the five samples is needed here.
+loose : (u : List Node) (a d : List ℕ) (extra : List path-Bind) → Looser u (short a d extra) five 5
+loose u a d extra zero lt =
+  (dstep a d false false true 0 5,plain 0,refl,refl,λ e y h. h,λ e y h. h)
+loose u a d extra (suc zero) lt =
+  (dstep a d false false true 1 5,plain 0,refl,refl,λ e y h. h,λ e y h. h)
+loose u a d extra (suc (suc zero)) lt =
+  (dstep a d false false true 2 5,plain 0,refl,refl,λ e y h. h,λ e y h. h)
+loose u a d extra (suc (suc (suc zero))) lt =
+  (dstep a d false false true 3 5,plain 1,refl,refl,λ e y h. h,λ e y h. h)
+loose u a d extra (suc (suc (suc (suc zero)))) lt =
+  (record { given = dgiven d false true 4; asks = dasks a d false false true 4 5 ++ extra },
+    plain 1,refl,refl,λ e y h. h,λ e y h. all-none e u y)
+loose u a d extra (suc (suc (suc (suc (suc k))))) lt = absurd (omega only lt)
+
+abbrev pub Source : List ℕ → ℕ → List ℕ → List Node → (ℕ → ℕ) → Type 0
+Source ts byte xs v r =
+  Row ts byte xs × (length xs ≡ 1725) × Marked registers xs × Table v ×
+  ((k : ℕ) → k < 54 → (e : Env) → den e v (r k) ≡ e (rv k))
+
+abbrev pub registers-in : Window → Cut → Env → Env
+registers-in a x e = rebind a.final (regs x.after) idx e
+
+pub inherited : (net : net-Net) (ts : List ℕ) (cpu : Pads) (c : Cpu) (t : ℕ) →
+  (h : Proceed net ts cpu c t) →
+  state (λ k. registers-in h.3 h.1 h.2 (rv k)) ≡ c
+inherited net ts cpu c t h =
+  let x = h.1 in let a = h.3 in let e = h.2 in
+  let f = returned net a.base a.mid h.0 a.start a.seen (whole x.addr x.data false true) h.4.3 in
+  let l = returned net a.mid a.final x.care a.seen a.finish
+    (short x.operand x.data (dextra registers x.after)) h.4.4 in
+  let grow = ext-trans a.base a.mid a.final f.2 l.2 in
+  state-same (λ k. registers-in a x e (rv k)) (λ k. den e a.base (regs x.after k)) (λ k lt.
+    ap (λ j. den e a.final (regs x.after j)) (found k lt) ∙ grow.1 (regs x.after k) (h.5.2 k lt) e) ∙ h.6.2
+
+pub admit : (net : net-Net) (ts : List ℕ) (cpu : Pads) (z t : ℕ) (c : Cpu) (i : ℕ)
+  (h : Proceed net ts cpu c t) (xs : List ℕ) (v : List Node) (r : ℕ → ℕ) →
+  Lawful net cpu z → Board cpu z → z ≤ 6 * t + 3 → i < length codes →
+  get_or codes i 0 ≡ (port cpu instant).value (t,[]) c.pc →
+  Source ts (get_or codes i 0) xs v r →
+  Covers (freshened cpu t h.3.final (regs h.1.after) h.2) v (template r xs) (cut cpu t) ×
+  (readout registers (cut cpu t) ≡ c)
+admit net ts cpu z t c i h xs v r law board le lt code row =
+  let x = h.1 in let e = h.2 in let a = h.3 in let p = h.4 in
+  let q = x.care in let is = regs x.guards i in let after = regs x.after in
+  let run = h.6.3 i lt (code ∙ h.8) in
+  let f = returned net a.base a.mid h.0 a.start a.seen (whole x.addr x.data false true) p.3 in
+  let spare = dextra registers x.after in let steps = short x.operand x.data spare in
+  let l = returned net a.mid a.final q a.seen a.finish steps p.4 in
+  let grow = ext-trans a.base a.mid a.final f.2 l.2 in
+  let short-run = runs-loose a.mid a.final net q a.seen a.finish steps five 5 l.4
+    (loose a.mid x.operand x.data spare) in
+  let last : Covers e a.final a.finish (cut cpu t) =
+    subst (λ j. Covers e a.final a.finish (cpu j)) omega
+      (fall a.mid a.final net q a.seen a.finish cpu z (t + 1) e short-run law board
+        (omega only le) l.0 (f.2.1 q h.5.1 e ∙ run.0) h.7) in
+  let packed = subst (λ n. Compared a.top a.finish x.after ts n codes x.guards q (length codes))
+    (sym row.1) (p.6 p.8) in
+  let cmp = project a.top a.finish x.after ts xs codes x.guards q is (get_or codes i 0) i
+    row.0 lt refl refl packed in
+  let checked = slice-checked a.top a.finish x.after xs q is cmp in
+  let slots = fresh-slots cpu t a.final a.top v a.finish q is after r xs l.1 row.3
+    (λ k small. omega only (grow.0,h.5.2 k small)) row.4 checked in
+  let more = rebase-from a.final a.top v (freshened cpu t a.final after) a.finish (template r xs)
+    q is row.3 p.5 l.3 (omega only (h.5.1,grow.0)) (omega only (h.5.3 i lt,grow.0)) slots
+    e (cut cpu t) (grow.1 q h.5.1 e ∙ run.0) (grow.1 is (h.5.3 i lt) e ∙ run.1) last in
+  (more,capture cpu t a.base a.final v e after r registers xs (cut cpu t)
+    row.2 grow h.5.2 row.4 more ∙ h.6.2)
