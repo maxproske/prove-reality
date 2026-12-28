@@ -1,8 +1,8 @@
 # Dragster proof ledger
 
-## Premises left after deriving the reset contacts
+## Premises left after deriving both player circuits
 
-**27 open hardware and reception families** in [cold-television](Broadcast.antt)
+**26 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
 and both decoders. The 28 outer proof arguments break down as follows.
 
@@ -16,14 +16,14 @@ and both decoders. The 28 outer proof arguments break down as follows.
 
 The remaining **21 outer** inputs need justification. The choice of
 `R` is data. Its three proof obligations count separately. The additional
-**6 nested** families in `Screen` are `Players`, `PositionCircuit`,
+**5 nested** families in `Screen` are `PositionCircuit`,
 `RegisterSwitches`, `BallSeed`, `ColourCircuit` and `BallCell`. The last is used
-only for the decimal point. The net reduction from 19c28ce is fourteen.
+only for the decimal point. The net reduction from 19c28ce is fifteen.
 `ResetTrace` weakens the old `Warm` and `ResetWires` requirements.
 `Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
 `StoreContacts` is now derived. One rule on the register switches
 replaces `ColourCells`, `MissileBanks`, `FieldCells`, `FieldCircuit`, `Mixer`
-and `BallWires`. The pad switch rule derives `Gates`, `Video` and the
+`BallWires` and `Players`. The pad switch rule derives `Gates`, `Video` and the
 internal WSYNC feedback. The physical RDY contact remains in `Harness`.
 The entry bus cycles and previous read pins give the initial quiet
 interval and both waits, including the boundary where a strobe is
@@ -38,7 +38,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 03:00 UTC
+### Order of attack, 2026-12-28 03:25 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -46,7 +46,7 @@ switch law. A replay or a change of grouping earns zero.
 
 | Work | Potential net reduction | Estimate per hour |
 | --- | ---: | ---: |
-| Derive player and position records from switch paths | 2 | 0.5–1.5 |
+| Derive the position record from switch paths | 1 | 1–2 |
 | Derive independent CPU records from one chip law | 2 or more | 0.5–1 |
 | Recover the ball state from launch | 1 | 0.2–0.5 |
 | Close the running CPU relation and its startup seed | 3 | below 0.2 |
@@ -919,3 +919,21 @@ VDEL, serializer drive and local electrical laws remain conditional.
   The original cartridge returned `screen: proved` in 473 s.
   The 250 regenerated inputs matched SHA-256
   `437853e43041737e4b909bfe3f3f609014cf7f1bb52756d899ba9bb3a4c51caa`.
+
+### Both player circuits
+
+* The register switch rule now covers 643 outputs. The additional 306
+  cover the two stages of the graphics registers, their configuration,
+  spacing and serialization. Complementary address rails 30 and 1917
+  exclude writing and copying together. A separate uncached implication
+  check recovered the revised rule from the old rule, pads and players.
+  All 18 proof mutations failed and the original passed again.
+* Starting the rule at raw power-on would be wrong. At sample 8,
+  nodes 695 and 1641 disagree with the delayed values required even
+  by the old player circuit. The rule starts at the beam origin.
+  A single history starting at raw sample 654 passed 39,702,155,583
+  register checks through sample 61,745,841. This tests consistency
+  on that interval only.
+* Stock Rattle passed in 360 s. The original cartridge returned
+  `screen: proved` in 430 s. The 250 regenerated inputs matched SHA-256
+  `4e8b8ae863a6770a8afb566d0391bcdbdcb6c6ef7360b5c23540f42e9b2cc77e`.
