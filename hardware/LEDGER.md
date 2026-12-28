@@ -1,6 +1,6 @@
 # Dragster proof ledger
 
-## Premises left after deriving the two reset-vector reads
+## Premises left after deriving the reset network
 
 **17 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
@@ -9,8 +9,8 @@ and both decoders. The 23 outer proof arguments break down as follows.
 | Outer arguments | Count | Names in declaration order |
 | --- | ---: | --- |
 | Checked on the original cartridge | 7 | `Bound`, `Lift`, `Fastest 167`, `Stages × Kernel`, `Font`, `Program`, `Hardware` |
-| Clock and reset | 5 | `ColdStart`, `Laws`, `Cable`, `ResetTrace`, `Networks` |
-| Startup through the clearing loop | 2 | `BootCircuit`, `LoopWires` |
+| Clock and reset | 5 | `ColdStart`, `Laws`, `Cable`, `ResetTrace`, `Release` |
+| Startup through the clearing loop | 2 | `ResetCircuit`, `LoopWires` |
 | Running bus and CPU | 6 | `ReadCircuit`, `Responses`, `HeldCircuit`, `HeldRetain`, `HeldActive`, `R` at 1,028 |
 | Beam and receiver | 3 | `PadSwitches`, `Harness`, `Bounds` |
 
@@ -34,7 +34,9 @@ masked at the first low sample. One bounded CPU switch law now supplies
 the first store path. The same law supplies both reset-vector reads, the initial
 fetch and the first four instructions through the start of the clearing
 loop. The socket now starts two CPU clocks earlier and covers those two
-reads at the same addresses that the CPU drives.
+reads at the same addresses that the CPU drives. The reset network
+now follows from the switch law and 15 high samples at the external
+reset pin. Those samples still count as a family.
 
 The conditions `k ≤ n`, `pc k ≡ TOP`, `pc n ≡ 0xF226` select a frame.
 `clean` and `over` qualify the lane. An arbitrary legitimate observed
@@ -47,7 +49,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 06:05 UTC
+### Order of attack, 2026-12-28 06:15 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -55,7 +57,7 @@ switch law. A replay or a change of grouping earns zero.
 
 | Work | Potential net reduction | Estimate per hour |
 | --- | ---: | ---: |
-| Derive the running read circuit from the same CPU switch law | 1 | 0.4–0.7 |
+| Derive the running read circuit from the same CPU switch law | 1 | 0.5–0.8 |
 | Supply the reset and running input pins from board wiring | 1–2 | 0.3–0.4 |
 | Derive the clearing loop including stalled stores | 1 | 0.2–0.3 |
 | Close the running CPU relation and its startup seed | 3 | below 0.2 |
@@ -1115,3 +1117,21 @@ VDEL, serializer drive and local electrical laws remain conditional.
   Stock Rattle passed in 492 s and the original cartridge returned
   `screen: proved` in 579 s. All 286 regenerated inputs matched SHA-256
   `c8e5d7d474639d6f5e63607696a99f001c404e3a3b7dedd4b04aa3dbdcbe24ce`.
+
+### Reset network
+
+* [CpuReset](../tools/cpu_reset.py) derives all 1,831 components
+  of the original `Networks` record, including 11 response steps
+  in order. Each uses the previous quiet board state and the derived
+  direction before using RDY. The 15 remaining external high samples
+  are projections of the original record. The chip rule now covers
+  steps 2 through 140 at the reset clock origin, with 124 storage
+  sites and 692 retention clauses. Net families removed here are zero.
+* Independent checks matched 4,059 emitted and 43,651 inferred
+  levels, including the release and all 11 RDY intervals. The long
+  trace missed 13 retention clauses. The 76 further traces and
+  all settled audit samples passed. The oscillating cases remain.
+* All 14 proof mutations failed and the restored proof passed.
+  Stock Rattle passed in 487 s and the original cartridge returned
+  `screen: proved` in 655 s. All 287 regenerated inputs matched SHA-256
+  `c41ee17d4bef901711378395561f470832b42754138d6d4ed8705665292f39bc`.

@@ -16,6 +16,7 @@ import cpu_cursor
 import cpu_first
 import cpu_entry
 import cpu_vector
+import cpu_reset
 import cpu_vectors
 from visual_channels import index
 
@@ -88,6 +89,7 @@ store = set(A + X + Y + S + [
 store.update(cpu_cursor.isolates)
 store.update(cpu_first.isolates | cpu_entry.isolates)
 store.update(cpu_vector.isolates)
+store.update(cpu_reset.isolates)
 assert all(adj[n] and not pull[n] and n not in DB for n in store)
 
 
@@ -256,6 +258,12 @@ VectorCircuit c = (t : ℕ) → (leb 5 t && ltb t 84) ≡ true →
 -- the precharge at sample 3 and every transition to running +75.
 abbrev pub BootCircuit : (ℕ → Wire) → Type 0
 BootCircuit c = (t : ℕ) → (leb 2 t && ltb t 87) ≡ true →
+  Chip switches (c t) (c (t + 1))
+
+-- The reset history is aligned with PH0. Start at the first
+-- sampled high, and continue through both vector reads and entry.
+abbrev pub ResetCircuit : (ℕ → Wire) → Type 0
+ResetCircuit c = (t : ℕ) → (leb 2 t && ltb t 141) ≡ true →
   Chip switches (c t) (c (t + 1))
 """)
     write("CpuSilicon", "\n".join(parts))
@@ -469,6 +477,7 @@ pads = [row[-1] for row in buffers()]
 prologue = cpu_entry.prepare(Path(__file__).resolve().parents[1], fields, mentioned, IR, DB, pads, A, X, solve, closure)
 pre = cpu_vector.direction(solve, closure)
 loading = cpu_vector.prepare(options.output, fields, mentioned, buffers, IR, DB, solve, closure)
+reset = cpu_reset.prepare(options.output, adj, solve, closure)
 
 # Keep the incident table complete. Limit storage and feedback laws to
 # components used by a selected path or a symbolic register proof.
@@ -479,6 +488,7 @@ retained.update(n for (_, n), rule in cursor[1].items() if rule[0] == "keep")
 retained.update(n for (_, n), rule in first[1].items() if rule[0] == "keep")
 retained.update(n for (_, n), rule in prologue[1].items() if rule[0] == "keep")
 retained.update(n for tr in (pre[0], loading[1]) for (_, n), rule in tr.items() if rule[0] == "keep")
+retained.update(n for (_, n), rule in reset[1].items() if rule[0] == "keep")
 retained.update(cpu_first.feedback)
 retained.update(A + X + Y + [1011, 459])
 retained.update(gate(side(n, 654), G) for n in S)
@@ -489,6 +499,7 @@ isolates.update(n for (_, n), rule in cursor[1].items() if rule[0] == "isolated"
 isolates.update(n for (_, n), rule in first[1].items() if rule[0] == "isolated")
 isolates.update(n for (_, n), rule in prologue[1].items() if rule[0] == "isolated")
 isolates.update(n for tr in (pre[0], loading[1]) for (_, n), rule in tr.items() if rule[0] == "isolated")
+isolates.update(n for (_, n), rule in reset[1].items() if rule[0] == "isolated")
 store.intersection_update(isolates | set(A + X + Y + S))
 assert all(len(adj[n]) == 1 and adj[n][0][0] == 710 and not pull[n] for n in cpu_store.latches)
 store.update(cpu_store.latches)
@@ -1038,3 +1049,4 @@ write("CpuFirst", cpu_first.render(first, buffers, adj, ref, prove, signal_terms
 write("CpuEntry", cpu_entry.render(prologue, fields, mentioned, IR, pads, A, X, ref, prove, signal_terms))
 write("CpuVectorHead", cpu_vector.readout(pre, ref, signal_terms))
 write("CpuVector", cpu_vector.render(loading, buffers, adj, ref, prove, signal_terms))
+write("CpuReset", cpu_reset.render(reset, ref, prove, signal_terms))
