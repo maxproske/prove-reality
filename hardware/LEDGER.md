@@ -1,8 +1,8 @@
 # Dragster proof ledger
 
-## Premises left after deriving both player circuits
+## Premises left after deriving the position circuit
 
-**26 open hardware and reception families** in [cold-television](Broadcast.antt)
+**25 open hardware and reception families** in [cold-television](Broadcast.antt)
 and the full two-lane result. Count each family once across both lanes
 and both decoders. The 28 outer proof arguments break down as follows.
 
@@ -16,14 +16,14 @@ and both decoders. The 28 outer proof arguments break down as follows.
 
 The remaining **21 outer** inputs need justification. The choice of
 `R` is data. Its three proof obligations count separately. The additional
-**5 nested** families in `Screen` are `PositionCircuit`,
+**4 nested** families in `Screen` are
 `RegisterSwitches`, `BallSeed`, `ColourCircuit` and `BallCell`. The last is used
-only for the decimal point. The net reduction from 19c28ce is fifteen.
+only for the decimal point. The net reduction from 19c28ce is sixteen.
 `ResetTrace` weakens the old `Warm` and `ResetWires` requirements.
 `Carry`, `FirstBall` and `StoredBall` became `BallCell`, and
 `StoreContacts` is now derived. One rule on the register switches
-replaces `ColourCells`, `MissileBanks`, `FieldCells`, `FieldCircuit`, `Mixer`
-`BallWires` and `Players`. The pad switch rule derives `Gates`, `Video` and the
+replaces `ColourCells`, `MissileBanks`, `FieldCells`, `FieldCircuit`, `Mixer`,
+`BallWires`, `Players` and `PositionCircuit`. The pad switch rule derives `Gates`, `Video` and the
 internal WSYNC feedback. The physical RDY contact remains in `Harness`.
 The entry bus cycles and previous read pins give the initial quiet
 interval and both waits, including the boundary where a strobe is
@@ -38,7 +38,7 @@ These conditions cannot be discarded by hiding them under a definition.
 The physical interpretation of the switch data, pins and received signal
 and the identity of the dump remain external.
 
-### Order of attack, 2026-12-28 03:25 UTC
+### Order of attack, 2026-12-28 03:44 UTC
 
 Estimated net families per hour, including acceptance. Recompute after
 each confirmed reduction. A replacement must be weaker or closer to the
@@ -46,9 +46,9 @@ switch law. A replay or a change of grouping earns zero.
 
 | Work | Potential net reduction | Estimate per hour |
 | --- | ---: | ---: |
-| Derive the position record from switch paths | 1 | 1–2 |
 | Derive independent CPU records from one chip law | 2 or more | 0.5–1 |
-| Recover the ball state from launch | 1 | 0.2–0.5 |
+| Recover the ball state from the preceding launch | 1 | 0.3–0.5 |
+| Remove the separate colour or point circuits without extending the other branches | 1 each | 0.2–0.3 |
 | Close the running CPU relation and its startup seed | 3 | below 0.2 |
 
 In parallel, falsify the switch law on boot, race and arbitrary stalls
@@ -937,3 +937,20 @@ VDEL, serializer drive and local electrical laws remain conditional.
 * Stock Rattle passed in 360 s. The original cartridge returned
   `screen: proved` in 430 s. The 250 regenerated inputs matched SHA-256
   `4e8b8ae863a6770a8afb566d0391bcdbdcb6c6ef7360b5c23540f42e9b2cc77e`.
+
+### Positioning both players
+
+* The same switch rule applies to 868 distinct TIA outputs. Six divider
+  outputs have both a static equation and a feedback observation after
+  reset. The latter uses the old level only when its clock sources
+  allow it. The request, comparators and rows use the original intervals.
+  The rule does not assume a position, write time or entering state.
+* In a separate uncached check, the old register rule and position
+  circuit imply the new rule for every beam, epoch, first line and
+  line count. The forward check included both decoder branches.
+  All 22 mutations failed. On one history, 53,594,822,730 checks of the
+  868 outputs passed. The six static equations were also tested in the
+  earlier run. This cannot establish the rule for arbitrary histories.
+* Stock Rattle passed in 261 s. The original cartridge returned
+  `screen: proved` in 476 s. The 250 regenerated inputs matched SHA-256
+  `ad9f2056bbd1c9b19df1b4c78d767a568b7b274a9bf7caf70466044ff25253d8`.
