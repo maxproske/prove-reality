@@ -97,6 +97,15 @@ old exhaustive calculation as an independent check, use
 
     "$(bazel info bazel-bin)/dragster" search
 
+### Did this make the big check faster?
+
+I couldn't measure an improvement to the full `dragster screen`
+command. Three hyperfine runs on the same dump took 472.94 ± 9.06 s
+with the old search and 466.66 ± 38.73 s with the new certificate
+on a busy Mac running the x86-64 binary in Docker. Both still
+check the cartridge. What changed is that the whole argument
+about the car now fits in front of me on a 2600.
+
 ## Run it on the Atari
 
 The Atari can check why it can't go any faster **before the

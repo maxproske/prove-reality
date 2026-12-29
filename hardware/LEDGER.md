@@ -21,6 +21,16 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### Does the small rules proof speed up the whole screen check?
+
+Three hyperfine runs of `dragster screen` on the pinned cartridge.
+Each run included decimal conversion and container launch and
+required `screen: proved`. Without warmup, the executable built at
+`6b5e20d` took 464.186, 482.273 and 472.351 s. With the
+[certificate](../tools/pocket/README.md) at `4c68c36` it took
+453.221, 510.318 and 436.436 s. Ratio **1.01 ± 0.09** with other
+work running. No clear change in wall time for this workload.
+
 ### How fast can we look for a floating wire?
 
 [Search](ISLANDS.md#how-fast) on the same packed inputs.
