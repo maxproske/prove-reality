@@ -1,16 +1,27 @@
 # From the cartridge to the TV
 
-- [x] Prove 5.57 is possible on the original cartridge in the CPU model.
-- [x] Prove nobody can beat it in that model.
-- [ ] Work out what the CPU does from the [transistors](hardware/README.md), all the way from power-on through the race.
-- [ ] Prove the CPU, cartridge, RAM, timer and video chip all agree on who's putting what on the bus and when.
-- [ ] Follow the signal out of the Atari and prove what time you see on the TV.
+**The sampled proof is complete.** For the original NTSC cartridge, every qualifying number the receiver decodes is the completed, non-disqualified lane's own time, at least 5.57.
 
-[Full proof ledger](hardware/LEDGER.md) · [Back to the README](README.md)
+## Checked by Rattle
+
+- [x] Prove [5.57 is possible and nobody can beat it](PROOF.md#whats-proved) in the CPU model.
+- [x] Follow [the CPU and video chip](hardware/CpuBoard.antt) from reset through the race, including CPU stalls and memory transfers.
+- [x] [Identify the lane and timer reload](hardware/ScreenIdentity.antt) independently of the digits.
+- [x] Prove that [the direct and filtered pictures agree](hardware/ScreenAgreement.antt) on each qualifying row, including blanks.
+- [x] Discharge all [41 original hardware premise families](hardware/LEDGER.md) in the sampled theorem.
+
+## What I'd do next
+
+1. **Get an independent audit.** Try to make the finish test miss a real score, accept a disqualified lane or attribute one player's digits to the other. Check that the construction covers every solution of the circuit equations.
+2. **Reproduce the result from a clean checkout.** Have someone else regenerate the circuit proofs from the pinned inputs and [run both checkers](hardware/README.md) with their own cartridge dump. Record the input hashes, tool versions and verdicts.
+3. **Test the CPU's electrical assumptions.** When two isolated wires connect, which voltage wins? In a model experiment, a different answer changed a stack write and later redirected an instruction fetch. Establish what a working 6507 can actually do.
+4. **Connect the model to physical consoles and receivers.** Bound the remaining timing and signal differences, then prove they preserve the result or widen the model where necessary.
+
+[Seven physical questions](hardware/NEXT.md) · [What you still have to trust](PROOF.md#what-you-still-have-to-trust) · [Back to the README](README.md)
 
 ## Bonus roadmap
 
-Assuming I get all of the above working, we're still trusting the TV.
+How much of the rest of reality would I have to prove?
 
 ### Level 1 - Prove the TV
 

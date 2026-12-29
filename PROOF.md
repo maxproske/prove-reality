@@ -1,6 +1,6 @@
 # How the Dragster proof works
 
-**5.57 is the fastest legitimate finish in Dragster** (Activision, Atari 2600, 1980). The [Rattle](https://github.com/anthropics/rattle) proof checks the original 2,048-byte NTSC cartridge against a 6507 model. It rules out faster finishes and verifies a run that achieves 5.57.
+**5.57 is the fastest legitimate finish on the original NTSC Dragster cartridge in the 6507 model.** [Rattle](https://github.com/anthropics/rattle) checks the game's 2,048 bytes, rules out faster finishes and verifies a run that achieves 5.57. A second [switch-level proof](#from-the-cartridge-to-the-screen) carries the lower bound from reset to the decoded picture.
 
     pictures: 1614
     instructions: 6738479
@@ -83,18 +83,29 @@ After [building](#running-it), run the independent lower bounds and replay the [
 
 ## From the cartridge to the screen
 
-The [optional hardware proofs](hardware/README.md) follow a score strip through the TIA to a sampled monochrome receiver. [Broadcast.television](hardware/Broadcast.antt) uses one CPU history, one beam and one receiver stream for both lanes. For a completed, non-disqualified lane with a nonblank display, the four decoded digits give that lane's stored time truncated to hundredths, at least **5.57**. The whole strip precedes the selected `$F226` endpoint. The decimal point has separate circuit and timing conditions.
+Suppose you find a number on the screen. How do you know it belongs to a car that finished, and which one? The hardware proof answers that question using the CPU pins and the video signal from **the same run**.
 
-**This hardware result is conditional.** The proof derives the reset sequence, initial PC and first opcode fetch from switch equations. It checks the palette bytes through the last score read and derives scanline alignment from the second horizontal reset. It still needs agreement between CPU execution and physical bus signals, TIA timing and storage conditions, and a receiver with the specified response. Full 6507 transistor equivalence, continuous chip coupling and physical NTSC decoding remain open. [The assumptions and build steps](hardware/README.md#what-the-top-level-proof-requires) describe the boundary.
+1. **Start at reset.** [CpuBoard.mounted](hardware/CpuBoard.antt) constructs both chips and their board connections for arbitrary input histories and reset delay. The [startup proof](hardware/ColdRun.antt) follows the reset vector and RAM clearing loop. The [CPU checker](driver/src/lib.rt) covers 190 instruction paths for all 151 documented opcodes. The proof includes waits when the video chip holds the CPU.
+2. **Find the lane before reading the digits.** The [row marker](hardware/StripPins.antt) recognises a particular write to WSYNC and the read that follows it. [ScreenRows](hardware/ScreenRows.antt) uses the write, the wait that follows it and RAM byte 42 to identify the lane. The first subsequent timer reload fixes when to read the car's state. [ScreenIdentity](hardware/ScreenIdentity.antt) proves that a row can't belong to two different lanes or reloads.
+3. **Check the finish.** [RaceResult.qualifies](hardware/RaceResult.antt) checks the marker, timer write, distance and disqualification flag. It never compares the clock to 5.57. At any sample and candidate reload, if the test passes and the decoder reads a number, [ScreenTest.actual](hardware/ScreenTest.antt) proves that number equals this car's stored time truncated to hundredths. The result is **at least 557 hundredths (5.57)**. You don't have to supply a frame number or program counter.
+4. **Check the other direction.** At every reload, [ScreenLane](hardware/ScreenLane.antt) finds a unique row for each completed, non-disqualified lane, even if the game never draws another picture. A blank row carries no recorded time. [ScreenAgreement](hardware/ScreenAgreement.antt) proves that the direct signal and every setting of the reference receiver agree there, including on blanks.
+
+**Why this covers more than one simulated run.** [FinishScreen.checked](hardware/FinishScreen.antt) constructs a solution for every choice of raw inputs, initial machine state and delay. [CpuBoard.prior](hardware/CpuBoard.antt) proves that feeding any solution of the joint equations back into the construction recovers every node at every sample. [FinishScreen.every](hardware/FinishScreen.antt) therefore applies to all solutions, including different internal choices. The winning replay above establishes attainability in the CPU model. The universal display bound uses no replay.
+
+**What zero means.** The [ledger](hardware/LEDGER.md) tracks 41 groups of hardware premises formerly supplied to [cold-television](hardware/Broadcast.antt). None remain as caller obligations. Its seven cartridge obligations come from [the cartridge check](src/scope.rt) and its CPU certificate comes from [the instruction check](driver/src/lib.rt). The switch, timing and receiver rules still define the model.
 
 ## What you still have to trust
 
-- **The 6507 spec is the real chip.** Tested, not proved: all 1,510,000 [SingleStepTests](https://github.com/SingleStepTests/65x02) vectors for the 151 documented opcodes pass. An undocumented opcode stops the model, and the proof shows the game never reaches one.
-- **The wiring.** 13 address pins and no interrupts. A12 high reads the 2048-byte ROM, and writes there do nothing. A12 low, A9 low and A7 high is the 128 bytes of RAM, which gives back the byte last written and which nothing else changes. The processor starts at the reset vector, with anything in RAM, registers and flags.
-- **The peripherals.** [Console](proofs/Console.antt) transfers the bound to stateful devices with that wiring, including devices that track elapsed time during CPU stalls. They can return arbitrary bytes. The universal RAM bound needs no frame-rate assumption.
-- **The display.** [Monitor](proofs/Monitor.antt) follows both lanes through the last score row before the game resumes at `$F226`. Each strip comes from the same car whose distance, disqualification flag and clock were checked. Reading the digits still assumes [player timing and geometry](RIOT.md#from-writes-to-digits). The optional hardware proof checks horizontal sync and contrast under [additional assumptions](hardware/README.md).
-- **Input and output.** The wrappers in `src/main.rt`, `src/check.rt` and `tools/` must pass the right bytes and report the checker result faithfully.
-- **Rattle.** It's an unaudited research preview, and I ran it with a third-party build of the compiler, not one I built from source.
+To extend this result to **every working NTSC console**, we'd have to show that every physical run has a representation in the sampled model that preserves the relevant bus activity and picture. The [hardware roadmap](hardware/NEXT.md) separates seven questions about that correspondence.
+
+| Boundary | What the model covers | What still needs evidence |
+| --- | --- | --- |
+| CPU and TIA | Switches, stored levels, feedback and the rules for resolving competing signals | Whether the pinned circuit extractions, 6507 pin connections and electrical settling rules capture each relevant chip revision |
+| Reset, clock and wiring | Both modeled reset edge orders, arbitrary extra delay, clock feedback and read stalls | Whether startup, skew, jitter and propagation delays always fit those sampling windows |
+| Memory and peripherals | 13 address pins, no interrupts, a 2,048-byte cartridge and 128 bytes of RAM that return the last stored byte. Peripheral reads can return arbitrary bytes. | Actual bus drive and release timing, memory retention and the effects of competing drivers. The model allows more input bytes than any particular joystick or timer might generate. |
+| TV | The terminal signal, a sampled decoder and a [family of filtered receivers](hardware/ReceiverTrim.antt) | The analogue NTSC path, a particular CRT, the light reaching a viewer and what a camera might capture |
+
+There is also a **toolchain boundary**. The cartridge dump and the [pinned netlists](hardware/README.md) must be the intended inputs. The command-line wrappers, compiler and machine must run the checkers and report their answers faithfully. Rattle is an unaudited research preview. I used a third-party compiler build. [SingleStepTests](https://github.com/SingleStepTests/65x02) provide a separate regression check for the CPU specification.
 
 ## How long is 5.57?
 
@@ -112,7 +123,14 @@ You need x86-64 Linux with AVX2 (an emulated container on an Apple Silicon Mac w
 
     bazel build //...
 
-That checks the cartridge and timing proofs. The [switch-level proofs](hardware/README.md) need two more source trees and a generation step. To check the cartridge, run
+That checks the cartridge and timing proofs. For the **reset-to-picture proof**, follow the [hardware build instructions](hardware/README.md) in a disposable checkout. The generator needs two pinned circuit extractions. Require both verdicts on the same generated build.
+
+    all paths accepted
+    screen: proved
+
+The first checks the CPU certificate. The second checks the cartridge. The screen command alone does not run the CPU checker.
+
+To check the winning run and the lower bound in the CPU model, run
 
     tools/lowest.sh ROM "$(bazel info bazel-bin)/dragster"
 

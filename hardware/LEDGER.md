@@ -16,7 +16,10 @@ percentage of physical correspondence established.
 
 ### Next steps
 
-[NEXT.md](NEXT.md) has the ranked routes and acceptance procedure.
+Start with [an independent audit and clean build](NEXT.md), then
+test the physical assumptions most likely to affect execution.
+The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
+the model and toolchain boundaries.
 
 ### Which lane owns the reading
 
