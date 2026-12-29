@@ -21,6 +21,26 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### Can Todd borrow a black hole?
+
+[BorrowReport.checked](BorrowReport.antt) takes the existing
+[screen and clock result](SkyFinish.antt) and adds the
+[two-flash experiment](RELAY.md). It bounds the mass for any
+number of relative turns in this family, approaches the bound
+with stable separated orbits, and supplies solutions over both
+catalogue mass intervals. The watch reads 5.51. The original
+screen result still applies.
+
+All 1,236 build inputs matched. Inventory SHA-256 was
+`4824e55791e30cd33ef6d9877214f11f20691642af57d78181a8537c9af6d32b`.
+The build took 1,136 s and the two checks ran concurrently.
+The full checker accepted all paths in 294 s. The cartridge
+check proved `screen` in 419 s. A separate clean native check
+covered 1,148 modules and 166,557 declarations with no errors.
+The isolated test rejected 26 altered propositions, including
+a missed flash, an incorrect tide and a tighter mass bound.
+The restored version passed.
+
 ### What if Todd moves a frame early?
 
 [CoastHands](CoastHands.antt) covers all 64 independent choices

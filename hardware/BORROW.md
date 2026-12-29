@@ -91,9 +91,10 @@ is about four million solar masses. Even the first meeting takes
 far too long. Neither mass fits this design whatever their actual spin.
 A mass measurement alone would not identify a usable candidate.
 
-If we drop the reunion, the [stationary rate ratio](BLACKHOLE.md#can-i-just-sit-still)
-already scales to different masses. An easily borrowed clock effect
-still buys zero changes to the picture.
+Drop the reunion. Put the watch and the living room on **different**
+tracks and [send two flashes of light](RELAY.md). Now the reported
+mass of Gaia BH3 works, as does the much smaller Gaia BH1. Neither
+requires spin in this experiment. The picture still says 5.57.
 
 ## Can we borrow the light from 1982?
 
