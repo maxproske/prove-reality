@@ -6,7 +6,8 @@ The [proof ledger](LEDGER.md) tracks the open premises of
 The [charge-sharing proof](CHARGE.md) gives a separate, conditional
 route from continuous voltages to the same result.
 [The raster proof](RASTER.md) retains the 320 original scalar levels
-for every selected score.
+for every selected score. [The beam proof](BEAM.md) gives a
+relativistic trajectory to each position on a model CRT.
 
 The generated proofs use pinned local copies of
 [Visual6502](https://github.com/trebonian/visual6502/tree/d8ecc129b34e0eaf320e0400fcf33329475bdb1e)

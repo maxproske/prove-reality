@@ -1,0 +1,63 @@
+-- The trajectory in the yoke is curved. At any point its chord
+-- points along the *sum* of the incoming and current momenta.
+-- This holds for simultaneous horizontal and vertical deflection,
+-- even when the field is zero. No tangent approximation.
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, 𝟘, neg, In, ◌*◌, ◌+◌, Trace, fixed, add, product,
+  atom, lin, of_≡, to_≡, multiple, ◌&◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.RealMotion use sub, conserved
+from Rattle.dragster.crate.proofs.BeamMotion use Flight, Law
+from Rattle.dragster.crate.proofs.BeamYoke use magnet, Impulse, Straight, deflect, impulse
+from std.Path use ◌≡◌, sym
+
+abbrev deviation : {b : ℝ} (x z px pz : Trace b) (p : ℝ) → Trace b
+deviation x z px pz p = sub (product x (add (fixed p) pz)) (product z px)
+
+slope : {b : ℝ} (x y z px py pz : Trace b) (g h p u s : ℝ) →
+  x.slope u ≡ s * px.value u → y.slope u ≡ s * py.value u → z.slope u ≡ s * pz.value u →
+  px.slope u ≡ g * z.slope u → pz.slope u ≡ neg (g * x.slope u + h * y.slope u) →
+  px.value u ≡ g * z.value u → py.value u ≡ h * z.value u →
+  pz.value u + g * x.value u + h * y.value u ≡ p → h * x.value u ≡ g * y.value u →
+  (deviation x z px pz p).slope u ≡ 𝟘
+slope x y z px py pz g h p u s dx dy dz fx fz ax ay dir axis =
+  let a = x.value u in let b = y.value u in let c = z.value u in
+  let X = px.value u in let Z = pz.value u in
+  let first = multiple a (of_≡ fz) & multiple c (of_≡ fx) in
+  let second = multiple (p + Z + neg (a * g)) (of_≡ dx) &
+    multiple (a * h) (of_≡ dy) & multiple (X + c * g) (of_≡ dz) in
+  let third = multiple (s * X) (of_≡ dir) & multiple (s * (Z + h * b)) (of_≡ ax) &
+    multiple (s * h * a) (of_≡ ay) & multiple (s * h * c) (of_≡ axis) in
+  to_≡ (lin (first & second & third) (reify atom) unfold follows in tt)
+
+abbrev pub Chord : {b : ℝ} → Trace b → Trace b → Trace b → Trace b → ℝ → ℝ → Type 1
+Chord x z px pz p u = x.value u * (p + pz.value u) ≡ z.value u * px.value u
+
+axis : {b : ℝ} (x z px pz : Trace b) (p : ℝ) →
+  x.value 𝟘 ≡ 𝟘 → z.value 𝟘 ≡ 𝟘 →
+  ((u : ℝ) → In 𝟘 b u → (deviation x z px pz p).slope u ≡ 𝟘) →
+  (t : ℝ) → In 𝟘 b t → Chord x z px pz p t
+axis x z px pz p x0 z0 h t time =
+  let trace = conserved (deviation x z px pz p) h t time in
+  to_≡ (lin (of_≡ trace & multiple (p + pz.value 𝟘) (of_≡ x0) & multiple (px.value 𝟘) (of_≡ z0))
+    (reify atom) unfold follows in tt)
+
+abbrev pub Arc : {b : ℝ} → Flight b → ℝ → ℝ → ℝ → ℝ → Type 1
+Arc f p g h u =
+  Impulse f p g h u × Chord f.x f.z f.px f.pz p u × Chord f.y f.z f.py f.pz p u
+
+pub arc : {b : ℝ} (m : ℝ) (f : Flight b) (s : ℝ → ℝ) (p g h : ℝ) →
+  Law m f s (magnet g h) → Straight f p → (t : ℝ) → In 𝟘 b t → Arc f p g h t
+arc m f s p g h law enter t time =
+  let coil = deflect m f s g h law in
+  let push = impulse f s p g h enter (λ u l. (law u l).2) coil in
+  (push t time,
+   axis f.x f.z f.px f.pz p enter.0 enter.2 (λ u l.
+     let v = (law u l).2 in let a = coil u l in let z = push u l in
+     slope f.x f.y f.z f.px f.py f.pz g h p u (s u)
+       v.0 v.1 v.2 a.0 a.2 z.0 z.1 z.2 z.4) t time,
+   axis f.y f.z f.py f.pz p enter.1 enter.2 (λ u l.
+     let v = (law u l).2 in let a = coil u l in let z = push u l in
+     slope f.y f.x f.z f.py f.px f.pz h g p u (s u)
+       v.1 v.0 v.2 a.1 (to_≡ (lin (of_≡ a.2) (reify atom) unfold follows in tt))
+       z.1 z.0 (to_≡ (lin (of_≡ z.2) (reify atom) unfold follows in tt)) (sym z.4)) t time)

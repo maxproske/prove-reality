@@ -1,0 +1,81 @@
+-- An aperture for an imperfect steering field. A transverse kick
+-- error of 1/20000 of incoming momentum on *each* axis implies a
+-- landing error below 0.08 mm per axis. The incoming momentum can
+-- vary, so the test includes voltage ripple as well as field error.
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, 𝟘, 𝟙, In, whole, rat, ◌//◌, ◌*◌, ◌+◌, ◌-◌, ◌≤◌, ◌≤±◌,
+  atom, lin, square, of_≡, ◌&◌, ◌✕◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.BeamAim use radial, Aimed, Thin
+from Rattle.dragster.crate.proofs.BeamDirection use Unit, Design, bounded, components, solve, transverse
+from Rattle.dragster.crate.proofs.BeamEnergy use unsquare
+from Rattle.dragster.crate.proofs.RealMotion use positive
+from reals.Field.Size use ≤±-mul, ≤±_cancel
+from reals.Field.FieldLaws use not-≤_of_<, <_of_<_of_≤
+from Rattle.dragster.crate.proofs.RealRoot use positive as half
+from std.Path use ◌≡◌
+
+abbrev pub tolerance : ℝ
+tolerance = rat (1 // 20000)
+
+abbrev pub Accurate : ℝ → ℝ → Type 0
+Accurate u v = u - v ≤± tolerance
+
+abbrev pub Near : ℝ → ℝ → Type 0
+Near u v = u - v ≤± rat (8 // 100)
+
+pub longitudinal : (a b c A B C : ℝ) → Unit a b c →
+  radial A B + C * C ≡ 𝟙 → 𝟘 ≤ C → Accurate A a → Accurate B b →
+  In (rat (59 // 100)) 𝟙 C × (C - c ≤± rat (1 // 5000))
+longitudinal a b c A B C planned actual sign dx dy =
+  let p = components a b c planned.0 in let r = components A B C actual in
+  let u = ≤±-mul (A - a) tolerance (A + a) (whole 2) dx
+    (lin (p.0 & r.0) (reify atom) unfold follows in tt) in
+  let v = ≤±-mul (B - b) tolerance (B + b) (whole 2) dy
+    (lin (p.1 & r.1) (reify atom) unfold follows in tt) in
+  let diff : C * C - c * c ≤± rat (1 // 5000) =
+    lin (u & v & of_≡ planned.0 & of_≡ actual) (reify atom) unfold follows in tt in
+  let low = unsquare (rat (59 // 100)) C sign
+    (lin (diff & planned.1 & planned.1 ✕ planned.1) (reify atom) unfold follows in tt) in
+  let enough : 𝟙 ≤ C + c = lin (low & planned.1) (reify atom) unfold follows in tt in
+  ((low,r.2.1),≤±_cancel (C + c) _ _ (not-≤_of_< _ _ (positive _ enough))
+    (lin (enough & diff) (reify atom) unfold follows in tt))
+
+-- e and E are actual coordinates at yoke exit and on the screen.
+abbrev pub Along : ℝ → ℝ → ℝ → ℝ → Type 1
+Along e E A C = (e * (𝟙 + C) ≡ whole 32 * A) × ((E - e) * C ≡ whole 104 * A)
+
+pub miss : (x X a c e E A C : ℝ) →
+  Design x X a c → Along e E A C → x ≤± rat (1 // 2) → a ≤± 𝟙 →
+  In (rat (3 // 5)) 𝟙 c → In (rat (59 // 100)) 𝟙 C →
+  Accurate A a → C - c ≤± rat (1 // 5000) → Near E X
+miss x X a c e E A C plan real even small before after side axial =
+  let drift = X - whole 32 * x in
+  let pc = not-≤_of_< _ _ (<_of_<_of_≤ _ _ _ half (lin before (reify atom) unfold follows in tt)) in
+  let end = not-≤_of_< _ _ (<_of_<_of_≤ _ _ _ half (lin after (reify atom) unfold follows in tt)) in
+  let length : drift ≤± whole 174 = ≤±_cancel c _ _ pc
+    (lin (small & of_≡ plan.1 & before) (reify atom) unfold follows in tt) in
+  let shift = ≤±-mul _ _ _ _ even axial in
+  let bend : e - whole 32 * x ≤± rat (4 // 1000) =
+    ≤±_cancel (𝟙 + C) _ _ (not-≤_of_< _ _ (positive _ (lin after (reify atom) unfold follows in tt)))
+      (lin (of_≡ real.0 & of_≡ plan.0 & shift & side & after) (reify atom) unfold follows in tt) in
+  let offset : E - e - drift ≤± rat (7 // 100) = ≤±_cancel C _ _ end
+    (lin (of_≡ real.1 & of_≡ plan.1 & ≤±-mul _ _ _ _ length axial & side & after)
+      (reify atom) unfold follows in tt) in
+  lin (bend & offset) (reify atom) unfold follows in tt
+
+pub lands : (x y X Y A B C e f E F : ℝ) →
+  Aimed x y X Y → radial A B + C * C ≡ 𝟙 → 𝟘 ≤ C →
+  Accurate A (transverse x (radial x y)) → Accurate B (transverse y (radial x y)) →
+  Along e E A C → Along f F B C → Near E X × Near F Y
+lands x y X Y A B C e f E F aimed actual sign h v l r =
+  let plan = solve x y X Y aimed in let n = radial x y in
+  let cmp = longitudinal _ _ _ A B C plan.0 actual sign h v in
+  let bounds = components _ _ _ plan.0.0 in
+  let half-bound = λ (u w : ℝ) (p : Thin u w).
+    bounded u (rat (1 // 2)) (lin tt (reify atom) unfold follows in tt)
+      (lin (p & square w) (reify atom) unfold follows in tt) in
+  (miss x X (transverse x n) _ e E A C plan.1 l (half-bound x y aimed.0)
+     bounds.0 plan.0.1 cmp.0 h cmp.1,
+   miss y Y (transverse y n) _ f F B C plan.2 r
+     (half-bound y x (lin aimed.0 (reify atom) unfold follows in tt)) bounds.1 plan.0.1 cmp.0 v cmp.1)

@@ -1,0 +1,102 @@
+-- From two constant dipole fields and incoming momentum to an
+-- absolute tolerance in the plane of the phosphor.
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, 𝟘, 𝟙, whole, In, ◌*◌, ◌+◌, ◌-◌, ◌≤◌, ◌≤±◌,
+  atom, lin, of_≡, to_≡, multiple, ◌&◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.RealMotion use positive, unit, reciprocal
+from Rattle.dragster.crate.proofs.BeamMotion use Flight, Law, shell, magnitude
+from Rattle.dragster.crate.proofs.BeamYoke use magnet, Straight
+from Rattle.dragster.crate.proofs.BeamArc use Arc, arc
+from Rattle.dragster.crate.proofs.BeamDrift use Join, drift
+from Rattle.dragster.crate.proofs.BeamAim use radial, Aimed
+from Rattle.dragster.crate.proofs.BeamDirection use transverse
+from Rattle.dragster.crate.proofs.BeamMiss use tolerance, Accurate, Along, Near, lands
+from reals.Field.Size use mul_cancel, ≤±_cancel
+from reals.Field.FieldLaws use not-≤_of_<
+from std.Path use ◌≡◌, ◌∙◌
+
+pub record Ray : Type 1 where
+  pub g : ℝ
+  pub h : ℝ
+  pub b : ℝ
+  pub d : ℝ
+  pub bend : Flight b
+  pub straight : Flight d
+  pub pace : ℝ → ℝ
+  pub free : ℝ → ℝ
+
+pub record Flies (m k p : ℝ) (r : Ray) : Type 1 where
+  pub start : Straight r.bend p
+  pub energy : r.bend.kinetic.value 𝟘 ≡ k
+  pub clock : In 𝟘 r.b r.b × In 𝟘 r.d r.d
+  pub coil : Law m r.bend r.pace (magnet r.g r.h)
+  pub coast : Law m r.straight r.free (magnet 𝟘 𝟘)
+  pub join : Join r.bend r.straight
+  pub depth : r.bend.z.value r.b ≡ whole 32
+  pub screen : r.straight.z.value r.d ≡ whole 136
+  pub forward : 𝟘 ≤ r.bend.pz.value r.b
+
+-- These are bounds on integrated field strengths. The errors may
+-- have either sign and the two components can err simultaneously.
+abbrev pub Steer : ℝ → ℝ → ℝ → Type 0
+Steer p g a = whole 32 * g - p * a ≤± p * tolerance
+
+abbrev pub Set : ℝ → Ray → ℝ → ℝ → Type 0
+Set p r x y =
+  Steer p r.g (transverse x (radial x y)) × Steer p r.h (transverse y (radial x y))
+
+pub norm : (m k p : ℝ) (r : Ray) → Flies m k p r →
+  Arc r.bend p r.g r.h r.b → magnitude r.bend r.b ≡ p * p
+norm m k p r law arc =
+  let f = r.bend in let b = r.b in
+  let h = shell m f r.pace (magnet r.g r.h) law.coil b law.clock.0 in
+  let first = law.start in
+  let start : magnitude f 𝟘 ≡ p * p =
+    to_≡ (lin (multiple (f.px.value 𝟘) (of_≡ first.3) &
+      multiple (f.py.value 𝟘) (of_≡ first.4) &
+      multiple (f.pz.value 𝟘 + p) (of_≡ first.5)) (reify atom) unfold follows in tt) in
+  to_≡ (lin (of_≡ h & of_≡ start &
+    multiple (m + m + f.kinetic.value b + f.kinetic.value 𝟘) (of_≡ arc.0.3))
+    (reify atom) unfold follows in tt)
+
+side : (s S g p i c x z Z a : ℝ) →
+  𝟙 ≤ p → p * i ≡ 𝟙 → z ≡ whole 32 → Z ≡ whole 136 →
+  x ≡ g * z → s * (p + c) ≡ z * x → (S - s) * c ≡ (Z - z) * x →
+  Steer p g a → Accurate (x * i) a × Along s S (x * i) (c * i)
+side s S g p i c x z Z a pos one depth glass bend chord flight set =
+  let adjusted = ≤±_cancel p (x * i - a) tolerance (not-≤_of_< _ _ (positive _ pos))
+    (lin (set & of_≡ bend & multiple g (of_≡ depth) & multiple x (of_≡ one))
+      (reify atom) unfold follows in tt) in
+  (adjusted,
+   (to_≡ (lin (multiple i (of_≡ chord) & multiple s (of_≡ one) & multiple (x * i) (of_≡ depth))
+       (reify atom) unfold follows in tt),
+    to_≡ (lin (multiple i (of_≡ flight) & multiple (x * i) (of_≡ glass) &
+      multiple (x * i) (of_≡ depth)) (reify atom) unfold follows in tt)))
+
+abbrev pub Landing : ℝ → Ray → ℝ → ℝ → Type 1
+Landing k r X Y =
+  let f = r.straight in let t = r.d in
+  Near (f.x.value t) X × Near (f.y.value t) Y × (f.kinetic.value t ≡ k)
+
+pub focus : (m k p : ℝ) (r : Ray) (x y X Y : ℝ) →
+  𝟙 ≤ p → Flies m k p r → Aimed x y X Y → Set p r x y → Landing k r X Y
+focus m k p r x y X Y pos law aim set =
+  let f = r.bend in let b = r.b in let d = r.d in let q = r.straight in
+  let bnd = arc m f r.pace p r.g r.h law.coil law.start b law.clock.0 in
+  let line = drift m f q r.free law.join law.coast d law.clock.1 in
+  let eq = norm m k p r law bnd in
+  let i = reciprocal p in let one = unit p pos in let n = radial x y in
+  let a = f.px.value b in let u = f.py.value b in let c = f.pz.value b in
+  let horizontal = side (f.x.value b) (q.x.value d) r.g p i c a (f.z.value b)
+    (q.z.value d) (transverse x n) pos one law.depth law.screen bnd.0.0 bnd.1 line.0 set.0 in
+  let vertical = side (f.y.value b) (q.y.value d) r.h p i c u (f.z.value b)
+    (q.z.value d) (transverse y n) pos one law.depth law.screen bnd.0.1 bnd.2 line.1 set.1 in
+  let len : radial (a * i) (u * i) + c * i * (c * i) ≡ 𝟙 =
+    to_≡ (lin (multiple (i * i) (of_≡ eq) & multiple (p * i + 𝟙) (of_≡ one))
+      (reify atom) unfold follows in tt) in
+  let sign : 𝟘 ≤ c * i = mul_cancel p _ _ (not-≤_of_< _ _ (positive _ pos))
+    (lin (law.forward & multiple c (of_≡ one)) (reify atom) unfold follows in tt) in
+  let ok = lands x y X Y (a * i) (u * i) (c * i) (f.x.value b) (f.y.value b)
+    (q.x.value d) (q.y.value d) aim len sign horizontal.0 vertical.0 horizontal.1 vertical.1 in
+  (ok.0,ok.1,line.2 ∙ bnd.0.3 ∙ law.energy)

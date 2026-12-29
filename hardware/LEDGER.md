@@ -21,6 +21,25 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### Can every electron get there?
+
+[BeamScan](BeamScan.antt) builds a [complete flight](BEAM.md) for
+every score position and every real time in its exposure interval.
+[BeamTube](BeamTube.antt) also bounds all solutions meeting the
+specified entry, field and exit conditions. The magnetic field may
+change between electrons. The specified fields, spot, sweep and
+voltage tolerances await physical tests.
+
+The clean build included 936 inputs with inventory SHA-256
+`014202bb23e96d91b43adb0fa8a3d0ff340addd84acb9dee0a349ce7bdc49465`.
+The native checker accepted 164,918 declarations in 966 modules
+without a cache. It rejected 29 mutations including the force
+sign, free-flight distance, incoming energy, dwell time, orientation,
+field tolerance, spot size and start index. The restored files passed.
+Stock Rattle passed in 659 s. The CPU checker returned
+`all paths accepted` in 304 s and the original cartridge returned
+`screen: proved` in 377 s.
+
 ### Can a receiver undo its own noise?
 
 [TubePicture.every](TubePicture.antt) connects [all 320 score

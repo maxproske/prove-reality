@@ -94,6 +94,8 @@ Suppose you find a number on the screen. How do you know it belongs to a car tha
 
 [ChargeCircuit](hardware/ChargeCircuit.antt) gives a second way into this proof. It replaces the CPU's decision about two floating wires sharing charge with [bounds on the electrical circuit](hardware/CHARGE.md). These are sufficient conditions to test on hardware.
 
+[BeamScan](hardware/BeamScan.antt) connects the same sample positions to the [electron gun and magnetic deflection](hardware/BEAM.md) of an example picture tube. It constructs paths to every position and bounds the landing error for imperfect fields.
+
 **Why this covers more than one simulated run.** [FinishScreen.checked](hardware/FinishScreen.antt) constructs a solution for every choice of raw inputs, initial machine state and delay. [CpuBoard.prior](hardware/CpuBoard.antt) proves that feeding any solution of the joint equations back into the construction recovers every node at every sample. [FinishScreen.every](hardware/FinishScreen.antt) therefore applies to all solutions, including different internal choices. The winning replay above establishes attainability in the CPU model. The universal display bound uses no replay.
 
 **What zero means.** The [ledger](hardware/LEDGER.md) tracks 41 groups of hardware premises formerly supplied to [cold-television](hardware/Broadcast.antt). None remain as caller obligations. Its seven cartridge obligations come from [the cartridge check](src/scope.rt) and its CPU certificate comes from [the instruction check](driver/src/lib.rt). The switch, timing and receiver rules still define the model.

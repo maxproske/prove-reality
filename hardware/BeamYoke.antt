@@ -1,0 +1,72 @@
+-- A hard-edge transverse dipole. g and h are the signed changes
+-- of px*c and py*c per mm of forward displacement. All transverse
+-- positions are measured from the entrance of the field.
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, 𝟘, In, neg, ◌*◌, ◌+◌, Trace, scale, add,
+  atom, lin, of_≡, to_≡, multiple, ◌&◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.RealMotion use sub, conserved, reciprocal, unit
+from Rattle.dragster.crate.proofs.BeamMotion use Flight, Field, Law, Tangent, light
+from std.Path use ◌≡◌
+
+abbrev pub magnet : ℝ → ℝ → ℝ → Field
+magnet g h u = record {
+  ex = 𝟘; ey = 𝟘; ez = 𝟘;
+  bx = neg (h * reciprocal light); by = g * reciprocal light; bz = 𝟘;
+}
+
+abbrev pub Coil : {b : ℝ} → Flight b → ℝ → ℝ → ℝ → Type 1
+Coil f g h u =
+  (f.px.slope u ≡ g * f.z.slope u) × (f.py.slope u ≡ h * f.z.slope u) ×
+  (f.pz.slope u ≡ neg (g * f.x.slope u + h * f.y.slope u)) × (f.kinetic.slope u ≡ 𝟘)
+
+pub deflect : {b : ℝ} (m : ℝ) (f : Flight b) (s : ℝ → ℝ) (g h : ℝ) →
+  Law m f s (magnet g h) → (u : ℝ) → In 𝟘 b u → Coil f g h u
+deflect m f s g h law u near =
+  let a = (law u near).3 in let c = unit light (lin tt (reify atom) unfold follows in tt) in
+  (to_≡ (lin (of_≡ a.0 & multiple (g * f.z.slope u) (of_≡ c)) (reify atom) unfold follows in tt),
+   to_≡ (lin (of_≡ a.1 & multiple (h * f.z.slope u) (of_≡ c)) (reify atom) unfold follows in tt),
+   to_≡ (lin (of_≡ a.2 & multiple (g * f.x.slope u + h * f.y.slope u) (of_≡ c))
+     (reify atom) unfold follows in tt),
+   to_≡ (lin (of_≡ a.3) (reify atom) unfold follows in tt))
+
+abbrev pub Straight : {b : ℝ} → Flight b → ℝ → Type 1
+Straight f p =
+  (f.x.value 𝟘 ≡ 𝟘) × (f.y.value 𝟘 ≡ 𝟘) × (f.z.value 𝟘 ≡ 𝟘) ×
+  (f.px.value 𝟘 ≡ 𝟘) × (f.py.value 𝟘 ≡ 𝟘) × (f.pz.value 𝟘 ≡ p)
+
+abbrev pub Impulse : {b : ℝ} → Flight b → ℝ → ℝ → ℝ → ℝ → Type 1
+Impulse f p g h u =
+  (f.px.value u ≡ g * f.z.value u) × (f.py.value u ≡ h * f.z.value u) ×
+  (f.pz.value u + g * f.x.value u + h * f.y.value u ≡ p) ×
+  (f.kinetic.value u ≡ f.kinetic.value 𝟘) × (h * f.x.value u ≡ g * f.y.value u)
+
+-- Direct integration of the force in the two transverse directions.
+push : {b : ℝ} (p z : Trace b) (g : ℝ) →
+  p.value 𝟘 ≡ 𝟘 → z.value 𝟘 ≡ 𝟘 →
+  ((u : ℝ) → In 𝟘 b u → p.slope u ≡ g * z.slope u) →
+  (u : ℝ) → In 𝟘 b u → p.value u ≡ g * z.value u
+push p z g p0 z0 law t h =
+  let eq = conserved (sub p (scale g z))
+    (λ u near. to_≡ (lin (of_≡ (law u near)) (reify atom) unfold follows in tt)) t h in
+  to_≡ (lin (of_≡ eq & of_≡ p0 & multiple g (of_≡ z0)) (reify atom) unfold follows in tt)
+
+pub impulse : {b : ℝ} (f : Flight b) (s : ℝ → ℝ) (p g h : ℝ) →
+  Straight f p → ((u : ℝ) → In 𝟘 b u → Tangent f u (s u)) →
+  ((u : ℝ) → In 𝟘 b u → Coil f g h u) → (u : ℝ) → In 𝟘 b u → Impulse f p g h u
+impulse f s p g h first tangent law t time =
+  let x = push f.px f.z g first.3 first.2 (λ u near. (law u near).0) in
+  let y = push f.py f.z h first.4 first.2 (λ u near. (law u near).1) in
+  let z = conserved (add (add f.pz (scale g f.x)) (scale h f.y))
+    (λ u near. to_≡ (lin (of_≡ (law u near).2) (reify atom) unfold follows in tt)) t time in
+  let axis = conserved (sub (scale h f.x) (scale g f.y))
+    (λ u near. let v = tangent u near in
+      to_≡ (lin (multiple h (of_≡ v.0) & multiple g (of_≡ v.1) &
+        multiple (h * s u) (of_≡ (x u near)) & multiple (g * s u) (of_≡ (y u near)))
+        (reify atom) unfold follows in tt)) t time in
+  (x t time,y t time,
+    to_≡ (lin (of_≡ z & of_≡ first.5 & multiple g (of_≡ first.0) & multiple h (of_≡ first.1))
+      (reify atom) unfold follows in tt),
+    conserved f.kinetic (λ u near. (law u near).3) t time,
+    to_≡ (lin (of_≡ axis & multiple h (of_≡ first.0) & multiple g (of_≡ first.1))
+      (reify atom) unfold follows in tt))

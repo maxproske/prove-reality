@@ -1,0 +1,116 @@
+-- Relativistic electron optics. Length in mm, time in ns, energy
+-- in keV, momentum times c in keV. The curve parameter need not
+-- be a clock. dt/du = pace * (rest + kinetic) / c.
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, 𝟘, rat, In, ◌//◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌,
+  Trace, fixed, add, product, atom, lin, of_≡, to_≡, multiple, ◌&◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.RealMotion use sub, conserved
+from std.Path use ◌≡◌
+
+abbrev pub light : ℝ
+light = rat (299792458 // 1000000)
+
+pub record Flight (b : ℝ) : Type 1 where
+  pub x : Trace b
+  pub y : Trace b
+  pub z : Trace b
+  pub px : Trace b
+  pub py : Trace b
+  pub pz : Trace b
+  pub kinetic : Trace b
+
+-- E here is the *force per elementary charge* on the electron,
+-- the gradient of potential in kV/mm. B is the magnetic field
+-- in tesla. Its sign below accounts for negative charge.
+pub record Field : Type 1 where
+  pub ex : ℝ
+  pub ey : ℝ
+  pub ez : ℝ
+  pub bx : ℝ
+  pub by : ℝ
+  pub bz : ℝ
+
+abbrev pub rest : ℝ
+rest = rat (51099895069 // 100000000)
+
+abbrev pub energy : {b : ℝ} → ℝ → Flight b → Trace b
+energy m f = add (fixed m) f.kinetic
+
+abbrev pub square : ℝ → ℝ
+square x = x * x
+
+abbrev pub magnitude : {b : ℝ} → Flight b → ℝ → ℝ
+magnitude f t = square (f.px.value t) + square (f.py.value t) + square (f.pz.value t)
+
+abbrev pub Tangent : {b : ℝ} → Flight b → ℝ → ℝ → Type 1
+Tangent f u s =
+  (f.x.slope u ≡ s * f.px.value u) × (f.y.slope u ≡ s * f.py.value u) ×
+  (f.z.slope u ≡ s * f.pz.value u)
+
+abbrev pub Force : {b : ℝ} → ℝ → Flight b → ℝ → ℝ → Field → Type 1
+Force m f u s a =
+  let dx = f.x.slope u in let dy = f.y.slope u in let dz = f.z.slope u in
+  let e = (energy m f).value u in
+  (f.px.slope u ≡ e * s * a.ex + light * (a.by * dz - a.bz * dy)) ×
+  (f.py.slope u ≡ e * s * a.ey + light * (a.bz * dx - a.bx * dz)) ×
+  (f.pz.slope u ≡ e * s * a.ez + light * (a.bx * dy - a.by * dx)) ×
+  (f.kinetic.slope u ≡ dx * a.ex + dy * a.ey + dz * a.ez)
+
+abbrev pub Law : {b : ℝ} → ℝ → Flight b → (ℝ → ℝ) → (ℝ → Field) → Type 1
+Law {b} m f s a = (u : ℝ) → In 𝟘 b u →
+  (𝟘 < s u) × (𝟘 < (energy m f).value u) × Tangent f u (s u) × Force m f u (s u) (a u)
+
+-- The differential equations imply the energy-momentum relation.
+-- In particular no magnetic component can add kinetic energy.
+abbrev invariant : {b : ℝ} → ℝ → Flight b → Trace b
+invariant m f =
+  let e = energy m f in
+  sub (product e e)
+    (add (add (product f.px f.px) (product f.py f.py)) (product f.pz f.pz))
+
+zero : {b : ℝ} (m : ℝ) (f : Flight b) (u s : ℝ) (a : Field) →
+  Tangent f u s → Force m f u s a → (invariant m f).slope u ≡ 𝟘
+zero m f u s a path force =
+  let x = f.px.value u in let y = f.py.value u in let z = f.pz.value u in
+  let e = (energy m f).value u in
+  let work = multiple e (of_≡ force.3) & multiple x (of_≡ force.0) &
+    multiple y (of_≡ force.1) & multiple z (of_≡ force.2) in
+  let along = multiple (e * a.ex + light * (z * a.by - y * a.bz)) (of_≡ path.0) &
+    multiple (e * a.ey + light * (x * a.bz - z * a.bx)) (of_≡ path.1) &
+    multiple (e * a.ez + light * (y * a.bx - x * a.by)) (of_≡ path.2) in
+  to_≡ (lin (work & along) (reify atom) unfold follows in tt)
+
+pub shell : {b : ℝ} (m : ℝ) (f : Flight b) (s : ℝ → ℝ) (a : ℝ → Field) →
+  Law m f s a → (u : ℝ) → In 𝟘 b u →
+  square ((energy m f).value u) - magnitude f u ≡
+    square ((energy m f).value 𝟘) - magnitude f 𝟘
+shell m f s a h u time =
+  let same = conserved (invariant m f)
+    (λ t near. zero m f t (s t) (a t) (h t near).2 (h t near).3) u time in
+  to_≡ (lin (of_≡ same) (reify atom) unfold follows in tt)
+
+abbrev pub AtRest : {b : ℝ} → Flight b → Type 1
+AtRest f = (f.kinetic.value 𝟘 ≡ 𝟘) × (magnitude f 𝟘 ≡ 𝟘)
+
+pub accelerated : {b : ℝ} (m : ℝ) (f : Flight b) (s : ℝ → ℝ) (a : ℝ → Field) →
+  Law m f s a → AtRest f → (u : ℝ) → In 𝟘 b u →
+  let k = f.kinetic.value u in magnitude f u ≡ k * (m + m + k)
+accelerated m f s a law initial u h =
+  let first = f.kinetic.value 𝟘 in
+  to_≡ (lin (of_≡ (shell m f s a law u h) & of_≡ initial.1 &
+    multiple (m + m + first) (of_≡ initial.0)) (reify atom) unfold follows in tt)
+
+-- Potential may be nonuniform along the actual trajectory.
+abbrev pub Voltage : {b : ℝ} → Flight b → (ℝ → Field) → Trace b → Type 1
+Voltage {b} f a v = (t : ℝ) → In 𝟘 b t →
+  v.slope t ≡ f.x.slope t * (a t).ex + f.y.slope t * (a t).ey + f.z.slope t * (a t).ez
+
+pub work : {b : ℝ} (m : ℝ) (f : Flight b) (s : ℝ → ℝ) (a : ℝ → Field) (v : Trace b) →
+  Law m f s a → Voltage f a v → (t : ℝ) → In 𝟘 b t →
+  f.kinetic.value t - f.kinetic.value 𝟘 ≡ v.value t - v.value 𝟘
+work m f s a v law volts t h =
+  let same = conserved (sub f.kinetic v)
+    (λ u near. to_≡ (lin (of_≡ (law u near).3.3 & of_≡ (volts u near))
+      (reify atom) unfold follows in tt)) t h in
+  to_≡ (lin (of_≡ same) (reify atom) unfold follows in tt)

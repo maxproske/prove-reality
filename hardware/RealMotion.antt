@@ -1,0 +1,64 @@
+-- Common real-time operations for the gun, yoke and phosphor.
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, ℝ_archimedean, 𝟘, 𝟙, In, neg, ◌*◌, ◌-◌, ◌<◌, ◌≤◌,
+  Trace, scale, add, atom, lin, of_≡, to_≡, multiple, ◌&◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from reals.Analysis.Deriv use identity, after, rises, rises_at_most
+from reals.Analysis.Inverse use inv_from, IsInv-inv_from, Deriv-inv
+from reals.Field.FieldLaws use <_of_<_of_≤, mul-inv
+from reals.Field.Strict use zero-lt-one
+from reals.Field.CompleteField use inv
+from std.Logic use inr
+from std.Path use ◌≡◌, ap, sym, ◌∙◌
+
+abbrev pub clock : {b : ℝ} → Trace b
+clock = record { value = λ x. x; slope = λ x. 𝟙; smooth = identity }
+
+abbrev pub sub : {b : ℝ} → Trace b → Trace b → Trace b
+sub f g = add f (scale (neg 𝟙) g)
+
+pub positive : (x : ℝ) → 𝟙 ≤ x → 𝟘 < x
+positive x h = <_of_<_of_≤ _ 𝟙 x (zero-lt-one ℝ) h
+
+pub cancel : (w x y : ℝ) → 𝟘 < w → w * x ≡ w * y → x ≡ y
+cancel w x y pos h =
+  let i = inv w (inr pos) in
+  to_≡ (lin (multiple i (of_≡ h) & multiple (x - y) (of_≡ (mul-inv w (inr pos))))
+    (reify atom) unfold follows in tt)
+
+-- A total, smooth-on-domain reciprocal. The lower bound is required
+-- at every use of the reciprocal law.
+abbrev pub reciprocal : ℝ → ℝ
+reciprocal = inv_from 𝟙 (zero-lt-one ℝ)
+
+pub unit : (x : ℝ) → 𝟙 ≤ x → x * reciprocal x ≡ 𝟙
+unit x h =
+  let p = inr (positive x h) in
+  ap (λ y. x * y) (sym (IsInv-inv_from 𝟙 x (zero-lt-one ℝ) x p
+    (h,lin tt (reify atom) unfold follows in tt))) ∙ mul-inv x p
+
+abbrev pub inverse : {b : ℝ} (f : Trace b) (cap : ℝ) →
+  ((u : ℝ) → In 𝟘 b u → In 𝟙 cap (f.value u)) → Trace b
+inverse f cap h = record {
+  value = λ t. reciprocal (f.value t);
+  slope = λ t. neg (reciprocal (f.value t) * reciprocal (f.value t)) * f.slope t;
+  smooth = after (Deriv-inv 𝟙 cap reciprocal (zero-lt-one ℝ)
+    (IsInv-inv_from 𝟙 cap (zero-lt-one ℝ))) f.smooth h;
+}
+
+pub change : {b : ℝ} (f : Trace b) (l r : ℝ) →
+  ((u : ℝ) → In 𝟘 b u → In l r (f.slope u)) →
+  (t : ℝ) → In 𝟘 b t → In (l * t) (r * t) (f.value t - f.value 𝟘)
+change {b} f l r h t time =
+  let first : In 𝟘 b 𝟘 = lin time (reify atom) unfold follows in tt in
+  let through : (u : ℝ) → In 𝟘 t u → In l r (f.slope u) =
+    λ u near. h u (lin (time & near) (reify atom) unfold follows in tt) in
+  let lo = rises f.smooth l 𝟘 t first time time.0 (λ u near. (through u near).0) in
+  let hi = rises_at_most f.smooth r 𝟘 t first time time.0 (λ u near. (through u near).1) in
+  lin (lo & hi) (reify atom) unfold follows in tt
+
+pub conserved : {b : ℝ} (f : Trace b) → ((u : ℝ) → In 𝟘 b u → f.slope u ≡ 𝟘) →
+  (t : ℝ) → In 𝟘 b t → f.value t ≡ f.value 𝟘
+conserved f h t time =
+  let zero = change f 𝟘 𝟘 (λ u near. lin (of_≡ (h u near)) (reify atom) unfold follows in tt) t time in
+  to_≡ (lin zero (reify atom) unfold follows in tt)
