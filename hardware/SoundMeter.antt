@@ -1,0 +1,67 @@
+-- Conductance in units of one 30 kΩ output. Sum the two banks
+-- after gating. The resistance values are analog design inputs.
+from RattleGenerated.Prelude use
+  ℕ, Bool, cond, true, false, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌≤◌, ◌⊎◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.TiaRows use encode
+from Rattle.dragster.crate.proofs.TiaSolve use Settled
+from Rattle.dragster.crate.proofs.SoundGates use
+  Word, mask, au0, au1, volume0, volume1, channels
+from Rattle.dragster.crate.proofs.SoundVolume use change, exclusive
+from Rattle.dragster.crate.proofs.SoundStrobe use bus, at25, at26, drive, save, latch
+from std.Path use ap, ◌∙◌, subst, refl
+
+abbrev pub bit : Bool → ℕ
+bit b = cond b 1 0
+
+abbrev pub nibble : Word → ℕ
+nibble a = bit a.0 + 2 * bit a.1 + 4 * bit a.2 + 8 * bit a.3
+
+abbrev pub level : Wire → ℕ
+level v = nibble (au0 v) + nibble (au1 v)
+
+pub small : (b : Bool) → bit b ≤ 1
+small true = omega
+small false = omega
+
+pub max : (a : Word) → nibble a ≤ 15
+max a = omega only (small a.0,small a.1,small a.2,small a.3)
+
+pub bounded : (v : Wire) → level v ≤ 30
+bounded v = omega only (max (au0 v),max (au1 v))
+
+pub mute : (b : Bool) (a : Word) → nibble (mask b a) ≡ cond b 0 (nibble a)
+mute true a = refl
+mute false a = refl
+
+pub capture : (b : Pads) → Chip b → (i : ℕ) → Settled (b (i - 1)) (b i) (b i)
+capture b h i n = (encode _ _ (h i) n).0
+
+pub reading : (b : Pads) → Chip b → (i : ℕ) →
+  let v = b i in
+  level v ≡ cond (v 1553) 0 (nibble (volume1 v)) + cond (v 1287) 0 (nibble (volume0 v))
+reading b h i =
+  let v = b i in let a = channels _ _ _ (capture b h i) in
+  let x = ap nibble a.0 ∙ mute (v 1553) (volume1 v) in
+  let y = ap nibble a.1 ∙ mute (v 1287) (volume0 v) in
+  omega only (x,y)
+
+-- The high-to-low transition is relative to the TIA's PHI2 pad.
+-- Even a write with one missing select bit must leave both banks alone.
+pub edge : (b : Pads) → Chip b → (i : ℕ) →
+  let u = b i in let v = b (i + 1) in
+  u 124 ≡ true → v 124 ≡ false →
+  (volume0 v ≡ cond (at25 u) (bus u) (volume0 u)) ×
+  (volume1 v ≡ cond (at26 u) (bus u) (volume1 u)) ×
+  (at25 u ≡ false ⊎ at26 u ≡ false)
+edge b h i high low =
+  let u = b i in let v = b (i + 1) in
+  let p = capture b h i in
+  let q : Settled u v v = subst (λ j. Settled (b j) v v) omega (capture b h (i + 1)) in
+  let addr = latch _ _ _ _ _ p high q low in
+  let bits = drive _ _ _ q low ∙ save _ _ _ p high in
+  let vol = change _ _ _ q in
+  (grind_qf only (addr.0,bits,vol.0),grind_qf only (addr.1,bits,vol.1),
+   grind_qf only (addr.0,addr.1,exclusive _ _ _ q))

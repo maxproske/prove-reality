@@ -1,0 +1,51 @@
+-- A solution includes the actual rail history and comparator
+-- decisions. The only coupling into the CPU is the pickup term.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, eqb, ◌≡◌, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.ReleaseClock use recognized
+from Rattle.dragster.crate.proofs.InputPhase use late
+from Rattle.dragster.crate.proofs.KeeperAcquire use Start, Compact
+from Rattle.dragster.crate.proofs.ChargeLayout use Layout, Caps
+from Rattle.dragster.crate.proofs.ChargeBench use bench, rated
+from Rattle.dragster.crate.proofs.ChargeCircuit use Electrical
+from Rattle.dragster.crate.proofs.ChargeSense use Signals
+from Rattle.dragster.crate.proofs.SoundSeries use Series, Width
+from Rattle.dragster.crate.proofs.SoundSense use Clean
+from Rattle.dragster.crate.proofs.SoundPickup use Pickup, Probes, recover, replace
+
+abbrev pub Meters : Width → Type 1
+Meters t = ℕ → Probes t
+
+abbrev pub Path : {t : Width} → Series t → Meters t → Caps → (ℕ → Signals bench) →
+  Pads → ℕ → ℕ → (ℕ → Bool) → Type 1
+Path f a c z p r u rise = (k : ℕ) →
+  let v = p (k - 1) in let w = p k in
+  Start rise u k v w ×
+  (u + 36 ≤ k → Compact (late p r (k - 1)) v w) ×
+  (u + 103 ≤ k → Pickup f (a k) c (z k) v w)
+
+abbrev pub Coupled : {t : Width} → Series t → Meters t → Caps → (ℕ → Signals bench) →
+  Pads → ℕ → Type 1
+Coupled f a c z p r =
+  Layout bench c ×
+  (recognized p r ≡ false → Path f a c z p r r (λ _. false)) ×
+  (recognized p r ≡ true → Path f a c z p r (r - 1) (λ k. eqb k (r - 1 + 1)))
+
+pub remove : {t : Width} (f : Series t) (a : Meters t) (c : Caps) (z : ℕ → Signals bench)
+  (p : Pads) (r : ℕ) → Clean f → Coupled f a c z p r → Electrical bench c z p r
+remove f a c z p r good h =
+  (rated,h.0,
+   λ low k. let q = h.1 low k in
+     (q.0,q.1,λ after. recover f (a k) c (z k) (p (k - 1)) (p k) good (q.2 after)),
+   λ high k. let q = h.2 high k in
+     (q.0,q.1,λ after. recover f (a k) c (z k) (p (k - 1)) (p k) good (q.2 after)))
+
+pub attach : {t : Width} (f : Series t) (a : Meters t) (c : Caps) (z : ℕ → Signals bench)
+  (p : Pads) (r : ℕ) → Clean f → Electrical bench c z p r → Coupled f a c z p r
+attach f a c z p r good h =
+  (h.1,
+   λ low k. let q = h.2 low k in
+     (q.0,q.1,λ after. replace f (a k) c (z k) (p (k - 1)) (p k) good h.1 (q.2 after)),
+   λ high k. let q = h.3 high k in
+     (q.0,q.1,λ after. replace f (a k) c (z k) (p (k - 1)) (p k) good h.1 (q.2 after)))

@@ -43,6 +43,28 @@ This checks all 549 numeric strips, including the live 5.51s, using
 the digital colour levels as input. The other 117 strips include
 the G in GO, which the numeric reader doesn't recognize.
 
+## Meter the sound circuit
+
+Set `REPLAY_MIX=1` on the same run in a fresh directory.
+[The meter](mix.h) checks both sets of gates and latches on
+every half-colour sample. It compares each volume write to
+the nibble previously presented by the CPU. The counters
+start on the write that takes $8D from one to zero and stop
+just before the write taking $BA from 96 to 97. The probe
+changes no input and records only aggregate counts.
+
+    REPLAY_MIX=1 bash /project/hardware/replay/run.sh /rom /project /perfect6502 /Sim2600 /Gopher2600
+
+The script checks the observations against the natural-number
+table in [SoundFilm](../SoundFilm.antt). The histogram is an
+empirical input to the [mixer bill](../MIXER.md). The formal
+error bound on CPU reads holds for every volume sequence.
+To recheck an existing run, or test the aggregate format without
+a recording, use
+
+    uv run --offline --no-project python -B /project/hardware/replay/mix.py events
+    uv run --offline --no-project python -B /project/hardware/replay/test_mix.py
+
 ## Find the floating wires
 
 [islands.py](islands.py) searches every bit lane for the five

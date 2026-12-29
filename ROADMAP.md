@@ -14,6 +14,7 @@
 - [x] Prove [when a precharged bus can drive the ALU inputs high](hardware/CHARGE.md) from time, current and capacitance bounds.
 - [x] Check all five [charge-sharing patterns](hardware/ISLANDS.md) with bit operations and follow one bit from the carry flag to a RAM write.
 - [x] Trace [the clutch bit and its heat](hardware/CLUTCH.md) through three switches. Compare with the energy delivered to the decimal point.
+- [x] [Let the Atari hear itself](hardware/MIXER.md). Check whether current drawn by the sound output can change a CPU decision, and price the mixer for a 5.57 run.
 
 ## What I'd do next
 

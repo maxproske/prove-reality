@@ -15,7 +15,9 @@ gopher=$(realpath "$5")
 [[ $(git -C "$cpu" rev-parse HEAD) == 09fc542877a84318291aa42dab143a3e2c3db974 ]]
 [[ $(git -C "$gopher" rev-parse HEAD) == b0ed48a385d1148fb77b982c275ddb648f63a86e ]]
 uv run --no-project python "$src/prepare.py" "$cpu" "$tia"
-cc -O3 -Wno-macro-redefined -I"$cpu" -I. solver.c "$src/link.c" -o link
+meter=${REPLAY_MIX:-0}
+[[ $meter == 0 || $meter == 1 ]]
+cc -O3 -Wno-macro-redefined -DREPLAY_MIX="$meter" -I"$cpu" -I. solver.c "$src/link.c" -o link
 printf '#!/bin/sh\ntail -n 508\n' >inputs.sh
 chmod +x inputs.sh
 bash "$project/tools/timing.sh" "$rom" ./inputs.sh >keys
@@ -24,6 +26,9 @@ out=$PWD
 (cd "$gopher" && CGO_ENABLED=0 go run "$src/reference.go" "$rom" "$out/keys" "$out/frames")
 ./link "$rom" <keys >events 2>run.log
 tail -8 events
+if [[ $meter == 1 ]]; then
+    uv run --no-project python -B "$src/mix.py" events
+fi
 if grep -q 'max iterations' run.log; then cat run.log; exit 1; fi
 uv run --no-project python "$src/startup.py" "$rom" boot.bin
 uv run --no-project python "$src/opcodes.py" "$rom"

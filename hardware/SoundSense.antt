@@ -1,0 +1,64 @@
+-- A comparator can pick up either sign of the shared-rail drop.
+-- Allow every read to choose a different point of the audio
+-- history, including the instant of the worst disturbance.
+from RattleGenerated.Prelude use ℕ, Bool, true, false, ◌≡◌
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, 𝟘, 𝟙, In, whole, rat, ◌//◌, ◌*◌, ◌+◌, ◌≤◌, ◌≤±◌,
+  Trace, atom, lin, ◌&◌, ◌✕◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.SoundSeries use Width, Series, Running, limit
+from Rattle.dragster.crate.proofs.SoundCap use drop, ten
+from Rattle.dragster.crate.proofs.ChargeBench use bench, half
+from Rattle.dragster.crate.proofs.ChargeSense use Reading
+from Rattle.dragster.crate.proofs.Processor use Pads
+from reals.Field.FieldLaws use <_of_gap, mul-pos
+
+pub record Tap (t : Width) : Type 1 where
+  pub sample : ℕ
+  pub phase : ℝ
+  pub gain : ℝ
+  pub bias : ℝ
+  pub when : ℝ
+  pub trip : ℝ
+  pub local : In 𝟘 (t sample) phase
+  pub pickup : gain ≤± 𝟙
+  pub offset : bias ≤± rat (1 // 4)
+  pub clock : In bench.early bench.late when
+  pub threshold : In 𝟘 (whole 2) trip
+
+abbrev pub error : {t : Width} → Series t → Tap t → ℝ
+error f a = a.bias + a.gain * (f a.sample).value a.phase
+
+abbrev pub Clean : {t : Width} → Series t → Type 1
+Clean {t} f = (a : Tap t) → error f a ≤± rat (11 // 40)
+
+pub margin : (b : Pads) (r : ℝ) (t : Width) (f : Series t) →
+  In 𝟘 (rat (1 // 100)) r → Running b r t f → Clean f
+margin b r t f wire h a =
+  let d = limit b r drop t f (ten r wire) h a.sample a.phase a.local in
+  lin (a.offset & d & a.pickup ✕ d.0) (reify atom) unfold follows in tt
+
+-- Equality at the trip point is allowed to resolve either way.
+abbrev pub Compares : {t : Width} → Series t → Tap t → Trace bench.late → Bool → Type 0
+Compares f a x bit =
+  (bit ≡ false → x.value a.when + error f a ≤ a.trip) ×
+  (bit ≡ true → a.trip ≤ x.value a.when + error f a)
+
+pub read : {t : Width} (f : Series t) (a : Tap t) (x : Trace bench.late) (bit : Bool) →
+  Clean f → Compares f a x bit → Reading bench x bit
+read f a x bit h law = record {
+  when = a.when; trip = a.trip; error = error f a; tolerance = rat (11 // 40);
+  clock = a.clock;
+  threshold = lin a.threshold (reify atom) unfold follows in tt;
+  bounded = h a;
+  margin = <_of_gap _ _ (rat (1 // 2) * rat (1 // 2) * rat (1 // 2))
+    (mul-pos _ _ (mul-pos _ _ half half) half) (lin a.threshold (reify atom) unfold follows in tt);
+  low = law.0;
+  high = law.1;
+}
+
+pub robust : {t : Width} (f : Series t) (a : Tap t) (x : Trace bench.late) (bit : Bool) →
+  Clean f → bit ≡ true → bench.safe ≤ x.value a.when → Compares f a x bit
+robust f a x bit h one good =
+  (λ bad. absurd (grind_qf only (one,bad)),
+   λ on. lin (h a & good & a.threshold) (reify atom) unfold follows in tt)

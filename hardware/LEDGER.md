@@ -21,6 +21,27 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### Can the Atari hear itself?
+
+[SoundReport](SoundReport.antt) follows the two TIA volume
+registers out through eight pulldowns and back into the CPU
+read condition. [SoundDuet](SoundDuet.antt) gives a bad supply
+that can cross the threshold. [SoundPrice](SoundPrice.antt)
+uses the separate replay histogram in [the mixer](MIXER.md).
+
+All 1,115 inputs matched. Inventory SHA-256 was
+`cf1e46706413bb2b94c6f0653b7de2be700798023dcae2d6b0efcacc80e16b42`.
+An uncached native run checked 166,436 declarations in 1,142
+modules in 51.85 s. All 58 proof perturbations failed, then the
+restored files passed. The meter tests refused 46 malformed
+records or altered proof inputs. A second cold run with metering
+enabled gave the same keys, three raw captures, unmetered events
+and 333 reference images byte for byte. The usual 213,120 clock
+samples agreed. There were 12,848 differences outside the clocks.
+The stock build took 703 s, the CPU check 333 s
+(`all paths accepted`) and the screen check 451 s
+(`screen: proved`).
+
 ### Where do I park the Atari near a black hole?
 
 [HoleOrbit](HoleOrbit.antt) solves the circular clock equations.

@@ -9,6 +9,8 @@ route from continuous voltages to the same result.
 the carry flag through the ALU to an actual RAM write.
 [The clutch](CLUTCH.md) compares heat in the three pass devices
 with the energy delivered to one decimal point.
+[The mixer](MIXER.md) follows both audio channels into
+a shared supply and back into the CPU's read margin.
 [The raster proof](RASTER.md) retains the 320 original scalar levels
 for every selected score. [The beam proof](BEAM.md) gives a
 relativistic trajectory to each position on a model CRT.

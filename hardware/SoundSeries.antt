@@ -1,0 +1,66 @@
+-- The actual two banks at every TIA sample drive the common
+-- lead. Allow a different duration at each sample. Carry the
+-- capacitor voltage across all boundaries, even muted intervals.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use ℕ, ◌≡◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.SoundMeter use level, bounded
+from Rattle.dragster.crate.proofs.SoundLoad use
+  ℝ, ℝ_field, whole, 𝟘, In, ◌≤◌, Trace, Full, atom, lin
+unfoldable from Rattle.dragster.crate.proofs.SoundLoad use follows
+from Rattle.dragster.crate.proofs.SoundRC use Law, response, exists, unique
+from Rattle.dragster.crate.proofs.SoundCap use Budget, safe
+from reals.Field.Size use whole_mono, whole_nonneg
+from std.Path use sym, subst, ◌∙◌
+
+abbrev pub load : Pads → ℕ → ℝ
+load b i = whole (level (b i))
+
+pub range : (b : Pads) (i : ℕ) → Full (load b i)
+range b i = (whole_nonneg ℝ _,whole_mono ℝ _ _ (bounded (b i)))
+
+abbrev pub Width : Type 1
+Width = ℕ → ℝ
+
+abbrev pub Series : Width → Type 1
+Series t = (i : ℕ) → Trace (t i)
+
+abbrev pub Running : Pads → ℝ → (t : Width) → Series t → Type 1
+Running b r t f =
+  ((f 0).value 𝟘 ≡ 𝟘) ×
+  ((i : ℕ) → 𝟘 ≤ t i) ×
+  ((i : ℕ) → Law r (load b i) (f i)) ×
+  ((i : ℕ) → (f (suc i)).value 𝟘 ≡ (f i).value (t i))
+
+pub initial : (b : Pads) (r : ℝ) → 𝟘 ≤ r → Width → ℕ → ℝ
+initial b r pos t zero = 𝟘
+initial b r pos t (suc i) = (response {b = t i} r (load b i)
+  (initial b r pos t i) pos (range b i)).value (t i)
+
+abbrev pub line : (b : Pads) (r : ℝ) → 𝟘 ≤ r → (t : Width) → Series t
+line b r pos t i = response r (load b i) (initial b r pos t i) pos (range b i)
+
+pub run : (b : Pads) (r : ℝ) (pos : 𝟘 ≤ r) (t : Width) → ((i : ℕ) → 𝟘 ≤ t i) →
+  Running b r t (line b r pos t)
+unfolding initial
+run b r pos t times =
+  let step = λ (i : ℕ). exists (t i) r (load b i) (initial b r pos t i) pos (range b i) in
+  ((step 0).0,times,λ i. (step i).1,λ i. (step (suc i)).0)
+
+pub only : (b : Pads) (r : ℝ) (t : Width) (f g : Series t) → 𝟘 ≤ r →
+  Running b r t f → Running b r t g → (i : ℕ) (u : ℝ) → In 𝟘 (t i) u →
+  (f i).value u ≡ (g i).value u
+only b r t f g pos a c zero =
+  unique _ _ (f 0) (g 0) pos (range b 0) (a.2 0) (c.2 0) (a.0 ∙ sym c.0)
+only b r t f g pos a c (suc i) =
+  let last = only b r t f g pos a c i (t i) (lin (a.1 i) (reify atom) unfold follows in tt) in
+  unique _ _ (f (suc i)) (g (suc i)) pos (range b (suc i)) (a.2 (suc i)) (c.2 (suc i)) (a.3 i ∙ last ∙ sym (c.3 i))
+
+pub limit : (b : Pads) (r l : ℝ) (t : Width) (f : Series t) →
+  Budget r l → Running b r t f → (i : ℕ) (u : ℝ) → In 𝟘 (t i) u → In 𝟘 l ((f i).value u)
+limit b r l t f bound h zero =
+  safe _ _ _ (f 0) bound (range b 0) (h.2 0) (subst (In 𝟘 l) (sym h.0)
+    (lin bound.1 (reify atom) unfold follows in tt))
+limit b r l t f bound h (suc i) =
+  let last = limit b r l t f bound h i (t i) (lin (h.1 i) (reify atom) unfold follows in tt) in
+  safe _ _ _ (f (suc i)) bound (range b (suc i)) (h.2 (suc i)) (subst (In 𝟘 l) (sym (h.3 i)) last)

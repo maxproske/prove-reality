@@ -1,0 +1,67 @@
+-- Replace the read-error premise of ChargeSense by actual sample
+-- times, a coupling and a comparator on the combined signal.
+from RattleGenerated.Prelude use ℕ, Bool, ◌≡◌, true, false, refl, inl, inr
+from Rattle.engine.specs.Law use precharge
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.PrechargeLoads use row
+from Rattle.dragster.crate.proofs.ChargeLane use
+  front, back, sideA, sideB, Island, Loaded, Charged
+from Rattle.dragster.crate.proofs.RealTime use ℝ, ℝ_field, ◌≤◌
+from Rattle.dragster.crate.proofs.ChargeFlow use Motion
+from Rattle.dragster.crate.proofs.ChargeLayout use Caps, Layout, layout, present, keep
+from Rattle.dragster.crate.proofs.ChargeSense use Signals, Precharged, Physics, pad, sample, measured
+from Rattle.dragster.crate.proofs.ChargeBench use bench, rated
+from Rattle.dragster.crate.proofs.SoundSeries use Width, Series
+from Rattle.dragster.crate.proofs.SoundSense use Tap, Compares, Clean, read, robust
+from std.Path use subst, sym
+
+abbrev pub Probes : Width → Type 1
+Probes t = ℕ → Tap t
+
+abbrev pub Pickup : {t : Width} → Series t → Probes t → Caps → Signals bench → Wire → Wire → Type 1
+Pickup f a c z v w = w 943 ≡ false → (m : ℕ) → precharge m ≡ true →
+  Island w m → Loaded v w m → Charged v w m →
+  let r = row m in let p = pad w m (z r) in
+  Motion (present (layout c r) w m) p bench.conductance bench.leak bench.rail ×
+  Precharged bench w m p ×
+  (sideA w m ≡ true → Compares f (a r.0) p.left (w r.0)) ×
+  (front w m ≡ true → Compares f (a r.1) p.sb (w r.1)) ×
+  (back w m ≡ true → Compares f (a r.2) p.idb (w r.2)) ×
+  (sideB w m ≡ true → Compares f (a r.3) p.right (w r.3))
+
+pub recover : {t : Width} (f : Series t) (a : Probes t) (c : Caps)
+  (z : Signals bench) (v w : Wire) → Clean f → Pickup f a c z v w → Physics bench c z v w
+recover f a c z v w ok law off m hit island load old =
+  let q = law off m hit island load old in
+  let r = row m in let p = pad w m (z r) in
+  (q.0,q.1,
+   (λ on. read f (a r.0) p.left (w r.0) ok (q.2 on),
+    λ on. read f (a r.1) p.sb (w r.1) ok (q.3 on),
+    λ on. read f (a r.2) p.idb (w r.2) ok (q.4 on),
+    λ on. read f (a r.3) p.right (w r.3) ok (q.5 on)))
+
+pin : (c : ℝ) (b : Bool) → bench.small ≤ c → b ≡ true → bench.small ≤ keep b c
+pin c b h on = subst (λ x. bench.small ≤ keep x c) (sym on) h
+
+-- Conversely EVERY choice of phase, sign and bias works. The
+-- original charged paths themselves serve, with no adjustment
+-- to any CPU voltage, transistor control or sampled bit.
+pub replace : {t : Width} (f : Series t) (a : Probes t) (c : Caps)
+  (z : Signals bench) (v w : Wire) → Clean f → Layout bench c →
+  Physics bench c z v w → Pickup f a c z v w
+replace f a c z v w ok chip law off m hit island load old =
+  let q = law off m hit island load old in
+  let r = row m in let p = pad w m (z r) in let d = layout c r in
+  let fit = chip m hit in
+  let one = sample bench d w m p rated fit q in
+  let high = measured bench d w m p rated fit q.0 q.1 in
+  let left = a r.0 in let sb = a r.1 in let db = a r.2 in let right = a r.3 in
+  (q.0,q.1,
+   λ on. robust f left p.left (w r.0) ok (one r.0 (inl (refl,on)))
+     ((high left.when left.clock).0 (pin d.a (sideA w m) fit.0.0 on)),
+   λ on. robust f sb p.sb (w r.1) ok (one r.1 (inr (inl (refl,on))))
+     ((high sb.when sb.clock).1 (pin d.s (front w m) fit.0.1 on)),
+   λ on. robust f db p.idb (w r.2) ok (one r.2 (inr (inr (inl (refl,on)))))
+     ((high db.when db.clock).2 (pin d.d (back w m) fit.0.2 on)),
+   λ on. robust f right p.right (w r.3) ok (one r.3 (inr (inr (inr (refl,on)))))
+     ((high right.when right.clock).3 (pin d.b (sideB w m) fit.0.3 on)))

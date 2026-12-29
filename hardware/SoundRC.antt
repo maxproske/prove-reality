@@ -1,0 +1,86 @@
+-- Amount of supply droop in one constant-volume interval.
+-- Time is in units of R_lead C. Changing the capacitance and
+-- the sample length merely changes how far the solution runs.
+from Rattle.dragster.crate.proofs.SoundLoad use
+  ℝ, ℝ_field, 𝟘, 𝟙, In, neg, whole, ◌*◌, ◌+◌, ◌-◌, ◌≤◌,
+  Trace, scale, add, fixed, atom, lin, of_≡, to_≡, multiple, ◌&◌, ◌✕◌,
+  Full, shunt, current, Mix, circuit, solve, limited
+unfoldable from Rattle.dragster.crate.proofs.SoundLoad use follows
+from Rattle.dragster.crate.proofs.RealMotion use reciprocal, unit, sub
+from Rattle.dragster.crate.proofs.RealTime use ℝ_archimedean, ℝ_complete, exp, relax
+from reals.Analysis.Exp use exp-zero, exp_deriv
+from reals.Analysis.Deriv use after, scaled, identity, minus
+from std.Path use ◌≡◌, ap, ◌∙◌
+
+abbrev pub rate : ℝ → ℝ → ℝ
+rate r n = 𝟙 + r * shunt n
+
+abbrev pub dc : ℝ → ℝ → ℝ
+dc r n = whole 5 * r * shunt n * reciprocal (rate r n)
+
+pub fast : (r n : ℝ) → 𝟘 ≤ r → Full n → 𝟙 ≤ rate r n
+fast r n a b = lin (a ✕ (limited n b).0) (reify atom) unfold follows in tt
+
+pub fixed-point : (r n : ℝ) → 𝟘 ≤ r → Full n → rate r n * dc r n ≡ whole 5 * r * shunt n
+fixed-point r n a b = to_≡ (lin (multiple (whole 5 * r * shunt n)
+  (of_≡ (unit _ (fast r n a b)))) (reify atom) unfold follows in tt)
+
+-- The differential equation quantifies over the currents at that
+-- instant. There is no bound assumed on voltage or slope.
+abbrev pub Law : {b : ℝ} → ℝ → ℝ → Trace b → Type 1
+Law {b} r n f = (u : ℝ) → In 𝟘 b u →
+  (p i : ℝ) × Mix n (f.value u) p i × (f.slope u + f.value u ≡ r * i)
+
+pub equation : {b : ℝ} (r n : ℝ) (f : Trace b) → 𝟘 ≤ r → Full n → Law r n f →
+  (u : ℝ) → In 𝟘 b u → f.slope u + rate r n * f.value u ≡ rate r n * dc r n
+equation r n f a k law u h =
+  let m = law u h in
+  let eq = solve n (f.value u) m.0 m.1 k.0 m.2 in
+  to_≡ (lin (of_≡ m.3 & multiple r (of_≡ eq) & of_≡ (fixed-point r n a k))
+    (reify atom) unfold follows in tt)
+
+pub domain : (k b : ℝ) → 𝟘 ≤ k → (u : ℝ) → In 𝟘 b u → In (neg (k * b)) 𝟘 (neg (k * u))
+domain k b h u box = lin (h ✕ box) (reify atom) unfold follows in tt
+
+pub nonnegative : (r n : ℝ) → 𝟘 ≤ r → Full n → 𝟘 ≤ rate r n
+nonnegative r n a k = lin (fast r n a k) (reify atom) unfold follows in tt
+
+abbrev pub fall : {b : ℝ} (k : ℝ) → 𝟘 ≤ k → Trace b
+fall {b} k h = record {
+  value = λ u. exp (neg (k * u));
+  slope = λ u. exp (neg (k * u)) * neg (k * 𝟙);
+  smooth = after (exp_deriv (neg (k * b)) 𝟘) (minus (scaled k identity))
+    (domain k b h);
+}
+
+abbrev pub response : {b : ℝ} (r n start : ℝ) → 𝟘 ≤ r → Full n → Trace b
+response r n start a k = add (fixed (dc r n))
+  (scale (start - dc r n) (fall (rate r n) (nonnegative r n a k)))
+
+pub exists : (b r n start : ℝ) (a : 𝟘 ≤ r) (k : Full n) →
+  let f = response {b = b} r n start a k in (f.value 𝟘 ≡ start) × Law r n f
+exists b r n start a k =
+  let f = response {b = b} r n start a k in
+  let zero : neg (rate r n * 𝟘) ≡ 𝟘 = to_≡ (lin tt (reify atom) unfold follows in tt) in
+  let one = ap exp zero ∙ exp-zero in
+  (to_≡ (lin (multiple (start - dc r n) (of_≡ one)) (reify atom) unfold follows in tt),
+   λ u h.
+     let v = f.value u in let i = current n v in
+     (whole 5 - v - i,i,circuit n v k.0,
+      to_≡ (lin (of_≡ (fixed-point r n a k)) (reify atom) unfold follows in tt)))
+
+pub unique : {b : ℝ} (r n : ℝ) (f g : Trace b) → 𝟘 ≤ r → Full n →
+  Law r n f → Law r n g → f.value 𝟘 ≡ g.value 𝟘 →
+  (t : ℝ) → In 𝟘 b t → f.value t ≡ g.value t
+unique {b} r n f g a k l m start t h =
+  let up : (v w : Trace b) → Law r n v → Law r n w → v.value 𝟘 ≤ w.value 𝟘 → v.value t ≤ w.value t =
+    λ v w first last init.
+      let step = relax (sub v w) (rate r n) 𝟘 𝟘
+        (lin (fast r n a k) (reify atom) unfold follows in tt)
+        (lin init (reify atom) unfold follows in tt)
+        (λ u h. lin (of_≡ (equation r n v a k first u h) & of_≡ (equation r n w a k last u h))
+          (reify atom) unfold follows in tt) t h in
+      lin step (reify atom) unfold follows in tt in
+  to_≡ (lin (up f g l m (lin (of_≡ start) (reify atom) unfold follows in tt) &
+             up g f m l (lin (of_≡ start) (reify atom) unfold follows in tt))
+    (reify atom) unfold follows in tt)

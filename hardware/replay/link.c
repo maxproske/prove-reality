@@ -59,6 +59,9 @@ static nodenum_t db[] = {PAD_DB0, PAD_DB1, PAD_DB2, PAD_DB3,
 static unsigned char ram[128], cart[2048], keys[509];
 static int loads, anchors, last_load, min_gap, wraps, collisions;
 static int ticks, edge = 1024, divider = 1024, frame, ins, waits, active;
+#if REPLAY_MIX
+#include "mix.h"
+#endif
 static int readByte(int a) {
   if (a & 4096)
     return cart[a & 2047];
@@ -258,8 +261,14 @@ int main(int argc, char **argv) {
               (k == 58 && ram[k] < 97 && d >= 97) || (k == 82 && !ram[k] && d))
             printf("event %d %d %02x %02x %02x\n", frame, ticks, k + 128,
                    ram[k], d);
+#if REPLAY_MIX
+          mix_ram(k, ram[k], d);
+#endif
           ram[k] = d;
         } else if (!(a & 128)) {
+#if REPLAY_MIX
+          mix_bus(a, d);
+#endif
           writeNodes(s, 8, db, d);
           if (a % 64 == 0 && (d & 2)) {
             frame++;
@@ -338,6 +347,9 @@ int main(int argc, char **argv) {
       assert(fclose(boot) == 0);
       fprintf(stderr, "reset capture complete\n");
     }
+#if REPLAY_MIX
+    mix_sample();
+#endif
     last = ph;
     if (nc > boot_end && rd(CLK0) && nc - boot_end >= 3550000) {
       int color = rd(COLCNT_T0) + 2 * rd(COLCNT_T1) + 4 * rd(COLCNT_T2) +
@@ -345,6 +357,9 @@ int main(int argc, char **argv) {
       fputc((rd(BL_lowCtrl) << 7) | (color << 3) | lum(), output);
     }
   }
+#if REPLAY_MIX
+  mix_report();
+#endif
   printf("loads %d anchors %d minimum %d late_reads %d collisions %d\n", loads,
          anchors, min_gap, wraps, collisions);
   assert(min_gap >= 262 * 76);

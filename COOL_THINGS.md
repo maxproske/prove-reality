@@ -3,6 +3,7 @@
 - [The CPU asked the fire button for its next instruction](#the-cpu-asked-the-fire-button-for-its-next-instruction)
 - [How does the Atari write a one by turning a switch off?](#how-does-the-atari-write-a-one-by-turning-a-switch-off)
 - [How many clutches to draw a decimal point?](#how-many-clutches-to-draw-a-decimal-point)
+- [Can the Atari hear itself?](#can-the-atari-hear-itself)
 - [How long does a zero take to become a one and then forget?](#how-long-does-a-zero-take-to-become-a-one-and-then-forget)
 - [Can you make Dragster run your own code?](#can-you-make-dragster-run-your-own-code)
 - [The decimal point is a ball](#the-decimal-point-is-a-ball)
@@ -101,6 +102,24 @@ times** that much energy at the glass.
 
 That meter misses most of the Atari. It doesn't even count the
 energy it took to charge the wires in the first place.
+
+## Can the Atari hear itself?
+
+I let the sound of the engine interfere with the CPU.
+
+In the [shared supply experiment](hardware/MIXER.md), I can
+play both channels at maximum volume, let every input on the
+ALU pick the worst possible moment to listen, and still get the
+same picture.
+
+Give it a sufficiently terrible power supply and something
+interesting happens. With either channel at full volume I read
+a one. With both at full volume I read a zero. Same capacitor,
+same time, same voltmeter.
+
+The two audio outputs and their shared resistor got through
+**at least 80,296 decimal points** worth of energy in one
+5.57 run.
 
 ## How long does a zero take to become a one and then forget?
 
