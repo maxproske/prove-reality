@@ -1,0 +1,103 @@
+-- Reassemble the low-clock components before the carry network
+-- and accumulator inverters are finished. The continuation chooses
+-- full retention even at the input aperture. Other legal choices
+-- are covered by the independent test of proposed histories.
+from RattleGenerated.Prelude use
+  ℕ, List, true, false, inl, inr, refl, ◌≡◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use live, inside, Settled
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.engine.specs.Law use terminal
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.crate.proofs.OverflowGate use Local, lookup
+from Rattle.dragster.crate.proofs.CpuHints use Site
+from Rattle.dragster.crate.proofs.CpuSheet use bounded
+from Rattle.dragster.crate.proofs.CpuResolve use sound
+from Rattle.dragster.crate.proofs.CpuSlice use Dark
+from Rattle.dragster.crate.proofs.CpuPair use On
+from Rattle.dragster.crate.proofs.CpuPredicted use mask
+from Rattle.dragster.crate.proofs.CpuParts use
+  direct, group, extra, plain, unlisted, seed
+from Rattle.dragster.crate.proofs.CpuCase use Output
+from Rattle.dragster.crate.proofs.CpuBias use
+  level, accept as retain, terminal-row, loads-on, ordinary
+from Rattle.dragster.crate.proofs.CpuLow use Phase, accept as clocks
+from Rattle.dragster.crate.proofs.CpuPlates use plate, accept as stored
+from Rattle.dragster.crate.proofs.CpuMask use index-group, same
+from Rattle.dragster.crate.proofs.CpuIndices use apply as xy, accept as registers
+from Rattle.dragster.crate.proofs.CpuAccumulator use group as cells, apply as ac
+from Rattle.dragster.crate.proofs.CpuOverlap use backup
+from Rattle.dragster.crate.proofs.CpuPout use
+  group as status, accept as port, apply as output
+from Rattle.dragster.crate.proofs.CpuPoutGate use Command, enabled, controls, Rows
+from Rattle.dragster.crate.proofs.AluRunning use gate
+from Rattle.dragster.crate.proofs.PrechargeLoads use Loads
+
+abbrev pub Bare : List ℕ → Wire → Wire → Type 0
+Bare o v w = (i : ℕ) → group o i ≡ false → Local v w i
+
+pub base : (o : List ℕ) (v x w : Wire) → Phase w → Dark (mask o) w →
+  Output o v x w → Bare o v w × Loads v w
+base o v x w clk dark h =
+  let rule = h.0.2 dark clk.0 in
+  let bus : (i : ℕ) → terminal i ≡ true → status i ≡ false = λ i hit.
+    grind_qf only hit in
+  ((λ i away.
+     let local = rule i away in
+     (λ live-bit. sound switches 1725 true v w i (level true v x w i) bounded (local live-bit),
+      retain true v x w i clk.0 clk.1 (plain o i away).0 local)),
+   loads-on v x w (λ i hit. rule i (unlisted o i (terminal-row i hit) (bus i hit))))
+
+pub lanes : (o : List ℕ) (v x w : Wire) → Phase w → Dark (mask o) w →
+  Output o v x w → On index-group (xy true v x) w × On cells (ac v (backup x)) w
+lanes o v x w clk dark h =
+  let done = same o w clk.0 (λ i hit. dark i (grind_qf only hit)) in
+  ((λ i here. ap (λ u. xy true v x u i) (sym done) ∙ h.1.2 i here),
+    λ i here. ap (λ u. ac v (backup x) u i) (sym done) ∙ h.1.3 i here)
+
+read : (o : List ℕ) (v w : Wire) → Bare o v w → Rows v w
+read o v w law =
+  let pin = λ (i : ℕ) (normal : ordinary i ≡ true) (away : status i ≡ false)
+    (alive : live (switches i).0 ≡ true). (law i (unlisted o i normal away)).0 alive in
+  lookup (λ i. Settled switches v w i) controls
+    (pin 1042 refl refl refl,(pin 507 refl refl refl,(pin 755 refl refl refl,
+    (pin 781 refl refl refl,(pin 1111 refl refl refl,(pin 754 refl refl refl,refl))))))
+
+pub status-bits : (o : List ℕ) (v w : Wire) → Phase w → Command w →
+  (inside 1042 o ≡ false → w 1042 ≡ true) → Bare o v w →
+  On (extra o) output w → (i : ℕ) → extra o i ≡ true → Site v w i
+status-bits o v w ph cmd live-port bare law i hit =
+  let off : inside 1042 o ≡ false = grind_qf only hit in
+  let safe = enabled v w (read o v w bare) cmd (live-port off) in
+  port v w ph.0 ph.1 safe (λ j present. law j (grind_qf only (off,present)))
+    i (grind_qf only hit)
+
+-- These are the raw keeper lists, including all sixteen input rows.
+abbrev pub Outside : Wire → Wire → Type 0
+Outside v w = (i : ℕ) → gate i ≡ false → cells i ≡ false → Local v w i
+
+weaken : (v w : Wire) (i : ℕ) → Site v w i → Local v w i
+weaken v w i h = (λ _. h.0,h.1)
+
+pub outside : (o : List ℕ) (v x w : Wire) → x 1171 ≡ false →
+  Phase w → Dark (mask o) w → Command w →
+  (inside 1042 o ≡ false → w 1042 ≡ true) → Output o v x w →
+  Outside v w × On cells (ac v (backup x)) w × Loads v w
+outside o v x w low ph dark cmd live-port h =
+  let independent = base o v x w ph dark h in
+  let status-law = status-bits o v w ph cmd live-port independent.0 h.1.5 in
+  let reset = clocks true v x w (h.0.1 1171 refl ∙ low) h.1.0 in
+  let file = lanes o v x w ph dark h in
+  let pair = registers true v x w ph.0 file.0 in
+  ((λ i away ignored.
+    elim (either (direct i)) [
+      inl active ↦ weaken v w i (reset i active)
+    | inr a ↦ elim (either (plate i)) [
+        inl active ↦ weaken v w i (stored false v (seed x) w ph.0 i active refl (h.1.1 i active))
+      | inr b ↦ elim (either (index-group i)) [
+          inl active ↦ weaken v w i (pair i active)
+        | inr c ↦ elim (either (extra o i)) [
+            inl active ↦ weaken v w i (status-law i active)
+          | inr d ↦ independent.0 i (grind_qf only (away,ignored,a,b,c,d)) ] ] ] ]),
+    file.1,independent.1)

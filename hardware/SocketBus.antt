@@ -39,6 +39,18 @@ Socket rom cpu initial = (t : ℕ) →
   let v = pin cpu (t + 1) in v 1156 ≡ true → v 89 ≡ true →
   Drives rom (memory cpu initial t) v
 
+-- The power-on sequence consumes only cartridge data. No RAM row
+-- need supply a fixed value until that row has actually been written.
+abbrev pub Card : List ℕ → Pads → Type 0
+Card rom cpu = (t : ℕ) →
+  let v = pin cpu (t + 1) in v 1156 ≡ true → v 89 ≡ true →
+  v 1237 ≡ true → DataPins v (get_or rom (offset v) 0)
+
+abbrev pub Since : List ℕ → Pads → Ram → ℕ → Type 0
+Since rom cpu initial start = (t : ℕ) → start ≤ t →
+  let v = pin cpu (t + 1) in v 1156 ≡ true → v 89 ≡ true →
+  Drives rom (memory cpu initial t) v
+
 pub writing : (cpu : Pads) (initial : Ram) (t a byte : ℕ) →
   Store (pin cpu (t + 1)) a byte →
   memory cpu initial (t + 1) ≡ change (memory cpu initial t) a byte
@@ -81,17 +93,23 @@ driven rom m v a h addr =
   let byte : pad-byte v < 256 = grind_qf in
   grind_qf only (cart,mem,byte)
 
+pub reading-since : (rom : List ℕ) (cpu : Pads) (initial : Ram) →
+  (m : Ram) (t w a : ℕ) → Since rom cpu initial t → m ≡ memory cpu initial t → Read cpu t w a →
+  (response rom m a (pin cpu (t + w + 1)) ≡ pad-byte (pin cpu (t + w + 1))) ×
+  (m ≡ memory cpu initial (t + w + 1))
+reading-since rom cpu initial m t w a socket old h =
+  let v = pin cpu (t + w + 1) in
+  let same = held cpu initial t w (λ j lt. (h.0 j lt).0) in
+  let wires = socket (t + w) omega h.1 h.2 in
+  (driven rom m v a (subst (λ x. Drives rom x v) (same ∙ sym old) wires) h.3,
+   old ∙ sym same ∙ sym (held cpu initial (t + w) 1 (λ j lt.
+     ap (λ k. pin cpu k 1156) (omega only lt) ∙ h.1)))
+
 pub reading : (rom : List ℕ) (cpu : Pads) (initial : Ram) → Socket rom cpu initial →
   (m : Ram) (t w a : ℕ) → m ≡ memory cpu initial t → Read cpu t w a →
   (response rom m a (pin cpu (t + w + 1)) ≡ pad-byte (pin cpu (t + w + 1))) ×
   (m ≡ memory cpu initial (t + w + 1))
-reading rom cpu initial socket m t w a old h =
-  let v = pin cpu (t + w + 1) in
-  let same = held cpu initial t w (λ j lt. (h.0 j lt).0) in
-  let wires = socket (t + w) h.1 h.2 in
-  (driven rom m v a (subst (λ x. Drives rom x v) (same ∙ sym old) wires) h.3,
-   old ∙ sym same ∙ sym (held cpu initial (t + w) 1 (λ j lt.
-     ap (λ k. pin cpu k 1156) (omega only lt) ∙ h.1)))
+reading rom cpu initial socket m t w a = reading-since rom cpu initial m t w a (λ j _. socket j)
 
 abbrev pub samples : Pads → Inputs
 samples cpu = record {

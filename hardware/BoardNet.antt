@@ -1,0 +1,312 @@
+-- The board table names die pads, with no access to game state,
+-- acquisition time, CPU instructions or the contents of memory.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, [], ◌∷◌, ⊤, true, false, not, leb, ◌+◌, ◌*◌, ◌-◌,
+  ◌≤◌, ◌<◌, ◌≡◌, ◌&&◌, ◌||◌
+from native.List use get_or
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.specs.Ntsc use tia
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Ready use pads
+from Rattle.dragster.crate.proofs.IoSelect use chips
+from Rattle.dragster.crate.proofs.Coupling use Wires
+from Rattle.dragster.crate.proofs.BoardContact use Cable as Pins
+from Rattle.dragster.crate.proofs.Wsync use Feedback
+from Rattle.dragster.crate.proofs.PadNet use Switches, ports, video
+from Rattle.dragster.crate.proofs.ResetBoard use Board
+
+-- The two chips are sampled after their respective clock edges.
+-- A return from the TIA to the CPU is in the same numbered sample.
+-- A CPU drive reaches the TIA in the following sample.
+pub data Lead : Type 0 where
+  absent : Lead
+  input : ℕ → ℕ → Lead
+  interrupt : ℕ → ℕ → Lead
+  rdy : ℕ → ℕ → Lead
+  strap : ℕ → ℕ → Lead
+  clock : ℕ → ℕ → Lead
+  select : ℕ → ℕ → Lead
+  address : ℕ → ℕ → Lead
+  direction : ℕ → ℕ → Lead
+  data-bit : ℕ → ℕ → Lead
+  steady : ℕ → Lead
+
+-- VSS, IRQ, NMI, PH0, RDY, CLK2, fixed chip selects, AB0..AB5,
+-- AB7, AB12, R/W, DB0..DB7, SO. Every fixed level uses a die rail.
+-- Node 1672 is the quiescent SO input on this package.
+-- Interrupt straps and SO stability start on a RES high with phase 2
+-- off, or at the second consecutive RES high, whichever comes first.
+abbrev pub traces : List Lead
+traces = [
+  input 558 2229, interrupt 103 1756, interrupt 1297 1756,
+  input 1171 1123, rdy 89 769, clock 124 421,
+  strap 955 1756, strap 21 2229,
+  address 1824 268, address 1088 451, address 52 1340,
+  address 1144 211, address 2259 435, address 1156 736,
+  select 1174 1493, select 1093 1237, direction 646 1156,
+  data-bit 1160 1005, data-bit 1577 82, data-bit 1841 945,
+  data-bit 64 650, data-bit 2079 1393, data-bit 1647 175,
+  data-bit 2571 1591, data-bit 1427 1349,
+  steady 1672 ]
+
+-- The first observed high need not have been preceded by a low.
+-- Leave address, direction and data unconstrained until the first low.
+abbrev pub Off : Pads → ℕ → Type 0
+Off c i = (j : ℕ) × (1 ≤ j) × (j ≤ i) × (c j 421 ≡ false)
+
+-- The falling PHI2 edge is the only sampling instant for the bus.
+abbrev pub Fall : Pads → ℕ → Type 0
+Fall c i = Off c i × (c i 421 ≡ true) × (c (i + 1) 421 ≡ false)
+
+abbrev write : Wire → Bool
+write v = not (v 646 || v 1174 || v 1093) && v 955 && not (v 21)
+
+abbrev pub awake : Pads → ℕ → Bool
+awake c i = c (i - 1) 159 || not (c i 943)
+
+abbrev pub transfer : Pads → Pads → ℕ → Lead → Type 0
+transfer b c i absent = ⊤
+transfer b c i (steady d) =
+  (k : ℕ) → 0 < i → awake c i ≡ true → c i 159 ≡ true → c (i + k) 159 ≡ true → c (i + k) d ≡ c i d
+transfer b c i (input d s) = c i d ≡ b i s
+transfer b c i (interrupt d s) = 0 < i → awake c i ≡ true → c i 159 ≡ true → c i d ≡ b i s
+transfer b c i (rdy d s) = Fall c i → c i d ≡ b i s
+transfer b c i (strap d s) =
+  b i 124 ≡ true → b (i + 1) 124 ≡ false → b i 646 ≡ false → b i d ≡ b i s
+transfer b c i (clock d s) = b (i + 1) d ≡ c i s
+transfer b c i (direction d s) =
+  Fall c i → b (i + 1) d ≡ c i s
+transfer b c i (select d s) =
+  Fall c i → c i 1156 ≡ false → b (i + 1) d ≡ c i s
+transfer b c i (address d s) =
+  Fall c i → write (b (i + 1)) ≡ true → b (i + 1) d ≡ c i s
+transfer b c i (data-bit d s) =
+  Fall c i → write (b (i + 1)) ≡ true → b (i + 1) d ≡ c i s
+
+abbrev pub Wiring : Pads → Pads → Type 0
+Wiring b c = (i n : ℕ) → transfer b c i (get_or traces n absent)
+
+-- The preceding contact law also constrained the very first RES high.
+abbrev first : Pads → Pads → ℕ → Lead → Type 0
+first b c i (steady d) =
+  (k : ℕ) → 0 < i → c i 159 ≡ true → c (i + k) 159 ≡ true → c (i + k) d ≡ c i d
+first b c i (interrupt d s) = 0 < i → c i 159 ≡ true → c i d ≡ b i s
+first b c i r = transfer b c i r
+
+scope : (b c : Pads) (i : ℕ) (r : Lead) → first b c i r → transfer b c i r
+scope b c i (steady d) old = λ k lo _. old k lo
+scope b c i (interrupt d s) old = λ lo _. old lo
+scope b c i (input d s) old = old
+scope b c i (rdy d s) old = old
+scope b c i (strap d s) old = old
+scope b c i (clock d s) old = old
+scope b c i (select d s) old = old
+scope b c i (address d s) old = old
+scope b c i (direction d s) old = old
+scope b c i (data-bit d s) old = old
+scope b c i absent old = old
+
+pub from-first : (b c : Pads) →
+  ((i n : ℕ) → first b c i (get_or traces n absent)) → Wiring b c
+from-first b c old i n = scope b c i (get_or traces n absent) (old i n)
+
+-- The previous wiring required RDY, interrupt and select straps
+-- even on samples outside the respective apertures.
+abbrev incoming : Pads → Pads → ℕ → Lead → Type 0
+incoming b c i (interrupt d s) = c i d ≡ b i s
+incoming b c i (rdy d s) = c i d ≡ b i s
+incoming b c i (strap d s) = b i d ≡ b i s
+incoming b c i line = first b c i line
+
+restricted : (b c : Pads) (i : ℕ) (r : Lead) →
+  incoming b c i r → transfer b c i r
+restricted b c i (interrupt d s) old = λ _ _ _. old
+restricted b c i (rdy d s) old = λ _. old
+restricted b c i (strap d s) old = λ _ _ _. old
+restricted b c i (select d s) old = old
+restricted b c i (address d s) old = old
+restricted b c i (direction d s) old = old
+restricted b c i (data-bit d s) old = old
+restricted b c i absent old = old
+restricted b c i (steady d) old = λ k lo _. old k lo
+restricted b c i (input d s) old = old
+restricted b c i (clock d s) old = old
+
+pub from-edge : (b c : Pads) →
+  ((i n : ℕ) → incoming b c i (get_or traces n absent)) → Wiring b c
+from-edge b c old i n = restricted b c i (get_or traces n absent) (old i n)
+
+-- Retain the earlier contact relation as an inclusion theorem. It
+-- coupled the address for every high and supplied direction and data
+-- for each qualified high after the first observed low.
+abbrev earlier : Pads → Pads → ℕ → Lead → Type 0
+earlier b c i (select d s) = b (i + 1) 124 ≡ true → b (i + 1) d ≡ c i s
+earlier b c i (address d s) = b (i + 1) 124 ≡ true → b (i + 1) d ≡ c i s
+earlier b c i (direction d s) =
+  Off c i → b (i + 1) 124 ≡ true → b (i + 1) d ≡ c i s
+earlier b c i (data-bit d s) =
+  Off c i → b (i + 1) 124 ≡ true → write (b (i + 1)) ≡ true → b (i + 1) d ≡ c i s
+earlier b c i line = incoming b c i line
+
+sample : (b c : Pads) (i : ℕ) (r : Lead) → b (i + 1) 124 ≡ c i 421 →
+  earlier b c i r → incoming b c i r
+sample b c i (select d s) clk old = λ edge _. old (clk ∙ edge.1)
+sample b c i (address d s) clk old = λ edge _. old (clk ∙ edge.1)
+sample b c i (direction d s) clk old = λ edge. old edge.0 (clk ∙ edge.1)
+sample b c i (data-bit d s) clk old = λ edge. old edge.0 (clk ∙ edge.1)
+sample b c i absent clk old = old
+sample b c i (steady d) clk old = old
+sample b c i (interrupt d s) clk old = old
+sample b c i (rdy d s) clk old = old
+sample b c i (input d s) clk old = old
+sample b c i (strap d s) clk old = old
+sample b c i (clock d s) clk old = old
+
+pub from-high : (b c : Pads) →
+  ((i n : ℕ) → earlier b c i (get_or traces n absent)) → Wiring b c
+from-high b c old = from-edge b c (λ i n. sample b c i (get_or traces n absent) (old i 5) (old i n))
+
+pub leads : (b c : Pads) → Chip b → Wiring b c → (i : ℕ) →
+  (c i 558 ≡ false) × (c i 1171 ≡ b i 1123) × (b (i + 1) 124 ≡ c i 421)
+leads b c net h i = (h i 0 ∙ (net i 2229).0,h i 3,h i 5)
+
+pub interrupts : (b c : Pads) → Chip b → Wiring b c → (i : ℕ) →
+  0 < i → c (i - 1) 159 ≡ true → c i 159 ≡ true → (c i 103 ≡ true) × (c i 1297 ≡ true)
+interrupts b c net h i pos prior high =
+  (h i 1 pos (grind_qf only prior) high ∙ (net i 1756).0,h i 2 pos (grind_qf only prior) high ∙ (net i 1756).0)
+
+pub overflow : (b c : Pads) → Wiring b c → (r i : ℕ) →
+  0 < r → r ≤ i → c (r - 1) 159 ≡ true → c r 159 ≡ true → c i 159 ≡ true → c i 1672 ≡ c r 1672
+overflow b c h r i pos le prior up on =
+  let same : c (r + (i - r)) ≡ c i = ap c (omega only le) in
+  sym (ap (λ v. v 1672) same) ∙ h r 25 (i - r) pos (grind_qf only prior) up (ap (λ v. v 159) same ∙ on)
+
+-- A level stable from sample zero also satisfies the restricted contact.
+abbrev former : Pads → Pads → ℕ → Lead → Type 0
+former b c i (steady d) = (k : ℕ) → c (i + k) d ≡ c i d
+former b c i l = earlier b c i l
+
+release : (b c : Pads) (i : ℕ) (r : Lead) → former b c i r → earlier b c i r
+release b c i (steady d) h = λ k _ _ _. h k
+release b c i absent h = h
+release b c i (rdy d s) h = h
+release b c i (interrupt d s) h = h
+release b c i (input d s) h = h
+release b c i (strap d s) h = h
+release b c i (clock d s) h = h
+release b c i (select d s) h = h
+release b c i (address d s) h = h
+release b c i (direction d s) h = h
+release b c i (data-bit d s) h = h
+
+pub from-steady : (b c : Pads) →
+  ((i n : ℕ) → former b c i (get_or traces n absent)) → Wiring b c
+from-steady b c old = from-high b c (λ i n. release b c i (get_or traces n absent) (old i n))
+
+-- Every history satisfying the old VSS connection is still covered.
+abbrev grounded : Lead → Lead
+grounded (steady d) = input d 2229
+grounded l = l
+
+include : (b c : Pads) (r : Lead) → Chip b →
+  ((i : ℕ) → earlier b c i (grounded r)) → (i : ℕ) → earlier b c i r
+include b c (steady d) net old = λ i k _ _ _.
+  old (i + k) ∙ (net (i + k) 2229).0 ∙ sym (old i ∙ (net i 2229).0)
+include b c absent net old = old
+include b c (rdy d s) net old = old
+include b c (interrupt d s) net old = old
+include b c (input d s) net old = old
+include b c (strap d s) net old = old
+include b c (clock d s) net old = old
+include b c (select d s) net old = old
+include b c (address d s) net old = old
+include b c (direction d s) net old = old
+include b c (data-bit d s) net old = old
+
+pub from-low : (b c : Pads) → Chip b →
+  ((i n : ℕ) → earlier b c i (grounded (get_or traces n absent))) → Wiring b c
+from-low b c net old = from-high b c (λ i n. include b c (get_or traces n absent) net (λ j. old j n) i)
+
+pub address-zero : (b c : Pads) → Wiring b c → (i : ℕ) →
+  Fall c i → write (b (i + 1)) ≡ true → b (i + 1) 1824 ≡ c i 268
+address-zero b c h i = h i 8
+
+pub read-write : (b c : Pads) → Wiring b c → (i : ℕ) →
+  Off c i → c i 421 ≡ true → c (i + 1) 421 ≡ false → b (i + 1) 646 ≡ c i 1156
+read-write b c h i off high fall = h i 16 (off,high,fall)
+
+abbrev Link : Wire → Wire → Type 0
+Link v p =
+  (p 646 ≡ v 1156) ×
+  (v 1156 ≡ false → (v 1493 ≡ false → p 1093 ≡ v 1237) ×
+    (p 1174 ≡ v 1493) × (tia (pads v) ≡ true → Pins v p))
+
+bus : (b c : Pads) → Chip b → Wiring b c → (i : ℕ) →
+  Fall c i → Link (c i) (b (i + 1))
+bus b c net h i edge =
+  let p = b (i + 1) in let v = c i in
+  let rw = h i 16 edge in
+  let high = h i 5 ∙ edge.1 in
+  let low = h (i + 1) 5 ∙ edge.2 in
+  (rw,λ store.
+    let hi : p 955 ≡ true = h (i + 1) 6 high low (rw ∙ store) ∙ (net (i + 1) 1756).0 in
+    let lo : p 21 ≡ false = h (i + 1) 7 high low (rw ∙ store) ∙ (net (i + 1) 2229).0 in
+    let a = h i 14 edge store in let d = h i 15 edge store in
+    (λ _. d,a,λ selected.
+    let gate : write p ≡ true = grind_qf only (store,rw,a,d,hi,lo,selected,(chips v).1) in
+    (h i 8 edge gate,h i 9 edge gate,h i 10 edge gate,h i 11 edge gate,h i 12 edge gate,h i 13 edge gate,
+     d,hi,lo,a,rw,h i 17 edge gate,h i 18 edge gate,h i 19 edge gate,
+     h i 20 edge gate,h i 21 edge gate,h i 22 edge gate,h i 23 edge gate,h i 24 edge gate)))
+
+abbrev pub cut : Pads → ℕ → Pads
+cut b s i = b (s + i)
+
+pub mounted : (b c : Pads) (s : ℕ) → Chip b → Wiring b c → Off c s →
+  ((n : ℕ) → let i = s + (6 * n + 3) in (c i 421 ≡ true) × (c (i + 1) 421 ≡ false)) →
+  Switches (cut b s) → Board (cut b s) (cut c s)
+mounted b c s net h ready samples cells =
+  let u = cut b s in let v = cut c s in
+  let wires : Wires u v = λ i high fall.
+    let off : Off c (s + i) = (ready.0,ready.1,omega only ready.2,ready.3) in
+    subst (Link (v i)) (ap b omega) (bus b c net h (s + i) (off,high,ap (λ j. c j 421) omega ∙ fall)) in
+  let feedback : (n : ℕ) → Feedback u v n = λ n.
+    let off : Off c (s + (6 * n + 3)) = (ready.0,ready.1,omega only ready.2,ready.3) in
+    (h (s + (6 * n + 3)) 4 (off,(samples n).0,(samples n).1),λ j lo hi.
+     let past : u (j + 1 - 1) ≡ u j = ap u omega in
+     let active : leb 4 (j + 1) ≡ true = grind only lo in
+     grind_qf only (active,cells 1482 (j + 1) omega,ap (λ v. v 1482) past)) in
+  (ports u cells,wires,feedback,video u cells)
+
+-- Once the clock has gone low in a suffix, it has also done so in
+-- the original history. The argument does not reset the pin levels.
+prior : (c : Pads) (s i : ℕ) → Off (cut c s) i → Off c (s + i)
+prior c s i h = (s + h.0,omega only h.1,omega only h.2,h.3)
+
+past : (c : Pads) (s i : ℕ) → Fall (cut c s) i → Fall c (s + i)
+past c s i edge = (prior c s i edge.0,edge.1,ap (λ j. c j 421) omega ∙ edge.2)
+
+move : (b c : Pads) (s i : ℕ) (r : Lead) →
+  transfer b c (s + i) r → transfer (cut b s) (cut c s) i r
+move b c s i absent h = h
+move b c s i (steady d) h = λ k pos prior up on.
+  ap (λ j. c j d) omega ∙ h k (omega only pos)
+    (ap (λ j. c j 159 || not (c (s + i) 943)) (omega only pos) ∙ prior) up (ap (λ j. c j 159) omega ∙ on)
+move b c s i (input d n) h = h
+move b c s i (rdy d n) h = λ edge. h (past c s i edge)
+move b c s i (interrupt d n) h = λ pos prior.
+  h (omega only pos) (ap (λ j. c j 159 || not (c (s + i) 943)) (omega only pos) ∙ prior)
+move b c s i (strap d n) h = λ up down. h up (ap (λ j. b j 124) omega ∙ down)
+move b c s i (clock d n) h = ap (λ j. b j d) omega ∙ h
+move b c s i (select d n) h = λ edge store.
+  ap (λ j. b j d) omega ∙ h (past c s i edge) store
+move b c s i (direction d n) h = λ edge.
+  ap (λ j. b j d) omega ∙ h (past c s i edge)
+move b c s i (address d n) h = λ edge drive.
+  ap (λ j. b j d) omega ∙ h (past c s i edge) (ap (λ j. write (b j)) omega ∙ drive)
+move b c s i (data-bit d n) h = λ edge drive.
+  ap (λ j. b j d) omega ∙ h (past c s i edge) (ap (λ j. write (b j)) omega ∙ drive)
+
+pub suffix : (b c : Pads) (s : ℕ) → Wiring b c → Wiring (cut b s) (cut c s)
+suffix b c s h i n = move b c s i (get_or traces n absent) (h (s + i) n)

@@ -1,0 +1,73 @@
+-- The decoded picture and the finite finish test apply to the same
+-- histories, on every release delay and every receiver setting.
+from RattleGenerated.Prelude use ℕ, List, ◌+◌
+from Rattle.engine.types use net-Net
+from Rattle.driver.specs use Exact, certify
+from Rattle.dragster.crate.proofs.Continuous use Machine
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.BoardNet use cut
+from Rattle.dragster.crate.proofs.BoardSocket use Board
+from Rattle.dragster.crate.proofs.KeeperAcquire use Acquisition
+from Rattle.dragster.crate.proofs.OscillatorPhase use phase, threshold
+from Rattle.dragster.crate.proofs.ReleaseHistory use start, index, waits, screen-at, vector-at
+from Rattle.dragster.crate.proofs.StartupMatch use initial as cold-state
+from Rattle.dragster.crate.proofs.ColdRun use running
+from Rattle.dragster.crate.proofs.VoltageSignal use voltage
+from Rattle.dragster.crate.proofs.Filter use output
+from Rattle.dragster.crate.proofs.ReceiverTrim use gain, noise, margins
+from Rattle.dragster.crate.proofs.CpuBoard use television, processor
+from Rattle.dragster.crate.proofs.FinishLaw use Cartridge, Race, checked as build, every as all-runs
+from Rattle.dragster.crate.proofs.ScreenSignal use measured, direct
+from Rattle.dragster.crate.proofs.ScreenLane use Both, both
+from Rattle.dragster.crate.proofs.ScreenAgreement use Agreement, compare
+from Rattle.dragster.crate.proofs.ScreenTest use Test, test
+
+abbrev pub Screens : Machine → Pads → Pads → ℕ → Type 0
+Screens initial tv die delay =
+  let k = phase tv in let b = cut tv k in let p = cut die k in
+  let t = start b p delay in let n = index b t in let beam = screen-at b n in
+  let cpu = running (vector-at b p n) in let mem = (cold-state initial (waits b t) beam).ram in
+  let a = voltage beam in
+  Both a cpu mem × Test a cpu mem ×
+  ((e : Pads) → let s = output a (gain e) (noise e) in
+    Both s cpu mem × Test s cpu mem × Agreement a s cpu mem)
+
+pub screens : (rom : List ℕ) (net : net-Net) (ts : List ℕ) →
+  Cartridge rom → Exact net ts →
+  (initial : Machine) (tv die : Pads) (delay : ℕ) →
+  let r = threshold tv + delay in
+  Chip tv → Board rom tv die r → Acquisition die r → Screens initial tv die delay
+screens rom net ts h proof initial tv die delay chip board law =
+  let k = phase tv in let b = cut tv k in let p = cut die k in
+  let t = start b p delay in let n = index b t in let beam = screen-at b n in
+  let cpu = running (vector-at b p n) in let mem = (cold-state initial (waits b t) beam).ram in
+  let a = voltage beam in let certificate = certify net ts proof in
+  let plain = both a cpu mem (direct rom h certificate initial tv die delay chip board law) in
+  (plain,test a cpu mem plain,λ e.
+    let s = output a (gain e) (noise e) in
+    let view = both s cpu mem (measured rom h certificate initial tv die delay chip board law
+      (gain e) (noise e) (λ w. margins w e)) in
+    (view,test s cpu mem view,compare a s cpu mem plain view))
+
+pub checked : (rom : List ℕ) (net : net-Net) (ts : List ℕ) →
+  Cartridge rom → Exact net ts →
+  (initial : Machine) (b x : Pads) (delay : ℕ) →
+  let tv = television rom b x delay in let die = processor rom b x delay in
+  let r = threshold tv + delay in
+  Chip tv × Board rom tv die r × Acquisition die r ×
+  Race initial tv die delay × Screens initial tv die delay
+checked rom net ts h proof initial b x delay =
+  let tv = television rom b x delay in let die = processor rom b x delay in
+  let run = build rom net ts h proof initial b x delay in
+  (run.0,run.1,run.2,run.3,screens rom net ts h proof initial tv die delay run.0 run.1 run.2)
+
+pub every : (rom : List ℕ) (net : net-Net) (ts : List ℕ) →
+  Cartridge rom → Exact net ts →
+  (initial : Machine) (tv die : Pads) (delay : ℕ) →
+  let r = threshold tv + delay in
+  Chip tv → Board rom tv die r → Acquisition die r →
+  Race initial tv die delay × Screens initial tv die delay
+every rom net ts h proof initial tv die delay chip board law =
+  (all-runs rom net ts h proof initial tv die delay chip board law,
+   screens rom net ts h proof initial tv die delay chip board law)

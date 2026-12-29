@@ -1,0 +1,75 @@
+-- Remove a channel only when its gate is known to be low. Filtering
+-- the actual incident lists preserves arbitrary paths in both directions,
+-- even when the removed channels split a connected component.
+from RattleGenerated.Prelude use ℕ, List, Bool, [], ◌∷◌, eqb, true, false, cond, refl, ◌||◌, ◌≡◌, ◌⊎◌,
+  inl, inr
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use Net, Edges, on, Walk, Joined, Settled
+from Rattle.dragster.crate.proofs.CpuFlood use Bounded
+
+abbrev pub filter : Wire → Edges → Edges
+filter off [] = []
+filter off (e ∷ es) = cond (off e.0) (filter off es) (e ∷ filter off es)
+
+abbrev pub view : Net → Wire → Net
+view b off i = (filter off (b i).0,(b i).1,(b i).2,(b i).3)
+
+abbrev pub Dark : Wire → Wire → Type 0
+Dark off w = (i : ℕ) → off i ≡ true → w i ≡ false
+
+pub finite : (b : Net) (off : Wire) (n : ℕ) → Bounded b n → Bounded (view b off) n
+finite b off n h i ge = ap (filter off) (h i ge)
+
+pub channel : (w off : Wire) (i : ℕ) (es : Edges) (a : Bool) → Dark off w →
+  on w i (filter off es) a ≡ on w i es a
+channel w off i [] a dark = refl
+channel w off i (e ∷ es) a dark =
+  let b = cond (eqb i e.1) (a || w e.0) a in
+  let prior = channel w off i es b dark in
+  let split : (off e.0 ≡ true) ⊎ (off e.0 ≡ false) = grind_qf in
+  elim split [
+    inl dropped ↦
+      let same : a ≡ b = grind_qf only (dark e.0 dropped) in
+      ap (λ t. on w i (cond t (filter off es) (e ∷ filter off es)) a) dropped ∙
+        ap (on w i (filter off es)) same ∙ prior
+  | inr kept ↦
+      ap (λ t. on w i (cond t (filter off es) (e ∷ filter off es)) a) kept ∙ prior ]
+
+pub walk : (x y : Net) (w : Wire) (i j : ℕ) (xs : List ℕ) →
+  ((a b : ℕ) → on w b (x a).0 false ≡ on w b (y a).0 false) →
+  Walk x w i j xs → Walk y w i j xs
+walk x y w i j [] same h = h
+walk x y w i j (m ∷ ms) same h =
+  (sym (same i m) ∙ h.0,walk x y w m j ms same h.1)
+
+transfer : (x y : Net) (v w : Wire) (i : ℕ) →
+  ((a b : ℕ) → on w b (x a).0 false ≡ on w b (y a).0 false) →
+  ((a : ℕ) → (x a).1 ≡ (y a).1) → ((a : ℕ) → (x a).2 ≡ (y a).2) →
+  Settled x v w i → Settled y v w i
+transfer x y v w i same pull cap cell =
+  let forth : (m : ℕ) → Joined x w i m → Joined y w i m =
+    λ m h. (h.0,walk x y w i m h.0 same h.1) in
+  let back : (m : ℕ) → Joined y w i m → Joined x w i m =
+    λ m h. (h.0,walk y x w i m h.0 (λ a b. sym (same a b)) h.1) in
+  elim cell [
+    inl down ↦ inl (forth 558 down.0,down.1)
+  | inr r ↦ inr (elim r [
+      inl up ↦ inl (λ p. up.0 (back 558 p),
+        (up.1.0,forth up.1.0 up.1.1,sym (pull up.1.0) ∙ up.1.2),up.2)
+    | inr free ↦ inr (λ p. free.0 (back 558 p),
+        λ p. free.1 (p.0,back p.0 p.1,pull p.0 ∙ p.2),
+        λ h test. free.2 h (λ m path.
+          let t = test m (forth m path) in (cap m ∙ t.0,t.1))) ]) ]
+
+pub original : (b : Net) (off v w : Wire) → Dark off w → (i : ℕ) →
+  Settled (view b off) v w i → Settled b v w i
+original b off v w dark i =
+  transfer (view b off) b v w i
+    (λ a j. channel w off j (b a).0 false dark) (λ _. refl) (λ _. refl)
+
+pub masked : (b : Net) (off v w : Wire) → Dark off w → (i : ℕ) →
+  Settled b v w i → Settled (view b off) v w i
+masked b off v w dark i =
+  transfer b (view b off) v w i
+    (λ a j. sym (channel w off j (b a).0 false dark)) (λ _. refl) (λ _. refl)

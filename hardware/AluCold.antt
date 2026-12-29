@@ -1,0 +1,92 @@
+-- At power-on either control plate may be isolated. Preserve every
+-- valid fixed point, even if its selectors violate the PLA invariant.
+-- Only a failing assignment with unrecognized selectors uses quiet.
+from RattleGenerated.Prelude use
+  ℕ, List, Bool, true, false, cond, not, [], refl, inl, inr,
+  ◌≡◌, ◌⊎◌, ◌∷◌, ◌&&◌, ◌||◌
+from std.Path use ap, sym, subst, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use inside
+from Rattle.dragster.crate.proofs.AluControl use
+  members, Group, apply as solve, total as computed, restore as fixed, outside as free
+from Rattle.dragster.crate.proofs.AluCheck use valid, verify, previous
+
+abbrev pub common : List ℕ
+common = [ 95,226,1529,101,531,1593,91,1364,1255,1552,1256,108,59,362,574,1666 ]
+
+abbrev pub first : List ℕ
+first = [ 88,968,1574,982,1375,1093,1089,1141 ]
+
+abbrev pub controls : Wire → ℕ → Bool
+controls w i = inside i common || (inside i first && w 710)
+
+-- Leave SUM, both operands, all clocks and the rest of the CPU alone.
+-- When 710 is low, only the second bank is isolated. When 710 is high,
+-- 943 is low and the four first-bank plates can be chosen instead.
+abbrev pub quiet : Wire → Wire
+quiet w i = cond (controls w i)
+  (inside i [ 95,226,1529,101,1255,1552,1256,108,1375,1093,1089,1141 ]) (w i)
+
+abbrev pub legal : Wire → Bool
+legal w = not ((w 574 && (w 362 || w 1666)) ||
+  (w 921 && (w 59 || w 362 || w 574 || w 1666)))
+
+abbrev pub seed : Wire → Wire → Wire
+seed x w i = cond (inside i members) (x i) (w i)
+
+abbrev pub repair : Wire → Wire → Bool
+repair x w = not (legal w || valid (seed x w))
+
+abbrev pub apply : Wire → Wire → Wire
+apply x w = cond (repair x w) (solve x (quiet w))
+  (cond (legal w) (solve x w) (seed x w))
+
+pub cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+cases b = grind_qf
+
+pub changed : (x w : Wire) → repair x w ≡ true → apply x w ≡ solve x (quiet w)
+changed x w bad = ap (λ b. cond b (solve x (quiet w)) (cond (legal w) (solve x w) (seed x w))) bad
+
+pub decoded : (x w : Wire) → legal w ≡ true → apply x w ≡ solve x w
+decoded x w good =
+  let off : repair x w ≡ false = grind_qf only good in
+  ap (λ b. cond b (solve x (quiet w)) (cond (legal w) (solve x w) (seed x w))) off ∙
+  ap (λ b. cond b (solve x w) (seed x w)) good
+
+pub kept : (x w : Wire) → legal w ≡ false → repair x w ≡ false → apply x w ≡ seed x w
+kept x w bad off =
+  ap (λ b. cond b (solve x (quiet w)) (cond (legal w) (solve x w) (seed x w))) off ∙
+  ap (λ b. cond b (solve x w) (seed x w)) bad
+
+-- No selector, phase, operand or old-charge premise.
+pub total : (x v w : Wire) → Group v (apply x w)
+total x v w =
+  elim (cases (legal w)) [
+    inl good ↦ subst (Group v) (sym (decoded x w good)) (computed x v w (grind_qf only good,grind_qf only good))
+  | inr bad ↦ elim (cases (repair x w)) [
+      inl alter ↦ subst (Group v) (sym (changed x w alter)) (computed x v (quiet w) (refl,grind_qf))
+    | inr keep ↦ subst (Group v) (sym (kept x w bad keep))
+        (verify v (seed x w) (grind_qf only (bad,keep))) ] ]
+
+pub retained : (v w : Wire) → Group v w → (repair w w ≡ false) × (apply w w ≡ w)
+retained v w law =
+  let same : seed w w ≡ w = fun_ext (λ i. grind_qf) in
+  let ok = ap valid same ∙ previous v w law in
+  let off : repair w w ≡ false = grind_qf only ok in
+  (off,elim (cases (legal w)) [
+     inl good ↦ decoded w w good ∙ fixed v w (grind_qf only good,grind_qf only good) law
+   | inr bad ↦ kept w w bad off ∙ same ])
+
+abbrev pub touched : Wire → Wire → ℕ → Bool
+touched x w i = inside i members || (repair x w && controls w i)
+
+pub outside : (x w : Wire) (i : ℕ) → touched x w i ≡ false → apply x w i ≡ w i
+outside x w i safe =
+  let off : inside i members ≡ false = grind_qf only safe in
+  let move = λ (z : Wire) (eq : apply x w ≡ z). ap (λ a. a i) eq in
+  elim (cases (legal w)) [
+    inl good ↦ move (solve x w) (decoded x w good) ∙ free x w i off
+  | inr bad ↦ elim (cases (repair x w)) [
+      inl alter ↦ move (solve x (quiet w)) (changed x w alter) ∙ free x (quiet w) i off ∙
+        (let skip : controls w i ≡ false = grind_qf only (safe,alter) in grind_qf only skip)
+    | inr keep ↦ move (seed x w) (kept x w bad keep) ∙ ap (λ b. cond b (x i) (w i)) off ] ]

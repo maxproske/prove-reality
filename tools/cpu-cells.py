@@ -2,7 +2,10 @@
 
 Run after generating Ready and ResetVector into the output directory.
 Optional --audit checks the selected storage and keeper rules against
-an independent netlist directory. No trace, cartridge or CPU evaluator is required.
+an independent netlist directory and reports unmatched single-channel
+storage sites and new 1373 enable rules. No trace, cartridge or CPU evaluator is required.
+Optional --bne takes the engine template for opcode 208 and the switch
+union additions as JSON and emits the proofs for the first branch.
 """
 
 import argparse
@@ -11,6 +14,16 @@ from collections import defaultdict
 from hashlib import sha256
 from pathlib import Path
 
+import cpu_read
+import cpu_store
+import cpu_cursor
+import cpu_first
+import cpu_entry
+import cpu_loop
+import cpu_vector
+import cpu_reset
+import cpu_inputs
+import cpu_vectors
 from visual_channels import index
 
 if not __debug__:
@@ -19,7 +32,9 @@ if not __debug__:
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("source", type=Path)
 parser.add_argument("--audit", type=Path)
+parser.add_argument("--bne", type=Path, nargs=2, metavar=("ROW", "DELTA"))
 parser.add_argument("--output", type=Path, required=True)
+parser.add_argument("--network", type=Path, help="numeric channel input for the checked instruction paths")
 options = parser.parse_args()
 
 
@@ -60,6 +75,12 @@ adj = {
 }
 channels = {(g, min(a, b), max(a, b)) for _, g, a, b in edges if g != G and a != b}
 assert len(channels) == 3220
+if options.network:
+    with options.network.open("w") as output:
+        print(N, len(channels), file=output)
+        print(*(int(pulls.get(i, False)) for i in range(N)), file=output)
+        for channel in sorted(channels):
+            print(*channel, file=output)
 assert all(
     (g, a) in adj[b] for a in adj for g, b in adj[a] if b not in (G, V)
 )
@@ -75,10 +96,14 @@ AB = [153, 107, 707, 825, 364, 1513, 1307, 28, 1062, 907, 768, 92, 668]
 ALU = [977, 1432, 704, 96, 1645, 1678, 235, 1535]
 ks = defaultdict(list)
 store = set(A + X + Y + S + [
-    24, 52, 92, 95, 101, 226, 315, 407, 530, 590, 653, 668, 698,
+    24, 52, 92, 95, 101, 226, 315, 407, 530, 590, 599, 653, 668, 698,
     768, 907, 1062, 1142, 1160, 1167, 1248, 1332, 1338, 1450,
     1522, 1529, 1627, 1651, 1674, 1680,
 ])
+store.update(cpu_cursor.isolates)
+store.update(cpu_first.isolates | cpu_entry.isolates)
+store.update(cpu_vector.isolates)
+store.update(cpu_reset.isolates)
 assert all(adj[n] and not pull[n] and n not in DB for n in store)
 
 
@@ -132,12 +157,21 @@ for n in AB:
     for bit in (0, 1):
         keeper(n, bit, [(inv, 1 - bit), (back, bit), (src, bit)], [710])
 
+# Input synchronizers whose cross-coupled feedback is interrupted
+# by a clock or reset channel.
+for bit in (0, 1):
+    keeper(854, bit, [(975, 1 - bit)], [943])
+    keeper(1132, bit, [(717, 1 - bit), (1087, bit)], [1382 if bit else 1036])
+
 for n in ALU:
     off = [g for g, m in adj[n]]
     assert off == [437, 859, 1068] and not pull[n]
     for bit in (0, 1):
         keeper(n, bit, [(879, 0)], off)
         keeper(n, bit, [(859, 0)], off)
+
+
+cpu_entry.feedback(IR, side, gate, keeper)
 
 
 def audit(path):
@@ -149,7 +183,9 @@ def audit(path):
     assert values[:N] == [int(pulls.get(n, False)) for n in range(N)]
     devices = list(zip(*[iter(values[N:])] * 3, strict=True))
     assert {(g, min(a, b), max(a, b)) for g, a, b in devices} == channels
-    assert not (store & set(numbers("exclude.txt")))
+    missing = store & set(numbers("exclude.txt"))
+    assert missing <= {1036} | read_sites, sorted(missing)
+    extra = []
     lines = (path / "keep.txt").read_text().splitlines()
     assert len(lines) == int(lines[0]) + 1
     candidates = defaultdict(list)
@@ -159,14 +195,20 @@ def audit(path):
         count, *tail = row[2 * length:]
         if tail[count:] == [0]:
             candidates[n].append((bit, old, sorted(tail[:count])))
+    assert "698 0 2 1290 0 1481 1 0 1 248" in lines[1:]
     for n, rows in ks.items():
         for k in rows:
-            assert k in candidates[n], (n, k)
-    print(f"Verified {kinds()} against {path}")
+            if k in candidates[n]:
+                continue
+            assert n == 1373 and k[1] in ([(248, 0)], [(862, 1)]) and k[2] == [943], (n, k)
+            extra.append((n, k))
+    if extra:
+        print("Additional keeper clauses requiring independent checks:", extra)
+    print(f"Compared {kinds()} against {path}, unmatched storage sites: {sorted(missing)}")
 
 
 def kinds():
-    return f"{len(channels)} normalized channels, {len(store)} storage nodes, {sum(map(len, ks.values()))} keepers"
+    return f"{len(channels)} normalized channels, {len(store)} storage nodes, {sum(map(len, ks.values())) + 1} keepers"
 
 
 def bitstr(b):
@@ -183,9 +225,13 @@ def levels(ls):
 
 
 def row(n):
+    guarded = [(b, old, [(g, 0) for g in off]) for b, old, off in ks[n]]
+    if n == 698:
+        # The low feedback path through 912 is enabled when 248 is high.
+        guarded.append((0, [(1290, 0), (1481, 1)], [(248, 1)]))
     keep = series(
-        f"({bitstr(b)}, {levels(old)}, {levels((g, 0) for g in off)})"
-        for b, old, off in ks[n]
+        f"({bitstr(b)}, {levels(old)}, {levels(post)})"
+        for b, old, post in guarded
     )
     return f"({series(adj[n])}, {bitstr(pull[n])}, {bitstr(n in store)}, {keep})"
 
@@ -227,13 +273,31 @@ switches n = {name}
 abbrev pub Circuit : (ℕ → Wire) → Type 0
 Circuit c = (t : ℕ) → (leb 38 t && ltb t 75) ≡ true →
   Chip switches (c t) (c (t + 1))
+
+-- The running history begins nine samples after the vector origin.
+-- Use the same law without gaps, including the first vector read.
+abbrev pub VectorCircuit : (ℕ → Wire) → Type 0
+VectorCircuit c = (t : ℕ) → (leb 5 t && ltb t 84) ≡ true →
+  Chip switches (c t) (c (t + 1))
+
+-- At the socket origin the first vector read is sample 9. Include
+-- the precharge at sample 3 and every transition to running +75.
+abbrev pub BootCircuit : (ℕ → Wire) → Type 0
+BootCircuit c = (t : ℕ) → (leb 2 t && ltb t 87) ≡ true →
+  Chip switches (c t) (c (t + 1))
+
+-- The reset history is aligned with PH0. Start at the first
+-- sampled high, and continue through both vector reads and entry.
+abbrev pub ResetCircuit : (ℕ → Wire) → Type 0
+ResetCircuit c = (t : ℕ) → (leb 2 t && ltb t 141) ≡ true →
+  Chip switches (c t) (c (t + 1))
 """)
     write("CpuSilicon", "\n".join(parts))
 
 
 # Boundary facts are discharged by CpuBoundary. Instruction bits here
-# are the existing startup specifications. Only the operand pads of
-# LDX immediate and STA zero-page,X are used.
+# are the existing startup specifications. The sampled operands are
+# LDX immediate, STA zero-page,X and LDA immediate.
 facts = {
     39: {89: 1, 985: 1, 646: 1, 1011: 0},
     41: {1186: 1},
@@ -247,12 +311,12 @@ facts = {
     69: {89: 1, 1567: 0, 971: 1, 862: 0, 646: 0},
 }
 codes = {39: 0xA2, 45: 0xA2, 51: 0xA9, 57: 0xA9, 63: 0x95, 69: 0x95}
-operands = (39, 63)
+operands = (39, 63, 51)
 
 
 def seed(t):
     high = int(t % 6 in (1, 2, 3))
-    result = {943: high, 710: 1 - high, **facts.get(t, {})}
+    result = {943: high, 710: 1 - high, **facts.get(t, {}), **cpu_vectors.extra.get(t, {})}
     if t in codes:
         result.update({n: 1 - ((codes[t] >> i) & 1) for i, n in enumerate(IR)})
     if t in operands:
@@ -292,11 +356,13 @@ def resolve(n, v, w):
                 return bit, ("keep", i)
 
 
-def solve():
+def solve(start=None, times=range(39, 76)):
+    if start is None:
+        start = seed
     values, reasons = {}, {}
     v = {}
-    for t in range(39, 76):
-        w = values[t] = seed(t)
+    for t in times:
+        w = values[t] = start(t)
         reasons[t] = {n: ("seed",) for n in w}
         while True:
             size = len(w)
@@ -324,9 +390,9 @@ def fields(mod, ty):
 def mentioned(line, binder):
     # Select the actual register bits and gate inputs read by the legacy
     # predicates. The checker unfolds their own device lists independently.
-    plain = re.sub(r"on [prquv] \d+ \d+ d\d+", "", line)
-    result = {(binder[w], int(n)) for w, n in re.findall(r"\b([prquv]) (\d+)", plain)}
-    for w, n, m in re.findall(r"on ([prquv]) (\d+) (\d+) d\d+", line):
+    plain = re.sub(r"on [prquvst] \d+ \d+ \w+", "", line)
+    result = {(binder[w], int(n)) for w, n in re.findall(r"\b([prquvst]) (\d+)", plain)}
+    for w, n, m in re.findall(r"on ([prquvst]) (\d+) (\d+) \w+", line):
         result.update((binder[w], g) for g, y in adj[int(n)] if y == int(m))
     return result
 
@@ -389,11 +455,11 @@ def index_needs():
     need([41, 42], X)
     need([53], [534])
     need([39, 45, 51, 57, 63], [89])
+    result.update(cpu_vectors.requests(A, X, registers))
     return result
 
 
-def dependencies(t, n):
-    why = reasons[t][n]
+def dependencies(t, n, why):
     if why[0] == "seed":
         return []
     if why[0] == "keep":
@@ -408,15 +474,18 @@ def dependencies(t, n):
     return result
 
 
-def closure(requests):
+def closure(requests, source=None):
     entries = {}
+    if source is None:
+        source = reasons
 
     def visit(t, n):
         if (t, n) in entries:
             return
-        for pair in dependencies(t, n):
+        why = source[t][n]
+        for pair in dependencies(t, n, why):
             visit(*pair)
-        entries[t, n] = reasons[t][n]
+        entries[t, n] = why
 
     for pair in sorted(requests):
         visit(*pair)
@@ -426,16 +495,47 @@ def closure(requests):
 values, reasons = solve()
 requests = index_needs() | zero_needs()
 entries = closure(requests)
+bus_values, bus_reasons = solve(lambda t: cpu_store.seed(t, IR))
+bus_entries = closure(cpu_store.requests, bus_reasons)
+cursor = cpu_cursor.prepare(fields, mentioned, buffers, IR, DB, solve, closure)
+first = cpu_first.prepare(fields, mentioned, buffers, DB, solve, closure)
+pads = [row[-1] for row in buffers()]
+prologue = cpu_entry.prepare(Path(__file__).resolve().parents[1], fields, mentioned, IR, DB, pads, A, X, solve, closure)
+pre = cpu_vector.direction(solve, closure)
+loading = cpu_vector.prepare(options.output, fields, mentioned, buffers, IR, DB, solve, closure)
+reset = cpu_reset.prepare(options.output, adj, solve, closure)
 
 # Keep the incident table complete. Limit storage and feedback laws to
 # components used by a selected path or a symbolic register proof.
 # Both possible levels of each selected latch obey the same rule.
 retained = {n for (_, n), rule in entries.items() if rule[0] == "keep"}
+retained.update(n for (_, n), rule in bus_entries.items() if rule[0] == "keep")
+retained.update(n for (_, n), rule in cursor[1].items() if rule[0] == "keep")
+retained.update(n for (_, n), rule in first[1].items() if rule[0] == "keep")
+retained.update(n for (_, n), rule in prologue[1].items() if rule[0] == "keep")
+retained.update(n for tr in (pre[0], loading[1]) for (_, n), rule in tr.items() if rule[0] == "keep")
+retained.update(n for (_, n), rule in reset[1].items() if rule[0] == "keep")
+retained.update(cpu_first.feedback)
 retained.update(A + X + Y + [1011, 459])
 retained.update(gate(side(n, 654), G) for n in S)
 ks = defaultdict(list, {n: laws for n, laws in ks.items() if n in retained})
 isolates = {n for (_, n), rule in entries.items() if rule[0] == "isolated"}
+isolates.update(n for (_, n), rule in bus_entries.items() if rule[0] == "isolated")
+isolates.update(n for (_, n), rule in cursor[1].items() if rule[0] == "isolated")
+isolates.update(n for (_, n), rule in first[1].items() if rule[0] == "isolated")
+isolates.update(n for (_, n), rule in prologue[1].items() if rule[0] == "isolated")
+isolates.update(n for tr in (pre[0], loading[1]) for (_, n), rule in tr.items() if rule[0] == "isolated")
+isolates.update(n for (_, n), rule in reset[1].items() if rule[0] == "isolated")
 store.intersection_update(isolates | set(A + X + Y + S))
+assert all(len(adj[n]) == 1 and adj[n][0][0] == 710 and not pull[n] for n in cpu_store.latches)
+store.update(cpu_store.latches)
+# The reset tap is a floating, single-channel node whenever 943 is low.
+# Its storage rule is independent of the guards on clocked pass latches.
+assert adj[1036] == [(943, 67)] and not pull[1036]
+assert adj[67] == [(943, 449), (943, 1036), (1395, G)] and pull[67]
+store.add(1036)
+read_sites = cpu_read.setup(adj, pull, store, keeper)
+cpu_loop.setup(adj, pull, store, ks, keeper, S, side, gate)
 if options.audit is not None:
     audit(options.audit)
 silicon()
@@ -497,14 +597,17 @@ from Rattle.dragster.crate.proofs.Ready use pad-byte
 from Rattle.dragster.crate.proofs.CpuConduction use high, low, shut, isolated
 from Rattle.dragster.crate.proofs.CpuSilicon use switches, Circuit
 
-abbrev pub Timing : (ℕ → Wire) → Type 0
-Timing c = (i : ℕ) →
+abbrev pub Cycle : (ℕ → Wire) → ℕ → Type 0
+Cycle c i =
 """]
     pair = []
     for offset in range(3, 9):
         for n in (943, 710):
             pair.append(f"(c (6 * i + {offset}) {n} ≡ {bitstr(seed(offset)[n])})")
     chunks.append("  " + " ×\n  ".join(pair))
+    chunks.append("""
+abbrev pub Timing : (ℕ → Wire) → Type 0
+Timing c = (i : ℕ) → Cycle c i""")
     initial = ["Timing c"]
     inputs = {}
     for t in facts:
@@ -519,15 +622,32 @@ Timing c = (i : ℕ) →
         for n in DB:
             inputs[t, n] = f"grind_qf only s.{len(initial)}"
         initial.append(f"(pad-byte (c {t}) ≡ 0)")
+    for t, nodes in cpu_vectors.extra.items():
+        for n, b in nodes.items():
+            inputs[t, n] = f"s.{len(initial)}"
+            initial.append(f"(c {t} {n} ≡ {bitstr(b)})")
     chunks.append("\nabbrev pub Initial : (ℕ → Wire) → Type 0\nInitial c =\n  " + " ×\n  ".join(initial))
+    chunks.extend(signal_terms(inputs, entries, values, requests, "Initial"))
+    text = "\n".join(chunks)
+    write("CpuStages", text + "\n")
+
+
+def signal_terms(inputs, entries, values, requests, boundary, circuit="Circuit", *, continuous=False):
     for (t, n), why in entries.items():
         label = symbol(t, n)
         public = "pub " if (t, n) in requests else ""
-        ty = f"{public}{label} : (c : ℕ → Wire) → Circuit c → Initial c → c {t} {n} ≡ {bitstr(values[t][n])}"
+        cut = circuit == "ResetCircuit" and boundary == "Aligned"
+        scope = f"Through {cpu_reset.stop(t)}" if cut else circuit
+        ty = f"{public}{label} : (c : ℕ → Wire) → {scope} c → {boundary} c → c {t} {n} ≡ {bitstr(values[t][n])}"
+
+        def prior(node):
+            return cpu_reset.signal(t - 1, node, t) if cut else ref(t - 1, node)
+
         net = f"switches (c {t-1}) (c {t}) {n}"
-        rule = f"(h {t-1} refl)"
+        rule = f"(h {t-1})" if continuous else f"(h {t-1} refl)"
+        reset_step = circuit == "ResetCircuit"
         if why[0] == "seed":
-            if n in (943, 710):
+            if n in (943, 710) and (t, n) not in inputs:
                 i, q = divmod(t - 3, 6)
                 expr = f"(s.0 {i}).{2*q+int(n == 710)}"
             else:
@@ -535,13 +655,18 @@ Timing c = (i : ℕ) →
         elif why[0] == "keep":
             j = why[1]
             b, old, off = ks[n][j]
-            prev = product(ref(t - 1, x) for x, k in old)
+            prev = product(prior(x) for x, k in old)
             after = product(ref(t, g) for g in off)
             field = ".1" * j + ".0"
-            expr = f"({rule}.1 {n}){field} {ref(t-1, n)} {prev} {after}"
+            latch = f"{rule}.2 {n} refl" if reset_step else f"{rule}.1 {n}"
+            expr = f"({latch}){field} {prior(n)} {prev} {after}"
         elif why[0] == "isolated":
-            expr = f"isolated {net} {rule} refl refl refl refl ({closed(t, n, [])}) ∙ {ref(t-1, n)}"
+            held = f"{rule}.1 {n} refl" if reset_step else f"isolated {net} {rule}"
+            expr = f"{held} refl refl refl refl ({closed(t, n, [])}) ∙ {prior(n)}"
         else:
+            if reset_step:
+                net = f"switches (c {t}) (c {t}) {n}"
+                rule += ".0"
             path = why[1]
             via = "(" + series(m for g, m in path) + ")"
             proof = walk(t, n, path)
@@ -553,9 +678,7 @@ Timing c = (i : ℕ) →
                 cut = both(f"({closed(t, i, mask)})" for i in mask)
                 expr = (f"high {net} {drive} {via} ({series(mask)}) {rule} refl refl {proof}\n"
                         f"    refl refl ({cut})")
-        chunks.append(f"\n{ty}\n{label} c h s =\n  {expr}")
-    text = "\n".join(chunks)
-    write("CpuStages", text + "\n")
+        yield f"\n{ty}\n{label} c h s =\n  {expr}"
 
 
 stages()
@@ -739,12 +862,15 @@ reg{n}at{p} c h s ="""
     lines = [sig]
     for t, tag in zip(range(p, v + 1), ["old", "a", "b", "d", "e"], strict=True):
         rising = t > p + 1
+        if not rising and cpu_vectors.reading(n, p, A, X):
+            lines.append(cpu_vectors.inverters(n, inv, back, t, tag, ref))
+            continue
         name = ("rise" if rising else "fall") + str(n)
         chan = wr if rising else 943
         args = " ".join(ref(t, g) for g in [chan] + outputs)
         lines.append(f"  let {tag} = {name} (c {t-1}) (c {t}) (h {t-1} refl) {args} in")
-    if n in X and p == 41:
-        start = ref(42, n) + " ∙ sym " + ref(41, n)
+    if (n in X and p == 41) or (n in A and p == 53):
+        start = ref(p + 1, n) + " ∙ sym " + ref(p, n)
     else:
         start = isolated(n, p + 1, {g: ref(p + 1, g) for g in [943, wr]})
     lines.append(f"  let first : c {p+1} {n} ≡ c {p} {n} = {start} in")
@@ -865,6 +991,11 @@ keep true i b y a d lo hi = hi refl a (d ∙ ap not a)
     for n in S:
         chunks.extend([stack_helpers(n), stack(n, 41), stack(n, 47)])
     chunks.extend([cells(41), cells(47)])
+    for p in cpu_vectors.samples:
+        chunks.extend(register(n, p) for n in A + X + Y)
+        chunks.extend(stack(n, p) for n in S)
+        chunks.append(cells(p))
+    chunks.append(cpu_vectors.vectors())
     return chunks
 
 
@@ -956,3 +1087,35 @@ first c h s track = (cells41 c h s,cells47 c h s,idle c h s track)
 
 
 write("CpuIndex", "\n".join(register_bank() + list(idle())))
+
+controls = signal_terms(cpu_store.inputs(IR), bus_entries, bus_values, set(), "Controls")
+write("CpuStore", cpu_store.render(controls, adj, registers, A, DB, logic, isolated, ref))
+
+write("CpuCursor", cpu_cursor.render(cursor, IR, DB, fields, mentioned, buffers, adj, bitstr, ref, prove, signal_terms))
+
+write("CpuFirst", cpu_first.render(first, buffers, adj, ref, prove, signal_terms))
+boundary, loop_start = cpu_loop.generate(
+    options.output, (adj, pull, store, ks), registers, side, gate, A, X, Y, S, DB, pads,
+    prologue[2], solve, closure, signal_terms, ref, write)
+prologue = cpu_entry.prepare(Path(__file__).resolve().parents[1], fields, mentioned, IR, DB,
+                             pads, A, X, solve, closure, boundary)
+write("CpuEntry", cpu_entry.render(prologue, fields, mentioned, IR, pads, A, X, ref, prove, signal_terms) + loop_start)
+write("CpuVectorHead", cpu_vector.readout(pre, ref, signal_terms))
+write("CpuVector", cpu_vector.render(loading, buffers, adj, ref, prove, signal_terms))
+input_paths = cpu_inputs.paths(adj, names)
+write("InputBank", cpu_inputs.bank(input_paths))
+write("InputCharge", cpu_inputs.charging(input_paths))
+write("CpuAperture", cpu_reset.aperture(reset, series))
+write("CpuReset", cpu_reset.render(reset, ref, prove, signal_terms))
+
+cpu_read.make(adj, pull, store, ks, series, product, both, bitstr, write)
+
+if options.bne:
+    import json
+
+    import cpu_bne
+
+    row, delta = (json.loads(p.read_text()) for p in options.bne)
+    cpu_bne.table(options.output, row)
+    cpu_bne.generator(write, row, delta, (adj, pull, store, ks), DB, pads, Y,
+                      fields, solve, closure, signal_terms, ref)

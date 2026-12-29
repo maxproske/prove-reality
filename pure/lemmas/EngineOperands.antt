@@ -1,0 +1,47 @@
+-- The register and read variables are tied to one set of bus samples.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, true, false, cond, not, refl, ℕ, ◌+◌, ◌≡◌, ◌<◌, ◌≤◌
+from native.List use get_or
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.engine.specs use Env
+from Rattle.cpu.types use Cpu
+from Rattle.coupled.specs.Lemmas.Processor use Pads, pin
+from Rattle.coupled.specs.Lemmas.Ready use pad-byte
+from Rattle.coupled.specs.Lemmas.EngineOne use n8, n8-same, Seen
+from Rattle.coupled.specs.Lemmas.EngineState use state, state-same, sees-state
+from Rattle.coupled.specs.Lemmas.EngineRegisters use rv, rest, regs-apart-rest, rest-numbered
+from Rattle.coupled.specs.Lemmas.EngineSeed use operand
+from Rattle.coupled.specs.Lemmas.EngineWays use pads8
+from Rattle.coupled.specs.Lemmas.EngineNumbers use slot, line, w
+
+abbrev pub initial : Env → ℕ → Bool
+initial e k = e (rv k)
+
+abbrev pub octet : Env → ℕ → ℕ → Bool
+octet e j k = e (w j k)
+
+abbrev pub byte : Env → ℕ → ℕ
+byte e j = n8 (octet e j)
+
+pub before : (cpu : Pads) (t : ℕ) (old : Env) (c : Cpu) →
+  state (initial old) ≡ c → Seen (initial (operand cpu t old)) c
+before cpu t old c start =
+  let e = operand cpu t old in
+  let same = state-same (initial e) (initial old)
+    (λ k lt. grind_qf only (regs-apart-rest k lt)) in
+  subst (Seen (initial e)) (same ∙ start) (sees-state (initial e))
+
+pad : (v : ℕ → Bool) → n8 (λ k. v (get_or pads8 k 0)) ≡ pad-byte v
+pad v = grind_qf
+
+pub fetched : (cpu : Pads) (t : ℕ) (old : Env) →
+  (j : ℕ) → 1 ≤ j → j < 15 → byte (operand cpu t old) j ≡ pad-byte (pin cpu (t + j + 1))
+fetched cpu t old j lo hi =
+  let e = operand cpu t old in let y = pin cpu (t + j + 1) in
+  let h = rest-numbered j lo hi in
+  n8-same (octet e j) (λ k. y (get_or pads8 k 0)) (λ b lt.
+    let s = h b lt in let r = w j b in
+    let yes-bit : e r ≡ pin cpu (t + slot r + 1) (line r) =
+      ap (λ (f : Bool). cond f (pin cpu (t + slot r + 1) (line r)) (old r)) s.0 in
+    yes-bit ∙ ap (λ k. pin cpu (t + k + 1) (line r)) s.1 ∙ ap y s.2) ∙ pad y

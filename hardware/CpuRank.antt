@@ -1,0 +1,84 @@
+-- A rank is assigned to an output. A ceiling is assigned to a whole
+-- channel component, including terminals supplied as feedback. The
+-- rank of every gate leading out of that component must be smaller.
+from RattleGenerated.Prelude use
+  Bool, List, ℕ, true, false, cond, eqb, ltb, leb, [], refl, inl,
+  ◌≡◌, ◌⊎◌, ◌<◌, ◌≤◌, ◌∷◌, ◌||◌, ◌&&◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  Net, Edges, live, on, Walk
+from Rattle.dragster.crate.proofs.CpuFlood use Bounded, hit, reaches, witness
+from Rattle.dragster.crate.proofs.CpuResolve use choose, unequal
+
+abbrev pub Order : Type 0
+Order = ℕ → ℕ
+
+abbrev pub safe : Order → Order → ℕ → Edges → Bool
+safe r d k [] = true
+safe r d k (e ∷ es) = ltb (r e.0) k && (leb (d e.1) k && safe r d k es)
+
+abbrev pub check : Net → Order → Order → ℕ → ℕ → Bool
+check b r d limit i =
+  leb (r i) limit &&
+    ((eqb (r i) 0 || (live (b i).0 && eqb (r i) (d i))) &&
+      safe r d (d i) (b i).0)
+
+abbrev pub Ranked : Net → Order → Order → ℕ → Type 0
+Ranked b r d limit = (i : ℕ) → check b r d limit i ≡ true
+
+abbrev pub Agree : Order → ℕ → Wire → Wire → Type 0
+Agree r k w z = (i : ℕ) → r i < k → w i ≡ z i
+
+gates : (r d : Order) (k j : ℕ) (w z : Wire) (es : Edges) (a : Bool) →
+  safe r d k es ≡ true → Agree r k w z → on w j es a ≡ on z j es a
+gates r d k j w z [] a ok same = refl
+gates r d k j w z (e ∷ es) a ok same =
+  let next = λ (x : Bool). cond (eqb j e.1) (a || x) a in
+  let gate = same e.0 (grind_qf only ok) in
+  gates r d k j w z es (next (w e.0)) (grind_qf only ok) same ∙
+    ap (λ x. on z j es (next x)) gate
+
+limit-of : (r d : Order) (k j : ℕ) (w : Wire) (es : Edges) (a : Bool) →
+  safe r d k es ≡ true → on w j es a ≡ true → (a ≡ true) ⊎ (d j ≤ k)
+limit-of r d k j w [] a ok path = inl path
+limit-of r d k j w (e ∷ es) a ok path =
+  let next = cond (eqb j e.1) (a || w e.0) a in
+  let tail = limit-of r d k j w es next (grind_qf only ok) path in
+  grind_qf only (ok,tail)
+
+abbrev pub Ground : Net → Order → Order → Type 0
+Ground b r d = (i : ℕ) → safe r d (d i) (b i).0 ≡ true
+
+along : (b : Net) (r d : Order) (k : ℕ) (w z : Wire) (i j : ℕ) (xs : List ℕ) →
+  Ground b r d → Agree r k w z → d i ≤ k →
+  Walk b w i j xs → Walk b z i j xs
+along b r d k w z i j [] law same le path = path
+along b r d k w z i j (m ∷ ms) law same le path =
+  let lower : Agree r (d i) w z = λ g lt. same g (omega only (lt,le)) in
+  let route = gates r d (d i) m w z (b i).0 false (law i) lower in
+  let lim = limit-of r d (d i) m w (b i).0 false (law i) path.0 in
+  (sym route ∙ path.0,along b r d k w z m j ms law same (grind_qf only (lim,le)) path.1)
+
+lift : (b : Net) (n : ℕ) (r d : Order) (k : ℕ) (w z f : Wire) (i : ℕ) →
+  Bounded b n → Ground b r d → Agree r k w z → d i ≤ k →
+  hit b w f n i ≡ true → hit b z f n i ≡ true
+lift b n r d k w z f i fin law same le found =
+  let a = witness b w f n i found in
+  reaches b z f n i fin
+    (a.0,(a.1.0,along b r d k w z i a.0 a.1.0 law same le a.1.1),a.2)
+
+pub identical : (b : Net) (n : ℕ) (r d : Order) (k : ℕ) (w z f : Wire) (i : ℕ) →
+  Bounded b n → Ground b r d → Agree r k w z → d i ≤ k →
+  hit b w f n i ≡ hit b z f n i
+identical b n r d k w z f i fin law same le =
+  let both = lift b n r d k w z f i fin law same le in
+  let back = lift b n r d k z w f i fin law (λ g t. sym (same g t)) le in
+  grind_qf only (both,back)
+
+pub fixed : (b : Net) (n : ℕ) (r d : Order) (k : ℕ) (w z v : Wire) (i : ℕ)
+  (hold x : Bool) → Bounded b n → Ground b r d → Agree r k w z → d i ≤ k →
+  choose b n hold v w i x ≡ choose b n hold v z i x
+fixed b n r d k w z v i hold x fin law same le =
+  let rule = λ (f : Wire). identical b n r d k w z f i fin law same le in
+  grind_qf only (rule (eqb 558),rule (λ j. (b j).1),rule (unequal b v true),rule (unequal b v false))

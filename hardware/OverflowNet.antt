@@ -1,0 +1,211 @@
+-- SO and the six nodes in its cascade of three clocked inverters.
+-- Check every channel and keeper of the actual merged switch table.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+  Bool, List, true, false, not, cond, eqb, ltb, [], refl, ℕ, inl, inr,
+  ◌≡◌, ◌⊎◌, ◌<◌, ◌≤◌, ◌+◌, ◌∷◌, ◌++◌, ◌&&◌, ◌||◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.CpuConduction use
+  Row, Levels, Edges, Keeper, inside, Test, on, Keeps
+from Rattle.dragster.crate.proofs.CpuSilicon use switches as original
+from Rattle.unified.specs.Lemmas.EngineUnion use Delta, switches, extra
+from Rattle.dragster.crate.proofs.OverflowPins use cleared
+
+abbrev pub special : ℕ → Bool
+special i = inside i [ 94, 913, 1650, 1024, 1672, 1699, 1274 ]
+
+abbrev pub Outside : ℕ → Type 0
+Outside i = special i ≡ false
+
+pub same : (w : Wire) (i : ℕ) → Outside i → cleared w i ≡ w i
+same w i h =
+  let bits : (eqb i 94 || (eqb i 913 || (eqb i 1650 || (eqb i 1024 ||
+    (eqb i 1672 || (eqb i 1699 || (eqb i 1274 || false))))))) ≡ false = h in
+  let a : (eqb i 94 || eqb i 913 || eqb i 1650) ≡ false = grind_qf only bits in
+  let b : (eqb i 1024 || eqb i 1672 || eqb i 1699) ≡ false = grind_qf only bits in
+  let c : eqb i 1274 ≡ false = grind_qf only bits in
+  ap (λ t. cond t true (cond (eqb i 1024 || eqb i 1672 || eqb i 1699) false
+    (cond (eqb i 1274) (not (w 1069)) (w i)))) a ∙
+  ap (λ t. cond t false (cond (eqb i 1274) (not (w 1069)) (w i))) b ∙
+  ap (λ t. cond t (not (w 1069)) (w i)) c
+
+abbrev guards : Levels → Bool
+guards [] = true
+guards (x ∷ xs) = not (special x.0) && guards xs
+
+abbrev tests : List Keeper → Bool
+tests [] = true
+tests (k ∷ ks) = guards k.1 && (guards k.2 && tests ks)
+
+abbrev edges : Edges → Bool
+edges [] = true
+edges (x ∷ xs) = not (special x.0) && (not (special x.1) && edges xs)
+
+abbrev safe : Row → Bool
+safe s = edges s.0 && tests s.3
+
+abbrev clause : ℕ → Bool
+clause i = special i || (eqb i 1069 || safe (switches i))
+
+abbrev pub all : (ℕ → Bool) → ℕ → ℕ → Bool
+all rule i zero = true
+all rule i (suc k) = rule i && all rule (i + 1) k
+
+checked : all clause 0 1725 ≡ true
+checked = refl
+
+pub select : (rule : ℕ → Bool) (s i k : ℕ) →
+  all rule s k ≡ true → s ≤ i → i < s + k → rule i ≡ true
+select rule s i zero ok ge lt = absurd (omega only (ge,lt))
+select rule s i (suc k) ok ge lt =
+  let both : (rule s && all rule (s + 1) k) ≡ true = ok in
+  let split : (s ≡ i) ⊎ (s + 1 ≤ i) = omega only ge in
+  elim split [
+    inl at ↦ sym (ap rule at) ∙ grind_qf only both
+  | inr gt ↦ select rule (s + 1) i k (grind_qf only both) gt (omega only lt) ]
+
+skip : {A : Type 0} {x y z : A} (n k : ℕ) → k ≤ n →
+  y ≡ z → cond (ltb n k) x y ≡ z
+skip {x = x} {y = y} n k ge rest =
+  let bit : ltb n k ≡ false = grind only ge in
+  ap (λ t. cond t x y) bit ∙ rest
+
+pub empty : (i : ℕ) → 1725 ≤ i → original i ≡ ([],false,false,[])
+empty i ge =
+  skip i 863 (omega only ge) (skip i 1294 (omega only ge)
+  (skip i 1510 (omega only ge) (skip i 1618 (omega only ge)
+  (skip i 1672 (omega only ge) (skip i 1699 (omega only ge)
+  (skip i 1712 (omega only ge) (skip i 1719 (omega only ge)
+  (skip i 1722 (omega only ge) (skip i 1724 (omega only ge)
+  (skip i 1725 ge refl))))))))))
+
+pub no-extra : (i : ℕ) → 1725 ≤ i → extra i ≡ (false,false,[])
+no-extra i ge =
+  skip i 863 (omega only ge) (skip i 1294 (omega only ge)
+  (skip i 1510 (omega only ge) (skip i 1618 (omega only ge)
+  (skip i 1672 (omega only ge) (skip i 1699 (omega only ge)
+  (skip i 1712 (omega only ge) (skip i 1719 (omega only ge)
+  (skip i 1722 (omega only ge) (skip i 1724 (omega only ge)
+  (skip i 1725 ge refl))))))))))
+
+ordinary : (i : ℕ) → Outside i → eqb i 1069 ≡ false → safe (switches i) ≡ true
+ordinary i out other =
+  let split : (i < 1725) ⊎ (1725 ≤ i) = omega in
+  elim split [
+    inl lt ↦
+      let clause0 : (special i || (eqb i 1069 || safe (switches i))) ≡ true =
+        select clause 0 i 1725 checked omega (omega only lt) in
+      let off : special i ≡ false = out in grind_qf only (clause0,off,other)
+  | inr ge ↦
+      let merge-at = λ (s : Row) (d : Delta). safe (s.0,s.1,s.2 || d.0,s.3 ++ d.2) in
+      ap (λ s. merge-at s (extra i)) (empty i ge) ∙ ap (merge-at ([],false,false,[])) (no-extra i ge) ]
+
+-- Except at 1069 the same conducting channel is present on each side.
+-- At 1069 both pulldowns have the same endpoints, so their OR suffices.
+abbrev pub Interface : Wire → Type 0
+Interface w = w 1069 ≡ not (w 1024 || w 1274)
+
+location : (i : ℕ) → Outside i → (i ≡ 1069) ⊎ (safe (switches i) ≡ true)
+location i out =
+  let split : (eqb i 1069 ≡ true) ⊎ (eqb i 1069 ≡ false) = grind_qf in
+  elim split [
+    inl hit ↦ inl (grind only hit)
+  | inr away ↦ inr (ordinary i out away) ]
+
+along : (w : Wire) (j : ℕ) (es : Edges) (a : Bool) → edges es ≡ true →
+  on (cleared w) j es a ≡ on w j es a
+along w j [] a good = refl
+along w j (e ∷ es) a good =
+  let bits : (not (special e.0) && (not (special e.1) && edges es)) ≡ true = good in
+  let same-gate = same w e.0 (grind_qf only bits) in
+  let next = λ (b : Bool). cond (eqb j e.1) (a || b) a in
+  along w j es (next (cleared w e.0)) (grind_qf only bits) ∙
+  ap (λ b. on w j es (next b)) same-gate
+
+twin : (w : Wire) (j : ℕ) → Interface w →
+  on (cleared w) j (switches 1069).0 false ≡ on w j (switches 1069).0 false
+twin w j h =
+  let gate = eqb j 558 in
+  let a = cond (eqb j 1177) (false || w 943) false in
+  let level : w 1069 ≡ not (w 1024 || w 1274) = h in
+  let back : (x y z a b : Bool) → z ≡ not (x || y) →
+        cond b (cond b (a || false) a || not z) (cond b (a || false) a) ≡
+        cond b (cond b (a || x) a || y) (cond b (a || x) a) =
+    λ x y z a b e. grind_qf only e in
+  back (w 1024) (w 1274) (w 1069) a gate level
+
+pub wire : (w : Wire) (i j : ℕ) → Interface w → Outside i →
+  on (cleared w) j (switches i).0 false ≡ on w j (switches i).0 false
+wire w i j h out =
+  let E = λ (m : ℕ). on (cleared w) j (switches m).0 false ≡ on w j (switches m).0 false in
+  elim (location i out) [
+    inl hit ↦ subst E (sym hit) (twin w j h)
+  | inr good ↦
+      let ok : (edges (switches i).0 && tests (switches i).3) ≡ true = good in
+      along w j (switches i).0 false (grind_qf only ok) ]
+
+abbrev exits : Edges → Bool
+exits [] = true
+exits (x ∷ xs) = not (special x.1) && exits xs
+
+points : (es : Edges) → edges es ≡ true → exits es ≡ true
+points [] e = refl
+points (x ∷ xs) e =
+  let bit : (not (special x.0) && (not (special x.1) && edges xs)) ≡ true = e in
+  let rest = points xs (grind_qf only bit) in
+  let answer : (not (special x.1) && exits xs) ≡ true = grind_qf only (bit,rest) in answer
+
+targets : (i : ℕ) → Outside i → exits (switches i).0 ≡ true
+targets i out =
+  elim (location i out) [
+    inl hit ↦ ap (λ n. exits (switches n).0) hit
+  | inr good ↦
+      let bits : (edges (switches i).0 && tests (switches i).3) ≡ true = good in
+      points (switches i).0 (grind_qf only bits) ]
+
+reached : (w : Wire) (j : ℕ) (es : Edges) (a : Bool) → exits es ≡ true →
+  (a ≡ true → Outside j) → on w j es a ≡ true → Outside j
+reached w j [] a ok h used = h used
+reached w j (x ∷ xs) a ok h used =
+  let bits : (not (special x.1) && exits xs) ≡ true = ok in
+  let b = cond (eqb j x.1) (a || w x.0) a in
+  let next : b ≡ true → Outside j = λ e.
+    let enabled : cond (eqb j x.1) (a || w x.0) a ≡ true = e in
+    let split : (a ≡ true) ⊎ (eqb j x.1 ≡ true) = grind_qf only enabled in
+    elim split [
+      inl earlier ↦ h earlier
+    | inr here ↦
+        let addr : j ≡ x.1 = grind only here in
+        ap special addr ∙ grind_qf only bits ] in
+  reached w j xs b (grind_qf only bits) next used
+
+pub endpoint : (w : Wire) (i j : ℕ) → Outside i → on w j (switches i).0 false ≡ true → Outside j
+endpoint w i j out used = reached w j (switches i).0 false (targets i out)
+  (λ impossible. absurd (grind_qf only impossible)) used
+
+old-test : (w : Wire) (ts : Levels) → guards ts ≡ true → Test (cleared w) ts → Test w ts
+old-test w [] ok seen = refl
+old-test w (x ∷ xs) ok seen =
+  let bits : (not (special x.0) && guards xs) ≡ true = ok in
+  (sym (same w x.0 (grind_qf only bits)) ∙ seen.0,old-test w xs (grind_qf only bits) seen.1)
+
+keeps : (v w : Wire) (i : ℕ) (ks : List Keeper) → Outside i → tests ks ≡ true →
+  Keeps v w i ks → Keeps (cleared v) (cleared w) i ks
+keeps v w i [] out ok old = refl
+keeps v w i (k ∷ ks) out ok old =
+  let bits : (guards k.1 && (guards k.2 && tests ks)) ≡ true = ok in
+  (λ bit pre post. same w i out ∙ old.0 (sym (same v i out) ∙ bit)
+      (old-test v k.1 (grind_qf only bits) pre) (old-test w k.2 (grind_qf only bits) post),
+   keeps v w i ks out (grind_qf only bits) old.1)
+
+pub preserve : (v w : Wire) (i : ℕ) → Outside i →
+  Keeps v w i (switches i).3 → Keeps (cleared v) (cleared w) i (switches i).3
+preserve v w i out h =
+  let ok : tests (switches i).3 ≡ true =
+    elim (location i out) [
+      inl hit ↦ ap (λ n. tests (switches n).3) hit
+    | inr good ↦
+        let bits : (edges (switches i).0 && tests (switches i).3) ≡ true = good in
+        grind_qf only bits ] in
+  keeps v w i (switches i).3 out ok h

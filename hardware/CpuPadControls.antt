@@ -1,0 +1,120 @@
+-- RDY is sampled on strobes. IRQ and NMI are tied high beginning
+-- with the first unmasked reset sample. SO retains exactly the bit
+-- supplied there. Before it, all three inputs retain their own bits.
+from RattleGenerated.Prelude use
+  ℕ, List, Bool, true, false, cond, eqb, not, leb, ltb, refl, inl, inr,
+  ◌≡◌, ◌+◌, ◌-◌, ◌&&◌, ◌||◌, ◌<◌, ◌≤◌, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+from Rattle.dragster.crate.proofs.BoardEdge use strobe
+from Rattle.dragster.crate.proofs.TiaBoard use television
+from Rattle.dragster.crate.proofs.TiaDelay use Earlier, edge
+from Rattle.dragster.crate.proofs.TiaFeed use past, inputs
+from Rattle.dragster.crate.proofs.CpuSupply use Powered, Connected
+from Rattle.dragster.crate.proofs.DataSocket use run
+
+abbrev pub first : Pads → ℕ → ℕ
+first p r = cond (p r 943) (r + 1) r
+
+abbrev pub Controls : Pads → Pads → Pads → ℕ → ℕ → Type 0
+Controls v x q r i =
+  let k = first q r in
+  (q i 558 ≡ false) × (q i 1171 ≡ v i 1123) ×
+  (q i 89 ≡ cond (strobe q i) (v i 769) (x i 89)) ×
+  (q i 159 ≡ cond (eqb i 0) (x i 159) (leb r i)) ×
+  (q i 103 ≡ cond (leb k i) true (x i 103)) ×
+  (q i 1297 ≡ cond (leb k i) true (x i 1297)) ×
+  (q i 1672 ≡ cond (ltb k i) (x k 1672) (x i 1672))
+
+abbrev level : Pads → ℕ → ℕ → Bool
+level u r i = cond (eqb i 0) (u i 159) (leb r i)
+
+abbrev open_ : Pads → ℕ → ℕ → Bool → Bool
+open_ u r i phase =
+  not (eqb i 0) && leb r i && (level u r (i - 1) || not phase)
+
+abbrev pick : Pads → ℕ → ℕ
+pick u r =
+  cond (not (eqb r 0) && level u r r && (level u r (r - 1) || not (u r 943)))
+    r (r + 1)
+
+abbrev store : Pads → ℕ → ℕ → Bool → Bool → Bool
+store u r i on spare =
+  let k = pick u r in cond (on && ltb k i) (u k 1672) spare
+
+gate : (u p : Pads) (r i : ℕ) → 1 < r → open_ u r i (p i 943) ≡ leb (first p r) i
+gate u p r i pos =
+  let split : (i < r) ⊎ (i ≡ r) ⊎ (r < i) = omega in
+  let test : r ≤ first p r = grind only (either (p r 943)) in
+  let end : first p r ≤ r + 1 = grind only (either (p r 943)) in
+  elim split [
+    inl lt ↦ grind_qf only (lt,test)
+  | inr (inl at) ↦
+      let phase = ap (λ j. p j 943) at in
+      elim (either (p r 943)) [
+        inl hi ↦
+          let k = taken (p r 943) (r + 1) r hi in
+          grind_qf only (pos,at,phase,hi,k)
+      | inr lo ↦
+          let k = skipped (p r 943) (r + 1) r lo in
+          grind_qf only (pos,at,phase,lo,k) ]
+  | inr (inr gt) ↦ grind_qf only (gt,pos,end) ]
+
+selected : (u p : Pads) (r : ℕ) → 1 < r → u r 943 ≡ p r 943 → pick u r ≡ first p r
+selected u p r pos phase =
+  let on = not (eqb r 0) && level u r r && (level u r (r - 1) || not (u r 943)) in
+  elim (either (p r 943)) [
+    inl hi ↦ skipped on r (r + 1) (grind_qf only (pos,phase,hi)) ∙
+      sym (taken (p r 943) (r + 1) r hi)
+  | inr lo ↦ taken on r (r + 1) (grind_qf only (pos,phase,lo)) ∙
+      sym (skipped (p r 943) (r + 1) r lo) ]
+
+remember : (a p : Pads) (i j n : ℕ) → Earlier a p i → j < i → past a i j n ≡ p j n
+remember a p i j n old lt =
+  taken (ltb j i) (a j n) false (grind_qf only lt) ∙ ap (λ w. w n) (old j lt)
+
+held : (a p : Pads) (r i : ℕ) (spare : Bool) → 1 < r → Earlier a p i →
+  let k = first p r in
+  store (past a i) r i (leb k i) spare ≡ cond (ltb k i) (p k 1672) spare
+held a p r i spare pos old =
+  let u = past a i in let j = pick u r in let k = first p r in
+  let lower : r ≤ k = grind only (either (p r 943)) in
+  let order : r ≤ j = grind in
+  let eq : r < i → j ≡ k = λ lt. selected u p r pos (remember a p i r 943 old lt) in
+  let test = leb k i && ltb j i in
+  elim (either (ltb k i)) [
+    inl yes_ ↦
+      let lt : k < i = grind_qf only yes_ in let same = eq (omega only (lt,lower)) in
+      taken test (u j 1672) spare (grind_qf only (lt,same)) ∙
+      ap (λ n. u n 1672) same ∙ remember a p i k 1672 old lt ∙
+      sym (taken (ltb k i) (p k 1672) spare yes_)
+  | inr no_ ↦
+      let off : test ≡ false = grind only (no_,order,eq) in
+      skipped test (u j 1672) spare off ∙ sym (skipped (ltb k i) (p k 1672) spare no_) ]
+
+pub overflow : (b x p : Pads) (r i : ℕ) → 1 < r → Powered b x p r →
+  Connected (television b p) p r →
+  let k = first p r in p i 1672 ≡ cond (ltb k i) (p k 1672) (x i 1672)
+overflow b x p r i pos h net =
+  let s = h.0.0 i in let a = s.0 in let u = past a i in
+  let clk = (inputs b a p i s.1).0 ∙ sym (net.3 i).1 in
+  let on = ap (open_ u r i) clk ∙ gate u p r i pos in
+  sym s.2.5 ∙ ap (λ bit. store u r i bit (x i 1672)) on ∙ held a p r i (x i 1672) pos s.1
+
+pub controls : (rom : List ℕ) (b x p : Pads) (r m i : ℕ) → 1 < r → Powered b x p r →
+  Connected (television b p) p r → Controls (television b p) x (run rom p m) r i
+controls rom b x p r m i pos h net =
+  let q = run rom p m in let v = television b p in let k = first p r in
+  let s = h.0.0 i in let a = s.0 in let u = past a i in
+  let law = inputs b a p i s.1 in
+  let clk = law.0 ∙ sym (net.3 i).1 in let out = law.1 ((net.3 i).0 ∙ sym law.0) in
+  let fire = out.2 ((net.3 (i + 1)).0 ∙ sym out.0) ∙ edge p q i (λ _ _. refl) in
+  let on = ap (open_ u r i) clk ∙ gate u p r i pos in
+  let bit = overflow b x p r k pos h net ∙
+    skipped (ltb k k) (p k 1672) (x k 1672) (grind_qf only pos) in
+  (sym s.2.0,sym s.2.1 ∙ law.0,
+    sym s.2.2 ∙ (λ t. cond (fire t) (out.1 t) (x i 89)),sym s.2.6,
+    sym s.2.3 ∙ (λ t. cond (on t) true (x i 103)),
+    sym s.2.4 ∙ (λ t. cond (on t) true (x i 1297)),
+    overflow b x p r i pos h net ∙ (λ t. cond (ltb k i) (bit t) (x i 1672)))

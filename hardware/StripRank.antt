@@ -1,0 +1,253 @@
+-- A first WSYNC at Y=7 strictly increases the strip number. A bypass
+-- may also advance it. Only the drawing timer store can reduce it.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+  Bool, List, Option, Some, None, true, false, inl, inr, refl, cond, not, eqb, leb, ltb,
+  ℕ, ◌+◌, ◌-◌, ◌%◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌, ◌&&◌, ◌||◌
+from native.List use get_or
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run, step
+from Rattle.dragster.types use lift-Cell as Cell, Kept, Lost, Byte,
+  lift-State as State, lift-Next as Next, Stuck, One, Two
+from Rattle.dragster.specs.Abstract use Agrees, Keeps, Fits, Holds, a_step
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Bound use TOP, DRAWN, Bound, Wired, vector, machine
+from Rattle.dragster.specs.BeamTime use
+  game_tag, game_pc, game_at, known, strip_rank, strip_first, strip_known, strip_at, strip_edge, strip_edges
+from Rattle.dragster.specs.Position use Initialized
+from Rattle.dragster.specs.Scope use RasterSafe, Guarded
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.crate.proofs.Install use Installed
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.BallPath use before-row
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Console use replay-step
+from Rattle.dragster.crate.proofs.Sound use Meets, Steps, step-sound
+from Rattle.dragster.crate.proofs.VerticalFlow use member
+from Rattle.dragster.crate.proofs.FrameSteps use Inside, marks
+from Rattle.dragster.crate.proofs.Processor use total
+
+abbrev pub first : Cpu → Bool
+first c = eqb c.pc 0xF1DC && eqb c.y 7
+
+abbrev pub rank : Cpu → (ℕ → ℕ) → ℕ
+rank c ram =
+  let x = ram 42 % 256 in
+  cond (ltb c.pc 0xF051 || game_pc c.pc (game_tag (Byte (ram 126 % 256)) false)) 0
+    (cond (leb 0xF1DC c.pc && leb c.pc 0xF20D && not (first c)) (x + 1) x)
+
+-- The value written to WSYNC on the first row is one of two
+-- separator codes. All later rows write a different value.
+abbrev pub Lead : ℕ → Bool
+Lead v = eqb v 7 || eqb v 10
+
+row : (y : Option ℕ) (n : ℕ) → Fits y n →
+  elim y [ Some k ↦ true | None ↦ false ] ≡ true → known y 7 ≡ eqb n 7
+row None n fit ok = absurd (grind_qf only ok)
+row (Some k) n fit ok = grind_qf only fit
+
+ram-byte : (cell : Cell) (before now : ℕ) → Agrees cell before now →
+  elim cell [ Byte v ↦ true | Kept ↦ false | Lost ↦ false ] ≡ true →
+  elim cell [ Byte v ↦ v | Kept ↦ 0 | Lost ↦ 0 ] ≡ now % 256
+ram-byte Lost before now held ok = absurd (grind_qf only ok)
+ram-byte Kept before now held ok = absurd (grind_qf only ok)
+ram-byte (Byte k) before now held ok = sym held
+
+at-row : (s : State) (c : Cpu) → Holds s c → strip_known s ≡ true → first c ≡ strip_first s
+at-row s c h ok =
+  let cases : (s.pc ≡ 0xF1DC) ⊎ (s.pc ≢ 0xF1DC) = omega in
+  elim cases [
+    inl pos ↦
+      let y = row s.y c.y h.3 (grind only (ok,pos)) in
+      grind_qf only (h.0,pos,y)
+  | inr out ↦ grind only (h.0,out)
+  ]
+
+at-rank : (before ram : ℕ → ℕ) (s : State) (c : Cpu) →
+  Holds s c → Keeps before s ram → strip_known s ≡ true → rank c ram ≡ strip_rank s
+at-rank before ram s c h kept ok =
+  let tags = marks c.pc before ram s kept h.0 in
+  let cases : ((ltb s.pc 0xF051 || game_at s false) ≡ true) ⊎
+    ((ltb s.pc 0xF051 || game_at s false) ≡ false) = grind_qf in
+  elim cases [
+    inl low ↦ grind_qf only (low,h.0,tags.1)
+  | inr high ↦
+      let byte = ram-byte (get_or s.ram 42 Lost) (before 42) (ram 42) (kept.1 42 omega)
+        (grind_qf only (high,ok)) in
+      grind_qf only (h.0,ok,high,tags.0,byte,at-row s c h ok)
+  ]
+
+marker : (a : Option ℕ) (v : ℕ) (lead : Bool) → Fits a v →
+  elim a [
+    Some x ↦ cond (eqb x 7 || eqb x 10) lead (not lead)
+  | None ↦ false ] ≡ true → Lead v ≡ lead
+marker None v lead fit ok = absurd (grind_qf only ok)
+marker (Some x) v lead fit ok = grind_qf only (fit,ok)
+
+abbrev pub Change : Cpu → (ℕ → ℕ) → Cpu → (ℕ → ℕ) → Type 0
+Change c ram d mem =
+  (d.pc ≡ 0xF1DE → c.pc ≡ 0xF1DC) × (c.pc ≡ 0xF1DC → d.pc ≡ 0xF1DE) ×
+  (c.pc ≢ 0xF223 → rank c ram ≤ rank d mem) ×
+  (first c ≡ true → rank c ram < rank d mem) ×
+  (c.pc ≢ 0xF223 → first c ≡ false → d.pc ≢ 0xF209 → rank c ram ≡ rank d mem) ×
+  (c.pc ≡ 0xF223 → d.pc ≡ DRAWN)
+
+transition : (before : ℕ → ℕ) (s t : State) (c : Cpu) (ram : ℕ → ℕ) (d : Cpu) (b : Atari) →
+  Holds s c → Keeps before s ram → strip_known s ≡ true →
+  Meets before t d b → strip_edge s t ≡ true → Change c ram d b.ram
+transition before s t c ram d b h k known next edge =
+  let a = at-rank before ram s c h k known in
+  let f = at-row s c h known in
+  let b = at-rank before b.ram t d next.0 next.1 (grind_qf only edge) in
+  (λ pc. grind_qf only (pc,next.0.0,h.0,edge),
+   λ pc. grind_qf only (pc,next.0.0,h.0,edge),
+   λ away. grind only (a,b,h.0,edge,away),
+   λ on. grind_qf only (a,b,f,on,edge),
+   λ away off other. grind only (a,b,f,h.0,next.0.0,away,off,other,edge),
+   λ pc. grind_qf only (pc,next.0.0,h.0,edge))
+
+dest : (before : ℕ → ℕ) (s : State) (next : Next) (c : Cpu) (ram : ℕ → ℕ)
+  (r : Cpu × Atari × Option ℕ) → Holds s c → Keeps before s ram → strip_known s ≡ true →
+  Steps before next r → strip_edges s next ≡ true → Change c ram r.0 r.1.ram
+dest before s Stuck c ram r h k on next ok = absurd (grind_qf only ok)
+dest before s (One t) c ram r h k on next ok =
+  transition before s t c ram r.0 r.1 h k on next.0 ok
+dest before s (Two t u) c ram r h k on next ok =
+  elim next.0 [
+    inl left ↦ transition before s t c ram r.0 r.1 h k on left (grind_qf only ok)
+  | inr right ↦ transition before s u c ram r.0 r.1 h k on right (grind_qf only ok)
+  ]
+
+abbrev pub Trace : List ℕ → Inputs → Cpu → Machine → Type 0
+Trace rom keys c d =
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  (i : ℕ) → 273 ≤ i →
+  Change (r i).0 (r i).1.ram (r (suc i)).0 (r (suc i)).1.ram ×
+  (rank (r i).0 (r i).1.ram ≤ 2) ×
+  ((r i).0.pc ≡ 0xF1DC → Lead (r i).0.a ≡ first (r i).0)
+
+pub order : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → Initialized rom → RasterSafe rom → c.pc ≡ vector rom → Wired c →
+  Trace rom keys c d
+order rom keys c d bound init graph reset wired i late =
+  let b = bus rom keys in let r = run Machine b i c d in
+  let before = (run Machine b 273 c d).1.ram in
+  let h = member rom keys c d bound reset wired init graph i late in
+  let s = h.0.0 in let fit = h.0.1 in
+  let good : strip_at rom s ≡ true = grind_qf only h.0.2.2 in
+  let valid : strip_known s ≡ true = grind_qf only good in
+  let w = replay-step Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) r.0 r.1 in
+  let a : Atari = record { ram = r.1.ram; heard = 0 } in
+  let z = step Atari (machine rom w.0) r.0 a in
+  let moves = step-sound rom w.0 before s r.0 a fit h.1 in
+  let result = dest before s (a_step rom s) r.0 r.1.ram z fit h.1 valid moves (grind_qf only good) in
+  let pair = join Machine b i 1 (suc i) c d omega (total rom keys c d bound reset wired i) in
+  let one : (run Machine b 1 r.0 r.1).0 ≡ (step Machine b r.0 r.1).0 = grind only in
+  let two : (run Machine b 1 r.0 r.1).1 ≡ (step Machine b r.0 r.1).1 = grind only in
+  let pc = w.1.0 ∙ sym (pair.0 ∙ one) in
+  let ram = w.1.1 ∙ ap (λ u. u.ram) (sym (pair.1 ∙ two)) in
+  (subst (λ x. Change r.0 r.1.ram x (run Machine b (suc i) c d).1.ram) pc
+     (subst (Change r.0 r.1.ram z.0) ram result),
+   grind_qf only (good,at-rank before r.1.ram s r.0 fit h.1 valid),
+   λ here. marker s.a r.0.a (strip_first s) fit.1 (grind_qf only (good,fit.0,here))
+     ∙ sym (at-row s r.0 fit valid))
+
+-- In any interval before the next draw marker, strip ranks never
+-- decrease. Equal ranks cannot identify different first rows.
+abbrev pub Tagged : List ℕ → Inputs → Cpu → Machine → ℕ → ℕ → ℕ → Type 0
+Tagged rom keys c d m x i =
+  let r = λ (k : ℕ). run Machine (bus rom keys) k c d in
+  (273 ≤ i) × (i < m) × (first (r i).0 ≡ true) × (rank (r i).0 (r i).1.ram ≡ x) ×
+  ((k : ℕ) → i < k → (r k).0.pc ≡ DRAWN → m ≤ k)
+
+increase : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Trace rom keys c d → (m x i j : ℕ) →
+  let r = λ (k : ℕ). run Machine (bus rom keys) k c d in
+  Tagged rom keys c d m x i → i < j → j < m → x < rank (r j).0 (r j).1.ram
+increase rom keys c d proof m x i zero tag lo hi = absurd (omega only lo)
+increase rom keys c d proof m x i (suc j) tag lo hi =
+  let r = λ (k : ℕ). run Machine (bus rom keys) k c d in
+  let cases : (i ≡ j) ⊎ (i < j) = omega only lo in
+  elim cases [
+    inl same ↦
+      let step = (proof i tag.0).0.3 tag.2 in
+      let last = ap (λ k. rank (r (suc k)).0 (r (suc k)).1.ram) same in
+      omega only (tag.3,step,last)
+  | inr left ↦
+      let prior = increase rom keys c d proof m x i j tag left (omega only hi) in
+      let edge = (proof j (omega only (tag.0,left))).0 in
+      let no : (r j).0.pc ≢ 0xF223 =
+        λ hit. absurd (omega only (tag.4 (suc j) lo (edge.5 hit),hi)) in
+      omega only (prior,edge.2 no)
+  ]
+
+pub unique : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Trace rom keys c d → (m x i j : ℕ) →
+  Tagged rom keys c d m x i → Tagged rom keys c d m x j → i ≡ j
+unique rom keys c d proof m x i j a b =
+  let no : i < j → ⊥ = λ lt. omega only (increase rom keys c d proof m x i j a lt b.1,b.3) in
+  let back : j < i → ⊥ = λ lt. omega only (increase rom keys c d proof m x j i b lt a.1,a.3) in
+  omega only (no,back)
+
+constant : (f : ℕ → ℕ) (i j : ℕ) → i ≤ j →
+  ((k : ℕ) → i ≤ k → k < j → f k ≡ f (suc k)) → f j ≡ f i
+constant f i zero le eq = ap f (omega only le)
+constant f i (suc j) le eq =
+  let cases : (suc j ≡ i) ⊎ (i ≤ j) = omega only le in
+  elim cases [
+    inl same ↦ ap f same
+  | inr lt ↦ sym (eq j lt omega) ∙ constant f i j lt (λ k lo hi. eq k lo (omega only hi))
+  ]
+
+-- Use the existing placement proof on this lane. No other first
+-- row, bypass or timer store occurs between setup and its WSYNC.
+pub placed : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → Initialized rom → RasterSafe rom → c.pc ≡ vector rom → Wired c →
+  Trace rom keys c d → (j m x : ℕ) → (h : Installed rom keys c d j (m - j) x) →
+  let b = bus rom keys in let r = λ (k : ℕ). run Machine b k c d in let s = r j in
+  let a = car s.1.ram x in
+  273 ≤ j → ((k : ℕ) → j ≤ k → (r k).0.pc ≡ DRAWN → m ≤ k) →
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let i = j + (h.0.5 clean over).2 in
+  Tagged rom keys c d m x i ×
+  (release (r (suc i)).1.beam ≡ release (run Machine b (h.0.3 clean over).0 s.0 s.1).1.beam)
+placed rom keys c d bound init graph reset wired proof j m x h late end clean over =
+  let b = bus rom keys in let r = λ (k : ℕ). run Machine b k c d in
+  let s = r j in let p = λ (k : ℕ). (r k).0.pc in
+  let f = λ (k : ℕ). rank (r k).0 (r k).1.ram in
+  let fine = total rom keys c d bound reset wired j in
+  let setup = h.0.0 in let u = setup.0 in let start = j + u in
+  let row = h.0.5 clean over in let i = j + row.2 in
+  let call = join Machine b j row.2 i c d refl fine in
+  let at : p i ≡ 0xF1DC = ap (λ z. z.pc) call.0 ∙ row.4 in
+  let y = ap (λ z. z.y) call.0 ∙ row.6 in
+  let prev = join Machine b j u start c d refl fine in
+  let pc = ap (λ z. z.pc) prev.0 ∙ setup.2 in
+  let lane = ap (λ z. z.ram 42 % 256) prev.1 ∙ setup.3 in
+  let left : start < i = omega only (row.3,h.0.4 clean over) in
+  let hi : suc i < m = omega only (row.3,(h.0.3 clean over).1) in
+  let safe : (k : ℕ) → start ≤ k → k < i → (p k ≢ 0xF200) × (p k ≢ 0xF209) =
+    λ k lo lt.
+      let cut = join Machine b j (k - j) k c d (omega only lo) fine in
+      let g = subst (Guarded rom ((k - j) - u)) (sym cut.0)
+        (row.5 (k - j) (omega only lo) (omega only (lo,lt))) in
+      (λ hit. absurd (grind_qf only (g.0.1.0,g.2,hit)),
+       λ hit. absurd (grind_qf only (g.0.1.0,g.2,hit))) in
+  let same : (k : ℕ) → start ≤ k → k < i → f k ≡ f (suc k) =
+    λ k lo lt.
+      let live : 273 ≤ k = omega only (late,lo) in
+      let edge = (proof k live).0 in
+      let no : p k ≢ 0xF223 =
+        λ hit. absurd (omega only (end (suc k) (omega only lo) (edge.5 hit),lt,hi)) in
+      let out = before-row rom keys c d bound reset wired init graph start i k
+        (λ l a b. (safe l a b).0) at y live lo lt in
+      let away : p (suc k) ≢ 0xF209 = λ hit.
+        let last : suc k ≡ i = grind only (hit,lt,safe (suc k) (omega only lo)) in
+        omega only (sym hit ∙ ap p last ∙ at) in
+      edge.4 no (grind only out) away in
+  let tag : f i ≡ x = constant f start i (omega only left) same ∙ grind only (pc,lane) in
+  let entry = join Machine b j (h.0.3 clean over).0 (suc i) c d (omega only row.3) fine in
+  ((omega only late,omega only hi,grind only (at,y),tag,λ k lo. end k (omega only lo)),
+   ap (λ z. release z.beam) entry.1)

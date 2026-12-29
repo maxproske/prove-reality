@@ -1,0 +1,180 @@
+-- Each retained raw decision row names a row in a common table.
+-- Child references preserve complement parity. Omitted rows can never
+-- justify a retained child or an observed output.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, [], ◌∷◌, true, false, not, cond, length, refl, inl, inr,
+  ℕ, ◌+◌, ◌*◌, ◌-◌, ◌%◌, ◌/◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌, Some
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or, get_elem?
+from Rattle.engine.types use Node, net-Net
+from Rattle.engine.specs use Env, den, In, Ext, Table, neg
+from Rattle.coupled.specs.Lemmas.BddTable use row, zero-den, neg-den, ext-refl, ext-trans, inside
+from Rattle.coupled.specs.Lemmas.EngineOne use n8, n8-same, n13-same, nd
+from Rattle.coupled.specs.Lemmas.EnginePrior use prior, back
+from Rattle.coupled.specs.Lemmas.EngineCycle use adr, byt
+from Rattle.universal.specs.Lemmas.EngineUniversal use Case, Checked, CheckedAll, tail
+from Rattle.coupled.specs.Lemmas.EngineLift use regs
+from Rattle.packet.specs.Lemmas.EngineView use View, Values, number, data8, Match, Projection
+-- The first row denotes false. At all other indices an image of zero
+-- means that the node was pruned. Complement bits pass through unchanged.
+abbrev pub image : List ℕ → ℕ → ℕ
+image ids r = 2 * get_or ids (r / 2) 0 + (r % 2)
+
+abbrev pub Kept : List ℕ → ℕ → Type 0
+Kept ids r = (r / 2 ≡ 0) ⊎ (0 < get_or ids (r / 2) 0)
+
+abbrev pub At : List Node → List ℕ → ℕ → Node → Type 0
+At common ids i n = 0 < get_or ids i 0 →
+  Kept ids n.lo × Kept ids n.hi ×
+  (get_elem? common (get_or ids i 0) ≡ Some (record {
+    var = n.var; lo = image ids n.lo; hi = image ids n.hi }))
+
+abbrev pub Throughout : List Node → List Node → List ℕ → ℕ → Type 0
+Throughout source common ids end = (i : ℕ) (n : Node) →
+  0 < i → i < end → get_elem? source i ≡ Some n → At common ids i n
+
+abbrev pub Maps : List Node → List Node → List ℕ → Type 0
+Maps src common ids = (get_or ids 0 0 ≡ 0) × Throughout src common ids (length src)
+
+abbrev pub Verified : List Node → List Node → List ℕ → Type 0
+Verified src common ids = Table src × Table common × Maps src common ids
+
+abbrev pub Ref : List Node → List ℕ → ℕ → ℕ → Type 0
+Ref t ids r y = In t r × Kept ids r × (image ids r ≡ y)
+
+abbrev pub Refs : List Node → List ℕ → ℕ → List ℕ → List ℕ → Type 0
+Refs t ids n xs ys = (k : ℕ) → k < n → Ref t ids (regs xs k) (regs ys k)
+
+abbrev pub Describes : List Node → List ℕ → Case → View → Type 0
+Describes common ids l v =
+  Maps (l.tab 1) common ids ×
+  (l.byte ≡ v.byte) × (l.n ≡ v.n) × (l.tab 0 ≡ prior) × (l.a 0 ≡ back) ×
+  Ref (l.tab 1) ids l.q v.q ×
+  Refs (l.tab 1) ids 13 l.exit.addr v.next × Refs (l.tab 1) ids 54 l.exit.after v.after ×
+  ((j : ℕ) → 0 < j → j < v.n → (l.wr j ≡ v.wr j) ×
+    Refs (l.tab 1) ids 13 (l.a j) (v.a j) ×
+    (v.wr j ≡ true → Refs (l.tab 1) ids 8 (l.d j) (v.d j)))
+
+abbrev pub Loaded : List Node → (ℕ → Node) → Type 0
+Loaded common nodes =
+  Table common × ((i : ℕ) → 0 < i → i < 6060 → get_elem? common i ≡ Some (nodes i))
+
+pub branch : (t : List Node) (e : Env) (i : ℕ) (n : Node) → Table t → 0 < i →
+  get_elem? t i ≡ Some n → den e t (2 * i) ≡ cond (e n.var) (den e t n.hi) (den e t n.lo)
+branch t e i n valid pos at =
+  let small = valid.1 i n pos at in
+  ap (den e t) (let same : 2 * i ≡ i * 2 = omega in same) ∙ row e t i n at small.0 small.1
+
+pub odd : (t : List Node) (e : Env) (i : ℕ) → den e t (2 * i + 1) ≡ not (den e t (2 * i))
+odd t e i = ap (den e t) (let same : 2 * i + 1 ≡ neg (2 * i) = grind in same) ∙ neg-den e t (2 * i)
+
+pub values : (common : List Node) (nodes : ℕ → Node) (e : Env) →
+  Loaded common nodes → Values nodes e (den e common)
+values common nodes e loaded =
+  let z = zero-den e common loaded.0 in
+  (z.0,z.1,λ i pos lt. branch common e i (nodes i) loaded.0 pos (loaded.1 i pos lt),λ i lt. odd common e i)
+
+element : (t : List Node) (i : ℕ) → i < length t → (n : Node) × (get_elem? t i ≡ Some n)
+element [] i lt = absurd (omega only lt)
+element (x ∷ xs) zero lt = (x,refl)
+element (x ∷ xs) (suc i) lt = element xs i (omega only lt)
+
+parity : (t c : List Node) (e : Env) (ids : List ℕ) (r : ℕ) →
+  den e t (2 * (r / 2)) ≡ den e c (2 * get_or ids (r / 2) 0) →
+  den e t r ≡ den e c (image ids r)
+parity t c e ids r pair =
+  let i = r / 2 in let k = get_or ids i 0 in
+  let cases : (r % 2 ≡ 0) ⊎ (r % 2 ≡ 1) = omega in
+  elim cases [
+    inl even ↦ ap (den e t) (let a : r ≡ 2 * i = omega only even in a) ∙
+      pair ∙ ap (den e c) (let b : 2 * k ≡ image ids r = omega only even in b)
+  | inr extra ↦ ap (den e t) (let a : r ≡ 2 * i + 1 = omega only extra in a) ∙
+      odd t e i ∙ ap not pair ∙ sym (odd c e k) ∙
+      ap (den e c) (let b : 2 * k + 1 ≡ image ids r = omega only extra in b) ]
+
+-- Induct on the index bound. This works for sparse witnesses: children
+-- of a retained row must both survive even if only one branch is taken.
+rows : (t c : List Node) (ids : List ℕ) (e : Env) → Verified t c ids →
+  (bound r : ℕ) → r / 2 < bound → In t r → Kept ids r → den e t r ≡ den e c (image ids r)
+rows t c ids e h zero r lt at keep = absurd (omega only lt)
+rows t c ids e h (suc b) r lt at keep =
+  let i = r / 2 in let k = get_or ids i 0 in
+  let which : (i ≡ 0) ⊎ (0 < i) = omega in
+  parity t c e ids r (elim which [
+    inl z ↦
+      let same : k ≡ 0 = ap (λ j. get_or ids j 0) z ∙ h.2.0 in
+      ap (den e t) (let a : 2 * i ≡ 0 = omega only z in a) ∙ (zero-den e t h.0).0 ∙
+        sym (zero-den e c h.1).0 ∙ ap (den e c) (let a : 0 ≡ 2 * k = omega only same in a)
+  | inr pos ↦
+      let chosen : 0 < k = elim keep [ inl z ↦ absurd (omega only (pos,z)) | inr nz ↦ nz ] in
+      let raw = element t i at in let n = raw.0 in
+      let proof = h.2.1 i n pos at raw.1 chosen in
+      let small = h.0.1 i n pos raw.1 in
+      let l = rows t c ids e h b n.lo (omega only (lt,small.0)) (omega only (at,small.0)) proof.0 in
+      let u = rows t c ids e h b n.hi (omega only (lt,small.1)) (omega only (at,small.1)) proof.1 in
+      branch t e i n h.0 pos raw.1 ∙
+        ap (λ x. cond (e n.var) (den e t n.hi) x) l ∙
+        ap (λ x. cond (e n.var) x (den e c (image ids n.lo))) u ∙
+        sym (branch c e k (nd n.var (image ids n.lo) (image ids n.hi)) h.1 chosen proof.2) ])
+
+pub denoted : (t c u : List Node) (ids : List ℕ) (e : Env) (r y : ℕ) →
+  Verified t c ids → Ext t u → Ref t ids r y → den e u r ≡ den e c y
+denoted t c u ids e r y h ext hit =
+  ext.1 r hit.0 e ∙ rows t c ids e h (length t) r hit.0 hit.0 hit.1 ∙ ap (den e c) hit.2
+
+pub address : (t c u : List Node) (ids : List ℕ) (e : Env) (xs ys : List ℕ) →
+  Verified t c ids → Ext t u → Refs t ids 13 xs ys → adr e u xs ≡ number (den e c) ys
+address t c u ids e xs ys h ext refs =
+  n13-same (λ k. den e u (regs xs k)) (λ k. den e c (regs ys k))
+    (λ k lt. denoted t c u ids e (regs xs k) (regs ys k) h ext (refs k lt))
+
+complement : (a : Bool) (n : ℕ) → cond (not a) 0 n ≡ cond a n 0
+complement true n = refl
+complement false n = refl
+
+pub byte : (t c u : List Node) (ids : List ℕ) (e : Env) (xs ys : List ℕ) →
+  Verified t c ids → Ext t u → Refs t ids 8 xs ys → byt e u xs ≡ data8 (den e c) ys
+byte t c u ids e xs ys h ext refs =
+  let f : ℕ → Bool = λ k. den e u (regs xs k) in
+  let same : byt e u xs ≡ n8 f = grind_qf only (
+    complement (f 0) 1,complement (f 1) 2,complement (f 2) 4,complement (f 3) 8,
+    complement (f 4) 16,complement (f 5) 32,complement (f 6) 64,complement (f 7) 128) in
+  same ∙ n8-same f (λ k. den e c (regs ys k))
+    (λ k lt. denoted t c u ids e (regs xs k) (regs ys k) h ext (refs k lt))
+
+growth : (net : net-Net) (ts : List ℕ) (l : Case) → Checked net ts l →
+  (n : ℕ) → 1 ≤ n → n ≤ l.n → Ext (l.tab 1) (l.tab n)
+growth net ts l ok zero lo hi = absurd (omega only lo)
+growth net ts l ok (suc zero) lo hi = ext-refl (l.tab 1)
+growth net ts l ok (suc (suc n)) lo hi =
+  let j = suc n in
+  let prev = growth net ts l ok (suc n) omega (omega only hi) in
+  let last = ((tail net ts l ok).4 j omega (omega only hi)).1 in
+  ext-trans (l.tab 1) (l.tab j) (l.tab (suc (suc n))) prev
+    (subst (λ i. Ext (l.tab j) (l.tab i)) omega last)
+
+pub match-case : (net : net-Net) (ts : List ℕ) (l : Case) (v : View)
+  (c : List Node) (ids : List ℕ) (e : Env) →
+  Checked net ts l → Table c → Describes c ids l v → Match l v e (den e c)
+match-case net ts l v c ids e checked table data-map =
+  let t = l.tab 1 in let ext = ext-refl t in
+  let h : Verified t c ids = (checked.0.3,table,data-map.0) in
+  (data-map.1,data-map.2,omega only (data-map.2,checked.2),data-map.3,data-map.4,checked.4,
+   denoted t c t ids e l.q v.q h ext data-map.5,
+   address t c t ids e l.exit.addr v.next h ext data-map.6,
+   λ k lt. denoted t c t ids e (regs l.exit.after k) (regs v.after k) h ext (data-map.7 k lt),
+   λ j lo lt.
+     let grow = growth net ts l checked j (omega only lo) (omega only (lt,data-map.2)) in
+     let step = data-map.8 j lo lt in
+     (step.0,address t c (l.tab j) ids e (l.a j) (v.a j) h grow step.1,
+      λ wr. byte t c (l.tab j) ids e (l.d j) (v.d j) h grow (step.2 wr)))
+
+pub project : (net : net-Net) (ts : List ℕ) (cases : ℕ → Case) (views : ℕ → View)
+  (nodes : ℕ → Node) (common : List Node) (ids : ℕ → List ℕ) →
+  CheckedAll net ts cases → Loaded common nodes →
+  ((j : ℕ) → j < 190 → Describes common (ids j) (cases j) (views j)) →
+  Projection cases views nodes
+project net ts cases views nodes common ids checked loaded covers e =
+  (den e common,values common nodes e loaded,
+   λ j lt. match-case net ts (cases j) (views j) common (ids j) e (checked j lt) loaded.0 (covers j lt))

@@ -1,0 +1,93 @@
+-- A previous sample supplies its own DC consequences even in the
+-- pre-start interval, with no charge relation across reset required.
+from RattleGenerated.Prelude use
+  ℕ, List, [], ◌∷◌, true, false, refl, inl, inr, ◌≡◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  Chip, Walk, Low, High, shut
+from Rattle.physical.specs.Lemmas.CpuSilicon use switches as original
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.KeeperCore use Dc, Site, pull-down, pull-up
+
+-- Projecting either merged row's channels and pull flag reduces to
+-- the corresponding projection of the original row, even at arbitrary i.
+enter : (w : Wire) (i j : ℕ) (xs : List ℕ) →
+  Walk original w i j xs → Walk switches w i j xs
+enter w i j [] p = p
+enter w i j (k ∷ ks) p = (p.0,enter w k j ks p.1)
+
+leave : (w : Wire) (i j : ℕ) (xs : List ℕ) →
+  Walk switches w i j xs → Walk original w i j xs
+leave w i j [] p = p
+leave w i j (k ∷ ks) p = (p.0,leave w k j ks p.1)
+
+pub at-reset : (w : Wire) → Chip original w w → (i : ℕ) → Site w w i
+at-reset w law i live =
+  let low : Low switches w i → Low original w i = λ p. (p.0,leave w i 558 p.0 p.1) in
+  let high : High switches w i → High original w i = λ p.
+    (p.0,(p.1.0,leave w i p.0 p.1.0 p.1.1),p.2) in
+  elim (law.0 i live) [
+    inl down ↦ inl ((down.0.0,enter w i 558 down.0.0 down.0.1),down.1)
+  | inr rest ↦ inr (elim rest [
+      inl up ↦ inl (λ p. up.0 (low p),
+         (up.1.0,(up.1.1.0,enter w i up.1.0 up.1.1.0 up.1.1.1),up.1.2),up.2)
+    | inr idle ↦ inr (λ p. idle.0 (low p),λ p. idle.1 (high p),
+         λ h all. (all i ([],refl)).1) ]) ]
+
+pub reset : (w : Wire) → Chip original w w → Dc w w
+reset w law i _ = at-reset w law i
+
+pub erase : (v w : Wire) → Dc v w → Dc w w
+erase v w d i p live =
+  elim (d i p live) [
+    inl down ↦ inl down
+  | inr rest ↦ inr (elim rest [
+      inl up ↦ inl up
+    | inr idle ↦ inr (idle.0,idle.1,λ h all. (all i ([],refl)).1) ]) ]
+
+pub feedback : (v : Wire) → Dc v v → v 539 ≡ true → v 862 ≡ true
+feedback v d a =
+  let b : v 862 ≡ false → v 445 ≡ true = λ e.
+    pull-up v v 445 445 [] [ 445 ] d refl refl refl refl refl refl (shut (shut e refl) refl) in
+  let c : v 445 ≡ true → v 539 ≡ false = λ e.
+    pull-down v v 539 [ 558 ] d refl refl (e,refl) in
+  grind_qf only (a,b,c)
+
+-- In the open phase the two-input read latch cannot be high with
+-- RDY asserted. The dual assertion uses the 958 pull-up.
+pub ready-low : (v : Wire) → Dc v v → v 943 ≡ true → v 89 ≡ true → v 865 ≡ false
+ready-low v d a b = pull-down v v 865 [ 958,558 ] d refl refl (a,(b,refl))
+
+pub ready-high : (v : Wire) → Dc v v → v 943 ≡ true → v 89 ≡ false → v 865 ≡ true
+ready-high v d a b =
+  pull-up v v 865 958 [ 958 ] [ 865,958 ] d refl refl refl (a,refl) refl refl
+    (shut refl (shut (shut b refl) refl))
+
+pub ready-clock : (v : Wire) → Dc v v → v 943 ≡ true → v 89 ≡ true → v 248 ≡ false
+ready-clock v d a b =
+  let e = pull-down v v 958 [ 558 ] d refl refl (b,refl) in
+  let f = pull-up v v 1449 1449 [] [ 1449 ] d refl refl refl refl refl refl (shut (shut e refl) refl) in
+  let g = pull-down v v 197 [ 944,558 ] d refl refl (a,(grind_qf only f,refl)) in
+  let h = pull-up v v 198 198 [] [ 198 ] d refl refl refl refl refl refl (shut (shut g refl) refl) in
+  pull-down v v 248 [ 558 ] d refl refl (h,refl)
+
+abbrev pub Discharged : Wire → Type 0
+Discharged v = (v 265 ≡ false) × (v 509 ≡ true) × (v 512 ≡ false) ×
+  (v 897 ≡ false) × (v 1162 ≡ false) × (v 1509 ≡ true) × (v 1527 ≡ false)
+
+pub discharge : (v : Wire) → Dc v v → v 943 ≡ true → v 539 ≡ true → Discharged v
+discharge v d a b =
+  let e = feedback v d b in
+  let f = pull-down v v 1211 [ 558 ] d refl refl (grind_qf only e,refl) in
+  let g = pull-up v v 1655 1655 [] [ 1655 ] d refl refl refl refl refl refl (shut (shut f refl) refl) in
+  let h = pull-down v v 182 [ 558 ] d refl refl (grind_qf only g,refl) in
+  let j = pull-down v v 272 [ 558 ] d refl refl (grind_qf only e,refl) in
+  (pull-down v v 265 [ 182,558 ] d refl refl (a,(grind_qf only g,refl)),
+   pull-up v v 509 442 [ 442 ] [ 509,442 ] d refl refl refl (a,refl) refl refl
+     (shut refl (shut (shut h refl) refl)),
+   pull-down v v 512 [ 1130,558 ] d refl refl (a,(grind_qf only e,refl)),
+   pull-down v v 897 [ 1211,558 ] d refl refl (a,(grind_qf only e,refl)),
+   pull-down v v 1162 [ 272,558 ] d refl refl (a,(grind_qf only e,refl)),
+   pull-up v v 1509 952 [ 952 ] [ 1509,952 ] d refl refl refl (a,refl) refl refl
+     (shut refl (shut (shut j refl) refl)),
+   pull-down v v 1527 [ 1347,558 ] d refl refl (a,(grind_qf only e,refl)))

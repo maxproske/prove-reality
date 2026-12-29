@@ -1,0 +1,65 @@
+-- Decimal ADC: the bit circuit dec-add/dec-carry/dec-sign of
+-- EngineDigits against adc_decimal of the CPU specs, for arbitrary
+-- bytes a and b, valid and invalid BCD digits alike. The low nibble
+-- sum L and the high nibble sum H are the digit sums of EngineDigit;
+-- each nibble is corrected by fix-add with the leb 10 digit test, and
+-- adc-decimal (EngineBcdAdd) states the specification in the same
+-- fix/low-sum/high-sum terms at c.a = n8 a, m = n8 b and carry k.
+from RattleGenerated.Prelude use
+  Bool, true, false, leb, refl, ℕ,
+  ◌+◌, ◌*◌, ◌%◌, ◌≡◌, ◌<◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Ops use adc_decimal
+from Rattle.pure.specs.Lemmas.EngineArithmetic use Bits, total
+from Rattle.coupled.specs.Lemmas.EngineOne use b1, val, n8, val-lt
+from Rattle.pure.specs.Lemmas.EngineSplit use n8-val, n8-mod16, n8-div16
+from Rattle.pure.specs.Lemmas.EngineDigit use digit-ten, total4, digit-neg
+from Rattle.pure.specs.Lemmas.EngineDecimalFix use fix-add-val, fix-add
+from Rattle.pure.specs.Lemmas.EngineJoin4 use n8-join4
+from Rattle.pure.specs.Lemmas.EngineDigits use top, ten-up, dec-add, dec-carry, dec-sign
+from Rattle.pure.specs.Lemmas.EngineBcdAdd use adc-decimal, low-sum, high-sum
+
+n8-bound : (f : Bits) → n8 f < 256
+n8-bound f = omega only (n8-val f, val-lt f 8)
+
+b1-bound : (x : Bool) → b1 x < 2
+b1-bound true = omega
+b1-bound false = omega
+
+b1-cong : (x y : Bool) → x ≡ y → b1 x ≡ b1 y
+b1-cong true true h = refl
+b1-cong true false h = absurd (grind only h)
+b1-cong false true h = absurd (grind only h)
+b1-cong false false h = refl
+
+pub add-decimal : (a b : Bits) (k : Bool) (c : Cpu) (m : ℕ) →
+  n8 a ≡ c.a → n8 b ≡ m → k ≡ c.carry →
+  (n8 (dec-add a b k) ≡ (adc_decimal c m).a) ×
+  (dec-carry a b k ≡ (adc_decimal c m).carry) ×
+  (dec-sign a b k ≡ (adc_decimal c m).negative)
+add-decimal a b k c m ha hb hk =
+  let ha256 : n8 a < 256 = n8-bound a in
+  let hm256 : m < 256 = omega only (hb, n8-bound b) in
+  let d = adc-decimal c (n8 a) m (b1 k) ha256 hm256 (b1-bound k) (sym ha) (b1-cong k c.carry hk) in
+  let leq : val a 4 + val b 4 + b1 k ≡ low-sum (n8 a) m (b1 k) =
+    omega only (n8-mod16 a, n8-mod16 b, hb) in
+  let ht : ten-up a b k ≡ leb 10 (low-sum (n8 a) m (b1 k)) =
+    digit-ten a b k ∙ ap (leb 10) leq in
+  let heq : val (top a) 4 + val (top b) 4 + b1 (ten-up a b k) ≡ high-sum (n8 a) m (b1 k) =
+    omega only (n8-div16 a, n8-div16 b, hb, b1-cong (ten-up a b k) (leb 10 (low-sum (n8 a) m (b1 k))) ht) in
+  let lowfix = fix-add-val (total a b k) (ten-up a b k) (val a 4 + val b 4 + b1 k)
+    (total4 a b k) (digit-ten a b k) in
+  let highfix = fix-add-val (total (top a) (top b) (ten-up a b k))
+    (ten-up (top a) (top b) (ten-up a b k))
+    (val (top a) 4 + val (top b) 4 + b1 (ten-up a b k))
+    (total4 (top a) (top b) (ten-up a b k)) (digit-ten (top a) (top b) (ten-up a b k)) in
+  let joined : n8 (dec-add a b k) ≡
+      val (fix-add (total (top a) (top b) (ten-up a b k))
+        (ten-up (top a) (top b) (ten-up a b k))) 4 * 16 +
+      val (fix-add (total a b k) (ten-up a b k)) 4 =
+    n8-join4 (fix-add (total a b k) (ten-up a b k))
+      (fix-add (total (top a) (top b) (ten-up a b k)) (ten-up (top a) (top b) (ten-up a b k))) in
+  (grind only (joined, lowfix, highfix, d.0, leq, heq, ha, hb, hk),
+   digit-ten (top a) (top b) (ten-up a b k) ∙ ap (leb 10) heq ∙ sym d.1,
+   digit-neg (top a) (top b) (ten-up a b k) ∙ ap (λ q. leb 8 (q % 16)) heq ∙ sym d.2)

@@ -1,0 +1,479 @@
+-- PathModel for one-byte instructions, from the registers as symbols.
+-- The Cpu record is free, the instruction is Step.step, and a driver
+-- case enters as plain facts of references in its own table.
+--
+-- Four parts. Numbers: the flat sums that EngineCycle.adr uses, and
+-- what a carry chain does to them. Registers: the 54 references of a
+-- stop as a Cpu, which is what Sees is here. Tables: a table built row
+-- by row from a file, known only through engine.branch's contract.
+-- Model: EngineCutAt.PathModelAt for any trail of two reads whose
+-- references are literal, constant or the program counter plus one.
+--
+-- A template's PC variables stand for the address after the opcode,
+-- because the driver's cut is inside the next clock. So the fetch
+-- address of a path is PC minus one, and no driver table holds that.
+-- The trail's clock 0 is never run, so its table is free: EnginePrior
+-- builds one.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, Option, None, Some, [], ◌∷◌, true, false, not, cond, eqb, ltb, length, refl, inl, inr, ℕ,
+  ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌^◌, ◌≡◌, ◌≤◌, ◌<◌, ◌&&◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.Nat use pow-suc
+from native.List use get_or, get_elem?
+from Rattle.cpu.types use Cpu, Instr, OneByte, Implied
+from Rattle.cpu.specs.Decode use decode
+from Rattle.cpu.specs.Ops use implied
+from Rattle.cpu.specs.Step use step, ahead, jump
+from Rattle.engine.types use Node, settle-Pair
+from Rattle.engine.specs use Env, den, In, Ext, neg, Table, Branch
+from Rattle.coupled.specs.Lemmas.BddTable use zero-den, neg-den, neg-half, row, inside
+from Rattle.coupled.specs.Lemmas.Processor use Pads, pin, Cursor, port
+from Rattle.coupled.specs.Lemmas.FetchCycle use Ready, instant
+from Rattle.coupled.specs.Lemmas.EngineCycle use adr
+from Rattle.coupled.specs.Lemmas.EngineTrail use Trail, Stop
+from Rattle.coupled.specs.Lemmas.EngineWays use lands-raw
+from Rattle.coupled.specs.Lemmas.EngineRegisters use rv
+from Rattle.coupled.specs.Lemmas.EngineModel use one-byte
+from Rattle.coupled.specs.Lemmas.EngineCutAt use Code, PathModelAt
+
+-- ---- Numbers
+
+abbrev pub b1 : Bool → ℕ
+b1 b = cond b 1 0
+
+abbrev pub xor : Bool → Bool → Bool
+xor a b = cond a (not b) b
+
+-- The low n bits of f as a number.
+abbrev pub val : (ℕ → Bool) → ℕ → ℕ
+val f zero = 0
+val f (suc n) = val f n + b1 (f n) * 2 ^ n
+
+-- The same in the shape of EngineCycle.adr, for 8, 13 and 16 bits.
+abbrev pub n8 : (ℕ → Bool) → ℕ
+n8 f = cond (f 0) 1 0 + cond (f 1) 2 0 + cond (f 2) 4 0 + cond (f 3) 8 0 +
+  cond (f 4) 16 0 + cond (f 5) 32 0 + cond (f 6) 64 0 + cond (f 7) 128 0
+
+abbrev pub n13 : (ℕ → Bool) → ℕ
+n13 f = cond (f 0) 1 0 + cond (f 1) 2 0 + cond (f 2) 4 0 + cond (f 3) 8 0 +
+  cond (f 4) 16 0 + cond (f 5) 32 0 + cond (f 6) 64 0 + cond (f 7) 128 0 +
+  cond (f 8) 256 0 + cond (f 9) 512 0 + cond (f 10) 1024 0 + cond (f 11) 2048 0 +
+  cond (f 12) 4096 0
+
+abbrev pub n16 : (ℕ → Bool) → ℕ
+n16 f = n13 f + cond (f 13) 8192 0 + cond (f 14) 16384 0 + cond (f 15) 32768 0
+
+wt : (b : Bool) (k : ℕ) → cond b k 0 ≡ b1 b * k
+wt true k = omega
+wt false k = omega
+
+pub n13-val : (f : ℕ → Bool) → n13 f ≡ val f 13
+n13-val f = omega (wt (f 0) 1,wt (f 1) 2,wt (f 2) 4,wt (f 3) 8,wt (f 4) 16,wt (f 5) 32,wt (f 6) 64,
+  wt (f 7) 128,wt (f 8) 256,wt (f 9) 512,wt (f 10) 1024,wt (f 11) 2048,wt (f 12) 4096)
+
+pub n16-val : (f : ℕ → Bool) → n16 f ≡ val f 16
+n16-val f = omega (n13-val f,wt (f 13) 8192,wt (f 14) 16384,wt (f 15) 32768)
+
+pub n8-same : (f g : ℕ → Bool) → ((b : ℕ) → b < 8 → f b ≡ g b) → n8 f ≡ n8 g
+n8-same f g h = grind_qf only (h 0 omega,h 1 omega,h 2 omega,h 3 omega,h 4 omega,h 5 omega,h 6 omega,h 7 omega)
+
+pub n13-same : (f g : ℕ → Bool) → ((b : ℕ) → b < 13 → f b ≡ g b) → n13 f ≡ n13 g
+n13-same f g h = grind_qf only (h 0 omega,h 1 omega,h 2 omega,h 3 omega,h 4 omega,h 5 omega,h 6 omega,
+  h 7 omega,h 8 omega,h 9 omega,h 10 omega,h 11 omega,h 12 omega)
+
+pub n16-same : (f g : ℕ → Bool) → ((b : ℕ) → b < 16 → f b ≡ g b) → n16 f ≡ n16 g
+n16-same f g h = grind_qf only (n13-same f g (λ b lt. h b (omega only lt)),h 13 omega,h 14 omega,h 15 omega)
+
+pub val-lt : (f : ℕ → Bool) (n : ℕ) → val f n < 2 ^ n
+val-lt f zero = omega
+val-lt f (suc n) = pick (f n) (val-lt f n)
+  where
+    pick : (b : Bool) → val f n < 2 ^ n → val f n + b1 b * 2 ^ n < 2 ^ suc n
+    pick true h = omega (h,pow-suc 2 n)
+    pick false h = omega (h,pow-suc 2 n)
+
+p13 : 2 ^ 13 ≡ 8192
+p13 = refl
+
+p16 : 2 ^ 16 ≡ 65536
+p16 = refl
+
+-- The thirteen address pads show a sixteen-bit word below 8192.
+pub low13 : (f : ℕ → Bool) → n16 f % 8192 ≡ n13 f
+low13 f = pick (n13 f) (f 13) (f 14) (f 15) (omega (n13-val f,val-lt f 13,p13))
+  where
+    pick : (s : ℕ) (a b c : Bool) → s < 8192 →
+      (s + cond a 8192 0 + cond b 16384 0 + cond c 32768 0) % 8192 ≡ s
+    pick s true true true h = omega h
+    pick s true true false h = omega h
+    pick s true false true h = omega h
+    pick s true false false h = omega h
+    pick s false true true h = omega h
+    pick s false true false h = omega h
+    pick s false false true h = omega h
+    pick s false false false h = omega h
+
+-- All of n bits of f from bit i on.
+abbrev pub run : (ℕ → Bool) → ℕ → ℕ → Bool
+run f i zero = true
+run f i (suc n) = f i && run f (suc i) n
+
+and-true : (a : Bool) → (a && true) ≡ a
+and-true true = refl
+and-true false = refl
+
+and-assoc : (a b c : Bool) → (a && (b && c)) ≡ ((a && b) && c)
+and-assoc true b c = refl
+and-assoc false b c = refl
+
+pub run-snoc : (f : ℕ → Bool) (n i : ℕ) → run f i (suc n) ≡ (run f i n && f (i + n))
+run-snoc f zero i = and-true (f i) ∙ ap f omega
+run-snoc f (suc n) i =
+  let e : f (suc i + n) ≡ f (i + suc n) = ap f omega in
+  ap (λ q. f i && q) (run-snoc f n (suc i) ∙ ap (λ q. run f (suc i) n && q) e) ∙
+    and-assoc (f i) (run f (suc i) n) (f (i + suc n))
+
+-- Adding one: bit b turns over where every bit below it is set.
+pub inc-val : (f g : ℕ → Bool) (n : ℕ) → ((b : ℕ) → b < n → g b ≡ xor (f b) (run f 0 b)) →
+  val g n + 2 ^ n * b1 (run f 0 n) ≡ val f n + 1
+inc-val f g zero h = omega
+inc-val f g (suc n) h =
+  let ih = inc-val f g n (λ b lt. h b (omega only lt)) in
+  let e : run f 0 (suc n) ≡ (run f 0 n && f n) = run-snoc f n 0 ∙ ap (λ q. run f 0 n && f q) omega in
+  let p = pick (f n) (run f 0 n) (2 ^ n) (2 ^ suc n) (val g n) (val f n) ih (pow-suc 2 n) in
+  subst (λ (q : Bool). val g n + b1 q * 2 ^ n + 2 ^ suc n * b1 (run f 0 (suc n)) ≡ val f n + b1 (f n) * 2 ^ n + 1)
+    (sym (h n omega))
+    (subst (λ (q : Bool). val g n + b1 (xor (f n) (run f 0 n)) * 2 ^ n + 2 ^ suc n * b1 q ≡
+      val f n + b1 (f n) * 2 ^ n + 1) (sym e) p)
+  where
+    pick : (x c : Bool) (P Q vg vf : ℕ) → vg + P * b1 c ≡ vf + 1 → Q ≡ P * 2 →
+      vg + b1 (xor x c) * P + Q * b1 (c && x) ≡ vf + b1 x * P + 1
+    pick true true P Q vg vf h q = omega (h,q)
+    pick true false P Q vg vf h q = omega (h,q)
+    pick false true P Q vg vf h q = omega (h,q)
+    pick false false P Q vg vf h q = omega (h,q)
+
+pub inc16 : (f g : ℕ → Bool) → ((b : ℕ) → b < 16 → g b ≡ xor (f b) (run f 0 b)) →
+  n16 g ≡ (n16 f + 1) % 65536
+inc16 f g h = pick (run f 0 16) (inc-val f g 16 h)
+  where
+    pick : (c : Bool) → val g 16 + 2 ^ 16 * b1 c ≡ val f 16 + 1 → n16 g ≡ (n16 f + 1) % 65536
+    pick true e = omega (e,n16-val f,n16-val g,val-lt g 16,val-lt f 16,p16)
+    pick false e = omega (e,n16-val f,n16-val g,val-lt g 16,val-lt f 16,p16)
+
+-- Taking one away: bit b turns over where every bit below it is clear.
+pub dec-val : (f g : ℕ → Bool) (n : ℕ) →
+  ((b : ℕ) → b < n → g b ≡ xor (f b) (run (λ i. not (f i)) 0 b)) →
+  val g n + 1 ≡ val f n + 2 ^ n * b1 (run (λ i. not (f i)) 0 n)
+dec-val f g zero h = omega
+dec-val f g (suc n) h =
+  let k : ℕ → Bool = λ i. not (f i) in
+  let ih = dec-val f g n (λ b lt. h b (omega only lt)) in
+  let e : run k 0 (suc n) ≡ (run k 0 n && not (f n)) = run-snoc k n 0 ∙ ap (λ q. run k 0 n && not (f q)) omega in
+  let p = pick (f n) (run k 0 n) (2 ^ n) (2 ^ suc n) (val g n) (val f n) ih (pow-suc 2 n) in
+  subst (λ (q : Bool). val g n + b1 q * 2 ^ n + 1 ≡ val f n + b1 (f n) * 2 ^ n + 2 ^ suc n * b1 (run k 0 (suc n)))
+    (sym (h n omega))
+    (subst (λ (q : Bool). val g n + b1 (xor (f n) (run k 0 n)) * 2 ^ n + 1 ≡
+      val f n + b1 (f n) * 2 ^ n + 2 ^ suc n * b1 q) (sym e) p)
+  where
+    pick : (x c : Bool) (P Q vg vf : ℕ) → vg + 1 ≡ vf + P * b1 c → Q ≡ P * 2 →
+      vg + b1 (xor x c) * P + 1 ≡ vf + b1 x * P + Q * b1 (c && not x)
+    pick true true P Q vg vf h q = omega (h,q)
+    pick true false P Q vg vf h q = omega (h,q)
+    pick false true P Q vg vf h q = omega (h,q)
+    pick false false P Q vg vf h q = omega (h,q)
+
+pub dec13 : (f g : ℕ → Bool) → ((b : ℕ) → b < 13 → g b ≡ xor (f b) (run (λ i. not (f i)) 0 b)) →
+  n13 g ≡ (n13 f + 8191) % 8192
+dec13 f g h = pick (run (λ i. not (f i)) 0 13) (dec-val f g 13 h)
+  where
+    pick : (c : Bool) → val g 13 + 1 ≡ val f 13 + 2 ^ 13 * b1 c → n13 g ≡ (n13 f + 8191) % 8192
+    pick true e = omega (e,n13-val f,n13-val g,val-lt g 13,val-lt f 13,p13)
+    pick false e = omega (e,n13-val f,n13-val g,val-lt g 13,val-lt f 13,p13)
+
+-- One row of a carry chain, as a table has it: on x i the row goes on
+-- down the chain, and elsewhere it is bit b itself.
+flip-one : (b : Bool) → not b ≡ xor b true
+flip-one true = refl
+flip-one false = refl
+
+keep : (b : Bool) → b ≡ xor b false
+keep true = refl
+keep false = refl
+
+pub turned : (x cur lit : Bool) → cur ≡ not lit → lit ≡ x → cur ≡ xor x true
+turned x cur lit e1 e2 = e1 ∙ ap not e2 ∙ flip-one x
+
+pub inc-base : (xi xb cur hi lo : Bool) → cur ≡ cond xi hi lo → hi ≡ not lo → lo ≡ xb →
+  cur ≡ xor xb (xi && true)
+inc-base true xb cur hi lo e1 e2 e3 = e1 ∙ e2 ∙ ap not e3 ∙ flip-one xb
+inc-base false xb cur hi lo e1 e2 e3 = e1 ∙ e3 ∙ keep xb
+
+pub inc-step : (xi xb cur hi lo carry : Bool) → cur ≡ cond xi hi lo → hi ≡ xor xb carry → lo ≡ xb →
+  cur ≡ xor xb (xi && carry)
+inc-step true xb cur hi lo carry e1 e2 e3 = e1 ∙ e2
+inc-step false xb cur hi lo carry e1 e2 e3 = e1 ∙ e3 ∙ keep xb
+
+pub dec-base : (xi xb cur hi lo : Bool) → cur ≡ cond xi hi lo → hi ≡ xb → lo ≡ not hi →
+  cur ≡ xor xb (not xi && true)
+dec-base true xb cur hi lo e1 e2 e3 = e1 ∙ e2 ∙ keep xb
+dec-base false xb cur hi lo e1 e2 e3 = e1 ∙ e3 ∙ ap not e2 ∙ flip-one xb
+
+pub dec-step : (xi xb cur hi lo carry : Bool) → cur ≡ cond xi hi lo → hi ≡ xb → lo ≡ xor xb carry →
+  cur ≡ xor xb (not xi && carry)
+dec-step true xb cur hi lo carry e1 e2 e3 = e1 ∙ e2 ∙ keep xb
+dec-step false xb cur hi lo carry e1 e2 e3 = e1 ∙ e3
+
+-- A fact for every number below n, one at a time.
+pub none : (P : ℕ → Type 0) (r : ℕ) → r < 0 → P r
+none P r lt = absurd (omega only lt)
+
+pub more : (P : ℕ → Type 0) (n : ℕ) → ((r : ℕ) → r < n → P r) → P n → (r : ℕ) → r < suc n → P r
+more P n old new r lt =
+  let s : (r < n) ⊎ (r ≡ n) = omega only lt in
+  elim s [ inl small ↦ old r small | inr e ↦ subst P (sym e) new ]
+
+-- ---- Registers
+
+-- 54 bits as a Cpu, in the order of EngineRegisters.rv: A, X, Y, S low
+-- bit first, C Z I D V N, and sixteen bits of PC. The PC bits are the
+-- address after the opcode at c.pc, which is where the cut is.
+abbrev pub Seen : (ℕ → Bool) → Cpu → Type 0
+Seen g c =
+  (n8 (λ b. g b) ≡ c.a) × (n8 (λ b. g (8 + b)) ≡ c.x) × (n8 (λ b. g (16 + b)) ≡ c.y) ×
+  (n8 (λ b. g (24 + b)) ≡ c.s) ×
+  (g 32 ≡ c.carry) × (g 33 ≡ c.zero) × (g 34 ≡ c.irq_off) × (g 35 ≡ c.decimal) ×
+  (g 36 ≡ c.overflow) × (g 37 ≡ c.negative) ×
+  (n16 (λ b. g (38 + b)) ≡ ahead c.pc 1)
+
+pub seen-same : (g h : ℕ → Bool) (c : Cpu) → ((r : ℕ) → r < 54 → g r ≡ h r) → Seen g c → Seen h c
+seen-same g h c same s =
+  (n8-same (λ b. h b) (λ b. g b) (λ b lt. sym (same b (omega only lt))) ∙ s.0,
+   n8-same (λ b. h (8 + b)) (λ b. g (8 + b)) (λ b lt. sym (same (8 + b) (omega only lt))) ∙ s.1,
+   n8-same (λ b. h (16 + b)) (λ b. g (16 + b)) (λ b lt. sym (same (16 + b) (omega only lt))) ∙ s.2,
+   n8-same (λ b. h (24 + b)) (λ b. g (24 + b)) (λ b lt. sym (same (24 + b) (omega only lt))) ∙ s.3,
+   sym (same 32 omega) ∙ s.4,sym (same 33 omega) ∙ s.5,sym (same 34 omega) ∙ s.6,
+   sym (same 35 omega) ∙ s.7,sym (same 36 omega) ∙ s.8,sym (same 37 omega) ∙ s.9,
+   n16-same (λ b. h (38 + b)) (λ b. g (38 + b)) (λ b lt. sym (same (38 + b) (omega only lt))) ∙ s.10)
+
+-- Sees for a book of register references, one list of 54 per stop.
+abbrev pub sees : (Stop → ℕ → ℕ) → Stop → Env → Cpu → Type 0
+sees reg i env c = Seen (λ r. den env i.tab (reg i r)) c
+
+-- What a register is after a path, by a source number per bit: s < 54
+-- is register bit s before it, 54 and 55 are false and true, and 56 + b
+-- is bit b of the PC plus one.
+abbrev pub from : List ℕ → Env → ℕ → Bool
+from src env r =
+  let s = get_or src r 0 in
+  cond (ltb s 54) (env (rv s)) (cond (eqb s 54) false (cond (eqb s 55) true
+    (xor (env (rv (38 + (s - 56)))) (run (λ i. env (rv (38 + i))) 0 (s - 56)))))
+
+-- The PC of a one-byte instruction, for any source list whose PC bits
+-- are 56 + b.
+pub pc-inc : (g : ℕ → Bool) (env : Env) (pc : ℕ) →
+  ((b : ℕ) → b < 16 → g (38 + b) ≡ xor (env (rv (38 + b))) (run (λ i. env (rv (38 + i))) 0 b)) →
+  n16 (λ b. env (rv (38 + b))) ≡ ahead pc 1 → n16 (λ b. g (38 + b)) ≡ ahead (ahead pc 1) 1
+pc-inc g env pc h e =
+  inc16 (λ b. env (rv (38 + b))) (λ b. g (38 + b)) h ∙ ap (λ q. (q + 1) % 65536) e
+
+-- ---- Tables
+
+abbrev pub nd : ℕ → ℕ → ℕ → Node
+nd v l h = record { var = v; lo = l; hi = h }
+
+-- A table that holds the rows of a file, as the driver builds it: file
+-- reference r is mp r, 0 and 1 are themselves, row i is file reference
+-- 2 i + 2 and 2 i + 3 is its negation. This is engine.branch's contract
+-- for every row, carried by Ext to the end of the loop.
+abbrev pub Built : List Node → (ℕ → ℕ) → List Node → Type 0
+Built u mp rows = Table u × (mp 0 ≡ 0) × (mp 1 ≡ 1) ×
+  ((i : ℕ) (n : Node) → get_elem? rows i ≡ Some n →
+    In u (mp (2 * i + 2)) × (mp (2 * i + 3) ≡ neg (mp (2 * i + 2))) ×
+    Branch u (mp (2 * i + 2)) n.var (mp n.lo) (mp n.hi))
+
+pub built-zero : (u : List Node) (mp : ℕ → ℕ) (rows : List Node) → Built u mp rows →
+  In u (mp 0) × ((env : Env) → den env u (mp 0) ≡ false)
+built-zero u mp rows b =
+  (subst (λ r. In u r) (sym b.1) (omega only (zero-den (λ v. false) u b.0).2),
+   λ env. ap (den env u) b.1 ∙ (zero-den env u b.0).0)
+
+pub built-one : (u : List Node) (mp : ℕ → ℕ) (rows : List Node) → Built u mp rows →
+  In u (mp 1) × ((env : Env) → den env u (mp 1) ≡ true)
+built-one u mp rows b =
+  (subst (λ r. In u r) (sym b.2) (omega only (zero-den (λ v. false) u b.0).2),
+   λ env. ap (den env u) b.2 ∙ (zero-den env u b.0).1)
+
+pub built-row : (u : List Node) (mp : ℕ → ℕ) (rows : List Node) → Built u mp rows →
+  (i : ℕ) (n : Node) → get_elem? rows i ≡ Some n → (env : Env) →
+  den env u (mp (2 * i + 2)) ≡ cond (env n.var) (den env u (mp n.hi)) (den env u (mp n.lo))
+built-row u mp rows b i n at env = (b.3 i n at).2 env
+
+pub built-neg : (u : List Node) (mp : ℕ → ℕ) (rows : List Node) → Built u mp rows →
+  (i : ℕ) (n : Node) → get_elem? rows i ≡ Some n →
+  In u (mp (2 * i + 3)) × ((env : Env) → den env u (mp (2 * i + 3)) ≡ not (den env u (mp (2 * i + 2))))
+built-neg u mp rows b i n at =
+  let f = b.3 i n at in
+  (subst (λ r. In u r) (sym f.1) (omega only (f.0,neg-half (mp (2 * i + 2)))),
+   λ env. ap (den env u) f.1 ∙ neg-den env u (mp (2 * i + 2)))
+
+lit-pick : (x : Bool) → cond x true false ≡ x
+lit-pick true = refl
+lit-pick false = refl
+
+-- A row that is a variable itself.
+pub built-lit : (u : List Node) (mp : ℕ → ℕ) (rows : List Node) → Built u mp rows →
+  (i v : ℕ) → get_elem? rows i ≡ Some (nd v 0 1) →
+  In u (mp (2 * i + 2)) × ((env : Env) → den env u (mp (2 * i + 2)) ≡ env v)
+built-lit u mp rows b i v at =
+  let f = b.3 i (nd v 0 1) at in
+  (f.0,λ env.
+    f.2 env ∙ ap (λ q. cond (env v) q (den env u (mp 0))) ((built-one u mp rows b).1 env) ∙
+      ap (λ q. cond (env v) true q) ((built-zero u mp rows b).1 env) ∙ lit-pick (env v))
+
+-- A table that is the file itself: the false row, then the rows.
+abbrev pub ordered : List Node → ℕ → Bool
+ordered [] i = true
+ordered (n ∷ ns) i = ltb (n.lo / 2) i && (ltb (n.hi / 2) i && ordered ns (suc i))
+
+and-left : (a b : Bool) → (a && b) ≡ true → a ≡ true
+and-left true b h = refl
+and-left false b h = absurd (grind only h)
+
+and-right : (a b : Bool) → (a && b) ≡ true → b ≡ true
+and-right true b h = h
+and-right false b h = absurd (grind only h)
+
+pub ordered-at : (ns : List Node) (i k : ℕ) (n : Node) → ordered ns i ≡ true →
+  get_elem? ns k ≡ Some n → (n.lo / 2 < i + k) × (n.hi / 2 < i + k)
+ordered-at [] i k n h at = absurd (grind at)
+ordered-at (m ∷ ns) i zero n h at =
+  let same : m ≡ n = grind at in
+  let a = and-left (ltb (m.lo / 2) i) (ltb (m.hi / 2) i && ordered ns (suc i)) h in
+  let r = and-right (ltb (m.lo / 2) i) (ltb (m.hi / 2) i && ordered ns (suc i)) h in
+  let c = and-left (ltb (m.hi / 2) i) (ordered ns (suc i)) r in
+  subst (λ (q : Node). (q.lo / 2 < i + 0) × (q.hi / 2 < i + 0)) same (grind only a,grind only c)
+ordered-at (m ∷ ns) i (suc k) n h at =
+  let r = and-right (ltb (m.lo / 2) i) (ltb (m.hi / 2) i && ordered ns (suc i)) h in
+  let o = and-right (ltb (m.hi / 2) i) (ordered ns (suc i)) r in
+  let x = ordered-at ns (suc i) k n o at in
+  (omega only x.0,omega only x.1)
+
+pub direct-table : (rows : List Node) → ordered rows 1 ≡ true → Table (nd 0 0 0 ∷ rows)
+direct-table rows h = (refl,λ i n pos at. pick i n pos at)
+  where
+    pick : (i : ℕ) (n : Node) → 0 < i → get_elem? (nd 0 0 0 ∷ rows) i ≡ Some n →
+      (n.lo / 2 < i) × (n.hi / 2 < i)
+    pick zero n pos at = absurd (omega only pos)
+    pick (suc i) n pos at =
+      let x = ordered-at rows 1 i n h at in (omega only x.0,omega only x.1)
+
+pub built-direct : (rows : List Node) → ordered rows 1 ≡ true →
+  Built (nd 0 0 0 ∷ rows) (λ r. r) rows
+built-direct rows h =
+  (direct-table rows h,refl,refl,λ i n at.
+    let x = ordered-at rows 1 i n h at in
+    let len = inside rows i n at in
+    let same : 2 * i + 2 ≡ suc i * 2 = omega in
+    (grind only len,grind,
+     λ env. ap (den env (nd 0 0 0 ∷ rows)) same ∙
+       row env (nd 0 0 0 ∷ rows) (suc i) n at (omega only x.0) (omega only x.1)))
+
+pub ext-den : (u t : List Node) (r x : ℕ) → Ext u t → In u x → r ≡ x → (env : Env) →
+  den env t r ≡ den env u x
+ext-den u t r x ext at e env = ap (den env t) e ∙ ext.1 x at env
+
+-- ---- Model
+
+-- PathModelAt for a path of a one-byte instruction, from facts of
+-- references alone. post is every register bit after the path, in the
+-- variables of the template. j is the stop where the trail ends. The
+-- last premise is the only place where Ops.implied meets the table.
+pub one-at : (cpu : Pads) (z : ℕ) (care : Stop → ℕ) (Good : Stop → Type 0) (reg : Stop → ℕ → ℕ)
+  (K : Code) (k : ℕ) (op : Implied) (post : Env → ℕ → Bool) (j : Stop) →
+  decode K.byte ≡ Some (OneByte op) →
+  (K.way k).n ≡ 2 → (K.way k).wr 0 ≡ false → (K.way k).wr 1 ≡ false →
+  ((env : Env) (b : ℕ) → b < 13 → den env ((K.way k).tab 0) (get_or ((K.way k).a 0) b 0) ≡
+    xor (env (rv (38 + b))) (run (λ i. not (env (rv (38 + i)))) 0 b)) →
+  ((env : Env) (b : ℕ) → b < 13 → den env ((K.way k).tab 1) (get_or ((K.way k).a 1) b 0) ≡ env (rv (38 + b))) →
+  ((env : Env) (r : ℕ) → r < 54 → den env K.stop.tab (reg K.stop r) ≡ env (rv r)) →
+  Good j → j.tab ≡ (K.way k).tab (K.way k).n → j.cov ≡ (K.way k).cov (K.way k).n →
+  ((env : Env) (r : ℕ) → r < 54 → den env j.tab (reg j r) ≡ post env r) →
+  ((env : Env) → den env ((K.way k).tab 1) (K.q k) ≡ true → den env j.tab (care j) ≡ true) →
+  ((env : Env) (c : Cpu) → Seen (λ r. env (rv r)) c → Seen (post env) (jump (implied op c) (ahead c.pc 1))) →
+  PathModelAt cpu z care Good (sees reg) K k
+one-at cpu z care Good reg K k op post j code two r0 r1 a0 a1 s0 good jt jc s2 carry model c t env le seen on fed go byte =
+  let T = K.way k in
+  let plain : Seen (λ r. env (rv r)) c =
+    seen-same (λ r. den env K.stop.tab (reg K.stop r)) (λ r. env (rv r)) c (s0 env) seen in
+  let f : ℕ → Bool = λ b. env (rv (38 + b)) in
+  let pc : n16 f ≡ (c.pc + 1) % 65536 = plain.10 in
+  let back : (n13 f + 8191) % 8192 ≡ c.pc % 8192 = omega only (low13 f,pc) in
+  let e0 : adr env (T.tab 0) (T.a 0) ≡ c.pc % 8192 =
+    n13-same (λ b. den env (T.tab 0) (get_or (T.a 0) b 0))
+      (λ b. xor (f b) (run (λ i. not (f i)) 0 b)) (a0 env) ∙
+    dec13 f (λ b. xor (f b) (run (λ i. not (f i)) 0 b)) (λ b lt. refl) ∙ back in
+  let e1 : adr env (T.tab 1) (T.a 1) ≡ ahead c.pc 1 % 8192 =
+    n13-same (λ b. den env (T.tab 1) (get_or (T.a 1) b 0)) f (a1 env) ∙ sym (low13 f) ∙
+      ap (λ q. q % 8192) pc in
+  let dec : decode ((port cpu instant).value (t,[]) c.pc) ≡ Some (OneByte op) = ap decode byte ∙ code in
+  let m = one-byte cpu c t env T op dec two r0 r1 e0 e1 in
+  let after : Seen (λ r. den env j.tab (reg j r)) (jump (implied op c) (ahead c.pc 1)) =
+    seen-same (post env) (λ r. den env j.tab (reg j r)) (jump (implied op c) (ahead c.pc 1))
+      (λ r lt. sym (s2 env r lt)) (model env c plain) in
+  (e0,m.0,m.1,λ fine.
+    lands-raw care Good (sees reg) env (T.tab T.n) (T.cov T.n)
+      (step Cursor (port cpu instant) c (t,[])).0 j good jt jc
+      (subst (λ (q : Cpu). Seen (λ r. den env j.tab (reg j r)) q) (sym m.2) after) (carry env on))
+
+-- What a driver case is to a path and its trail. u is the case's
+-- table and mp its references. prior and back are a table for the
+-- fetch address, which the case does not have. start, addr and after
+-- are the case's own lists: the 54 register references of the
+-- template, the address of its one clock, and the 54 after it. The
+-- stop at the end is in the trail's last table, under a care that the
+-- path's condition carries.
+abbrev pub Fits : (Stop → ℕ → ℕ) → (Stop → ℕ) → (Stop → Type 0) → Code → ℕ → List Node → (ℕ → ℕ) →
+  List Node → List ℕ → List ℕ → List ℕ → List ℕ → ℕ → Type 0
+Fits reg care Good K k u mp prior back start addr after byte =
+  (K.byte ≡ byte) × ((K.way k).n ≡ 2) × ((K.way k).wr 0 ≡ false) × ((K.way k).wr 1 ≡ false) ×
+  Ext prior ((K.way k).tab 0) × ((b : ℕ) → b < 13 → get_or ((K.way k).a 0) b 0 ≡ get_or back b 0) ×
+  Ext u K.stop.tab × ((r : ℕ) → r < 54 → reg K.stop r ≡ mp (get_or start r 0)) ×
+  Ext u ((K.way k).tab 1) × ((b : ℕ) → b < 13 → get_or ((K.way k).a 1) b 0 ≡ mp (get_or addr b 0)) ×
+  ((j : Stop) × Good j × (j.tab ≡ (K.way k).tab (K.way k).n) × (j.cov ≡ (K.way k).cov (K.way k).n) ×
+    Ext u j.tab × ((r : ℕ) → r < 54 → reg j r ≡ mp (get_or after r 0)) ×
+    ((env : Env) → den env ((K.way k).tab 1) (K.q k) ≡ true → den env j.tab (care j) ≡ true))
+
+-- The same from facts of the case's table alone, which is what a
+-- generated module supplies: where each reference is and what it is.
+pub one-real : (cpu : Pads) (z : ℕ) (care : Stop → ℕ) (Good : Stop → Type 0) (reg : Stop → ℕ → ℕ)
+  (K : Code) (k : ℕ) (op : Implied) (src : List ℕ) (u : List Node) (mp : ℕ → ℕ)
+  (prior : List Node) (back start addr after : List ℕ) (byte : ℕ) →
+  decode byte ≡ Some (OneByte op) →
+  ((b : ℕ) → b < 13 → In prior (get_or back b 0) × ((env : Env) → den env prior (get_or back b 0) ≡
+    xor (env (rv (38 + b))) (run (λ i. not (env (rv (38 + i)))) 0 b))) →
+  ((r : ℕ) → r < 54 → In u (mp (get_or start r 0)) ×
+    ((env : Env) → den env u (mp (get_or start r 0)) ≡ env (rv r))) →
+  ((b : ℕ) → b < 13 → In u (mp (get_or addr b 0)) ×
+    ((env : Env) → den env u (mp (get_or addr b 0)) ≡ env (rv (38 + b)))) →
+  ((r : ℕ) → r < 54 → In u (mp (get_or after r 0)) ×
+    ((env : Env) → den env u (mp (get_or after r 0)) ≡ from src env r)) →
+  ((env : Env) (c : Cpu) → Seen (λ r. env (rv r)) c →
+    Seen (from src env) (jump (implied op c) (ahead c.pc 1))) →
+  Fits reg care Good K k u mp prior back start addr after byte →
+  PathModelAt cpu z care Good (sees reg) K k
+one-real cpu z care Good reg K k op src u mp prior back start addr after byte code p0 ps pa pe model fits =
+  let T = K.way k in let e = fits.10 in let j = e.0 in
+  one-at cpu z care Good reg K k op (from src) j
+    (ap decode fits.0 ∙ code) fits.1 fits.2 fits.3
+    (λ env b lt. ext-den prior (T.tab 0) (get_or (T.a 0) b 0) (get_or back b 0) fits.4 (p0 b lt).0
+      (fits.5 b lt) env ∙ (p0 b lt).1 env)
+    (λ env b lt. ext-den u (T.tab 1) (get_or (T.a 1) b 0) (mp (get_or addr b 0)) fits.8 (pa b lt).0
+      (fits.9 b lt) env ∙ (pa b lt).1 env)
+    (λ env r lt. ext-den u K.stop.tab (reg K.stop r) (mp (get_or start r 0)) fits.6 (ps r lt).0
+      (fits.7 r lt) env ∙ (ps r lt).1 env)
+    e.1 e.2 e.3
+    (λ env r lt. ext-den u j.tab (reg j r) (mp (get_or after r 0)) e.4 (pe r lt).0 (e.5 r lt) env ∙
+      (pe r lt).1 env)
+    e.6 model

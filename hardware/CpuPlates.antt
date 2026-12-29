@@ -1,0 +1,98 @@
+-- In the low clock phase these 161 single-channel plates are isolated.
+-- Stored plates retain their charge. A non-storing plate can change if
+-- all of its feedback clauses release. The sixteen late input captures
+-- remain free precisely at the aperture at which the circuit permits it.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, false, [], ◌∷◌, not, eqb, cond, inl, inr, refl,
+  ◌≡◌, ◌⊎◌, ◌&&◌, ◌||◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use escape, live, inside, Edges
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.CpuHints use Site, floating
+from Rattle.dragster.crate.proofs.KeeperCore use isolated
+from Rattle.dragster.crate.proofs.CpuKeeperTest use
+  keep, held, valid as valid-keep, supports, independent as stable
+from Rattle.dragster.crate.proofs.CpuSchedule use Local
+from Rattle.dragster.crate.proofs.CpuPair use On
+from Rattle.dragster.crate.proofs.InputPins use pair
+
+abbrev pub sites : List ℕ
+sites = [ 15,40,44,45,55,56,68,73,88,99,114,116,126,151,164,170,181,190,197,199,215,265,266,276,294,338,339,357,360,361,369,393,394,398,408,415,418,443,449,456,459,460,469,495,498,509,512,521,526,529,536,537,554,559,560,561,576,581,596,598,601,610,614,621,663,680,683,685,688,697,706,729,745,751,752,758,760,780,796,799,805,820,828,829,832,848,865,868,878,893,894,897,899,955,960,968,974,982,993,1008,1011,1020,1027,1029,1036,1049,1051,1061,1064,1078,1102,1104,1113,1121,1123,1124,1126,1131,1162,1176,1177,1221,1252,1269,1283,1284,1321,1326,1333,1341,1373,1404,1411,1431,1436,1438,1442,1452,1477,1485,1490,1505,1509,1516,1527,1530,1537,1565,1574,1577,1602,1603,1607,1652,1669,1673,1683,1690,1693,1699,1713 ]
+
+abbrev pub plate : Wire
+plate i = inside i sites
+
+abbrev pub depends : ℕ → List ℕ
+depends i = cond (eqb i 1252) [ 943,562,597 ] [ 943 ]
+
+abbrev closing : Edges → Bool
+closing [] = true
+closing (e ∷ es) = eqb e.0 943 && closing es
+
+abbrev property : ℕ → Bool
+property i =
+  let s = switches i in
+  live s.0 && closing s.0 && not s.1 && not (eqb i 558) &&
+    (s.2 || supports (depends i) s.3)
+
+abbrev certified : List ℕ → Bool
+certified [] = true
+certified (i ∷ is) = property i && certified is
+
+read : (xs : List ℕ) → certified xs ≡ true → (i : ℕ) → inside i xs ≡ true → property i ≡ true
+read [] ok i here = grind_qf only here
+read (j ∷ js) ok i here =
+  let tail = read js (grind_qf only ok) i in
+  grind_qf only (tail,ok,here)
+
+facts : (i : ℕ) → plate i ≡ true → property i ≡ true
+facts = read sites refl
+
+closed : (w : Wire) (es : Edges) → w 943 ≡ false → closing es ≡ true →
+  escape w [] es ≡ false
+closed w [] lo cut = refl
+closed w (e ∷ es) lo cut =
+  let tail = closed w es lo (grind_qf only cut) in
+  grind_qf only (lo,cut,tail)
+
+abbrev pub skip : Bool → Wire
+skip flip i = flip && pair i
+
+abbrev pub apply : Bool → Wire → Wire → Wire → Wire
+apply flip v x w i =
+  cond (skip flip i) (x i)
+    (cond ((switches i).2 || keep v w i (switches i).3) (v i) (x i))
+
+pub independent : (flip : Bool) (v x : Wire) → Local plate depends (apply flip v x)
+independent flip v x w z i here agree =
+  let choice : ((switches i).2 ≡ true) ⊎ ((switches i).2 ≡ false) = grind_qf in
+  elim choice [
+    inl storage ↦ grind_qf only storage
+  | inr free ↦
+      let good : supports (depends i) (switches i).3 ≡ true =
+        grind_qf only (facts i here,free) in
+      grind_qf only (stable (depends i) v w z i (switches i).3 good agree) ]
+
+pub accept : (flip : Bool) (v x w : Wire) → w 943 ≡ false → (i : ℕ) →
+  plate i ≡ true → skip flip i ≡ false → apply flip v x w i ≡ w i → Site v w i
+accept flip v x w lo i here normal done =
+  let ok = facts i here in
+  let cut = closed w (switches i).0 lo (grind_qf only ok) in
+  (floating v w i (grind_qf only (ok,cut,normal,done)),
+   valid-keep v w i (switches i).3 (λ active. grind_qf only (active,normal,done)))
+
+pub fixed : (flip : Bool) (v w : Wire) → w 943 ≡ false →
+  ((i : ℕ) → plate i ≡ true → skip flip i ≡ false → Site v w i) →
+  On plate (apply flip v w) w
+fixed flip v w lo law i here =
+  let ok = facts i here in
+  let split : (skip flip i ≡ true) ⊎ (skip flip i ≡ false) = grind_qf in
+  elim split [
+    inl late ↦ grind_qf only late
+  | inr normal ↦
+      let h = law i here normal in
+      let cut = closed w (switches i).0 lo (grind_qf only ok) in
+      let stored : (switches i).2 ≡ true → w i ≡ v i = λ tag.
+        isolated v w i (λ _. h.0) (grind_qf only ok) tag (grind_qf only ok)
+          (grind_qf only ok) cut in
+      grind_qf only (normal,stored,held v w i (switches i).3 h.1) ]

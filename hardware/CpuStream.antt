@@ -1,0 +1,47 @@
+-- Accumulate a history in chronological order. The step may read an
+-- arbitrary number of older samples. Values at and after the current
+-- index in the finite buffer are placeholders, covered by no premise.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use ℕ, false, ltb, cond, inl, inr, ◌≡◌, ◌⊎◌, ◌<◌, ◌-◌
+from std.Path use ap, sym, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.TiaDelay use Earlier
+from Rattle.dragster.crate.proofs.Pick use taken, skipped
+
+abbrev pub Advance : Type 0
+Advance = ℕ → Pads → Wire
+
+abbrev pub buffer : Advance → ℕ → Pads
+buffer f zero = λ _ _. false
+buffer f (suc k) = λ j. cond (ltb j k) (buffer f k j) (f k (buffer f k))
+
+abbrev pub run : Advance → Pads
+run f k = f k (buffer f k)
+
+pub past : (f : Advance) (k : ℕ) → Earlier (buffer f k) (run f) k
+past f zero j lt = absurd (omega only lt)
+past f (suc k) j lt =
+  let view : (j < k) ⊎ (j ≡ k) = omega only lt in
+  elim view [
+    inl first ↦ taken (ltb j k) (buffer f k j) (run f k) (grind_qf only first) ∙
+      past f k j first
+  | inr last ↦ skipped (ltb j k) (buffer f k j) (run f k) (grind_qf only last) ∙
+      ap (run f) (sym last) ]
+
+abbrev pub Follows : Advance → Pads → ℕ → Type 0
+Follows f p n = (k : ℕ) → k < n → (a : Pads) → Earlier a p k → f k a ≡ p k
+
+pub fixed : (f : Advance) (p : Pads) (n : ℕ) → Follows f p n → Earlier (run f) p n
+fixed f p zero match j lt = absurd (omega only lt)
+fixed f p (suc k) match j lt =
+  let prev = fixed f p k (λ i before. match i (omega only before)) in
+  match j lt (buffer f j) (λ i before.
+    past f j i before ∙ prev i (omega only (before,lt)))
+
+pub restore : (f : Advance) (p : Pads) →
+  ((k : ℕ) (a : Pads) → Earlier a p k → f k a ≡ p k) → run f ≡ p
+restore f p match = fun_ext (λ k. fixed f p (suc k) (λ i _. match i) k omega)
+
+pub predecessor : (a p : Pads) (k : ℕ) → Earlier a p k → 0 < k → a (k - 1) ≡ p (k - 1)
+predecessor a p k h pos = h (k - 1) (omega only pos)

@@ -1,0 +1,90 @@
+-- Compose the two sets of contacts and the memory bus. Drive from
+-- the source device on the correct edge. No chip behavior, opcode
+-- knowledge, RAM initialization or earlier contact law is needed.
+from RattleGenerated.Prelude use
+  ℕ, List, true, false, refl, ◌≡◌, ◌+◌, ◌<◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.BoardNet use Wiring, Fall, traces, transfer
+from Rattle.dragster.crate.proofs.InputBoard use Every, lookup
+from Rattle.dragster.crate.proofs.BoardOutput use
+  video, lead, tied, selected, driven-out, direction, write, controls, literal as original-tv, clocked
+from Rattle.dragster.crate.proofs.BoardInput use
+  cpu, stable, stall, pulse, pulled, literal as original-cpu
+from Rattle.dragster.crate.proofs.SocketCells use attach, attached, preserve, on-write
+from Rattle.dragster.crate.proofs.MemoryBoard use Contacts
+from Rattle.dragster.crate.proofs.ReleaseClock use effective
+from Rattle.dragster.crate.proofs.OscillatorPhase use Alternates, threshold
+from Rattle.dragster.crate.proofs.ColdRun use Pulse
+
+pub wires : (rom : List ℕ) (b p : Pads) (r first : ℕ) → 0 < r →
+  let t = video b p in let c = cpu t p r in Wiring t (attach rom c first)
+wires rom b p r first start i n =
+  let t = video b p in let c = cpu t p r in let q = attach rom c first in
+  let P = transfer t q i in
+  let wr = write (controls b p (i + 1)) in
+  let held = λ (j : ℕ) (e : Fall p i) (ok : wr ≡ true).
+    let low : p i 1156 ≡ false = grind_qf only (direction b p i e,ok) in
+    sym (on-write rom c first i j low) in
+  let send = λ (a d : ℕ) (e : Fall p i) (ok : wr ≡ true). driven-out b p i a d e ok in
+  let rules : Every P traces =
+    (refl,(pulled t p r i 103,(pulled t p r i 1297,
+    (refl,(stall t p r i,(lead b p i,
+    (tied b p i 955 1756,(tied b p i 21 2229,
+    (send 1824 268,(send 1088 451,(send 52 1340,
+    (send 1144 211,(send 2259 435,(send 1156 736,
+    (selected b p i 1174 1493,(selected b p i 1093 1237,(direction b p i,
+    ((λ e ok. send 1160 1005 e ok ∙ held 1005 e ok),
+    ((λ e ok. send 1577 82 e ok ∙ held 82 e ok),
+    ((λ e ok. send 1841 945 e ok ∙ held 945 e ok),
+    ((λ e ok. send 64 650 e ok ∙ held 650 e ok),
+    ((λ e ok. send 2079 1393 e ok ∙ held 1393 e ok),
+    ((λ e ok. send 1647 175 e ok ∙ held 175 e ok),
+    ((λ e ok. send 2571 1591 e ok ∙ held 1591 e ok),
+    ((λ e ok. send 1427 1349 e ok ∙ held 1349 e ok),
+    (stable t p r start i,refl)))))))))))))))))))))))))) in
+  lookup P traces tt rules n
+
+abbrev pub socket : List ℕ → Pads → Pads → ℕ → Pads
+socket rom t p r =
+  let c = cpu t p r in attach rom c (effective c r + 42)
+
+abbrev pub Board : List ℕ → Pads → Pads → ℕ → Type 0
+Board rom t q r = Alternates t × Wiring t q × Pulse q r × Contacts rom q (effective q r + 42)
+
+pub connected : (rom : List ℕ) (b p : Pads) (r : ℕ) → 0 < r →
+  let t = video b p in Board rom t (socket rom t p r) r
+connected rom b p r start =
+  let t = video b p in let c = cpu t p r in let first = effective c r + 42 in
+  (clocked b p,wires rom b p r first start,pulse t p r,attached rom c first)
+
+pub fixed : (rom : List ℕ) (b p : Pads) (r : ℕ) → 0 < r → Board rom b p r →
+  (video b p ≡ b) × (socket rom b p r ≡ p)
+fixed rom b p r start h =
+  let c = original-cpu b p r start h.1 h.2 in
+  (original-tv b p h.0 h.1,
+   ap (λ q. attach rom q (effective q r + 42)) c ∙ preserve rom p (effective p r + 42) h.3)
+
+-- Absolute release r is independent of the board. The cold-start
+-- theorem uses a delay from acquisition, so here we establish the
+-- same result for that choice of time as well.
+pub positive : (b : Pads) (delay : ℕ) → 0 < threshold b + delay
+positive b delay = omega
+
+abbrev pub die : List ℕ → Pads → Pads → ℕ → Pads
+die rom b p delay =
+  let t = video b p in socket rom t p (threshold t + delay)
+
+pub mounted : (rom : List ℕ) (b p : Pads) (delay : ℕ) →
+  let t = video b p in Board rom t (die rom b p delay) (threshold t + delay)
+mounted rom b p delay =
+  let t = video b p in connected rom b p (threshold t + delay) (positive t delay)
+
+-- Keep every sample, not only the bytes the game happens to read.
+pub all-histories : (rom : List ℕ) (b p : Pads) (delay : ℕ) →
+  let r = threshold b + delay in
+  Alternates b → Wiring b p → Pulse p r → Contacts rom p (effective p r + 42) →
+  (video b p ≡ b) × (die rom b p delay ≡ p)
+all-histories rom b p delay osc wiring line memory =
+  let h = fixed rom b p (threshold b + delay) (positive b delay) (osc,wiring,line,memory) in
+  (h.0,ap (λ t. socket rom t p (threshold t + delay)) h.0 ∙ h.1)

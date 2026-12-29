@@ -1,0 +1,127 @@
+-- A second DRAWN requires an intervening TOP. The test for the shared
+-- positioning subroutine reads the actual return byte at RAM offset 126.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+  List, Option, true, false, inl, inr, ℕ, ◌%◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from native.List use get_or
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run, step
+from Rattle.dragster.types use lift-Cell as Cell, Kept, Lost, Byte,
+  lift-State as State, lift-Next as Next, Stuck, One, Two
+from Rattle.dragster.specs.Abstract use Agrees, Keeps, a_step
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Bound use TOP, DRAWN, Bound, Wired, vector, machine
+from Rattle.dragster.specs.BeamTime use game_pc, game_tag, game_at, game_edge, game_edges
+from Rattle.dragster.specs.Position use Initialized
+from Rattle.dragster.specs.Scope use RasterSafe
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Console use console-bound, replay-step
+from Rattle.dragster.crate.proofs.Sound use Meets, Steps, step-sound
+from Rattle.dragster.crate.proofs.VerticalFlow use member
+
+-- A concrete entry enables the abstract source test. An abstract
+-- destination must in turn imply the corresponding concrete state.
+abbrev pub Inside : ℕ → (ℕ → ℕ) → Type 0
+Inside p ram = game_pc p (game_tag (Byte (ram 126 % 256)) false) ≡ true
+
+tag : (p before value : ℕ) (cell : Cell) → Agrees cell before value →
+  let hit = game_pc p (game_tag (Byte (value % 256)) false) ≡ true in
+  (hit → game_pc p (game_tag cell true) ≡ true) ×
+  (game_pc p (game_tag cell false) ≡ true → hit)
+tag p before value Kept ok = (λ h. grind_qf only h,λ h. grind_qf only h)
+tag p before value Lost ok = (λ h. grind_qf only h,λ h. grind_qf only h)
+tag p before value (Byte k) ok =
+  let test = λ (v : ℕ). game_pc p (game_tag (Byte v) false) in
+  (λ h. sym (ap test ok) ∙ h,λ h. ap test ok ∙ h)
+
+pub marks : (p : ℕ) (before ram : ℕ → ℕ) (s : State) → Keeps before s ram → p ≡ s.pc →
+  (Inside p ram → game_at s true ≡ true) × (game_at s false ≡ true → Inside p ram)
+marks p before ram s kept same =
+  let h = tag s.pc (before 126) (ram 126) (get_or s.ram 126 Lost) (kept.1 126 omega) in
+  (λ hit. h.0 (subst (λ i. Inside i ram) same hit),
+   λ hit. subst (λ i. Inside i ram) (sym same) (h.1 hit))
+
+abbrev After : ℕ → (ℕ → ℕ) → Type 0
+After p ram = (p ≡ TOP) ⊎ ((p ≢ DRAWN) × Inside p ram)
+
+dest : (before : ℕ → ℕ) (s : State) (c : Cpu) (b : Atari) →
+  Meets before s c b → game_edge s ≡ true → After c.pc b.ram
+dest before s c b h ok =
+  let cases : (c.pc ≡ TOP) ⊎ (c.pc ≢ TOP) = omega in
+  elim cases [
+    inl top ↦ inl top
+  | inr mid ↦ inr (λ hit. absurd (grind only (ok,h.0.0,mid,hit)),
+      (marks c.pc before b.ram s h.1 h.0.0).1 (grind_qf only (ok,h.0.0,mid)))
+  ]
+
+edge : (before : ℕ → ℕ) (next : Next) (r : Cpu × Atari × Option ℕ) →
+  Steps before next r → game_edges next ≡ true → After r.0.pc r.1.ram
+edge before Stuck r h ok = absurd (grind_qf only ok)
+edge before (One t) r h ok = dest before t r.0 r.1 h.0 ok
+edge before (Two t u) r h ok =
+  elim h.0 [
+    inl left ↦ dest before t r.0 r.1 left (grind_qf only ok)
+  | inr right ↦ dest before u r.0 r.1 right (grind_qf only ok)
+  ]
+
+abbrev Edges : (ℕ → ℕ) → (ℕ → ℕ → ℕ) → Type 0
+Edges pc mem =
+  (i : ℕ) → 273 ≤ i → Inside (pc i) (mem i) → After (pc (suc i)) (mem (suc i))
+
+checked : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → Initialized rom → RasterSafe rom → c.pc ≡ vector rom → Wired c →
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  Edges (λ i. (r i).0.pc) (λ i. (r i).1.ram)
+checked rom keys c d bound init graph reset wired i late inside =
+  let b = bus rom keys in let r = run Machine b i c d in
+  let prior = (run Machine b 273 c d).1.ram in
+  let h = member rom keys c d bound reset wired init graph i late in
+  let s = h.0.0 in
+  let active = (marks r.0.pc prior r.1.ram s h.1 h.0.1.0).0 inside in
+  let safe : game_edges (a_step rom s) ≡ true = grind_qf only (active,h.0.2.2) in
+  let w = replay-step Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) r.0 r.1 in
+  let a : Atari = record { ram = r.1.ram; heard = 0 } in
+  let z = step Atari (machine rom w.0) r.0 a in
+  let moves = step-sound rom w.0 prior s r.0 a h.0.1 h.1 in
+  let end = edge prior (a_step rom s) z moves safe in
+  let fine = (console-bound Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys)
+    bound d c reset wired i).0 in
+  let pair = join Machine b i 1 (suc i) c d omega fine in
+  let one : (run Machine b 1 r.0 r.1).0 ≡ (step Machine b r.0 r.1).0 = grind only in
+  let two : (run Machine b 1 r.0 r.1).1 ≡ (step Machine b r.0 r.1).1 = grind only in
+  let pc = ap (λ u. u.pc) (w.1.0 ∙ sym (pair.0 ∙ one)) in
+  let ram = w.1.1 ∙ ap (λ u. u.ram) (sym (pair.1 ∙ two)) in
+  subst (λ p. After p (run Machine b (suc i) c d).1.ram) pc
+    (subst (After z.0.pc) ram end)
+
+-- Follow the program until a visit to TOP. A reset may
+-- execute the startup code inside this interval as well.
+remain : (pc : ℕ → ℕ) (mem : ℕ → ℕ → ℕ) → Edges pc mem →
+  (m : ℕ) → 273 ≤ m → pc m ≡ DRAWN →
+  (i : ℕ) → m ≤ i → ((k : ℕ) → m < k → k ≤ i → pc k ≢ TOP) →
+  Inside (pc i) (mem i) × (pc i ≡ DRAWN → m ≡ i)
+remain pc mem edges m lo hit zero le quiet = absurd (omega only (lo,le))
+remain pc mem edges m lo hit (suc i) le quiet =
+  let split : (m ≡ suc i) ⊎ (m ≤ i) = omega only le in
+  elim split [
+    inl eq ↦ (grind only (eq,hit),λ _. eq)
+  | inr prior ↦
+      let old = remain pc mem edges m lo hit i prior
+        (λ k a b. quiet k a (omega only b)) in
+      elim (edges i (omega only (lo,prior)) old.0) [
+        inl top ↦ absurd (quiet (suc i) (omega only prior) omega top)
+      | inr carry ↦ (carry.1,λ again. absurd (carry.0 again))
+      ]
+  ]
+
+pub once : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → Initialized rom → RasterSafe rom → c.pc ≡ vector rom → Wired c →
+  let pc = λ (i : ℕ). (run Machine (bus rom keys) i c d).0.pc in
+  (m n : ℕ) → 273 ≤ m → m ≤ n → pc m ≡ DRAWN → pc n ≡ DRAWN →
+  ((k : ℕ) → m < k → k ≤ n → pc k ≢ TOP) → m ≡ n
+once rom keys c d bound init graph reset wired m n lo le first last quiet =
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  let edges = checked rom keys c d bound init graph reset wired in
+  (remain (λ i. (r i).0.pc) (λ i. (r i).1.ram) edges m lo first n le quiet).1 last

@@ -1,0 +1,197 @@
+-- A successful checked window. The data entering it are the same lists
+-- given to advance and compare. The board supplies RDY and the data pads.
+-- Outputs are read from the chip under the returned switch certificates.
+from Prim.Native.Nat use zero
+from RattleGenerated.Prelude use List, [], ◌∷◌, true, false, cond, length, inl, inr, ℕ, ◌+◌, ◌*◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or, get_or-eq_default
+from Rattle.engine.types use Node, Bdd, net-Net, settle-Pair, path-Step, path-Advance, Done
+from Rattle.engine.specs use Env, den, In, Ext, Table, Ok
+from Rattle.engine.specs.Law use Wire
+from Rattle.engine.specs.Settle use pair, Pairs, Covers
+from Rattle.engine.specs.Path use Runs, Live
+from Rattle.engine.specs.Drive use whole, short, tip, dadr, dextra
+from Rattle.engine.specs.Cut use Compared, value
+from Rattle.engine.specs.Support use Clear
+from Rattle.coupled.specs.Lemmas.BddSupport use clear-same
+from Rattle.coupled.specs.Lemmas.BddPath use live-covers
+from Rattle.coupled.specs.Lemmas.BddTable use zero-den, ext-trans
+from Rattle.coupled.specs.Lemmas.BddChain use All, all-more, all-first
+from Rattle.coupled.specs.Lemmas.Ready use pads
+from Rattle.coupled.specs.Lemmas.Processor use Pads, pin
+from Rattle.coupled.specs.Lemmas.FetchCycle use Ready
+from Rattle.coupled.specs.Lemmas.EngineCycle use bind, Board, Lawful, turn, lines, adr, shown-address
+from Rattle.coupled.specs.Lemmas.EngineStage use fall, rise
+from Rattle.coupled.specs.Lemmas.EngineDrive use dlead, lead-of, fed-fetch, fed-read, adr-shown
+from Rattle.coupled.specs.Lemmas.EngineWays use feed, Lits
+from Rattle.coupled.specs.Lemmas.EngineNumbers use slot, line, w
+from Rattle.coupled.specs.Lemmas.EngineRegisters use rv, late, rest
+from Rattle.coupled.specs.Lemmas.EngineRebase use rebase-from, lit
+from Rattle.coupled.specs.Lemmas.EngineSlots use Checked, compared-checked
+from Rattle.coupled.specs.Lemmas.EngineLift use template, freshened, fresh-slots, regs
+
+-- Unpack the successful return clauses of engine::path::advance.
+-- Keep liveness as well as the answers and end cover.
+abbrev pub Advanced : net-Net → List Node → List Node → ℕ → List settle-Pair → List settle-Pair →
+  List path-Step → Type 0
+Advanced net t u q x y ss =
+  Table t × Table u × Ext t u × Pairs u y ×
+  Runs t u net q x y ss (length ss) × (0 < length ss → Live u q y)
+
+pub advanced : (net : net-Net) (m n : Bdd) (q : ℕ) (x y : List settle-Pair)
+  (ss : List path-Step) (a : path-Advance) → Ok m → Ok n → Ext m.nodes n.nodes →
+  ((z : List settle-Pair) → a ≡ Done z → Pairs n.nodes z ×
+    Runs m.nodes n.nodes net q x z ss (length ss)) →
+  ((z : List settle-Pair) → a ≡ Done z → 0 < length ss → Live n.nodes q z) →
+  a ≡ Done y → Advanced net m.nodes n.nodes q x y ss
+advanced net m n q x y ss a old new ext run live done =
+  (old.0,new.0,ext,(run y done).0,(run y done).1,live y done)
+
+-- A single row call of compare, the selected guard and its n cells.
+-- The row is passed as a one-row template array with relative index 0.
+pub slice-checked : (u : List Node) (cov : List settle-Pair) (after xs : List ℕ) (q is : ℕ) →
+  Compared u cov after xs (length xs) (0 ∷ []) (is ∷ []) q 1 →
+  Checked u cov (regs after) q is (regs xs)
+slice-checked u cov after xs q is checks n =
+  let h = compared-checked u cov after xs (length xs) (0 ∷ []) (is ∷ []) q 1 0 checks omega n in
+  let eq : value xs (length xs) 0 n ≡ get_or xs n 0 =
+    let cases : (n < length xs) ⊎ (length xs ≤ n) = omega in
+    elim cases [
+      inl lt ↦ grind only lt
+    | inr le ↦ grind only (le,get_or-eq_default xs 0 le) ] in
+  subst (λ num. (num < 111) × ((num ≡ 0) ⊎
+    ((g : ℕ) × ((env : Env) → den env u g ≡ true →
+      (den env u (pair cov n).zero ≡ true → den env u (lit (regs after) num) ≡ false) ×
+      (den env u (pair cov n).one ≡ true → den env u (lit (regs after) num) ≡ true)) ×
+      ((env : Env) → den env u q ≡ true → den env u is ≡ true → den env u g ≡ true)))) eq h
+
+pub record Window : Type 0 where
+  pub base : List Node
+  pub mid : List Node
+  pub final : List Node
+  pub top : List Node
+  pub start : List settle-Pair
+  pub seen : List settle-Pair
+  pub finish : List settle-Pair
+
+-- These are the results of the actual two advances and the comparison.
+abbrev pub WindowOk : net-Net → Window → ℕ → ℕ → List ℕ → List ℕ → List ℕ → List ℕ → List ℕ → List ℕ → Type 0
+WindowOk net s q is next operand dat wires after xs =
+  Advanced net s.base s.mid 1 s.start s.seen (whole next dat false true) ×
+  Advanced net s.mid s.final q s.seen s.finish (short operand dat (dextra wires after)) ×
+  Ext s.final s.top × Checked s.top s.finish (regs after) q is (regs xs)
+
+abbrev pub cut : Pads → ℕ → Wire
+cut cpu t = cpu (6 * (t + 2) + 2)
+
+abbrev pub sample : Pads → ℕ → Env → Env
+sample cpu t old = feed late slot line cpu t old
+
+-- The fetch, prior to consulting the byte. In particular its address
+-- is established without either the opcode guard or the cut check.
+pub fetched : (net : net-Net) (cpu : Pads) (t : ℕ) (old : Env)
+  (s : Window) (next dat : List ℕ) →
+  Lawful net cpu (6 * t + 3) → Board cpu (6 * t + 3) → Ready cpu t →
+  Advanced net s.base s.mid 1 s.start s.seen (whole next dat false true) →
+  Clear s.base s.start late → Covers old s.base s.start (pin cpu t) →
+  Lits s.base dat (w 0) →
+  let env = sample cpu t old in let y = pin cpu (t + 1) in
+  (y 1156 ≡ true) × (y 539 ≡ true) × (y 862 ≡ true) ×
+  (pads y ≡ adr env s.base next) × Covers env s.mid s.seen y
+fetched net cpu t old s next dat law board go adv clear cover lits =
+  let env = sample cpu t old in let u = s.base in let y = pin cpu (t + 1) in
+  let high = (zero-den env u adv.0).1 in
+  let start = clear-same u s.start late clear old env
+    (λ v off. sym (ap (λ b. cond b (pin cpu (t + slot v + 1) (line v)) (old v)) off))
+    (pin cpu t) cover in
+  let dat-in : All env u (lines dat) y =
+    subst (λ j. All env u (lines dat) (pin cpu j)) omega (fed-fetch cpu t old u dat lits) in
+  let given = all-more env u (bind 89 1) (lines dat) y (go ∙ sym high) dat-in in
+  let asks = bind 1156 1 ∷ bind 539 1 ∷ bind 862 1 ∷ dadr next in
+  let answer = turn u s.mid net 1 s.start s.seen (bind 89 1 ∷ lines dat) asks
+    cpu (6 * t + 3) t env adv.4 law board omega adv.0 high start given in
+  let r = all-first env u (bind 1156 1) (bind 539 1 ∷ bind 862 1 ∷ dadr next) y answer.0 in
+  let a = all-first env u (bind 539 1) (bind 862 1 ∷ dadr next) y r.1 in
+  let h = all-first env u (bind 862 1) (dadr next) y a.1 in
+  (r.0 ∙ high,a.0 ∙ high,h.0 ∙ high,shown-address env u next y (adr-shown env u next y h.1),answer.1)
+
+-- At an active comparison each possible wire sample is also covered
+-- by the new template. This part requires no chip trajectory.
+pub rebased : (net : net-Net) (cpu : Pads) (t : ℕ) (env : Env) (s : Window)
+  (q is : ℕ) (next operand dat wires after xs : List ℕ) (v : List Node) (r : ℕ → ℕ) →
+  WindowOk net s q is next operand dat wires after xs →
+  In s.base q → In s.base is → den env s.base q ≡ true → den env s.base is ≡ true →
+  ((k : ℕ) → k < 54 → In s.base (regs after k)) →
+  Table v → ((k : ℕ) → k < 54 → (e : Env) → den e v (r k) ≡ e (rv k)) →
+  (y : Wire) → Covers env s.final s.finish y →
+  Covers (freshened cpu t s.final (regs after) env) v (template r xs) y
+rebased net cpu t env s q is next operand dat wires after xs v r h iq ii on at ins tab lits y c =
+  let grow = ext-trans s.base s.mid s.final h.0.2 h.1.2 in
+  let slots = fresh-slots cpu t s.final s.top v s.finish q is (regs after) r xs h.1.1 tab
+    (λ k lt. omega only (grow.0,ins k lt)) lits h.3 in
+  rebase-from s.final s.top v (freshened cpu t s.final (regs after)) s.finish (template r xs)
+    q is tab h.2 h.1.3 (omega only (iq,grow.0)) (omega only (ii,grow.0)) slots
+    env y (grow.1 q iq env ∙ on) (grow.1 is ii env ∙ at) c
+
+-- Liveness supplies a simultaneous sample of every node on both
+-- sides of the comparison. Even an unconstrained node has a level.
+pub possible : (net : net-Net) (cpu : Pads) (t : ℕ) (env : Env) (s : Window)
+  (q is : ℕ) (next operand dat wires after xs : List ℕ) (v : List Node) (r : ℕ → ℕ) →
+  WindowOk net s q is next operand dat wires after xs →
+  In s.base q → In s.base is → den env s.base q ≡ true → den env s.base is ≡ true →
+  ((k : ℕ) → k < 54 → In s.base (regs after k)) →
+  Table v → ((k : ℕ) → k < 54 → (e : Env) → den e v (r k) ≡ e (rv k)) →
+  (y : Wire) × Covers env s.final s.finish y ×
+  Covers (freshened cpu t s.final (regs after) env) v (template r xs) y
+possible net cpu t env s q is next operand dat wires after xs v r h iq ii on at ins tab lits =
+  let grow = ext-trans s.base s.mid s.final h.0.2 h.1.2 in
+  let y = live-covers env s.final q s.finish (h.1.5 omega) (grow.1 q iq env ∙ on) in
+  (y.0,y.1,rebased net cpu t env s q is next operand dat wires after xs v r
+    h iq ii on at ins tab lits y.0 y.1)
+
+-- Five more samples, driven by the accepted fetch, then compare every
+-- node with the selected row after rebinding the registers. Feed only
+-- operand variables in the new table.
+pub entered : (net : net-Net) (cpu : Pads) (t : ℕ) (env : Env) (s : Window)
+  (q is : ℕ) (next operand dat wires after xs : List ℕ) (v : List Node) (r : ℕ → ℕ) →
+  Lawful net cpu (6 * t + 3) → Board cpu (6 * t + 3) →
+  WindowOk net s q is next operand dat wires after xs →
+  In s.base q → In s.base is → den env s.base q ≡ true → den env s.base is ≡ true →
+  Covers env s.mid s.seen (pin cpu (t + 1)) →
+  ((k : ℕ) → k < 54 → In s.base (regs after k)) →
+  Table v → ((k : ℕ) → k < 54 → (e : Env) → den e v (r k) ≡ e (rv k)) →
+  Covers (freshened cpu t s.final (regs after) env) v (template r xs) (cut cpu t)
+entered net cpu t env s q is next operand dat wires after xs v r law board h iq ii on at cover ins tab lits =
+  let lead = lead-of net q 1 q (dlead s.base s.final s.start s.finish dat) s.mid s.seen next operand
+    (dextra wires after) iq h.0.0 h.0.1 h.0.2 h.1.2
+    (λ e yes. (zero-den e s.base h.0.0).1) (λ e yes. yes) h.0.4 h.1.4 in
+  let active = h.0.2.1 q iq env ∙ on in
+  let c : Covers env s.final s.finish (cut cpu t) =
+    subst (λ i. Covers env s.final s.finish (cpu i)) omega
+      (fall s.mid s.final net q s.seen s.finish cpu (6 * t + 3) (t + 1) env lead.6 law board
+        omega h.1.0 active cover) in
+  rebased net cpu t env s q is next operand dat wires after xs v r
+    h iq ii on at ins tab lits (cut cpu t) c
+
+-- A one-sample operand clock at the tip of a two-clock instruction.
+pub sampled : (net : net-Net) (cpu : Pads) (t : ℕ) (base : Env)
+  (u v : List Node) (x y : List settle-Pair) (a d : List ℕ) →
+  Lawful net cpu (6 * t + 3) → Board cpu (6 * t + 3) → Ready cpu (t + 1) →
+  Advanced net u v 1 x y (tip a d) → den (feed rest slot line cpu t base) u 1 ≡ true →
+  Covers (feed rest slot line cpu t base) u x (cut cpu t) → Lits u d (w 1) →
+  let env = feed rest slot line cpu t base in let z = pin cpu (t + 2) in
+  (z 1156 ≡ true) × (z 539 ≡ false) ×
+  (pads z ≡ adr env u a) × Covers env v y z
+sampled net cpu t base u v x y a d law board go adv active cover lits =
+  let env = feed rest slot line cpu t base in let z = pin cpu (t + 2) in
+  let zd = zero-den env u adv.0 in
+  let dat-in : All env u (lines d) z =
+    subst (λ j. All env u (lines d) (pin cpu j)) omega (fed-read cpu t 1 base u d omega omega lits) in
+  let given = all-more env u (bind 89 1) (lines d) z
+    (ap (λ j. pin cpu j 89) omega ∙ go ∙ sym zd.1) dat-in in
+  let asks = bind 1156 1 ∷ bind 539 0 ∷ dadr a in
+  let answer = rise u v net 1 x y (bind 89 1 ∷ lines d) asks cpu (6 * t + 3) (t + 2)
+    env adv.4 law board omega adv.0 active cover given in
+  let r = all-first env u (bind 1156 1) (bind 539 0 ∷ dadr a) z answer.0 in
+  let h = all-first env u (bind 539 0) (dadr a) z r.1 in
+  (r.0 ∙ zd.1,h.0 ∙ zd.0,shown-address env u a z (adr-shown env u a z h.1),answer.1)

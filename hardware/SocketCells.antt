@@ -1,0 +1,363 @@
+-- A total device on the raw bus. Each RAM row has a written flag
+-- and eight independent bits. A write clocks them together even on
+-- RDY low. No RAM bit can be observed through the driver until all
+-- 128 rows have been written since the chosen starting point.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, true, false, cond, eqb, leb, not, refl, ℕ, inl, inr,
+  ◌+◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌, ◌&&◌
+from native.List use get_or
+from std.Path use ap, sym, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+from Rattle.dragster.crate.proofs.IoSelect use cell, offset, ram, address
+from Rattle.dragster.crate.proofs.MemoryBoard use
+  db, bit, falling, select, write, Receive, Filled, Gap, Contacts, latest
+
+abbrev strobe : Pads → ℕ → ℕ → ℕ → Bool
+strobe p first i a = leb first i && write p i a
+
+-- The clocked cell represents either a bit of data or its row flag.
+-- Its initial state is immaterial once a write has occurred.
+abbrev pub latch : Pads → ℕ → ℕ → ℕ → Bool → (ℕ → Bool) → Bool
+latch p first zero a seed feed = seed
+latch p first (suc i) a seed feed =
+  cond (strobe p first i a) (feed i) (latch p first i a seed feed)
+
+abbrev pub written : Pads → ℕ → ℕ → ℕ → Bool
+written p first i a = latch p first i a false (λ _. true)
+
+abbrev Witness : Pads → ℕ → ℕ → ℕ → Type 0
+Witness p first i a = (k : ℕ) × (first ≤ k) × (k < i) × (write p k a ≡ true)
+
+pub retained : (p : Pads) (first a k i : ℕ) (seed : Bool) (feed : ℕ → Bool) →
+  first ≤ k → k < i → write p k a ≡ true → Gap p a k i →
+  latch p first i a seed feed ≡ feed k
+retained p first a k zero seed feed lo lt hit gap = absurd (omega only lt)
+retained p first a k (suc i) seed feed lo lt hit gap =
+  let before : (k ≡ i) ⊎ (k < i) = omega only lt in
+  elim before [
+    inl now ↦
+      let set : strobe p first i a ≡ true =
+        ap (λ t. strobe p first t a) (sym now) ∙ grind_qf only (lo,hit) in
+      taken (strobe p first i a) (feed i) (latch p first i a seed feed) set ∙
+        ap feed (sym now)
+  | inr past ↦
+      let off : strobe p first i a ≡ false = grind_qf only (gap i past omega) in
+      skipped (strobe p first i a) (feed i) (latch p first i a seed feed) off ∙
+        retained p first a k i seed feed lo past hit (λ t x y. gap t x (omega only y)) ]
+
+raised : (p : Pads) (first i a : ℕ) → Witness p first i a → written p first i a ≡ true
+raised p first i a old =
+  let last = latest p a old.0 i old.2 old.3 in
+  retained p first a last.0 i false (λ _. true)
+    (omega only (old.1,last.1)) last.2 last.3 last.4
+
+witness : (p : Pads) (first i a : ℕ) → written p first i a ≡ true → Witness p first i a
+witness p first zero a h =
+  let bad : false ≡ true = h in absurd (grind_qf only bad)
+witness p first (suc i) a h =
+  elim (either (strobe p first i a)) [
+    inl now ↦ (i,grind_qf only now,omega,grind_qf only now)
+  | inr off ↦
+      let old = witness p first i a
+        (sym (skipped (strobe p first i a) true (written p first i a) off) ∙ h) in
+      (old.0,old.1,omega only old.2,old.3) ]
+
+abbrev rows : (ℕ → Bool) → ℕ → Bool
+rows f zero = true
+rows f (suc n) = f n && rows f n
+
+each : (f : ℕ → Bool) (n : ℕ) → ((a : ℕ) → a < n → f a ≡ true) → rows f n ≡ true
+each f zero h = refl
+each f (suc n) h =
+  ap (λ b. b && rows f n) (h n omega) ∙ each f n (λ a lt. h a (omega only lt))
+
+member : (f : ℕ → Bool) (n a : ℕ) → rows f n ≡ true → a < n → f a ≡ true
+member f zero a h lt = absurd (omega only lt)
+member f (suc n) a h lt =
+  let both : (f n && rows f n) ≡ true = h in
+  let cases : (n ≡ a) ⊎ (a < n) = omega only lt in
+  elim cases [
+    inl last ↦ sym (ap f last) ∙ grind_qf only both
+  | inr prev ↦ member f n a (grind_qf only both) prev ]
+
+abbrev pub ready : Pads → ℕ → ℕ → Bool
+ready p first i = rows (written p first i) 128
+
+pub complete : (p : Pads) (first i : ℕ) → Filled p first i → ready p first i ≡ true
+complete p first i h = each (written p first i) 128 (λ a lo. raised p first i a (h a lo))
+
+pub filled : (p : Pads) (first i : ℕ) → ready p first i ≡ true → Filled p first i
+filled p first i h a lo = witness p first i a (member (written p first i) 128 a h lo)
+
+-- The inverse of the 6507 data-pad table. The final equality
+-- check leaves every label other than DB0 through DB7 alone.
+abbrev number : ℕ → ℕ
+number n =
+  cond (eqb n 1005) 0 (cond (eqb n 82) 1 (cond (eqb n 945) 2
+  (cond (eqb n 650) 3 (cond (eqb n 1393) 4 (cond (eqb n 175) 5
+  (cond (eqb n 1591) 6 7))))))
+
+abbrev pub data-pad : ℕ → Bool
+data-pad n = eqb n (db (number n))
+
+number-db : (j : ℕ) → j < 8 → number (db j) ≡ j
+number-db zero lt = refl
+number-db (suc zero) lt = refl
+number-db (suc (suc zero)) lt = refl
+number-db (suc (suc (suc zero))) lt = refl
+number-db (suc (suc (suc (suc zero)))) lt = refl
+number-db (suc (suc (suc (suc (suc zero))))) lt = refl
+number-db (suc (suc (suc (suc (suc (suc zero)))))) lt = refl
+number-db (suc (suc (suc (suc (suc (suc (suc zero))))))) lt = refl
+number-db (suc (suc (suc (suc (suc (suc (suc (suc n)))))))) lt = absurd (omega only lt)
+
+number-bound : (n : ℕ) → number n < 8
+number-bound n = grind_qf
+
+-- The falling edge uses the two clock levels at i and i+1.
+-- No later data, address or control signal enters this device.
+abbrev accepted : Pads → ℕ → Bool
+accepted p i = falling p i && p i 1156 && p i 89
+
+abbrev source : Pads → ℕ → ℕ → Bool
+source p first i =
+  cond (p i 1237) (leb first i) (ram (p i) && ready p first i)
+
+abbrev pub enabled : Pads → ℕ → ℕ → Bool
+enabled p first i = accepted p i && source p first i
+
+abbrev reply : List ℕ → Pads → ℕ → ℕ → ℕ → Bool
+reply rom p first i j =
+  cond (p i 1237) (bit (get_or rom (offset (p i)) 0) j)
+    (latch p first i (cell (p i)) false (λ k. p k (db j)))
+
+abbrev pub attach : List ℕ → Pads → ℕ → Pads
+attach rom p first i n =
+  cond (data-pad n)
+    (cond (enabled p first i) (reply rom p first i (number n)) (p i n))
+    (p i n)
+
+pub outside : (rom : List ℕ) (p : Pads) (first i n : ℕ) →
+  data-pad n ≡ false → attach rom p first i n ≡ p i n
+outside rom p first i n off =
+  skipped (data-pad n)
+    (cond (enabled p first i) (reply rom p first i (number n)) (p i n)) (p i n) off
+
+pub untouched : (rom : List ℕ) (p : Pads) (first i n : ℕ) →
+  enabled p first i ≡ false → attach rom p first i n ≡ p i n
+untouched rom p first i n off =
+  let used = skipped (enabled p first i) (reply rom p first i (number n)) (p i n) off in
+  ap (λ v. cond (data-pad n) v (p i n)) used ∙ grind_qf
+
+pub on-write : (rom : List ℕ) (p : Pads) (first i n : ℕ) →
+  p i 1156 ≡ false → attach rom p first i n ≡ p i n
+on-write rom p first i n rw =
+  let off : accepted p i ≡ false = grind_qf only rw in
+  untouched rom p first i n (ap (λ b. b && source p first i) off)
+
+driven : (rom : List ℕ) (p : Pads) (first i n : ℕ) →
+  data-pad n ≡ true → enabled p first i ≡ true →
+  attach rom p first i n ≡ reply rom p first i (number n)
+driven rom p first i n pin on =
+  taken (data-pad n)
+    (cond (enabled p first i) (reply rom p first i (number n)) (p i n))
+    (p i n) pin ∙
+  taken (enabled p first i) (reply rom p first i (number n)) (p i n) on
+
+at-bit : (rom : List ℕ) (p : Pads) (first i j : ℕ) →
+  j < 8 → enabled p first i ≡ true → attach rom p first i (db j) ≡ reply rom p first i j
+at-bit rom p first i j small on =
+  let slot = number-db j small in
+  let hit : data-pad (db j) ≡ true =
+    ap (λ k. eqb (db j) (db k)) slot ∙ grind_qf in
+  driven rom p first i (db j) hit on ∙ ap (reply rom p first i) slot
+
+sample : (p : Pads) (i : ℕ) → Receive p i → accepted p i ≡ true
+sample p i h = grind_qf only (h.0,h.1,h.2)
+
+card : (rom : List ℕ) (p : Pads) (first i a j : ℕ) →
+  first ≤ i → j < 8 → Receive p i → p i 1237 ≡ true → offset (p i) ≡ a →
+  attach rom p first i (db j) ≡ bit (get_or rom a 0) j
+card rom p first i a j after small active hi match =
+  let allow : source p first i ≡ true =
+    taken (p i 1237) (leb first i) (ram (p i) && ready p first i) hi ∙
+      grind_qf only after in
+  let en : enabled p first i ≡ true =
+    ap (λ b. b && source p first i) (sample p i active) ∙ allow in
+  at-bit rom p first i j small en ∙
+    taken (p i 1237) (bit (get_or rom (offset (p i)) 0) j)
+      (latch p first i (cell (p i)) false (λ k. p k (db j))) hi ∙
+    ap (λ t. bit (get_or rom t 0) j) match
+
+memory : (rom : List ℕ) (p : Pads) (first i a j : ℕ) →
+  j < 8 → Receive p i → select (p i) a ≡ true → Filled p first i →
+  (k : ℕ) → first ≤ k → k < i → write p k a ≡ true → Gap p a k i →
+  attach rom p first i (db j) ≡ p k (db j)
+memory rom p first i a j small active hit full k after before set gap =
+  let low : p i 1237 ≡ false = grind_qf only hit in
+  let match : cell (p i) ≡ a = grind_qf only hit in
+  let line : ram (p i) ≡ true = grind_qf only hit in
+  let allow : source p first i ≡ true =
+    skipped (p i 1237) (leb first i) (ram (p i) && ready p first i) low ∙
+      ap (λ b. b && ready p first i) line ∙ complete p first i full in
+  let en : enabled p first i ≡ true =
+    ap (λ b. b && source p first i) (sample p i active) ∙ allow in
+  let feed : ℕ → Bool = λ t. p t (db j) in
+  at-bit rom p first i j small en ∙
+    skipped (p i 1237) (bit (get_or rom (offset (p i)) 0) j)
+      (latch p first i (cell (p i)) false feed) low ∙
+    ap (λ t. latch p first i t false feed) match ∙
+    retained p first a k i false feed after before set gap
+
+-- At concrete address, control and clock pads the outer mux always
+-- passes the raw signal. Thus each strobe, receipt, gap and coverage
+-- test on the result is definitionally the same as on the source.
+pub attached : (rom : List ℕ) (p : Pads) (first : ℕ) →
+  Contacts rom (attach rom p first) first
+attached rom p first =
+  (λ i a j after _ small. card rom p first i a j after small,
+   λ i a j _ small active hit full k after before set gap.
+     let strobed : write p k a ≡ true = set in
+     let store : p k 1156 ≡ false = grind_qf only strobed in
+     memory rom p first i a j small active hit full k after before strobed gap ∙
+       sym (on-write rom p first k (db j) store))
+
+-- If the mux drives a pad, the corresponding old contact clause
+-- applies. This direction is necessary to leave uncovered reads free.
+both : (x y : Bool) → (x && y) ≡ true → (x ≡ true) × (y ≡ true)
+both x y e = (grind_qf only e,grind_qf only e)
+
+pub reason : (p : Pads) (first i : ℕ) → enabled p first i ≡ true →
+  Receive p i × (((first ≤ i) × (p i 1237 ≡ true)) ⊎
+                 ((ram (p i) ≡ true) × Filled p first i))
+reason p first i en =
+  let part = both (accepted p i) (source p first i) en in
+  let active : Receive p i =
+    (grind_qf only part.0,grind_qf only part.0,grind_qf only part.0) in
+  (active,elim (either (p i 1237)) [
+    inl hi ↦
+      let after : leb first i ≡ true =
+        sym (taken (p i 1237) (leb first i) (ram (p i) && ready p first i) hi) ∙ part.1 in
+      inl (grind_qf only after,hi)
+  | inr lo ↦
+      let yes = both (ram (p i)) (ready p first i)
+        (sym (skipped (p i 1237) (leb first i) (ram (p i) && ready p first i) lo) ∙ part.1) in
+      inr (yes.0,filled p first i yes.1) ])
+
+pub on-stall : (rom : List ℕ) (p : Pads) (first i n : ℕ) →
+  p i 89 ≡ false → attach rom p first i n ≡ p i n
+on-stall rom p first i n low =
+  let off : accepted p i ≡ false = grind_qf only low in
+  untouched rom p first i n (ap (λ b. b && source p first i) off)
+
+pub early : (rom : List ℕ) (p : Pads) (first i n : ℕ) →
+  i < first → attach rom p first i n ≡ p i n
+early rom p first i n lt =
+  elim (either (enabled p first i)) [
+    inr off ↦ untouched rom p first i n off
+  | inl on ↦ elim (reason p first i on).1 [
+      inl line ↦ absurd (omega only (lt,line.0))
+    | inr room ↦
+        let row = room.1 0 omega in absurd (omega only (lt,row.1,row.2)) ] ]
+
+unchanged-bit : (rom : List ℕ) (p : Pads) (first : ℕ) → Contacts rom p first →
+  (i j : ℕ) → j < 8 → enabled p first i ≡ true →
+  attach rom p first i (db j) ≡ p i (db j)
+unchanged-bit rom p first h i j small en =
+  let why = reason p first i en in
+  elim why.1 [
+    inl line ↦
+      let a = offset (p i) in
+      let size : a < 2048 = omega only (address (p i)).2 in
+      card rom p first i a j line.0 small why.0 line.1 refl ∙
+        sym (h.0 i a j line.0 size small why.0 line.1 refl)
+  | inr full ↦
+      let a = cell (p i) in
+      let size : a < 128 = omega only (address (p i)).1 in
+      let hit : select (p i) a ≡ true = grind_qf only full.0 in
+      let row = full.1 a size in
+      let last = latest p a row.0 i row.2 row.3 in
+      let after : first ≤ last.0 = omega only (row.1,last.1) in
+      memory rom p first i a j small why.0 hit full.1 last.0 after last.2 last.3 last.4 ∙
+        sym (h.1 i a j size small why.0 hit full.1 last.0 after last.2 last.3 last.4) ]
+
+pub unchanged : (rom : List ℕ) (p : Pads) (first : ℕ) → Contacts rom p first →
+  (i n : ℕ) → attach rom p first i n ≡ p i n
+unchanged rom p first h i n =
+  elim (either (data-pad n)) [
+    inr keep ↦ outside rom p first i n keep
+  | inl pad ↦ elim (either (enabled p first i)) [
+      inr off ↦ untouched rom p first i n off
+    | inl on ↦
+        let index : n ≡ db (number n) = grind_qf only pad in
+        ap (attach rom p first i) index ∙
+          unchanged-bit rom p first h i (number n) (number-bound n) on ∙
+          ap (p i) (sym index) ] ]
+
+pub preserve : (rom : List ℕ) (p : Pads) (first : ℕ) → Contacts rom p first →
+  attach rom p first ≡ p
+preserve rom p first h = fun_ext (λ i. fun_ext (unchanged rom p first h i))
+
+pub idempotent : (rom : List ℕ) (p : Pads) (first : ℕ) →
+  attach rom (attach rom p first) first ≡ attach rom p first
+idempotent rom p first = preserve rom (attach rom p first) first (attached rom p first)
+
+-- Different starting values can be chosen independently at every
+-- address and bit. They agree once every written flag has been set.
+pub seed-free : (p : Pads) (first i : ℕ) (x y : ℕ → ℕ → Bool) →
+  ready p first i ≡ true → (a j : ℕ) → a < 128 →
+  latch p first i a (x a j) (λ k. p k (db j)) ≡
+  latch p first i a (y a j) (λ k. p k (db j))
+seed-free p first i x y all a j small =
+  let row = filled p first i all a small in
+  let last = latest p a row.0 i row.2 row.3 in
+  let known : (b : Bool) → latch p first i a b (λ k. p k (db j)) ≡ p last.0 (db j) =
+    λ b. retained p first a last.0 i b (λ k. p k (db j))
+      (omega only (row.1,last.1)) last.2 last.3 last.4 in
+  known (x a j) ∙ sym (known (y a j))
+
+-- All latches depend only on completed strobes. Agreement through
+-- sample i supplies the last clock level for a write at i−1.
+abbrev Prefix : Pads → Pads → ℕ → Type 0
+Prefix p q i = (k : ℕ) → k ≤ i → p k ≡ q k
+
+past : (p q : Pads) (first i a : ℕ) (b : Bool) (x y : ℕ → Bool) →
+  Prefix p q i → ((k : ℕ) → k < i → x k ≡ y k) →
+  latch p first i a b x ≡ latch q first i a b y
+past p q first zero a b x y seen input = refl
+past p q first (suc i) a b x y seen input =
+  let now = seen i omega in
+  let edge = seen (i + 1) omega in
+  let clock : strobe p first i a ≡ strobe q first i a =
+    λ t. leb first i && ((now t 421 && not (edge t 421)) &&
+                           not (now t 1156) && select (now t) a) in
+  let held = past p q first i a b x y
+    (λ k le. seen k (omega only le)) (λ k lt. input k (omega only lt)) in
+  λ t. cond (clock t) (input i omega t) (held t)
+
+-- At the current instant the only additional observation required
+-- is the other endpoint of the closing PHI2 edge.
+pub causal : (rom : List ℕ) (p q : Pads) (first i : ℕ) →
+  ((k : ℕ) → k ≤ i → (n : ℕ) → p k n ≡ q k n) →
+  p (i + 1) 421 ≡ q (i + 1) 421 →
+  (n : ℕ) → attach rom p first i n ≡ attach rom q first i n
+causal rom p q first i same edge n =
+  let seen : Prefix p q i = λ k le. fun_ext (same k le) in
+  let now = seen i omega in
+  let flags : written p first i ≡ written q first i = fun_ext (λ a.
+    past p q first i a false (λ _. true) (λ _. true) seen (λ _ _. refl)) in
+  let good : ready p first i ≡ ready q first i = ap (λ f. rows f 128) flags in
+  let j = number n in
+  let bank : (λ (a : ℕ). latch p first i a false (λ k. p k (db j))) ≡
+             (λ (a : ℕ). latch q first i a false (λ k. q k (db j))) = fun_ext (λ a.
+    past p q first i a false (λ k. p k (db j)) (λ k. q k (db j))
+      seen (λ k lt. same k (omega only lt) (db j))) in
+  let line : enabled p first i ≡ enabled q first i =
+    λ t. ((now t 421 && not (edge t)) && now t 1156 && now t 89) &&
+      cond (now t 1237) (leb first i) (ram (now t) && good t) in
+  let answer : reply rom p first i j ≡ reply rom q first i j =
+    λ t. cond (now t 1237) (bit (get_or rom (offset (now t)) 0) j)
+           (bank t (cell (now t))) in
+  λ t. cond (data-pad n) (cond (line t) (answer t) (now t n)) (now t n)

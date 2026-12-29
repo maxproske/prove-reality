@@ -1,0 +1,138 @@
+-- What the evaluator's tables of references say of a pair of samples.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, [], cond, eqb, ltb, false, true, length, not, ℕ,
+    ◌+◌, ◌%◌, ◌<◌, ◌≤◌, ◌∷◌, ◌≡◌, ◌⊎◌, ◌&&◌, ◌||◌
+from native.List use get_or, get_elem?
+from Rattle.engine.types use Node, net-Channel, net-Level, net-Keep, net-Block, net-Net, settle-Pair
+from Rattle.engine.specs use Env, neg, den, In
+from Rattle.engine.specs.Law use Wire, Link, Walk, Joined, stores, pulled, big, node, precharge, terminal, Settled
+
+abbrev pub any : settle-Pair
+any = record { zero = 1; one = 1 }
+
+abbrev pub pair : List settle-Pair → ℕ → settle-Pair
+pair w g = get_or w g any
+
+-- Surely high, or possibly high.
+abbrev pub level : List settle-Pair → ℕ → Bool → ℕ
+level w g sure = cond sure (neg (pair w g).zero) (pair w g).one
+
+abbrev pub gates : Env → List Node → List settle-Pair → Bool → Wire
+gates env t w sure g = den env t (level w g sure)
+
+abbrev pub at : Env → List Node → List ℕ → ℕ → Bool
+at env t x i = den env t (get_or x i 0)
+
+abbrev pub Refs : List Node → List ℕ → Type 0
+Refs t x = (i : ℕ) → In t (get_or x i 0)
+
+abbrev pub Pairs : List Node → List settle-Pair → Type 0
+Pairs t w = (i : ℕ) → In t (pair w i).zero × In t (pair w i).one
+
+abbrev pub Fits : net-Block → Type 0
+Fits b = (k : ℕ) (c : net-Channel) → get_elem? b.channels k ≡ Some c →
+  (c.a < length b.nodes) × (c.b < length b.nodes)
+
+-- Each fact has a walk to a node where it held at the start.
+abbrev pub Grown : net-Block → List Node → List settle-Pair → Bool → List ℕ → List ℕ → Type 0
+Grown b t w sure x y = (env : Env) (i : ℕ) → at env t y i ≡ true →
+  (j : ℕ) × Joined b (gates env t w sure) i j × (at env t x j ≡ true)
+
+abbrev pub More : List Node → List ℕ → List ℕ → Type 0
+More t x y = (env : Env) (i : ℕ) → at env t x i ≡ true → at env t y i ≡ true
+
+-- A fact has crossed channel c both ways.
+abbrev pub Crossed : List Node → List settle-Pair → Bool → List ℕ → net-Channel → Type 0
+Crossed t w sure x c = (env : Env) → gates env t w sure c.gate ≡ true →
+  (2 ≤ c.a → at env t x c.b ≡ true → at env t x c.a ≡ true) ×
+  (2 ≤ c.b → at env t x c.a ≡ true → at env t x c.b ≡ true)
+
+abbrev pub CrossedAt : net-Block → List Node → List settle-Pair → Bool → List ℕ → ℕ → Type 0
+CrossedAt b t w sure x k = (c : net-Channel) → get_elem? b.channels k ≡ Some c → Crossed t w sure x c
+
+abbrev pub Shut : net-Block → List Node → List settle-Pair → Bool → List ℕ → ℕ → Type 0
+Shut b t w sure x n = (k : ℕ) (c : net-Channel) → k < n → get_elem? b.channels k ≡ Some c →
+  Crossed t w sure x c
+
+-- The one new value after a flow from j to i through a gate.
+abbrev pub Flow : List Node → List ℕ → List ℕ → ℕ → ℕ → ℕ → Type 0
+Flow t x y g i j = (env : Env) (k : ℕ) →
+  at env t y k ≡ (at env t x k || (eqb k i && den env t g && at env t x j))
+
+abbrev pub Spread : net-Block → List Node → List settle-Pair → Bool → List ℕ → List ℕ → Type 0
+Spread b t w sure x y =
+  Grown b t w sure x y × More t x y × Shut b t w sure y (length b.channels)
+
+-- The pair at n allows the level that w has there.
+abbrev pub Allows : Env → List Node → List settle-Pair → Wire → ℕ → Type 0
+Allows env t p w n = den env t (cond (w n) (pair p n).one (pair p n).zero) ≡ true
+
+abbrev pub Covers : Env → List Node → List settle-Pair → Wire → Type 0
+Covers env t p w = (n : ℕ) → Allows env t p w n
+
+-- The ten questions asked of a block. 0 and 1: joined to ground,
+-- surely and possibly. 2 and 3: joined to a source of highs. 4: surely
+-- joined to SB or IDB. 5 and 6: possibly joined to a small node that
+-- may bring a low or a high. 7 and 8: the same of a bus line.
+-- 9: possibly joined to a terminal outside the bus and ALU inputs.
+abbrev pub surely : ℕ → Bool
+surely k = eqb k 0 || eqb k 2 || eqb k 4
+
+abbrev pub bring : net-Block → List settle-Pair → ℕ → ℕ → ℕ
+bring b v k i = cond (stores b i)
+  (cond (eqb (k % 2) 1) (pair v (node b i)).zero (pair v (node b i)).one) 1
+
+abbrev pub start : net-Block → List settle-Pair → ℕ → ℕ → ℕ
+start b v k i =
+  cond (ltb k 2) (cond (eqb i 0) 1 0)
+    (cond (ltb k 4) (cond (eqb i 1 || pulled b i) 1 0)
+      (cond (ltb k 5) (cond (big b i && precharge (node b i)) 1 0)
+        (cond (eqb k 9) (cond (not (terminal (node b i))) 1 0)
+          (cond (ltb i 2) 0 (cond (eqb (cond (big b i) 1 0) (cond (ltb k 7) 0 1)) (bring b v k i) 0)))))
+
+-- The answer x to question k, with neither a false fact nor a gap.
+abbrev pub Reached : net-Block → List Node → List settle-Pair → List settle-Pair → ℕ → List ℕ → Type 0
+Reached b t v w k x = Refs t x × ((env : Env) (i : ℕ) →
+  (at env t x i ≡ true → (j : ℕ) × Joined b (gates env t w (surely k)) i j × (den env t (start b v k j) ≡ true)) ×
+  ((j : ℕ) → j < length b.nodes → Joined b (gates env t w (surely k)) i j → den env t (start b v k j) ≡ true → at env t x i ≡ true))
+
+abbrev pub row : List (List ℕ) → ℕ → ℕ → ℕ
+row s k i = get_or (get_or s k []) i 0
+
+abbrev pub Answers : net-Block → List Node → List settle-Pair → List settle-Pair → List (List ℕ) → ℕ → Type 0
+Answers b t v w s n = (k : ℕ) → k < n → Reached b t v w k (get_or s k [])
+
+abbrev pub Judged : List Node → List (List ℕ) → ℕ → settle-Pair → Type 0
+Judged t s i p = (env : Env) →
+  let q = λ (k : ℕ). den env t (row s k i) in
+  (den env t p.zero ≡ (q 1 || (not (q 2) && (q 7 || (not (q 4 && not (q 9)) && q 5))))) ×
+  (den env t p.one ≡ (not (q 0) && (q 3 || (q 8 || (not (q 0) && q 6)))))
+
+abbrev pub Obeys : net-Block → Wire → Wire → Type 0
+Obeys b v w = (i : ℕ) → 2 ≤ i → i < length b.nodes → Settled b v w i
+
+-- The new table w2 still covers every sample that the law allows.
+abbrev pub Follows : List Node → List Node → List settle-Pair → List settle-Pair → List settle-Pair →
+  (Wire → Wire → Type 0) → Type 0
+Follows t u v w w2 law = (env : Env) (x y : Wire) → Covers env t v x → Covers env t w y → law x y →
+  Covers env u w2 y
+
+abbrev pub Rows : List Node → List (List ℕ) → Type 0
+Rows t s = (k i : ℕ) → In t (row s k i)
+
+abbrev pub Charge : List Node → ℕ → ℕ → ℕ → ℕ → Type 0
+Charge t r d s c = (env : Env) → den env t r ≡ den env t d || (not (den env t s) && den env t c)
+
+-- A sample that the table covered and that p allows at n is still covered.
+abbrev pub Meets : List Node → List Node → List settle-Pair → List settle-Pair → ℕ → settle-Pair → Type 0
+Meets t u w w2 n p = (env : Env) (y : Wire) → Covers env t w y →
+  den env t (cond (y n) p.one p.zero) ≡ true → Covers env u w2 y
+
+-- Where r is true, a covered sample has the first n levels.
+abbrev pub Sure : List Node → ℕ → List settle-Pair → List net-Level → ℕ → Type 0
+Sure t r w ls n = (env : Env) (y : Wire) → Covers env t w y → den env t r ≡ true →
+  (k : ℕ) (l : net-Level) → k < n → get_elem? ls k ≡ Some l → y l.node ≡ l.high
+
+abbrev pub Sound : net-Net → Type 0
+Sound net = (q : ℕ) (b : net-Block) → get_elem? net.blocks q ≡ Some b → Fits b

@@ -1,0 +1,62 @@
+-- Decimal ADC on all bytes, valid and invalid BCD digits alike.
+-- For L = a % 16 + m % 16 + k and H = a / 16 + m / 16 + b1 (leb 10 L),
+-- with fix x correcting a digit that reaches 10, adc_decimal in Ops.antt
+-- has A = fix H * 16 + fix L, carry = leb 10 H and
+-- negative = leb 8 (H % 16). No assumption is made that any digit is <= 9.
+-- Here low-sum a m k is L, high-sum a m k is H, low-fixed a m k is the
+-- low_fixed of Ops.antt and adc-sum a m k is its sum (with c.a = a and
+-- k = b1 c.carry).
+from RattleGenerated.Prelude use
+  Bool, cond, leb, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌≡◌, ◌<◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Ops use adc_decimal
+
+abbrev pub b1 : Bool → ℕ
+b1 b = cond b 1 0
+
+abbrev pub fix : ℕ → ℕ
+fix x = cond (leb 10 x) ((x + 6) % 16) x
+
+abbrev pub low-sum : ℕ → ℕ → ℕ → ℕ
+low-sum a m k = a % 16 + m % 16 + k
+
+abbrev pub high-sum : ℕ → ℕ → ℕ → ℕ
+high-sum a m k = a / 16 + m / 16 + b1 (leb 10 (low-sum a m k))
+
+abbrev pub low-fixed : ℕ → ℕ → ℕ → ℕ
+low-fixed a m k =
+  cond (leb 10 (low-sum a m k)) ((low-sum a m k + 6) % 16 + 16) (low-sum a m k)
+
+abbrev pub adc-sum : ℕ → ℕ → ℕ → ℕ
+adc-sum a m k = a / 16 * 16 + m / 16 * 16 + low-fixed a m k
+
+abbrev pub adc-fixed : ℕ → ℕ → ℕ → ℕ
+adc-fixed a m k = cond (leb 160 (adc-sum a m k)) (adc-sum a m k + 96) (adc-sum a m k)
+
+pub low-fixed-bound : (a m k : ℕ) → a < 256 → m < 256 → k < 2 → low-fixed a m k < 32
+low-fixed-bound a m k ha hm hk = grind only (ha, hm, hk)
+
+pub adc-sum-eq : (a m k : ℕ) → a < 256 → m < 256 → k < 2 →
+  adc-sum a m k ≡ high-sum a m k * 16 + fix (low-sum a m k)
+adc-sum-eq a m k ha hm hk = grind only (ha, hm, hk)
+
+pub adc-fixed-a : (a m k : ℕ) → a < 256 → m < 256 → k < 2 →
+  adc-fixed a m k % 256 ≡ fix (high-sum a m k) * 16 + fix (low-sum a m k)
+adc-fixed-a a m k ha hm hk = grind only (ha, hm, hk)
+
+pub adc-fixed-carry : (a m k : ℕ) → a < 256 → m < 256 → k < 2 →
+  leb 256 (adc-fixed a m k) ≡ leb 10 (high-sum a m k)
+adc-fixed-carry a m k ha hm hk = grind only (ha, hm, hk)
+
+pub adc-sum-negative : (a m k : ℕ) → a < 256 → m < 256 → k < 2 →
+  leb 128 (adc-sum a m k % 256) ≡ leb 8 (high-sum a m k % 16)
+adc-sum-negative a m k ha hm hk = grind only (ha, hm, hk)
+
+pub adc-decimal : (c : Cpu) (a m k : ℕ) → a < 256 → m < 256 → k < 2 →
+  c.a ≡ a → k ≡ b1 c.carry →
+  ((adc_decimal c m).a ≡ fix (high-sum a m k) * 16 + fix (low-sum a m k)) ×
+  ((adc_decimal c m).carry ≡ leb 10 (high-sum a m k)) ×
+  ((adc_decimal c m).negative ≡ leb 8 (high-sum a m k % 16)) ×
+  (low-fixed a m k < 32) ×
+  (adc-sum a m k ≡ high-sum a m k * 16 + fix (low-sum a m k))
+adc-decimal c a m k ha hm hk ca kk = grind only (ha, hm, hk, ca, kk)

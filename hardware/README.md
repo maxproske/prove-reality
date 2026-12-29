@@ -1,16 +1,37 @@
 # Switch-level checks
 
-The [proof ledger](LEDGER.md) tracks the outer and nested premises of
-`Broadcast.television`, failed approaches, controls and measurements.
+The [proof ledger](LEDGER.md) tracks the open premises of
+`Broadcast.cold-television`, failed approaches, controls and measurements.
+[NEXT.md](NEXT.md) lists what to do next.
 
 The generated proofs use pinned local copies of
 [Visual6502](https://github.com/trebonian/visual6502/tree/d8ecc129b34e0eaf320e0400fcf33329475bdb1e)
 and [Sim2600](https://github.com/gregjames/Sim2600/tree/af3bc453e253172503967ffb826377517b95a62a).
-The generators use Bash, uv and sd. From the root of a disposable
+The generators use Bash, uv, sd and clang++ with C++20. From the root of a disposable
 checkout on this branch, with both paths absolute, run
 
     bash hardware/generate.sh /path/to/visual6502 /path/to/Sim2600
-    bazel build //...
+    bazel build //:dragster //fullcheck:fullcheck
+    bazel-bin/fullcheck/fullcheck < cards.txt
+    od -An -v -tu1 "$ROM" | bazel-bin/dragster screen
+
+Set `ROM` to the path of the original 2,048-byte cartridge dump.
+Require both `all paths accepted` and `screen: proved`. The first
+checks a CPU certificate independent of the cartridge. The second
+checks the game on those bytes. The physical assumptions in the
+ledger remain open even when both checks pass.
+
+The [generator](../tools/instructions/proofs.py) uses the local
+switch extraction and instruction templates, including shared
+column proposals in `tools/instructions/family/classes.txt`.
+The [checker](../driver/src/lib.rt) verifies a proposed network,
+the instruction cases and the seed row. The command-line reader
+and verdict printing are outside its total proof. To exercise the
+rejection controls and then check the original input again, use a
+fresh output directory.
+
+    uv run --no-project python -B tools/instructions/verify.py --controls \
+        --input cards.txt --logs /path/to/new-directory -- bazel-bin/fullcheck/fullcheck
 
 For repeated edits in that generated checkout, use
 `bazel run //:dragster.dev`. Edit the copies under `proofs/` there
@@ -53,6 +74,23 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 
 ## What the top-level proof requires
 
+Start with [FinishScreen.checked](FinishScreen.antt). Its inputs are the
+two successful checker postconditions, the initial machine, arbitrary
+raw sources for both chips and a reset delay. For every such input,
+[CpuBoard.mounted](CpuBoard.antt) constructs a complete switch-level
+run and the proof rules out a legitimate reading below 5.57 at every
+sample. [FinishScreen.every](FinishScreen.antt) covers *every* solution of
+the joint equations, including other resolutions of internal feedback.
+The construction alone cannot establish that those equations cover
+all physical consoles. See [NEXT.md](NEXT.md) for the seven places
+where an actual console or television could differ.
+
+[ScreenTest](ScreenTest.antt) gives the test at an arbitrary sample
+and timer write. [ScreenLane](ScreenLane.antt) provides the converse,
+from a reload and either clean completed lane to a unique row. The
+direct terminal decoder and every setting of the filtered receiver
+[agree](ScreenAgreement.antt) there, including when the row is blank.
+
 [Broadcast.television](Broadcast.antt) applies the digital proof to
 one pair of CPU and TIA histories and a single scalar receiver stream
 for both lanes. The PC comes from the two reset-vector reads.
@@ -60,20 +98,23 @@ The four 8-bit registers and the six status bits are read from storage
 nodes. The tick count starts at zero. The initial RIOT model state,
 RAM and beam phase are arbitrary.
 
-[Broadcast.cold-television](Broadcast.antt) reaches the same `Frame`
-conclusion using the startup circuit path. It derives the beam phase
-from the reset interval and samples the hold bit on the running TIA.
+[Broadcast.cold-television](Broadcast.antt) proves the indexed
+`FrameFor true` conclusion for both lanes. The [ordinary startup
+proof](ColdRun.antt) and [one-clock opening](OneClock.antt) cover
+both orders of a reset release coincident with the falling clock.
 [StartupMatch](StartupMatch.antt) links the first four instructions,
-256 iterations of the clearing loop and the next fetch to the actual
-behavioral bus. Both branches use the same ROM, CPU history and beam.
-Both entry points derive `CpuOutput`, all read directions on the strip,
-and the absence of any physical RSYNC after the second one. They use
-[Processor.System](Processor.antt). The general entry point takes a
-live fetch and device relation. The cold entry point constructs the
-device relation and the instruction simulation with retries. It still
-requires the startup gate, timing and data laws in `EntryCells`,
-`IndexedCells`, `ZeroCells`, `LoopWires`, `StoreContacts` and the other
-arguments to `from-cold`.
+256 iterations of the clearing loop and the next fetch to the
+behavioral bus. [ReleaseHistory](ReleaseHistory.antt) identifies the
+phase and CPU window from the same physical histories.
+
+The cold theorem derives the startup store and fetch paths, the
+instruction relation at 1,028 and the running proof with retries.
+[Broadcast.cold-readings](Broadcast.antt) also lets the caller give
+an arbitrary ADC stream. [ReleaseScreen](ReleaseScreen.antt) states
+the marker, local signal, lane and completion conditions for that
+decoder. See the [ledger](LEDGER.md) for the seven physical questions
+and the known limits of the sampled circuit rules.
+
 The cartridge check includes all twelve startup bytes. [StartupPad](StartupPad.antt)
 uses the read driver and WSYNC feedback for the two pre-loop steps.
 [ReadDirection](ReadDirection.antt) and [ChipPad](ChipPad.antt)
@@ -90,11 +131,11 @@ The order of the proofs matters.
 1. [Erase](Erase.antt) uses the 128 RAM stores in the second half of
    the clearing loop. The CPU simulation starts at instruction 1,028.
    [HeldFetch](HeldFetch.antt) supplies the hold at node 248 and the
-   clean fetch boundary. What stays open is a data relation `R` at
-   that boundary, its preservation on a stalled fetch (`Retain`), and
-   local output and successor laws for an instruction beginning with
-   RDY high (`Active`). Each output law may use only successful
-   earlier accesses and RDY on its own clock.
+   clean fetch boundary. [EngineBneBoard](EngineBneBoard.antt)
+   establishes the CPU data relation at that boundary. The checked
+   certificate covers its preservation on a stalled fetch and the
+   instruction laws for all 151 documented opcodes. Each output law
+   can use only successful earlier accesses and RDY on its own clock.
 2. [FetchCycle](FetchCycle.antt) recovers the opcode and the PC+1
    read, even for discarded operands. The checked graph puts every
    intermediate write outside the TIA. [Wsync](Wsync.antt) therefore

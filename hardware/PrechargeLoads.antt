@@ -1,0 +1,262 @@
+-- Check the entire boundary of the marked bus and ALU inputs. Every
+-- conducting path staying on them lies on one four-node chain.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, [], true, false, refl, length, cond, eqb, not, inl, inr,
+  ◌≡◌, ◌⊎◌, ◌∷◌, ◌&&◌, ◌||◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  Edges, Walk, Joined, on, inside, live
+from Rattle.engine.specs.Law use precharge, terminal
+from Rattle.unified.specs.Lemmas.EngineUnion use switches, bus
+from Rattle.dragster.crate.proofs.InputPins use pair
+from Rattle.dragster.crate.proofs.OverflowGate use Every, lookup
+from Rattle.dragster.crate.proofs.KeeperCore use Dc
+from Rattle.dragster.crate.proofs.PrechargePhase use Sharing
+
+abbrev all : List ℕ
+all = [ 54,1150,1287,1188,1405,166,1336,1001,
+        1108,991,1473,1302,892,1503,833,493,
+        1167,1248,1332,1680,1142,530,1627,1522,
+        977,1432,704,96,1645,1678,235,1535 ]
+
+abbrev pub a : ℕ → Bool
+a i = inside i [ 1167,1248,1332,1680,1142,530,1627,1522 ]
+
+abbrev pub b : ℕ → Bool
+b i = inside i [ 977,1432,704,96,1645,1678,235,1535 ]
+
+abbrev left : ℕ → Bool
+left i = a i || inside i [ 54,1150,1287,1188,1405,166,1336,1001 ]
+
+-- ALUA -- 549 -- SB -- 1060 -- IDB -- 859 -- ALUB.
+abbrev lanes : List (ℕ × ℕ × ℕ × ℕ)
+lanes = [ (1167,54,1108,977),(1248,1150,991,1432),
+          (1332,1287,1473,704),(1680,1188,1302,96),
+          (1142,1405,892,1645),(530,166,1503,1678),
+          (1627,1336,833,235),(1522,1001,493,1535) ]
+
+abbrev group : Bool → Bool → (ℕ × ℕ × ℕ × ℕ) → List ℕ
+group cross front r =
+  cond cross [ r.0,r.1,r.2,r.3 ] (cond front [ r.0,r.1 ] [ r.2,r.3 ])
+
+abbrev find : ℕ → List (ℕ × ℕ × ℕ × ℕ) → (ℕ × ℕ × ℕ × ℕ)
+find i [] = (0,0,0,0)
+find i (r ∷ rs) = cond (inside i (group true true r)) r (find i rs)
+
+abbrev pub component : Wire → ℕ → List ℕ
+component w i = group (w 1060) (left i) (find i lanes)
+
+pub size : (w : Wire) (i : ℕ) → length (component w i) ≡ cond (w 1060) 4 2
+size w i = count (w 1060) (left i) (find i lanes)
+  where
+    count : (cross front : Bool) (r : ℕ × ℕ × ℕ × ℕ) → length (group cross front r) ≡ cond cross 4 2
+    count true _ r = refl
+    count false true r = refl
+    count false false r = refl
+
+abbrev equal : Bool → Bool → Bool
+equal p q = cond p q (not q)
+
+abbrev compatible : ℕ → ℕ → ℕ → Bool
+compatible i g j =
+  let p = find i lanes in let q = find j lanes in
+  eqb p.0 q.0 && eqb p.1 q.1 && eqb p.2 q.2 && eqb p.3 q.3 &&
+  (equal (left i) (left j) || eqb g 1060) &&
+  (equal (a i) (a j) || eqb g 549) &&
+  (equal (b i) (b j) || eqb g 859)
+
+abbrev scan : ℕ → Edges → Bool
+scan i [] = true
+scan i (e ∷ es) = (not (terminal e.1) || compatible i e.0 e.1) && scan i es
+
+abbrev valid : ℕ → Bool
+valid i =
+  not (pair i) && live (switches i).0 && not (switches i).1 &&
+  equal (precharge i) (bus i) && equal (bus i) (not (a i || b i)) &&
+  equal (switches i).2 (not (b i)) && scan i (switches i).0
+
+abbrev present : ℕ → Type 0
+present i = terminal i ≡ true
+
+abbrev check : (ℕ → Bool) → List ℕ → Bool
+check test [] = true
+check test (i ∷ xs) = test i && check test xs
+
+each : (test : ℕ → Bool) (xs : List ℕ) → check test xs ≡ true →
+  Every (λ i. test i ≡ true) xs
+each test [] ok = refl
+each test (i ∷ xs) ok = (grind_qf only ok,each test xs (grind_qf only ok))
+
+abbrev local : ℕ → Bool → Bool
+local i enabled =
+  let ns = group enabled (left i) (find i lanes) in
+  inside i ns && check terminal ns
+
+abbrev pin-ok : ℕ → Bool
+pin-ok i = valid i && local i false && local i true
+
+listed : (i : ℕ) → terminal i ≡ inside i all
+listed i = grind_qf
+
+-- Recompute every incidence and storage label on all 32 terminals.
+table : check pin-ok all ≡ true
+table = refl
+
+pin : (i : ℕ) → terminal i ≡ true →
+  (valid i ≡ true) × ((enabled : Bool) → local i enabled ≡ true)
+pin i lit =
+  let checked = lookup (λ i. pin-ok i ≡ true) all (each pin-ok all table) i (sym (listed i) ∙ lit) in
+  (grind_qf only checked,λ enabled. choose enabled checked)
+  where
+    choose : (enabled : Bool) → pin-ok i ≡ true → local i enabled ≡ true
+    choose true h = grind_qf only h
+    choose false h = grind_qf only h
+
+place : (w : Wire) (i : ℕ) → terminal i ≡ true →
+  (inside i (component w i) ≡ true) × Every present (component w i)
+place w i h =
+  let local-ok = (pin i h).1 (w 1060) in
+  (grind_qf only local-ok,each terminal (component w i) (grind_qf only local-ok))
+
+-- An open switch cannot move a charge between lanes. In each
+-- lane, a change of side requires 1060 and a load requires its gate.
+abbrev Same : Wire → ℕ → ℕ → Type 0
+Same w i j =
+  (component w i ≡ component w j) ×
+  (w 549 ≡ false → a i ≡ a j) × (w 859 ≡ false → b i ≡ b j)
+
+link : (w : Wire) (i j g : ℕ) → compatible i g j ≡ true → w g ≡ true → Same w i j
+link w i j g ok high =
+  let p = find i lanes in let q = find j lanes in
+  let xy : p ≡ q =
+    ap (λ n. (n,p.1,p.2,p.3)) (grind only ok) ∙
+    ap (λ n. (q.0,n,p.2,p.3)) (grind only ok) ∙
+    ap (λ n. (q.0,q.1,n,p.3)) (grind only ok) ∙
+    ap (λ n. (q.0,q.1,q.2,n)) (grind only ok) in
+  let limit : (c : Bool) → w 1060 ≡ c → group c (left i) p ≡ group c (left j) p =
+    λ c state. both c (left i) (left j) p (λ off. grind only (ok,high,state,off)) in
+  (limit (w 1060) refl ∙ ap (group (w 1060) (left j)) xy,
+   λ off. grind only (ok,off,high),λ off. grind only (ok,off,high))
+  where
+    both : (cross x y : Bool) (p : ℕ × ℕ × ℕ × ℕ) →
+      (cross ≡ false → x ≡ y) → group cross x p ≡ group cross y p
+    both true x y p h = refl
+    both false x y p h = ap (λ z. group false z p) (h refl)
+
+hop : (w : Wire) (i j : ℕ) (es : Edges) (hit : Bool) →
+  scan i es ≡ true → terminal j ≡ true → on w j es hit ≡ true → (hit ≡ true) ⊎ Same w i j
+hop w i j [] hit checked marked path = inl path
+hop w i j (e ∷ es) hit checked marked path =
+  let rest = hop w i j es (cond (eqb j e.1) (hit || w e.0) hit)
+    (grind_qf only checked) marked path in
+  elim rest [
+    inl h ↦
+      let cases : (hit ≡ true) ⊎ ((j ≡ e.1) × (w e.0 ≡ true)) = grind only h in
+      elim cases [
+        inl old ↦ inl old
+      | inr here ↦
+        let mark = sym (ap terminal here.0) ∙ marked in
+        let edge : compatible i e.0 e.1 ≡ true = grind_qf only (mark,checked) in
+        inr (link w i j e.0 (ap (compatible i e.0) here.0 ∙ edge) here.1) ]
+  | inr prior ↦ inr prior ]
+
+abbrev Closed : Wire → ℕ → Type 0
+Closed w i = (j : ℕ) → Joined switches w i j → terminal j ≡ true
+
+within : (w : Wire) (i j : ℕ) (xs : List ℕ) → Closed w i → Walk switches w i j xs → Same w i j
+within w i j [] only-terminals path = subst (Same w i) path (refl,λ _. refl,λ _. refl)
+within w i j (n ∷ ns) only-terminals path =
+  let active = only-terminals i ([],refl) in
+  let next : Closed w n = λ k q. only-terminals k (n ∷ q.0,(path.0,q.1)) in
+  let all-ok = (pin i active).0 in
+  let first : Same w i n = elim (hop w i n (switches i).0 false
+    (grind_qf only all-ok) (next n ([],refl)) path.0) [
+      inl bad ↦ absurd (grind_qf only bad)
+    | inr step ↦ step ] in
+  let rest = within w n j ns next path.1 in
+  (first.0 ∙ rest.0,λ off. first.1 off ∙ rest.1 off,λ off. first.2 off ∙ rest.2 off)
+
+pub bounded : (w : Wire) (i : ℕ) → Closed w i →
+  (j : ℕ) → Joined switches w i j → inside j (component w i) ≡ true
+bounded w i law j path =
+  ap (inside j) (within w i j path.0 law path.1).0 ∙ (place w j (law j path)).0
+
+-- ALUA has storage, so it needs priority only when the old level
+-- was low. ALUB has no storage label. Its old level is arbitrary.
+abbrev pub Load : Wire → Wire → ℕ → Type 0
+Load v w n =
+  ((a n ≡ true) × (w 549 ≡ true) × (v n ≡ false)) ⊎
+  ((b n ≡ true) × (w 859 ≡ true))
+
+-- The trigger m and all joined nodes are on a single bit lane.
+-- No requirement on charge is made without a connected ALU input.
+abbrev pub Loads : Wire → Wire → Type 0
+Loads v w = w 943 ≡ false →
+  (m : ℕ) → precharge m ≡ true →
+  (i : ℕ) → Joined switches w i m →
+  ((j : ℕ) → Joined switches w i j → inside j (component w m) ≡ true) →
+  ((j : ℕ) → Joined switches w i j → precharge j ≡ true → v j ≡ true) →
+  (n : ℕ) → Joined switches w i n → Load v w n → w i ≡ true
+
+-- Compatibility in one direction needs no switch-law premise at all.
+pub reduce : (v w : Wire) → Sharing v w → Loads v w
+reduce v w law off m trigger i path local-bounds charged n circuit load =
+  let belongs : terminal m ≡ true = grind_qf only trigger in
+  let region : Closed w i = λ j r.
+    lookup present (component w m) (place w m belongs).1 j (local-bounds j r) in
+  let home = (pin i (region i ([],refl))).0 in
+  let big = (pin m belongs).0 in
+  law off i (grind_qf only home)
+    (λ bad. let contradiction : false ≡ true = region 558 bad in absurd (grind_qf only contradiction))
+    (λ up. let away = (pin up.0 (region up.0 up.1)).0 in absurd (grind_qf only (up.2,away)))
+    m path (grind_qf only (big,trigger)) trigger region
+    (λ j r heavy.
+      let valid-j = (pin j (region j r)).0 in
+      (grind_qf only (heavy,valid-j),charged j r (grind_qf only (heavy,valid-j))))
+
+-- Conversely the extra law is used only on these loads. An
+-- undriven group previously all high follows from ordinary storage.
+pub recover : (v w : Wire) → Dc v w → Loads v w → Sharing v w
+recover v w dc h off i exists low high m path heavy trigger region previous =
+  let root = (pin i (region i ([],refl))).0 in
+  let below = (pin m (region m path)).0 in
+  let start = within w i m path.0 region path.1 in
+  let local-bounds : (j : ℕ) → Joined switches w i j → inside j (component w m) ≡ true =
+    λ j r. ap (inside j) (sym start.0) ∙ bounded w i region j r in
+  let charged : (j : ℕ) → Joined switches w i j → precharge j ≡ true → v j ≡ true =
+    λ j r lit.
+      let valid-j = (pin j (region j r)).0 in
+      (previous j r (grind_qf only (valid-j,lit))).1 in
+  let loaded : (n : ℕ) → Joined switches w i n →
+    ((switches n).2 && v n) ≡ false → w i ≡ true = λ n route bad.
+    let valid-n = (pin n (region n route)).0 in
+    let along = within w i n route.0 region route.1 in
+    let ga : a n ≡ true → w 549 ≡ true = λ lit.
+      let stop : w 549 ≡ false → a n ≡ a m = λ no-gate.
+        sym (along.1 no-gate) ∙ start.1 no-gate in
+      grind_qf only (stop,below,heavy,lit) in
+    let gb : b n ≡ true → w 859 ≡ true = λ lit.
+      let stop : w 859 ≡ false → b n ≡ b m = λ no-gate.
+        sym (along.2 no-gate) ∙ start.2 no-gate in
+      grind_qf only (stop,below,heavy,lit) in
+    let split : (b n ≡ true) ⊎ (b n ≡ false) = grind_qf in
+    h off m trigger i path local-bounds charged n route (elim split [
+      inl here ↦ inr (here,gb here)
+    | inr away ↦
+      let prior = charged n route in
+      let old : v n ≡ false = grind_qf only (valid-n,away,bad) in
+      let here : a n ≡ true = grind_qf only (valid-n,away,old,prior) in
+      inl (here,ga here,old) ]) in
+  let outcome : (w i ≡ true) ⊎ (w i ≡ false) = grind_qf in
+  elim outcome [
+    inl up ↦ up
+  | inr down ↦
+    let all-high : (n : ℕ) → Joined switches w i n → ((switches n).2 ≡ true) × (v n ≡ true) = λ n route.
+      let other = loaded n route in
+      (grind_qf only (other,down),grind_qf only (other,down)) in
+    elim (dc i (grind_qf only root) exists) [
+      inl forced ↦ absurd (low forced.0)
+    | inr alt ↦ elim alt [
+        inl forced ↦ absurd (high forced.1)
+      | inr floating ↦ floating.2 true all-high ] ] ]

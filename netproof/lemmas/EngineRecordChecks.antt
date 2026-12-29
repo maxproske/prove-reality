@@ -1,0 +1,65 @@
+-- Loop adapters for recognizing the successive encoded records.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, [], ◌∷◌, true, false, take, drop, length, refl, Some,
+  ℕ, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌, ◌<◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or, get_elem?, get_or-drop
+from Rattle.engine.types use net-Net, net-Channel, net-Block, net-Keep, net-Level
+from Rattle.netproof.specs.Lemmas.EngineRecords use
+  pin, pull, store, large, channel, level, agrees, field, fields, span, Linked
+
+abbrev pub Label : net-Block → ℕ → ℕ → Type 0
+Label b i x = (get_elem? b.nodes i ≡ Some (pin x)) ×
+  (get_elem? b.pull i ≡ Some (pull x)) × (get_elem? b.store i ≡ Some (store x)) ×
+  (get_elem? b.big i ≡ Some (large x))
+
+abbrev pub Stations : net-Block → List ℕ → ℕ → Type 0
+Stations b words n = (i : ℕ) → i < n → Label b i (get_or words (1 + i) 0)
+
+abbrev pub Nodes : net-Block → List ℕ → ℕ → Type 0
+Nodes b words n =
+  (b.nodes ≡ field pin words 1 n) × (b.pull ≡ field pull words 1 n) ×
+  (b.store ≡ field store words 1 n) × (b.big ≡ field large words 1 n)
+
+pub labels : (b : net-Block) (words : List ℕ) (n : ℕ) →
+  length b.nodes ≡ n → length b.pull ≡ n → length b.store ≡ n → length b.big ≡ n →
+  Stations b words n → Nodes b words n
+labels b words n a c d e all =
+  (fields pin b.nodes words 1 n a (λ i small. (all i small).0),
+   fields pull b.pull words 1 n c (λ i small. (all i small).1),
+   fields store b.store words 1 n d (λ i small. (all i small).2),
+   fields large b.big words 1 n e (λ i small. (all i small).3))
+
+slice : {A : Type 0} → (i j : ℕ) (xs : List A) → i ≤ j → take (j - i) (drop i xs) ≡ drop i (take j xs)
+slice zero j xs le = ap (λ n. take n xs) (let eq : j - 0 ≡ j = omega in eq)
+slice (suc i) zero xs le = absurd (omega only le)
+slice (suc i) (suc j) [] le = grind
+slice (suc i) (suc j) (x ∷ xs) le =
+  ap (λ n. take n (drop i xs)) (let eq : suc j - suc i ≡ j - i = omega in eq) ∙ slice i j xs (omega only le)
+
+shift : (xs : List ℕ) (a b : ℕ) → drop b (drop a xs) ≡ drop (a + b) xs
+shift xs zero b = ap (λ i. drop i xs) (let e : b ≡ 0 + b = omega in e)
+shift [] (suc a) b = grind
+shift (x ∷ xs) (suc a) b =
+  shift xs a b ∙ ap (λ i. drop i (x ∷ xs)) (let e : suc (a + b) ≡ suc a + b = omega in e)
+
+pub advance : {A : Type 0} → (width : ℕ → ℕ) (read : List ℕ → A) (x : A) (xs : List A)
+  (words : List ℕ) (a b : ℕ) →
+  b ≡ a + width (get_or words a 0) → x ≡ read (drop a (take b words)) →
+  Linked width read xs (drop b words) → Linked width read (x ∷ xs) (drop a words)
+advance width read x xs words a b size current tail =
+  let n = span width (drop a words) in
+  let eq : n ≡ width (get_or words a 0) = ap width
+    (get_or-drop a words 0 0 ∙ ap (λ j. get_or words j 0) (let e : a + 0 ≡ a = omega in e)) in
+  let first : take n (drop a words) ≡ drop a (take b words) =
+    ap (λ k. take k (drop a words)) (let e : n ≡ b - a = omega only (eq,size) in e) ∙
+    slice a b words (omega only size) in
+  let next : drop n (drop a words) ≡ drop b words =
+    shift words a n ∙ ap (λ j. drop j words) (let e : a + n ≡ b = omega only (eq,size) in e) in
+  (current ∙ ap read (sym first),subst (Linked width read xs) (sym next) tail)
+
+abbrev pub Pending : {A : Type 0} → (ℕ → ℕ) → (List ℕ → A) →
+  List A → List A → List ℕ → ℕ → Type 0
+Pending width read original rest words at =
+  Linked width read rest (drop at words) → Linked width read original words

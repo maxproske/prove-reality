@@ -1,0 +1,39 @@
+-- The model's own log against a trail, for whole families of opcodes.
+-- These are facts about cpu/specs alone. The checker's addresses and
+-- data enter only as the numbers that its references stand for.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, Option, None, Some, [], ◌∷◌, true, false, not, cond, eqb, refl, ℕ,
+  ◌+◌, ◌*◌, ◌%◌, ◌/◌, ◌≡◌, ◌≤◌, ◌<◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu, Instr, OneByte, Store, Branch, Implied, Reg, Cond, Zp
+from Rattle.cpu.specs.Decode use decode
+from Rattle.cpu.specs.Ops use implied, register, taken
+from Rattle.cpu.specs.Step use step, ahead, jump, target, high, low, word
+from Rattle.engine.types use Node
+from Rattle.engine.specs use Env
+from Rattle.coupled.specs.Lemmas.Processor use Pads, pin, Log, Cursor, port
+from Rattle.coupled.specs.Lemmas.FetchCycle use instant
+from Rattle.coupled.specs.Lemmas.EngineCycle use adr, byt
+from Rattle.coupled.specs.Lemmas.EngineTrail use Trail, trace, kind
+
+-- Two reads: the opcode, then the byte after it.
+pub one-byte : (cpu : Pads) (c : Cpu) (t : ℕ) (env : Env) (T : Trail) (op : Implied) →
+  decode ((port cpu instant).value (t,[]) c.pc) ≡ Some (OneByte op) →
+  T.n ≡ 2 → T.wr 0 ≡ false → T.wr 1 ≡ false →
+  adr env (T.tab 0) (T.a 0) ≡ c.pc % 8192 → adr env (T.tab 1) (T.a 1) ≡ ahead c.pc 1 % 8192 →
+  let next = step Cursor (port cpu instant) c (t,[]) in
+  (next.1.1 ≡ trace env T t T.n) × (next.1.0 ≡ t + T.n) ×
+  (next.0 ≡ jump (implied op c) (ahead c.pc 1))
+one-byte cpu c t env T op code two r0 r1 a0 a1 =
+  let m = port cpu instant in
+  let shape : step Cursor m c (t,[]) ≡
+      (jump (implied op c) (ahead c.pc 1),m.after_read (m.after_read (t,[]) c.pc) (ahead c.pc 1),Some 2) =
+    grind only code in
+  let log : (step Cursor m c (t,[])).1.1 ≡ trace env T t 2 =
+    ap (λ (z : Cpu × Cursor × Option ℕ). z.1.1) shape ∙ grind only (r0,r1,a0,a1) in
+  let clock : (step Cursor m c (t,[])).1.0 ≡ t + 2 =
+    ap (λ (z : Cpu × Cursor × Option ℕ). z.1.0) shape ∙ omega in
+  (subst (λ k. (step Cursor m c (t,[])).1.1 ≡ trace env T t k) (sym two) log,
+   subst (λ k. (step Cursor m c (t,[])).1.0 ≡ t + k) (sym two) clock,
+   ap (λ (z : Cpu × Cursor × Option ℕ). z.0) shape)

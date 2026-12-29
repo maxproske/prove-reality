@@ -1,0 +1,107 @@
+-- Conditions on the analogue input of the receiver, indexed from
+-- a score strip. There is one uninterrupted history through all rows.
+from RattleGenerated.Prelude use
+  ℕ, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from std.Path use subst
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Composite use mix, Channel, Pulses
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream, lines
+from Rattle.dragster.crate.proofs.Filter use Bounds, fir, output, tolerance
+from Rattle.dragster.crate.proofs.Carrier use Band, tolerance as scale
+
+-- Fold the offset noise into the numerator before dividing. Three
+-- counts are then removed with saturation. Both strict upper bounds
+-- below reflect rounding to nearest with ties upwards.
+abbrev pub drive : Stream → Stream → Stream → ℕ → ℕ
+drive raw gain noise k =
+  gain k * raw k + 2 * raw (k - 1) + 64 + 128 * noise k
+
+abbrev pub Range : ℕ → ℕ → Type 0
+Range x s = (7 < x → 128 * x ≤ s + 512) × (s < 128 * (x + 11))
+
+abbrev pub Near : ℕ → ℕ → Type 0
+Near x z = (x ≤ z + 7) × (z ≤ x + 7)
+
+pub exact : (x p g n : ℕ) →
+  let s = g * x + 2 * p + 64 + 128 * n in let z = fir g 2 n x p in
+  (Range x s → Near x z) × (Near x z → Range x s)
+exact x p g n =
+  let cut : (a : ℕ) →
+    let b = a + 128 * n in let y = a / 128 + n - 3 in
+    (Range x b → Near x y) × (Near x y → Range x b) =
+    λ a. ((λ h. (grind only h.0,omega only h.1)),λ h. (λ lo. omega only (lo,h.0),omega only h.1)) in
+  cut (g * x + 2 * p + 64)
+
+-- Equal levels may drift together. A separation of 24 counts or
+-- more must leave at least 12 after rounding, in the same direction.
+-- Only compare a tap against this line's own reference.
+abbrev pub Pair : ℕ → ℕ → ℕ → ℕ → Type 0
+Pair x z a b =
+  (x ≡ z → (a < 128 * (b / 128 + 12)) × (b < 128 * (a / 128 + 12))) ×
+  (x + 24 ≤ z → 128 * (a / 128 + 12) ≤ b) ×
+  (z + 24 ≤ x → 128 * (b / 128 + 12) ≤ a)
+
+abbrev pub Strip : Stream → Stream → Stream → ℕ → Type 0
+Strip raw g n start =
+  let s = drive raw g n in
+  ((y t : ℕ) → y < 8 → t < 456 →
+    let k = start + 456 * y + t in Range (raw k) (s k)) ×
+  ((y t : ℕ) → y < 8 → 174 ≤ t → t ≤ 252 → t % 2 ≡ 0 →
+    let k = start + 456 * y + t in let r = start + 456 * y + 174 in
+    84 ≤ raw k → 84 ≤ raw r → 52 ≤ raw (k - 1) → 52 ≤ raw (r - 1) →
+    Pair (raw k) (raw r) (s k) (s r))
+
+abbrev pub Marked : (ℕ → Wire) → Stream → Stream → ℕ → Type 0
+Marked beam gain noise o =
+  let raw = λ (k : ℕ). mix (beam k) in
+  Pulses (lines raw (6 * o)) → Strip raw gain noise (6 * o)
+
+pub rounds : (raw g n : Stream) (k : ℕ) →
+  output raw g n k ≡ drive raw g n k / 128 - 3
+rounds raw g n k =
+  let floor : (a : ℕ) → a / 128 + n k - 3 ≡ (a + 128 * n k) / 128 - 3 = λ a. omega in
+  floor (g k * raw k + 2 * raw (k - 1) + 64)
+
+pub paired : (x z a b : ℕ) → 84 ≤ x → 84 ≤ z →
+  Band x (a / 128 - 3) → Band z (b / 128 - 3) → Pair x z a b
+paired x z a b lo hi p q =
+  (λ e. (omega only (lo,hi,p.1,q.0,e),omega only (lo,hi,p.0,q.1,e)),
+   λ e. omega only (lo,hi,p.1,q.0,e),λ e. omega only (lo,hi,p.0,q.1,e))
+
+range : (v : Wire) → mix v ≤ 168
+range v = grind
+
+pub bounded : (b : ℕ → Wire) (g n : Stream) (start : ℕ) →
+  Bounds g n → Strip (λ i. mix (b i)) g n start
+bounded b g n start bounds =
+  let raw = λ (i : ℕ). mix (b i) in
+  let band : (k : ℕ) → 84 ≤ raw k → 52 ≤ raw (k - 1) →
+    Band (raw k) (drive raw g n k / 128 - 3) = λ k lo prev.
+    let h = bounds k in
+    subst (Band (raw k)) (rounds raw g n k)
+      (scale (g k) (n k) (raw k) (raw (k - 1)) h.0 h.1 h.2 lo (range (b k))
+        prev (range (b (k - 1)))) in
+  (λ y t _ _.
+     let k = start + 456 * y + t in let h = bounds k in
+     let old : raw (k - 1) ≤ 255 = omega only (range (b (k - 1))) in
+     (exact (raw k) (raw (k - 1)) (g k) (n k)).1
+       (tolerance (g k) (n k) (raw k) (raw (k - 1)) h.0 h.1 h.2 (range (b k)) old),
+   λ y t _ _ _ _ lo hi u v.
+     let k = start + 456 * y + t in let r = start + 456 * y + 174 in
+     paired (raw k) (raw r) (drive raw g n k) (drive raw g n r) lo hi (band k lo u) (band r hi v))
+
+pub channel : (b : ℕ → Wire) (g n : Stream) (start : ℕ) →
+  let raw = λ (i : ℕ). mix (b i) in
+  Strip raw g n start → Channel (λ y t. b (start + 456 * y + t)) (lines (output raw g n) start)
+channel b g n start h y t row col =
+  let k = start + 456 * y + t in
+  (exact (mix (b k)) (mix (b (k - 1))) (g k) (n k)).0 (h.0 y t row col)
+
+-- The search for a strip is independent of gain, noise and machine
+-- state. A nominated origin is measured only if all its sync marks
+-- occur on the raw cable.
+abbrev pub Signal : (ℕ → Wire) → Stream → Stream → Type 0
+Signal b g n = (o : ℕ) → Marked b g n o
+
+pub included : (b : ℕ → Wire) (g n : Stream) → Bounds g n → Signal b g n
+included b g n old o _ = bounded b g n (6 * o) old

@@ -1,0 +1,72 @@
+-- The driver's runs against the runs that EngineStage.Lead asks for.
+-- The driver runs the accepted fetch under the path's care and the five
+-- samples to the cut under a narrower one, and it asks the chip for
+-- levels on both. Lead wants one care and asks nothing. A run stays a
+-- run under a narrower care and with its asks dropped.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, Option, Some, [], ◌∷◌, true, false, length, refl, ℕ, ◌+◌, ◌≡◌, ◌≤◌, ◌<◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_elem?
+from Rattle.engine.types use Node, net-Net, settle-Pair, path-Bind, path-Step
+from Rattle.engine.specs use Env, den
+from Rattle.engine.specs.Law use Chip
+from Rattle.engine.specs.Path use Bound, Runs
+from Rattle.coupled.specs.Lemmas.EngineCycle use quiet, plain, cycle
+from Rattle.coupled.specs.Lemmas.EngineStage use five
+
+pub runs-under : (t u : List Node) (net : net-Net) (care more : ℕ) (v w : List settle-Pair)
+  (ss : List path-Step) (n : ℕ) → Runs t u net care v w ss n →
+  ((env : Env) → den env t more ≡ true → den env t care ≡ true) → Runs t u net more v w ss n
+runs-under t u net care more v w ss n runs under env h on c ob = runs env h (under env on) c ob
+
+-- The same steps with nothing asked.
+abbrev pub mute : List path-Step → List path-Step
+mute [] = []
+mute (s ∷ ss) = record { given = s.given; asks = [] } ∷ mute ss
+
+mute-at : (ss : List path-Step) (k : ℕ) (s : path-Step) → get_elem? ss k ≡ Some s →
+  get_elem? (mute ss) k ≡ Some (record { given = s.given; asks = [] })
+mute-at [] k s at = absurd (grind at)
+mute-at (x ∷ ss) zero s at =
+  let same : x ≡ s = grind at in
+  ap (λ (q : path-Step). Some (record { given = q.given; asks = [] })) same
+mute-at (x ∷ ss) (suc k) s at = mute-at ss k s at
+
+muted : (ss : List path-Step) (k : ℕ) (s2 : path-Step) → get_elem? (mute ss) k ≡ Some s2 →
+  (s : path-Step) × (record { given = s.given; asks = [] } ≡ s2)
+muted [] k s2 at = absurd (grind at)
+muted (x ∷ ss) zero s2 at = (x,grind at)
+muted (x ∷ ss) (suc k) s2 at = muted ss k s2 at
+
+pub runs-mute : (t u : List Node) (net : net-Net) (care : ℕ) (v w : List settle-Pair)
+  (ss : List path-Step) (n : ℕ) → Runs t u net care v w ss n → Runs t u net care v w (mute ss) n
+runs-mute t u net care v w ss n runs env h on c ob =
+  let r = runs env h on c (λ k s lt at.
+    ob k (record { given = s.given; asks = [] }) lt (mute-at ss k s at)) in
+  (λ k s2 lt at.
+     let m = muted ss k s2 at in
+     subst (λ (q : path-Step). Bound env t q.asks (length q.asks) (h (k + 1))) m.1
+       (λ j b small at2. absurd (grind at2)),
+   r.1)
+
+-- The driver's fetch, with whatever it asks on the last sample, under
+-- the path's care: Lead's first run under the cut's care.
+pub fetch-run : (t u : List Node) (net : net-Net) (care more : ℕ) (v w : List settle-Pair)
+  (extra asks : List path-Bind) → Runs t u net care v w (cycle extra asks) 6 →
+  ((env : Env) → den env t more ≡ true → den env t care ≡ true) →
+  Runs t u net more v w (cycle extra []) 6
+fetch-run t u net care more v w extra asks runs under =
+  runs-under t u net care more v w (cycle extra []) 6
+    (runs-mute t u net care v w (cycle extra asks) 6 runs) under
+
+-- The driver's five samples to the cut, with the address and the
+-- registers asked on the last: Lead's second run.
+pub cut-run : (t u : List Node) (net : net-Net) (care : ℕ) (v w : List settle-Pair)
+  (asks : List path-Bind) →
+  Runs t u net care v w
+    (plain 0 ∷ plain 0 ∷ plain 0 ∷ plain 1 ∷ record { given = quiet 1; asks = asks } ∷ []) 5 →
+  Runs t u net care v w five 5
+cut-run t u net care v w asks runs =
+  runs-mute t u net care v w
+    (plain 0 ∷ plain 0 ∷ plain 0 ∷ plain 1 ∷ record { given = quiet 1; asks = asks } ∷ []) 5 runs

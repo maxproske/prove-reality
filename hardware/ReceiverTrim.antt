@@ -1,0 +1,79 @@
+-- A discrete reference receiver. Its two-tap sum has a fixed
+-- contribution of 125 copies of the current level and two of the
+-- previous level. Three switched units can add the current level.
+-- The last two may instead take a reference level of 128. Five
+-- more switches each add a single count. Switches are arbitrary at
+-- every sample. These are receiver settings, not game or lane data.
+from RattleGenerated.Prelude use
+  ℕ, Bool, cond, eqb, leb, not, refl, ◌≡◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌, ◌&&◌
+from std.Path use fun_ext
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Filter use Bounds, output, fir
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.ReceiverRange use Test, Reference, signal
+from Rattle.dragster.crate.proofs.FilterMargin use Signal
+
+abbrev unit : Bool → ℕ
+unit b = cond b 1 0
+
+abbrev source : Wire → ℕ
+source v = 125 + unit (v 0) + unit (v 1) + unit (v 2)
+
+abbrev reference : Wire → ℕ
+reference v =
+  unit (not (v 1) && v 3) + unit (not (v 2) && v 4) +
+  unit (v 5) + unit (v 6) + unit (v 7) + unit (v 8) + unit (v 9)
+
+abbrev pub gain : Pads → Stream
+gain e k = source (e k)
+
+abbrev pub noise : Pads → Stream
+noise e k = reference (e k)
+
+point : (v : Wire) → Test (source v) (reference v)
+point v =
+  let g = source v in let n = reference v in
+  let lo : 125 ≤ g = grind_qf in
+  let hi : g ≤ 128 = grind_qf in
+  let add : n ≤ 7 = grind_qf in
+  let peak : g + n ≤ 133 = grind_qf in
+  ((omega only lo,omega only (hi,add)),(omega only lo,omega only (hi,add)),
+   (omega only lo,omega only (hi,peak)),(omega only lo,omega only (hi,peak)),
+   (omega only lo,omega only (add,peak)),(omega only lo,omega only (add,peak)),
+   (omega only lo,omega only (hi,peak)),(omega only lo,omega only (hi,peak)))
+
+pub passes : (e : Pads) → Reference (gain e) (noise e)
+passes e k = point (e k)
+
+pub margins : (b e : Pads) → Signal b (gain e) (noise e)
+margins b e = signal b (gain e) (noise e) (passes e)
+
+-- Represent the earlier continuous channel, including samples
+-- before the first strip and the transitions between scanlines.
+abbrev pub positions : Stream → Stream → Pads
+positions g n k j =
+  cond (eqb j 0) (leb 126 (g k))
+  (cond (eqb j 1) (leb 127 (g k))
+  (cond (eqb j 4) (leb 6 (n k))
+  (leb 5 j && leb j 9 && leb (j - 4) (n k))))
+
+pub covers : (g n : Stream) → Bounds g n →
+  (gain (positions g n) ≡ g) × (noise (positions g n) ≡ n)
+covers g n h =
+  (fun_ext (λ k. grind_qf only ((h k).0,(h k).1)),
+   fun_ext (λ k. grind_qf only (h k).2))
+
+pub waveform : (raw g n : Stream) → Bounds g n →
+  let e = positions g n in output raw (gain e) (noise e) ≡ output raw g n
+waveform raw g n h =
+  let eq = covers g n h in λ t. output raw (eq.0 t) (eq.1 t)
+
+-- At two successive sync levels this setting produces 28, whereas
+-- no older gain/noise pair can produce more than 27.
+abbrev pub extra : Pads
+extra k j = leb 3 j
+
+pub distinct : (g n : Stream) → Bounds g n → (k : ℕ) →
+  (fir (gain extra k) 2 (noise extra k) 24 24 ≡ 28) × (fir (g k) 2 (n k) 24 24 < 28)
+distinct g n h k = (refl,omega only ((h k).1,(h k).2))

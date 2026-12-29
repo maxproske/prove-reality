@@ -73,12 +73,12 @@ from Rattle.dragster.crate.proofs.BallHmbl use Sel1537
 from Rattle.dragster.crate.proofs.Coupling use Circuit as PadsOK, Gates as PadGates
 from Rattle.dragster.crate.proofs.Graphics use Bank, cell0, cell1, bank0, bank1, reduceControls, Equations
 from Rattle.dragster.crate.proofs.PlayerStrip use Storage as Stores, Feedback as Shift
-from Rattle.dragster.crate.proofs.PlayerSerial use Network0, Network1
+from Rattle.dragster.crate.proofs.PlayerSerial use Network0, Network1, shielded
 from Rattle.dragster.crate.proofs.PlayerConfig use Storage as Config
 from Rattle.dragster.crate.proofs.PlayerSpacing use Switches as Spacing
 from Rattle.dragster.crate.proofs.PlayerClear use Electrical
 from Rattle.dragster.crate.proofs.RasterEntry use Switches as Position
-from Rattle.dragster.crate.proofs.RasterCircuit use stop, BlankInputs
+from Rattle.dragster.crate.proofs.RasterCircuit use stop, BlankInputs, unopposed
 from Rattle.dragster.crate.proofs.Readout use origin
 
 -- A closed cross-coupled pair is evaluated in two steps. First the
@@ -104,6 +104,11 @@ rising n u v = not (u n) && v n
 -- closed gates on a leading edge and when that pulse continues.
 abbrev clocked : Wire → Wire → Bool
 clocked u v = rising 1977 u v || (u 1047 && v 1047)
+
+-- The last reset sample can discharge both ball master plates.
+-- An unforced rise follows a sample with RESBL low.
+abbrev wheel : Wire → Wire → Bool
+wheel u v = (rising 1977 u v && not (u 387)) || (u 1047 && v 1047)
 
 abbrev Probe : Type 0
 Probe = ℕ × ℕ × ℕ × Net × Bool × Option Back
@@ -312,7 +317,7 @@ for n in terminals(contacts):
 
 # 1977 is the output shared by the ordinary and motion clocks.
 # Do not force a new rising edge during a handover.
-for pair, guard in [([245, 1120], "low 1977"), ([1351, 195], "clocked"), ([1702], "always")]:
+for pair, guard in [([245, 1120], "low 1977"), ([1351], "clocked"), ([195], "wheel"), ([1702], "always")]:
     for x in pair:
         [y] = [n for n in cone_gates(x) if n in probes and x in cone_gates(n)]
         cross[x] = y, guard
@@ -403,6 +408,18 @@ for group in serial_feedback:
     for a, z in group:
         feedback(a, z)
 
+# Both arms of each counter master are gated by the player clock
+# and a common inhibit. The clock can have a low pulse between
+# two high samples during a handoff.
+masters = {}
+for network, pairs, clock in zip(serial, serial_feedback, (90, 1219), strict=True):
+    for (a, z), inhibit in zip(pairs[3:6], network[0][1:6:2], strict=True):
+        [x] = cone_gates(a) - {z}
+        [y] = cone_gates(z) - {a}
+        assert cone_gates(x) & cone_gates(y) == {clock, inhibit}
+        masters[z] = clock, inhibit
+        cross[z] = a, f"shielded {clock} {inhibit}"
+
 # The polynomial counter and the two spacing dividers.
 dividers = [
     [1384,13,69,2523,749,1273,642,685,373,750,620,2355,868,1480],
@@ -452,7 +469,7 @@ counter = [
 latches = [[77, 2393, 819, 1774], [1334, 2449, 1148, 66]]
 for n in terminals([request, counter, latches]):
     inverter(n, 0 if n in set(terminals(counter)) else 1)
-back_gate(1044, 498)
+back_gate(1044, 498, "unopposed 984 2106")
 taps = [
     (2057, 1044, 1738), (2057, 420, 2106), (693, 1557, 2324),
     (2057, 1984, 639), (2057, 1388, 1487), (2057, 202, 2528),
@@ -713,6 +730,8 @@ def transfer(n):
         _, guard = cross[n]
         if guard == "low 1977":
             terms += ["off"]
+        elif guard == "wheel":
+            terms += ["off", "on", "quiet", "ap (λ v. v 387) prev", "ap (λ v. v 1977) prev"]
         elif guard == "clocked":
             terms += ["off", "on", "ap (λ v. v 1977) prev"]
     return "grind_qf only (" + ",".join(terms) + ")"
@@ -731,7 +750,7 @@ ball b h =
     λ j.
       let prev : b (j + 1 - 1) ≡ b j = ap b omega in
       (λ off. {product(transfer, [245, 1120])},
-       λ off on. {product(transfer, [1351, 195])})),
+       λ off on quiet. {product(transfer, [1351, 195])})),
    (λ j. {product(static, relays)},
     λ j.
       let prev : b (j + 1 - 1) ≡ b j = ap b omega in
@@ -827,6 +846,11 @@ def equation(n):
 
 def held_pair(pair):
     a, z = pair
+    if z in masters:
+        clock, inhibit = masters[z]
+        return (f"λ stable clear. grind_qf only (h {a} (t + 1) omega,h {z} (t + 1) omega,"
+                f"ap (λ v. v {z}) prev,ap (λ v. v {clock}) prev,ap (λ v. v {inhibit}) prev,"
+                f"stable,clear)")
     return (f"λ clear. grind_qf only (h {a} (t + 1) omega,h {z} (t + 1) omega,"
             f"ap (λ v. v {z}) prev,clear)")
 
@@ -876,15 +900,15 @@ for n in terminals([clock_paths, blank, normal, 2286, select]):
     inverter(n, 1)
 for n, g, source in [(501, 2057, 2379), (205, 2057, 2628), (1981, 693, 786), (406, 693, 1131)]:
     leaf(n, g, source)
-back_gate(1412, 1205)
+back_gate(1412, 1205, "unopposed 420 232")
 
 # Player spacing supplies the static inverter equations continuously.
 # The divider only needs feedback after reset. An edge spanning a
 # handover of the normal and motion clocks can use the static value.
 reset_gates = [185, 2262]
 rings = [
-    [(373, 750, "one-source 2407"), (685, 642), (1569, 2153)],
-    [(1637, 1920, "one-source 1944"), (1028, 1406), (827, 879)],
+    [(373, 750, "one-source 2407 1307"), (685, 642), (1569, 2153)],
+    [(1637, 1920, "one-source 1944 1335"), (1028, 1406), (827, 879)],
 ]
 for n in reset_gates:
     inverter(n, 0)
@@ -941,8 +965,8 @@ windows = {name: sorted(set(terminals(ns))) for name, ns in windows.items()}
 assert set(continuous).union(*windows.values()) == set(probes)
 
 print("""
-abbrev one-source : ℕ → Wire → Wire → Bool
-one-source aux u v = not ((u 2286 || v 2286) && (u aux || v aux))
+abbrev one-source : ℕ → ℕ → Wire → Wire → Bool
+one-source aux reset u v = not (u reset) && not ((u 2286 || v 2286) && (u aux || v aux))
 
 pub data Window : Type 0 where
   all-samples : Window
@@ -1049,7 +1073,7 @@ def nibble(i):
 
 def ring(i, w):
     terms = [observation(w, edge[0]) for edge in rings[i]]
-    terms[0] = f"λ isolated. grind_qf only (isolated, {terms[0]})"
+    terms[0] = f"λ isolated quiet. grind_qf only (isolated, quiet, {terms[0]})"
     reset = throughout("reset-" + w, reset_gates[i])
     return f"({reset}, λ t lo hi. " + bundle(terms) + ")"
 
@@ -1068,7 +1092,7 @@ def poly(i, w):
 
 ends = [n for _, _, n in taps]
 trigger = bundle([group("motion", part) for part in request] +
-                 [observation("motion", 1044)] + [observation("motion", n) for n in ends[:3]])
+                 [f"λ ok. grind_qf only (ok, {observation('motion', 1044)})"] + [observation("motion", n) for n in ends[:3]])
 counting = group("motion", counter + ends[3:15])
 latching = group("motion", latches + ends[15:])
 timeline = "λ t lo hi. " + bundle([trigger, counting, latching])
@@ -1077,7 +1101,7 @@ blanking = bundle([
     *[throughout("shutter", n) for n in [501, 205, 1981, blank]],
     "λ t lo hi phase. " + group("selection", select),
     throughout("shutter", normal), throughout("shutter", 2286),
-    "λ t lo hi. (tt, " + observation("shutter", 1412) + ")",
+    "λ t lo hi. (tt, λ ok. grind_qf only (ok, " + observation("shutter", 1412) + "))",
 ])
 print("""blanks : (b : Pads) (e f lines : ℕ) → Survey b e f lines →
   (g n : ℕ) → ((t : ℕ) → t ≤ stop (origin b g n) → Range e f (stop (origin b f lines)) g t) →

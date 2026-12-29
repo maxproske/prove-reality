@@ -1,0 +1,108 @@
+-- The low clock chain and the carry network are shared by both
+-- calculations. The chain forces 710 high, enabling the entire
+-- first selector bank. This identity is local to the evaluated phase.
+from RattleGenerated.Prelude use
+  ℕ, true, false, eqb, inl, inr, refl, ◌≡◌, ◌||◌, ◌≤◌
+from std.Path use ap, sym, subst, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use inside, Chip
+from Rattle.physical.specs.Lemmas.CpuSilicon use switches as raw
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.KeeperCore use Site
+from Rattle.dragster.crate.proofs.KeeperOld use at-reset
+from Rattle.dragster.crate.proofs.CpuHighEdge use still
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.crate.proofs.CpuSchedule use Inputs, Local
+from Rattle.dragster.crate.proofs.CpuPair use
+  union, inputs, join, local, On, first, second, both, apart, outside
+from Rattle.dragster.crate.proofs.CpuLow use
+  sites, depends, apply, independent, accept, self, fixed, region, Phase, phase-low, Local as Part
+from Rattle.dragster.crate.proofs.AluCold use common, first as plates
+from Rattle.dragster.crate.proofs.AluControl use members
+from Rattle.dragster.crate.proofs.AluLaunch use
+  scope, apply as start, depends as uses, independent as small, settled, restore as previous, outside as free
+
+abbrev direct : Wire
+direct i = inside i sites
+
+abbrev bank : Wire
+bank = scope (λ _. true)
+
+abbrev pub core : Wire
+core = union direct bank
+
+abbrev pub deps : Inputs
+deps = inputs direct depends uses
+
+pub beyond : (i : ℕ) → 1725 ≤ i → core i ≡ false
+beyond i ge =
+  grind_qf only (outside sites 1725 refl i ge,outside members 1725 refl i ge,
+    outside common 1725 refl i ge,outside plates 1725 refl i ge)
+
+abbrev raise : Wire → Wire
+raise w i = eqb i 710 || w i
+
+raised : (w : Wire) → w 710 ≡ true → raise w ≡ w
+raised w clk = fun_ext (λ i.
+  let same : i ≡ 710 → w i ≡ true = λ eq. ap w eq ∙ clk in
+  grind_qf only same)
+
+abbrev launch : Wire → Wire → Wire
+launch x w = start x (raise w)
+
+abbrev pub driver : Wire → Wire → Wire
+driver x = join direct (apply false x x) (launch x)
+
+pub limited : (x : Wire) → Local core deps (driver x)
+limited x =
+  local direct bank depends uses (apply false x x) (launch x)
+    (independent false x x)
+    (λ w z i hit h. small x (raise w) (raise z) i hit
+      (λ j has. ap (λ b. eqb j 710 || b) (h j has)))
+
+separate : (i : ℕ) → bank i ≡ true → direct i ≡ false
+separate i has =
+  grind_qf only (has,apart direct members refl i,apart direct common refl i,apart direct plates refl i)
+
+abbrev pub Rows : Wire → Wire → Type 0
+Rows a w = (i : ℕ) → a i ≡ true → Site w w i
+
+block : (x w : Wire) → Phase w → On bank (launch x) w → Rows bank w
+block x w phase eq =
+  let align : (i : ℕ) → scope w i ≡ bank i = λ i. grind_qf only phase.1 in
+  let same : start x w ≡ w = fun_ext (λ i.
+    elim (either (bank i)) [
+      inl here ↦ ap (λ a. start x a i) (sym (raised w phase.1)) ∙ eq i here
+    | inr away ↦ free x w i (align i ∙ away) ]) in
+  λ i has. subst (λ a. Site a a i) same
+    (settled x w (λ _. phase.0) i (align i ∙ has))
+
+pub verified : (x w : Wire) → w 1171 ≡ false → On core (driver x) w →
+  Phase w × Rows core w
+verified x w low law =
+  let part = accept false x x w low (first direct bank (apply false x x) (launch x) w law) in
+  let clk = subst Phase (fixed false x w low part) (phase-low false x w) in
+  let rows = block x w clk (second direct bank (apply false x x) (launch x) w separate law) in
+  (clk,λ i has live.
+    elim (either (direct i)) [
+      inl here ↦ (part i here).0
+    | inr away ↦ rows i (grind_qf only (has,away)) live ])
+
+abbrev pub Old : Wire → Type 0
+Old w = (i : ℕ) → Site w w i
+
+pub previous-clock : (w : Wire) → w 1171 ≡ false → Old w →
+  Phase w × On core (driver w) w
+previous-clock w low old =
+  let part : Part false w w = λ i here.
+    (old i (region i here).0,still w i (switches i).3) in
+  let eq = fixed false w w low part in
+  let clk = subst Phase eq (phase-low false w w) in
+  let left = self false w w ∙ eq in
+  let right = ap (start w) (raised w clk.1) ∙ previous w (λ i _. old i) in
+  (clk,both direct bank (apply false w w) (launch w) w
+    (λ i _. ap (λ (a : Wire). a i) left)
+    (λ i _. ap (λ (a : Wire). a i) right))
+
+pub raw-clock : (w : Wire) → w 1171 ≡ false → Chip raw w w → Phase w
+raw-clock w low old = (previous-clock w low (at-reset w old)).0

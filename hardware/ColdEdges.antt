@@ -1,0 +1,197 @@
+-- Two prior falling PHI2 edges suffice to force a read while
+-- RES stays low. This works even before the CPU divider locks.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, true, false, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌≤◌, ◌<◌,
+  ◌||◌,
+  ◌⊎◌, inl, inr
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.ClockPad use phi2
+from Rattle.dragster.crate.proofs.StartupPad use driver
+from Rattle.dragster.crate.proofs.FirstPower use First
+from Rattle.dragster.crate.proofs.CpuHold use prefix as reset-pins
+from Rattle.dragster.crate.proofs.ResetHold use primed
+from Rattle.dragster.crate.proofs.ColdPins use
+  Read, Edge, Bus, Quiet, write3, necessary, sufficient, started
+from Rattle.dragster.crate.proofs.BoardNet use Off
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip, suffix
+from Rattle.dragster.crate.proofs.TiaClock use Oscillator, laws, link as return-clock
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.GatedClock use Gate, gated
+from Rattle.dragster.crate.proofs.FreeClock use origin
+from Rattle.dragster.crate.proofs.Pick use either
+
+abbrev pub Powered : Pads → Type 0
+Powered = First
+
+abbrev pub Reset : Pads → ℕ → ℕ → Type 0
+Reset p k extra = (j : ℕ) → 0 < j → j ≤ 10 + k + 6 * extra → p j 159 ≡ false
+
+abbrev pub Fall : Pads → ℕ → Type 0
+Fall p a = (p a 421 ≡ true) × (p (a + 1) 421 ≡ false)
+
+abbrev pub Previous : Pads → ℕ → Type 0
+Previous p i =
+  (a : ℕ) × (c : ℕ) × (1 ≤ a) × (a < c) × (c < i) × Fall p a × Fall p c
+
+rise : (p : Pads) (i j : ℕ) → j ≤ i → p j 421 ≡ false → p i 421 ≡ true →
+  (d : ℕ) × (j ≤ d) × (d < i) × (p d 421 ≡ false) × (p (suc d) 421 ≡ true)
+rise p zero j le low high = grind only (le,low,high)
+rise p (suc i) j le low high =
+  let step : j ≤ i = grind only (le,low,high) in
+  elim (either (p i 421)) [
+    inr off ↦ (i,step,omega,off,high)
+  | inl on ↦
+      let old = rise p i j step low on in
+      (old.0,old.1,omega only old.2,old.3,old.4) ]
+
+-- Inspect the asserted pin only through the last possible read.
+-- Its bus and comparator effect can follow two samples later.
+pub reading : (b p : Pads) (k extra : ℕ) → Cable b p → Powered p → Reset p k extra →
+  (i : ℕ) → i + 2 ≤ k + 12 → p i 421 ≡ true → Previous p i →
+  Off p i × (p i 1156 ≡ true)
+reading b p k extra w power reset i hi on past =
+  let n = k + 10 in
+  let prefix = reset-pins b p n w power (λ j lo le. reset j lo (omega only le)) in
+  let a = past.0 in let c = past.1 in
+  let gap : a + 1 < c = grind only (past.3,past.5.1,past.6.0) in
+  let last = rise p i (c + 1) (omega only past.4) past.6.1 on in
+  let d = last.0 in
+  let clock = λ (j : ℕ). (phi2 (p j) (w j).0).0 in
+  let old = primed p n a (a + 1) c d prefix (omega only past.2) omega gap
+    (omega only last.1) (omega only (last.2,hi))
+    (sym (clock a) ∙ past.5.0) (sym (clock (a + 1)) ∙ past.5.1)
+    (sym (clock c) ∙ past.6.0) (sym (clock d) ∙ last.3)
+    (sym (clock (suc d)) ∙ last.4) i last.2 (omega only hi) in
+  ((c + 1,omega,omega only past.4,past.6.1),
+   grind_qf only (driver (p i) (w i).0.0,old.0))
+
+-- Only falls without two earlier falls have any residual pin
+-- condition. The reverse direction follows even without reset.
+abbrev pub Opening : Pads → Pads → Type 0
+Opening b p = (i : ℕ) → 1 ≤ i → i + 2 ≤ origin b + 12 → Edge p i →
+  (write3 (b (i + 1)) ≡ false) ⊎ Previous p i
+
+pub original : (b p : Pads) → Chip b → Cable b p →
+  Quiet b (origin b + 12) → Opening b p
+original b p h w old i lo hi e =
+  inl (necessary b p (origin b + 12) h w old i lo hi e)
+
+pub now : (b p : Pads) (extra : ℕ) → Chip b → Oscillator b → Cable b p →
+  Read b p → Powered p → Reset p (origin b) extra → Opening b p →
+  Quiet b (origin b + 12)
+now b p extra h osc w read power reset start =
+  sufficient b p (origin b + 12) h osc w (λ i lo hi e.
+    elim (start i lo hi e) [
+      inl safe ↦ safe
+    | inr late ↦
+        let req = reading b p (origin b) extra w power reset i hi e.0 late in
+        grind_qf only (read i req.0 e.0 e.1,req.1) ])
+
+abbrev pub cut : Pads → ℕ → Pads
+cut p k i = p (k + i)
+
+pub oscillator : (b : Pads) (k : ℕ) → k % 2 ≡ 0 → Oscillator b → Oscillator (cut b k)
+oscillator b k even osc i =
+  let wave = osc (k / 2 + i) in
+  (ap (λ j. b j 2461) (omega only even) ∙ wave.0,
+   ap (λ j. b j 2461) (omega only even) ∙ wave.1)
+
+pub cable : (b p : Pads) (k : ℕ) → Cable b p → Cable (cut b k) (cut p k)
+cable b p k w i =
+  let h = w (k + i) in
+  (h.0,h.1,ap (λ j. b j 124) omega ∙ h.2)
+
+-- Choose any even cut after two completed falls. A residual low
+-- may be present at the cut. The first-pulse lemma rules it out
+-- before the first observation made by Quiet.
+pub after : (b p : Pads) (k extra : ℕ) → Chip b → Oscillator b → Cable b p →
+  Read b p → Powered p → k % 2 ≡ 0 → Previous p (k + 1) →
+  Reset p (k + origin (cut b k)) extra →
+  Quiet (cut b k) (origin (cut b k) + 12)
+after b p k extra h osc w read power even past reset =
+  let q = cut b k in let t = origin q in
+  let safe : Bus q (cut p k) (t + 12) = λ i lo hi e.
+    let previous : Previous p (k + i) =
+      (past.0,past.1,past.2,past.3,omega only (lo,past.4),past.5,past.6) in
+    let req = reading b p (k + t) extra w power reset
+      (k + i) (omega only hi) e.0 previous in
+    let rw : q (i + 1) 646 ≡ true =
+      ap (λ j. b j 646) omega ∙ read (k + i) req.0 e.0 (ap (λ j. p j 421) omega ∙ e.1) ∙ req.1 in
+    grind_qf only rw in
+  sufficient q (cut p k) (t + 12) (suffix b k h) (oscillator b k even osc) (cable b p k w) safe
+
+-- An active sync on one low CLK0 sample forces horizontal node
+-- 398 high on the next low. An intervening RSYNC also sets 398.
+separate : (u h v : Wire) → Gate u h v → u 1849 ≡ true → v 1849 ≡ false
+separate u h v g pulse =
+  let a = g.before.net in let d = g.top in let z = g.after.net in
+  let input : u 487 ≡ false = grind_qf only
+    (pulse,a.cpu.2,a.cpu.3,a.div.17,a.div.0,a.div.2,g.before.pin,a.div.13,a.div.9) in
+  let keep : h 826 ≡ false → h 487 ≡ u 487 = λ idle. (g.rise idle).1 in
+  let shut : h 487 ≡ false = grind_qf only (input,keep,d.div.9) in
+  let high : h 398 ≡ true = grind_qf only
+    (shut,d.div.0,d.div.2,g.pin,d.div.5,d.div.6,d.div.10,d.div.14) in
+  let fall : v 826 ≡ false → v 398 ≡ h 398 = λ idle. (g.fall idle).1 in
+  let set : v 398 ≡ true = grind_qf only (high,fall,z.div.5,z.div.6,z.div.9) in
+  grind_qf only (set,z.div.17,z.cpu.2,z.cpu.3)
+
+-- At least one of the three low CLK0 samples must carry a high PH0.
+-- Otherwise 846 would have been set twice by consecutive syncs.
+high : (b p : Pads) → Chip b → Oscillator b → Cable b p →
+  (p 1 421 || p 3 421 || p 5 421) ≡ true
+high b p h osc w =
+  let l = laws b h osc (return-clock b p w) in
+  let a = gated (b 1) (b 2) (b 3) (l 0) in
+  let d = gated (b 3) (b 4) (b 5) (l 1) in
+  let z = gated (b 5) (b 6) (b 7) (l 2) in
+  let pin = λ (i : ℕ). (phi2 (p i) (w i).0).0 ∙ (w i).1 in
+  grind_qf only (pin 1,pin 3,pin 5,a.2,d.2,z.2,a.4,a.0,d.4,d.0,
+    separate (b 3) (b 4) (b 5) (l 1))
+
+fall : (p : Pads) (j i : ℕ) → i ≤ j → p i 421 ≡ true → p j 421 ≡ false →
+  (a : ℕ) × (i ≤ a) × (a < j) × Fall p a
+fall p zero i le x y = grind only (le,x,y)
+fall p (suc j) i le x y =
+  let step : i ≤ j = grind only (le,x,y) in
+  elim (either (p j 421)) [
+    inl on ↦ (j,step,omega,(on,ap (λ k. p k 421) omega ∙ y))
+  | inr off ↦
+      let old = fall p j i step x off in
+      (old.0,old.1,omega only old.2,old.3) ]
+
+-- Starting at any of the three odd high candidates, a low must
+-- appear by the fourth sample. The falling edge is strictly earlier.
+pub interval : (b p : Pads) → Chip b → Oscillator b → Cable b p →
+  (k : ℕ) → k % 2 ≡ 0 →
+  (a : ℕ) × (k + 1 ≤ a) × (a ≤ k + 7) × Fall p a
+interval b p h osc w k even =
+  let obtain : (t : ℕ) → t % 2 ≡ 0 → k ≤ t → t ≤ k + 4 → p (t + 1) 421 ≡ true →
+        (a : ℕ) × (k + 1 ≤ a) × (a ≤ k + 7) × Fall p a =
+        λ t parity lower upper on.
+    let off = started (cut b t) (cut p t) (suffix b t h) (oscillator b t parity osc)
+      (cable b p t w) 4 omega in
+    let found = fall p (t + off.0) (t + 1) (omega only off.1) on off.3 in
+    (found.0,omega only (lower,found.1),omega only (upper,found.2,off.2),found.3) in
+  let seen = high (cut b k) (cut p k) (suffix b k h) (oscillator b k even osc) (cable b p k w) in
+  elim (either (p (k + 1) 421)) [
+    inl on ↦ obtain k even omega omega on
+  | inr off ↦ elim (either (p (k + 3) 421)) [
+      inl on ↦ obtain (k + 2) (omega only even) omega omega (ap (λ j. p j 421) omega ∙ on)
+    | inr low ↦
+        let on : p (k + 5) 421 ≡ true = grind_qf only (seen,off,low) in
+        obtain (k + 4) (omega only even) omega omega (ap (λ j. p j 421) omega ∙ on) ] ]
+
+pub two : (b p : Pads) → Chip b → Oscillator b → Cable b p → Previous p (16 + 1)
+two b p h osc w =
+  let a = interval b p h osc w 0 omega in
+  let c = interval b p h osc w 8 omega in
+  (a.0,c.0,a.1,omega only (a.2,c.1),omega only c.2,a.3,c.3)
+
+pub settled : (b p : Pads) (extra : ℕ) → Chip b → Oscillator b → Cable b p →
+  Read b p → Powered p → Reset p (16 + origin (cut b 16)) extra →
+  Quiet (cut b 16) (origin (cut b 16) + 12)
+settled b p extra h osc w read power reset =
+  after b p 16 extra h osc w read power omega (two b p h osc w) reset

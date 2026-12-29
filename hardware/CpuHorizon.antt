@@ -1,0 +1,84 @@
+-- CPU proposals, selection, handoff and fresh power-up all depend
+-- only on finite raw sources. The startup aperture terminates at
+-- reset + 68. Every later handoff needs at most 14 further choices.
+-- The closing PHI2 edge costs one additional oscillator level.
+from RattleGenerated.Prelude use ℕ, List, Bool, true, false, cond, ◌≡◌, ◌+◌, ◌≤◌
+from std.Path use ap, subst, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.BoardCausal use Through
+from Rattle.dragster.crate.proofs.ReleaseClock use recognized
+from Rattle.dragster.crate.proofs.CpuRise use near
+from Rattle.dragster.crate.proofs.CpuSupply use reset
+from Rattle.dragster.crate.proofs.CpuBoot use raw
+from Rattle.dragster.crate.proofs.CpuTrialPrefix use ok
+from Rattle.dragster.crate.proofs.CpuFrontier use opened, trust
+from Rattle.dragster.crate.proofs.CpuCandidate use trial, time
+from Rattle.dragster.crate.proofs.CpuAuto use rule
+from Rattle.dragster.crate.proofs.CpuFollow use tested, use-step, follow
+from Rattle.dragster.crate.proofs.CpuPrime use adjust, unchanged, init
+from Rattle.dragster.crate.proofs.CpuDrive use attempt, auto, fresh, drive
+from Rattle.dragster.crate.proofs.CpuTick use tick
+from Rattle.dragster.crate.proofs.CpuDecision use startup, bounded
+from Rattle.dragster.crate.proofs.CpuFinite use initial, continue, proposal
+
+pub assessed : (rom : List ℕ) (b c x y : Pads) (delay m : ℕ) →
+  reset b x delay + 68 ≤ m → Through b c (m + 1) → Through x y m →
+  attempt rom b x delay ≡ attempt rom c y delay
+assessed rom b c x y delay m late h a =
+  let p = trial b x delay in let q = trial c y delay in
+  let r = reset b x delay in let t = time b x delay in
+  let seen = proposal b c x y delay m (omega only late) h a in
+  let le : t ≤ r = (near r (recognized p r)).1 in
+  startup rom p q r t (λ j bound. seen.2 j (omega only (le,bound,late))) ∙
+    (λ z. opened (ok rom q (seen.0 z) (seen.1 z)) (seen.1 z + 65))
+
+pub trusted : (rom : List ℕ) (b c x y : Pads) (delay m n : ℕ) →
+  reset b x delay ≤ m → n + 14 ≤ m → Through b c (m + 1) → Through x y m →
+  tested rom b x delay n ≡ tested rom c y delay n
+trusted rom b c x y delay m n late ge h a =
+  let p = trial b x delay in let q = trial c y delay in
+  let r = reset b x delay in let t = time b x delay in
+  let seen = proposal b c x y delay m late h a in
+  bounded rom p q r t n (λ j bound. seen.2 j (omega only (ge,bound))) ∙
+    (λ z. trust q (seen.1 z) (ok rom q (seen.0 z) (seen.1 z)) n)
+
+pub followed : (rom : List ℕ) (b c x y : Pads) (delay m n : ℕ) →
+  reset b x delay ≤ m → n + 14 ≤ m → Through b c (m + 1) → Through x y m →
+  Through (follow rom b x delay tick) (follow rom c y delay tick) n
+followed rom b c x y delay m n late ge h a =
+  let s = initial b c x y delay m raw late h a in
+  let seen = proposal b c x y delay m late h a in
+  continue b c x y delay n raw (use-step rom b x delay tick) (use-step rom c y delay tick)
+    (s.0,s.1,λ i le. s.2 i (omega only (le,ge)))
+    (λ i le. h i (omega only (le,ge))) (λ i le. a i (omega only (le,ge)))
+    (λ i le.
+      let eq = trusted rom b c x y delay m i late (omega only (le,ge)) h a in
+      fun_ext (λ past. fun_ext (λ u z. cond (eq z) u (rule rom (seen.1 z) tick i past u))))
+
+pub started : (rom : List ℕ) (b c x y : Pads) (delay m : ℕ) →
+  reset b x delay ≤ m → Through b c (m + 1) → Through x y m →
+  Through (fresh rom b x delay) (fresh rom c y delay) m
+started rom b c x y delay m late h a =
+  let xx = adjust x in let yy = adjust y in
+  let same : Through xx yy m = λ i le. ap (λ w. adjust (λ _. w) i) (a i le) in
+  let s = initial b c xx yy delay m init (subst (λ r. r ≤ m) (unchanged b x delay) late) h same in
+  continue b c xx yy delay m init (auto rom b x delay) (auto rom c y delay)
+    s h same (λ i _. ap (λ t. rule rom t tick i) s.1)
+
+pub select : (p q a b : Pads) (n : ℕ) (d : Bool) →
+  Through p q n → Through a b n → Through (cond d p a) (cond d q b) n
+select p q a b n true h t = h
+select p q a b n false h t = t
+
+pub driven : (rom : List ℕ) (b c x y : Pads) (delay m n : ℕ) →
+  reset b x delay + 68 ≤ m → n + 14 ≤ m → Through b c (m + 1) → Through x y m →
+  Through (drive rom b x delay) (drive rom c y delay) n
+driven rom b c x y delay m n late ge h a =
+  let eq = assessed rom b c x y delay m late h a in
+  let first = followed rom b c x y delay m n (omega only late) ge h a in
+  let second = started rom b c x y delay m (omega only late) h a in
+  let p = follow rom b x delay tick in let q = follow rom c y delay tick in
+  let u = fresh rom b x delay in let v = fresh rom c y delay in
+  let both = select p q u v n (attempt rom c y delay) first
+    (λ i le. second i (omega only (le,ge))) in
+  λ i le. ap (λ d. cond d p u i) eq ∙ both i le

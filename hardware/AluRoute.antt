@@ -1,0 +1,107 @@
+-- A finite certificate for either voltage of an individually pulled
+-- terminal. The low certificate lists paths, and the high certificate
+-- colors a closed set with membership depending on the current gates.
+from RattleGenerated.Prelude use
+  ℕ, List, Bool, true, false, not, eqb, [], refl, inl, inr,
+  ◌∷◌, ◌≡◌, ◌⊎◌, ◌&&◌, ◌||◌
+from std.Path use subst
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  Edges, on, live, Walk, Low
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.KeeperCore use Site
+
+abbrev pub Paint : Type 0
+Paint = List (ℕ × Bool)
+
+abbrev pub marked : Paint → ℕ → Bool
+marked [] i = false
+marked (p ∷ ps) i = (eqb i p.0 && p.1) || marked ps i
+
+abbrev safe : Wire → Paint → Edges → Bool
+safe w s [] = true
+safe w s (e ∷ es) = (not (w e.0) || marked s e.1) && safe w s es
+
+abbrev pub closed : Wire → Paint → Paint → Bool
+closed w s [] = true
+closed w s (p ∷ ps) = (not p.1 || safe w s (switches p.0).0) && closed w s ps
+
+boundary : (w : Wire) (s t : Paint) (i : ℕ) →
+  closed w s t ≡ true → marked t i ≡ true → safe w s (switches i).0 ≡ true
+boundary w s [] i h bad = absurd (grind_qf only bad)
+boundary w s (p ∷ ps) i h hit =
+  let cases : ((eqb i p.0 && p.1) ≡ true) ⊎ (marked ps i ≡ true) = grind_qf only hit in
+  elim cases [
+    inl first ↦
+      let eq : p.0 ≡ i = grind only first in
+      subst (λ j. safe w s (switches j).0 ≡ true) eq (grind_qf only (first,h))
+  | inr tail ↦ boundary w s ps i (grind_qf only h) tail ]
+
+follow : (w : Wire) (s : Paint) (j : ℕ) (es : Edges) (bit : Bool) →
+  safe w s es ≡ true → on w j es bit ≡ true → bit ≡ false → marked s j ≡ true
+follow w s j [] bit h on_ off = absurd (grind_qf only (on_,off))
+follow w s j (e ∷ es) bit h on_ off =
+  let x = eqb j e.1 in
+  let z = (x && w e.0) || bit in
+  let cases : (z ≡ false) ⊎ (x && w e.0 ≡ true) = grind_qf only off in
+  elim cases [
+    inl skip ↦
+      follow w s j es _ (grind_qf only h) on_ (grind_qf only skip)
+  | inr pass ↦
+      let eq : e.1 ≡ j = grind only pass in
+      subst (λ i. marked s i ≡ true) eq (grind_qf only (h,pass)) ]
+
+reach : (w : Wire) (s : Paint) (i j : ℕ) (xs : List ℕ) →
+  closed w s s ≡ true → marked s i ≡ true → Walk switches w i j xs → marked s j ≡ true
+reach w s i j [] ok hit walk = subst (λ k. marked s k ≡ true) walk hit
+reach w s i j (k ∷ ks) ok hit walk =
+  reach w s k j ks ok (follow w s k (switches i).0 false (boundary w s s i ok hit) walk.0 refl) walk.1
+
+abbrev train : Wire → ℕ → List ℕ → Bool
+train w i [] = eqb i 558
+train w i (k ∷ ks) = on w k (switches i).0 false && train w k ks
+
+abbrev pub paths : Wire → ℕ → List (List ℕ) → Bool
+paths w i [] = false
+paths w i (p ∷ ps) = train w i p || paths w i ps
+
+trace : (w : Wire) (i : ℕ) (xs : List ℕ) → train w i xs ≡ true → Walk switches w i 558 xs
+trace w i [] hit = grind only hit
+trace w i (k ∷ ks) hit = (grind_qf only hit,trace w k ks (grind_qf only hit))
+
+found : (w : Wire) (i : ℕ) (ps : List (List ℕ)) → paths w i ps ≡ true → Low switches w i
+found w i [] hit = absurd (grind_qf only hit)
+found w i (p ∷ ps) hit =
+  let cases : (train w i p ≡ true) ⊎ (paths w i ps ≡ true) = grind_qf only hit in
+  elim cases [
+    inl here ↦ (p,trace w i p here)
+  | inr tail ↦ found w i ps tail ]
+
+abbrev pub Exact : Wire → ℕ → Bool → Type 0
+Exact w i value = (v : Wire) →
+  (Site v w i → w i ≡ value) × (w i ≡ value → Site v w i)
+
+pub certify : (w : Wire) (i : ℕ) (value : Bool) (s : Paint) (ps : List (List ℕ)) →
+  live (switches i).0 ≡ true → (switches i).1 ≡ true →
+  marked s i ≡ true → marked s 558 ≡ false →
+  (value ≡ true → closed w s s ≡ true) → (value ≡ false → paths w i ps ≡ true) →
+  Exact w i value
+certify w i value s ps exists pull start away high low v =
+  let no : value ≡ true → Low switches w i → ⊥ = λ lit p.
+    let bad = reach w s i 558 p.0 (high lit) start p.1 in
+    grind_qf only (bad,away) in
+  let yes_ : value ≡ false → Low switches w i = λ lit. found w i ps (low lit) in
+  (λ h. elim (h exists) [
+     inl down ↦
+       let bad : value ≡ true → ⊥ = λ lit. no lit down.0 in
+       grind_qf only (bad,down.1)
+   | inr other ↦ elim other [
+       inl up ↦
+         let bad : value ≡ false → ⊥ = λ lit. up.0 (yes_ lit) in
+         grind_qf only (bad,up.2)
+     | inr idle ↦ absurd (idle.1 (i,([],refl),pull)) ] ],
+   λ eq _.
+     let cases : (value ≡ false) ⊎ (value ≡ true) = grind_qf in
+     elim cases [
+       inl off ↦ inl (yes_ off,grind_qf only (eq,off))
+     | inr lit ↦ inr (inl (no lit,(i,([],refl),pull),grind_qf only (eq,lit))) ])

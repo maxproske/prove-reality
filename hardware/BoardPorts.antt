@@ -1,0 +1,51 @@
+-- Nothing in the board constructor selects a controller history.
+-- The six TIA inputs keep their supplied levels. On the CPU side
+-- every peripheral or stalled read retains the full supplied byte.
+from RattleGenerated.Prelude use
+  ℕ, List, Bool, true, false, not, refl, inl, inr, ◌≡◌, ◌+◌, ◌&&◌, ◌||◌
+from std.Path use ap
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.crate.proofs.Ready use pad-byte, pads
+from Rattle.dragster.crate.proofs.BoardOutput use video
+from Rattle.dragster.crate.proofs.BoardInput use cpu
+from Rattle.dragster.crate.proofs.BoardSocket use die
+from Rattle.dragster.crate.proofs.SocketCells use enabled, attach, untouched, reason, on-write, on-stall
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.ReleaseClock use effective
+
+pub controllers : (b p : Pads) (i : ℕ) →
+  let v = video b p i in
+  (v 876 ≡ b i 876) × (v 403 ≡ b i 403) × (v 2333 ≡ b i 2333) ×
+  (v 2456 ≡ b i 2456) × (v 436 ≡ b i 436) × (v 1100 ≡ b i 1100)
+controllers b p i = (refl,refl,refl,refl,refl,refl)
+
+abbrev pub peripheral : Wire → Bool
+peripheral w = not (w 1237) && (not (w 1493) || w 148)
+
+pub idle : (p : Pads) (first i : ℕ) → peripheral (p i) ≡ true → enabled p first i ≡ false
+idle p first i ext =
+  elim (either (enabled p first i)) [
+    inl on ↦
+      let h = (reason p first i on).1 in
+      elim h [
+        inl cart ↦ absurd (grind_qf only (ext,cart.1))
+      | inr ram ↦ absurd (grind_qf only (ext,ram.0)) ]
+  | inr off ↦ off ]
+
+pub inputs : (rom : List ℕ) (b p : Pads) (delay i : ℕ) →
+  let q = die rom b p delay in
+  (pads (q i) ≡ pads (p i)) × (q i 421 ≡ p i 421) × (q i 1156 ≡ p i 1156) ×
+  (peripheral (p i) ≡ true → pad-byte (q i) ≡ pad-byte (p i)) ×
+  (p i 1156 ≡ false → pad-byte (q i) ≡ pad-byte (p i)) ×
+  (q i 89 ≡ false → pad-byte (q i) ≡ pad-byte (p i))
+inputs rom b p delay i =
+  let t = video b p in let r = threshold t + delay in let c = cpu t p r in
+  let j = effective c r + 42 in let q = attach rom c j in
+  let byte : ((n : ℕ) → q i n ≡ c i n) → pad-byte (q i) ≡ pad-byte (p i) =
+    λ eq. ap pad-byte (λ u n. eq n u) in
+  (refl,refl,refl,
+   λ ext. byte (λ n. untouched rom c j i n (idle c j i ext)),
+   λ wr. byte (λ n. on-write rom c j i n wr),
+   λ wait. byte (λ n. on-stall rom c j i n wait))

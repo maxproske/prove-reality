@@ -1,0 +1,344 @@
+//! One settled sample from the sample before it.
+//!
+//! Every node starts out unknown. A step works on one block and only
+//! draws what the law allows, from any state, so the order of the steps
+//! can't make the answer wrong.
+use crate::net::{Block, Keep, Level, Net};
+use crate::{both, either, negate, Bdd};
+
+/// When a node can be low and when it can be high.
+#[derive(Clone, Copy)]
+pub struct Pair {
+    pub zero: usize,
+    pub one: usize,
+}
+
+ghost { from Rattle.engine.specs.Settle use Refs, Pairs, Fits, Flow, Spread, Grown, More, Shut, level as level_at };
+
+ghost { from Rattle.engine.specs.Settle use pair as pair_at };
+ghost { from native.List use get_or };
+
+#[total]
+pub fn find(w: &[Pair], g: usize) -> Pair
+    ensures { result ≡ pair_at w.now g }
+{
+    if g < w.len() { w[g] } else { Pair { zero: 1, one: 1 } }
+}
+
+#[total]
+fn flag(x: &[bool], i: usize) -> bool
+    ensures { result ≡ get_or x.now i false }
+{
+    if i < x.len() { x[i] } else { false }
+}
+
+#[total]
+fn level(w: &[Pair], g: usize, sure: bool) -> usize
+    ensures { result ≡ level_at w.now g sure }
+{
+    let p = find(w, g);
+    if sure { negate(p.zero) } else { p.one }
+}
+
+/// Carry a fact from j to i through a gate. Says whether i learned it.
+#[total]
+fn flow(m: &mut Bdd, x: &mut Vec<usize>, g: usize, i: usize, j: usize) -> bool
+    requires ok { specs.Ok m.old }
+    requires x { Refs m.old.nodes x.old }
+    requires g { specs.In m.old.nodes g }
+    requires i { i < length x.old }
+    requires j { j < length x.old }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures len { length x.new ≡ length x.old }
+    ensures refs { Refs m.new.nodes x.new }
+    ensures is { Flow m.new.nodes x.old x.new g i j }
+    ensures still { result ≡ false → x.new ≡ x.old }
+{
+    let a = x[i];
+    let p = both(m, g, x[j]);
+    let r = either(m, a, p);
+    x[i] = r;
+    r != a
+}
+
+ghost { from Rattle.engine.specs.Settle use CrossedAt };
+
+/// Let one channel conduct both ways.
+#[total]
+fn cross(m: &mut Bdd, b: &Block, w: &[Pair], sure: bool, x: &mut Vec<usize>, k: usize) -> bool
+    requires ok { specs.Ok m.old }
+    requires w { Pairs m.old.nodes w.now }
+    requires x { Refs m.old.nodes x.old }
+    requires fits { Fits b.now }
+    requires len { length x.old ≡ length b.now.nodes }
+    requires k { k < length b.now.channels }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures len { length x.new ≡ length x.old }
+    ensures refs { Refs m.new.nodes x.new }
+    ensures grown { Grown b.now m.new.nodes w.now sure x.old x.new }
+    ensures more { More m.new.nodes x.old x.new }
+    ensures still { result ≡ false → (x.new ≡ x.old) × CrossedAt b.now m.new.nodes w.now sure x.new k }
+{
+    let c = b.channels[k];
+    let g = level(w, c.gate, sure);
+    let up = if c.a >= 2 { flow(m, x, g, c.a, c.b) } else { false };
+    let down = if c.b >= 2 { flow(m, x, g, c.b, c.a) } else { false };
+    up || down
+}
+
+/// One pass over the channels of a block.
+#[total]
+fn pass(m: &mut Bdd, b: &Block, w: &[Pair], sure: bool, x: &mut Vec<usize>) -> bool
+    requires ok { specs.Ok m.old }
+    requires w { Pairs m.old.nodes w.now }
+    requires x { Refs m.old.nodes x.old }
+    requires fits { Fits b.now }
+    requires len { length x.old ≡ length b.now.nodes }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures len { length x.new ≡ length x.old }
+    ensures refs { Refs m.new.nodes x.new }
+    ensures grown { Grown b.now m.new.nodes w.now sure x.old x.new }
+    ensures more { More m.new.nodes x.old x.new }
+    ensures still { result ≡ false → Shut b.now m.new.nodes w.now sure x.new (length b.now.channels) }
+{
+    let mut change = false;
+    let mut k: usize = 0;
+    while k < b.channels.len() {
+        let new = cross(m, b, w, sure, x, k);
+        change = change || new;
+        k += 1;
+    }
+    change
+}
+
+ghost { from Rattle.engine.specs.Settle use surely, start, Reached, Answers, Judged, Obeys, Follows, Covers };
+
+/// Repeat until a pass brings nothing. Gives up after 400.
+#[total]
+fn reach(m: &mut Bdd, b: &Block, w: &[Pair], sure: bool, seed: Vec<usize>) -> Option<Vec<usize>>
+    requires ok { specs.Ok m.old }
+    requires w { Pairs m.old.nodes w.now }
+    requires x { Refs m.old.nodes seed }
+    requires fits { Fits b.now }
+    requires len { length seed ≡ length b.now.nodes }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures is { (y : List ℕ) → result ≡ Some y → Refs m.new.nodes y × Spread b.now m.new.nodes w.now sure seed y }
+{
+    let mut x = seed;
+    let mut left: u32 = 400;
+    while left > 0 {
+        if !pass(m, b, w, sure, &mut x) { return Some(x); }
+        left -= 1;
+    }
+    None
+}
+
+ghost { from Rattle.engine.specs.Law use precharge, terminal };
+
+/// Global Visual6502 node IDs, SB0..7 and IDB0..7.
+#[total]
+fn trigger(n: usize) -> bool
+    ensures { result ≡ precharge n }
+{
+    n == 54 || n == 1150 || n == 1287 || n == 1188 ||
+    n == 1405 || n == 166 || n == 1336 || n == 1001 ||
+    n == 1108 || n == 991 || n == 1473 || n == 1302 ||
+    n == 892 || n == 1503 || n == 833 || n == 493
+}
+
+#[total]
+fn bus_terminal(n: usize) -> bool
+    ensures { result ≡ terminal n }
+{
+    trigger(n) ||
+    n == 1167 || n == 1248 || n == 1332 || n == 1680 ||
+    n == 1142 || n == 530 || n == 1627 || n == 1522 ||
+    n == 977 || n == 1432 || n == 704 || n == 96 ||
+    n == 1645 || n == 1678 || n == 235 || n == 1535
+}
+
+#[total]
+fn seed_at(b: &Block, v: &[Pair], k: usize, i: usize) -> usize
+    requires { i < length b.now.nodes }
+    ensures { result ≡ start b.now v.now k i }
+{
+    if k < 2 { return if i == 0 { 1 } else { 0 }; }
+    if k < 4 { return if i == 1 || flag(&b.pull, i) { 1 } else { 0 }; }
+    let big = flag(&b.big, i);
+    if k < 5 { return if big && trigger(b.nodes[i]) { 1 } else { 0 }; }
+    if k == 9 { return if bus_terminal(b.nodes[i]) { 0 } else { 1 }; }
+    if i < 2 { return 0; }
+    if big != (k >= 7) { return 0; }
+    if !flag(&b.store, i) { return 1; }
+    let p = find(v, b.nodes[i]);
+    if k % 2 == 1 { p.zero } else { p.one }
+}
+
+/// Answer one of the ten questions for every node of a block.
+#[total]
+fn answer(m: &mut Bdd, b: &Block, v: &[Pair], w: &[Pair], k: usize) -> Option<Vec<usize>>
+    requires ok { specs.Ok m.old }
+    requires v { Pairs m.old.nodes v.now }
+    requires w { Pairs m.old.nodes w.now }
+    requires fits { Fits b.now }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures is { (y : List ℕ) → result ≡ Some y → Reached b.now m.new.nodes v.now w.now k y }
+{
+    let mut seed: Vec<usize> = Vec::with_capacity(b.nodes.len());
+    let mut i: usize = 0;
+    while i < b.nodes.len() {
+        seed.push(seed_at(b, v, k, i));
+        i += 1;
+    }
+    reach(m, b, w, k == 0 || k == 2 || k == 4, seed)
+}
+
+ghost { from Rattle.engine.specs.Settle use row, Rows, Charge, Meets };
+ghost { from Rattle.engine.specs use In };
+
+#[total]
+fn cell(s: &[Vec<usize>], k: usize, i: usize) -> usize
+    ensures { result ≡ row s.now k i }
+{
+    if k >= s.len() { return 0; }
+    if i >= s[k].len() { return 0; }
+    s[k][i]
+}
+
+/// d, or c where s is not.
+#[total]
+fn charge(m: &mut Bdd, d: usize, s: usize, c: usize) -> usize
+    requires ok { specs.Ok m.old }
+    requires d { In m.old.nodes d }
+    requires s { In m.old.nodes s }
+    requires c { In m.old.nodes c }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures there { In m.new.nodes result }
+    ensures is { Charge m.new.nodes result d s c }
+{
+    let q = both(m, negate(s), c);
+    either(m, d, q)
+}
+
+/// The two bits of node i from the ten answers.
+#[total]
+fn judge(m: &mut Bdd, s: &[Vec<usize>], i: usize) -> Pair
+    requires ok { specs.Ok m.old }
+    requires s { Rows m.old.nodes s.now }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures zero { In m.new.nodes result.zero }
+    ensures one { In m.new.nodes result.one }
+    ensures is { Judged m.new.nodes s.now i result }
+{
+    let isolated = both(m, cell(s, 4, i), negate(cell(s, 9, i)));
+    let low = charge(m, cell(s, 7, i), isolated, cell(s, 5, i));
+    let zero = charge(m, cell(s, 1, i), cell(s, 2, i), low);
+    // Only a sure path to ground excludes a possible high charge
+    // on a small node. A low bus value has no special weight.
+    let high = charge(m, cell(s, 8, i), cell(s, 0, i), cell(s, 6, i));
+    let up = either(m, cell(s, 3, i), high);
+    let one = both(m, negate(cell(s, 0, i)), up);
+    Pair { zero, one }
+}
+
+/// Keep only what both the table and p allow at node n.
+#[total]
+pub fn meet(m: &mut Bdd, w: &mut Vec<Pair>, n: usize, p: Pair)
+    requires ok { specs.Ok m.old }
+    requires w { Pairs m.old.nodes w.old }
+    requires zero { In m.old.nodes p.zero }
+    requires one { In m.old.nodes p.one }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures w { Pairs m.new.nodes w.new }
+    ensures len { length w.new ≡ length w.old }
+    ensures is { Meets m.old.nodes m.new.nodes w.old w.new n p }
+{
+    if n < w.len() {
+        let old = w[n];
+        let zero = both(m, old.zero, p.zero);
+        let one = both(m, old.one, p.one);
+        w[n] = Pair { zero, one };
+    }
+}
+
+ghost { from Rattle.engine.specs.Settle use Sure };
+ghost { from Rattle.engine.specs.Law use Kept };
+
+/// Draw what one block's law allows. Changes nothing if it gives up.
+#[total]
+pub fn infer(m: &mut Bdd, b: &Block, v: &[Pair], w: &mut Vec<Pair>) -> bool
+    requires ok { specs.Ok m.old }
+    requires v { Pairs m.old.nodes v.now }
+    requires w { Pairs m.old.nodes w.old }
+    requires fits { Fits b.now }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures w { Pairs m.new.nodes w.new }
+    ensures len { length w.new ≡ length w.old }
+    ensures is { Follows m.old.nodes m.new.nodes v.now w.old w.new (Obeys b.now) }
+{
+    let mut s: Vec<Vec<usize>> = Vec::with_capacity(10);
+    let mut k: usize = 0;
+    while k < 10 {
+        match answer(m, b, v, w, k) {
+            Some(y) => s.push(y),
+            None => return false,
+        }
+        k += 1;
+    }
+    let mut i: usize = 2;
+    while i < b.nodes.len() {
+        let p = judge(m, &s, i);
+        meet(m, w, b.nodes[i], p);
+        i += 1;
+    }
+    true
+}
+
+/// When it is sure that every level in the list holds.
+#[total]
+fn levels(m: &mut Bdd, ls: &[Level], w: &[Pair]) -> usize
+    requires ok { specs.Ok m.old }
+    requires w { Pairs m.old.nodes w.now }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures there { In m.new.nodes result }
+    ensures is { Sure m.new.nodes result w.now ls.now (length ls.now) }
+{
+    let mut r: usize = 1;
+    let mut k: usize = 0;
+    while k < ls.len() {
+        let l = ls[k];
+        let p = find(w, l.node);
+        r = both(m, r, negate(if l.high { p.zero } else { p.one }));
+        k += 1;
+    }
+    r
+}
+
+/// Draw what one keeper loop's law allows.
+#[total]
+pub fn hold(m: &mut Bdd, k: &Keep, v: &[Pair], w: &mut Vec<Pair>)
+    requires ok { specs.Ok m.old }
+    requires v { Pairs m.old.nodes v.now }
+    requires w { Pairs m.old.nodes w.old }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures w { Pairs m.new.nodes w.new }
+    ensures len { length w.new ≡ length w.old }
+    ensures is { Follows m.old.nodes m.new.nodes v.now w.old w.new (Kept k.now) }
+{
+    let a = levels(m, &k.before, v);
+    let b = levels(m, &k.after, w);
+    let c = negate(both(m, a, b));
+    let p = if k.high { Pair { zero: c, one: 1 } } else { Pair { zero: 1, one: c } };
+    meet(m, w, k.node, p);
+}

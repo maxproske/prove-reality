@@ -1,0 +1,235 @@
+-- One more row leaves every older reference alone.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, [], cond, eqb, false, true, length, not, refl, inl, inr, ℕ,
+    ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌&&◌, ◌||◌, ◌∷◌, ◌++◌, ◌≡◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or, get_elem?, set, elements, lengths, get_or-append, get_or-append_right
+from Rattle.engine.types use Node, Entry, Bdd
+from Rattle.engine.specs use
+    Env, neg, flip, ref, value, vals, den, In, Table, Both, Either, Branch, Same, Memo, Ok, Ext, Split
+
+pub append-assoc : {A : Type 0} (a b c : List A) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+append-assoc [] b c = refl
+append-assoc (x ∷ a) b c = ap (λ l. x ∷ l) (append-assoc a b c)
+
+pub vals-append : (env : Env) (s : List Bool) (a b : List Node) →
+  vals env s (a ++ b) ≡ vals env (vals env s a) b
+vals-append env s [] b = refl
+vals-append env s (n ∷ a) b = vals-append env (s ++ [ value env s n ]) a b
+
+pub vals-length : (env : Env) (s : List Bool) (t : List Node) →
+  length (vals env s t) ≡ length s + length t
+vals-length env s [] = omega
+vals-length env s (n ∷ t) = grind (lengths, vals-length env (s ++ [ value env s n ]) t)
+
+pub vals-keep : (env : Env) (s : List Bool) (t : List Node) (k : ℕ) → k < length s →
+  get_or (vals env s t) k false ≡ get_or s k false
+vals-keep env s [] k h = refl
+vals-keep env s (n ∷ t) k h =
+  vals-keep env (s ++ [ value env s n ]) t k (grind (lengths, h)) ∙ get_or-append s [ value env s n ] false k h
+
+pub ref-append : (env : Env) (t u : List Node) (r : ℕ) → In t r →
+  den env (t ++ u) r ≡ den env t r
+ref-append env t u r h =
+  ap (λ b. flip r b) (ap (λ v. get_or v (r / 2) false) (vals-append env [] t u) ∙
+    vals-keep env (vals env [] t) u (r / 2) (grind only (vals-length env [] t, h)))
+
+-- The value of the row just added.
+pub den-last : (env : Env) (t : List Node) (n : Node) (k : ℕ) → k ≡ length t →
+  den env (t ++ [ n ]) (k * 2) ≡ value env (vals env [] t) n
+den-last env t n k e =
+  let half : k * 2 / 2 ≡ k = grind in
+  let even : eqb (k * 2 % 2) 1 ≡ false = grind in
+  let long : length (vals env [] t) ≡ k = vals-length env [] t ∙ grind only e in
+  let none : k - length (vals env [] t) ≡ 0 = omega long in
+  let back : get_or (vals env [] t ++ [ value env (vals env [] t) n ]) k false ≡ value env (vals env [] t) n =
+    get_or-append_right (vals env [] t) [ value env (vals env [] t) n ] false k (omega long)
+      ∙ ap (λ i. get_or [ value env (vals env [] t) n ] i false) none in
+  ap (λ b. cond b (not (get_or (vals env [] (t ++ [ n ])) (k * 2 / 2) false)) (get_or (vals env [] (t ++ [ n ])) (k * 2 / 2) false)) even
+    ∙ ap (λ i. get_or (vals env [] (t ++ [ n ])) i false) half
+    ∙ ap (λ v. get_or v k false) (vals-append env [] t [ n ]) ∙ back
+
+-- A list splits at any of its rows.
+pub split : (t : List Node) (i : ℕ) (n : Node) → get_elem? t i ≡ Some n →
+  (a : List Node) × (b : List Node) × (t ≡ (a ++ [ n ]) ++ b) × (length a ≡ i)
+split [] i n h = absurd (grind h)
+split (x ∷ t) zero n h = ([], t, grind h, refl)
+split (x ∷ t) (suc i) n h =
+  let r = split t i n h in
+  (x ∷ r.0, r.1, ap (λ l. x ∷ l) r.2, ap suc r.3)
+
+pub row : (env : Env) (t : List Node) (i : ℕ) (n : Node) → get_elem? t i ≡ Some n →
+  n.lo / 2 < i → n.hi / 2 < i →
+  den env t (i * 2) ≡ cond (env n.var) (den env t n.hi) (den env t n.lo)
+row env t i n h lo hi =
+  let s = split t i n h in
+  let a = s.0 in let b = s.1 in
+  let t0 : t ≡ (a ++ [ n ]) ++ b = s.2 in
+  let size : length (a ++ [ n ]) ≡ i + 1 = grind (lengths, s.3) in
+  let cut : (r : ℕ) → r / 2 < i → den env t r ≡ den env a r = λ r small.
+    ap (λ l. den env l r) t0 ∙ ref-append env (a ++ [ n ]) b r (omega (size, small)) ∙
+      ref-append env a [ n ] r (omega (s.3, small)) in
+  let top : den env t (i * 2) ≡ value env (vals env [] a) n =
+    ap (λ l. den env l (i * 2)) t0 ∙
+      ref-append env (a ++ [ n ]) b (i * 2) (grind only size) ∙ den-last env a n i (sym s.3) in
+  top ∙ ap (λ v. cond (env n.var) v (den env a n.lo)) (sym (cut n.hi hi)) ∙
+    ap (λ v. cond (env n.var) (den env t n.hi) v) (sym (cut n.lo lo))
+
+pub zero-den : (env : Env) (t : List Node) → Table t → (den env t 0 ≡ false) × (den env t 1 ≡ true) × (0 < length t)
+zero-den env [] h = absurd (grind h.0)
+zero-den env (x ∷ t) h =
+  let e = vals-keep env [ value env [] x ] t 0 omega in
+  let z : value env [] x ≡ false = grind h.0 in
+  (e ∙ z, ap not (e ∙ z), omega)
+
+pub neg-half : (r : ℕ) → neg r / 2 ≡ r / 2
+neg-half r = grind
+
+pub neg-den : (env : Env) (t : List Node) (r : ℕ) → den env t (neg r) ≡ not (den env t r)
+neg-den env t r =
+  let h = neg-half r in
+  let odd : eqb (neg r % 2) 1 ≡ not (eqb (r % 2) 1) = grind in
+  ap (λ i. flip (neg r) (get_or (vals env [] t) i false)) h ∙
+    grind only odd
+
+pub ext-refl : (t : List Node) → Ext t t
+ext-refl t = (omega, λ r h env. refl)
+
+pub ext-trans : (t u v : List Node) → Ext t u → Ext u v → Ext t v
+ext-trans t u v p q = (omega (p.0, q.0),
+  λ r h env. q.1 r (omega (p.0, h)) env ∙ p.1 r h env)
+
+pub ext-push : (t : List Node) (n : Node) → Ext t (t ++ [ n ])
+ext-push t n = (grind lengths, λ r h env. ref-append env t [ n ] r h)
+
+pub memo-ext : (t u : List Node) (e : Entry) → Ext t u → Memo t e → Memo u e
+memo-ext t u e x m =
+  (omega (x.0, m.0), omega (x.0, m.1), omega (x.0, m.2),
+    λ env. x.1 e.r m.2 env ∙ m.3 env ∙
+      ap (λ v. v && den env t e.b) (sym (x.1 e.a m.0 env)) ∙ ap (λ v. den env u e.a && v) (sym (x.1 e.b m.1 env)))
+
+pub table-push : (t : List Node) (n : Node) → Table t → In t n.lo → In t n.hi → Table (t ++ [ n ])
+table-push t n h lo hi = (front t h.0,rows)
+  where
+    front : (l : List Node) → get_elem? l 0 ≡ Some (record { var = 0; lo = 0; hi = 0 }) →
+      get_elem? (l ++ [ n ]) 0 ≡ Some (record { var = 0; lo = 0; hi = 0 })
+    front [] e = absurd (grind e)
+    front (x ∷ l) e = e
+    find : (l : List Node) (i : ℕ) (m : Node) → get_elem? (l ++ [ n ]) i ≡ Some m →
+      (get_elem? l i ≡ Some m) ⊎ ((i ≡ length l) × (m ≡ n))
+    find [] zero m e = inr (refl,grind e)
+    find [] (suc i) m e = absurd (grind e)
+    find (x ∷ l) zero m e = inl e
+    find (x ∷ l) (suc i) m e = elim (find l i m e) [ inl a ↦ inl a | inr b ↦ inr (ap suc b.0,b.1) ]
+    rows : (i : ℕ) (m : Node) → 0 < i → get_elem? (t ++ [ n ]) i ≡ Some m → (m.lo / 2 < i) × (m.hi / 2 < i)
+    rows i m pos e = elim (find t i m e) [
+        inl old ↦ h.1 i m pos old
+      | inr new ↦ (grind only (new.0,new.1,lo),grind only (new.0,new.1,hi)) ]
+
+pub zero-row : Table [ record { var = 0; lo = 0; hi = 0 } ]
+zero-row = (refl,rows)
+  where
+    rows : (i : ℕ) (n : Node) → 0 < i →
+      get_elem? [ record { var = 0; lo = 0; hi = 0 } ] i ≡ Some n → (n.lo / 2 < i) × (n.hi / 2 < i)
+    rows zero n pos e = absurd omega
+    rows (suc i) n pos e = absurd (grind e)
+
+pub memo-start : (t : List Node) (e : Entry) → Table t → e ≡ record { a = 0; b = 0; r = 0 } → Memo t e
+memo-start t e h z =
+  let long = (zero-den (λ _. false) t h).2 in
+  (grind (z,long),grind (z,long),grind (z,long),
+    λ env. let f = (zero-den env t h).0 in
+      ap (λ i. den env t i) (ap (λ x. x.r) z) ∙ f ∙
+        ap (λ v. v && den env t e.b) (sym (ap (λ i. den env t i) (ap (λ x. x.a) z) ∙ f)))
+
+-- What is known of a pushed entry list.
+pub push-all : {A : Type 0} (P : A → Type 0) (l : List A) (x : A) →
+  ((k : ℕ) (e : A) → get_elem? l k ≡ Some e → P e) → P x →
+  (k : ℕ) (e : A) → get_elem? (l ++ [ x ]) k ≡ Some e → P e
+push-all P [] x old new zero e h = subst P (grind h) new
+push-all P [] x old new (suc k) e h = absurd (grind h)
+push-all P (y ∷ l) x old new zero e h = old 0 e h
+push-all P (y ∷ l) x old new (suc k) e h = push-all P l x (λ j. old (suc j)) new k e h
+
+pub set-all : {A : Type 0} (P : A → Type 0) (l : List A) (i : ℕ) (x : A) →
+  ((k : ℕ) (e : A) → get_elem? l k ≡ Some e → P e) → P x →
+  (k : ℕ) (e : A) → get_elem? (set l i x) k ≡ Some e → P e
+set-all P [] i x old new k e h = absurd (grind h)
+set-all P (y ∷ l) zero x old new zero e h = subst P (grind h) new
+set-all P (y ∷ l) zero x old new (suc k) e h = old (suc k) e h
+set-all P (y ∷ l) (suc i) x old new zero e h = old 0 e h
+set-all P (y ∷ l) (suc i) x old new (suc k) e h = set-all P l i x (λ j. old (suc j)) new k e h
+
+pub inside : {A : Type 0} (l : List A) (i : ℕ) (x : A) → get_elem? l i ≡ Some x → i < length l
+inside [] i x h = absurd (grind h)
+inside (y ∷ l) zero x h = omega
+inside (y ∷ l) (suc i) x h = omega (inside l i x h)
+
+pub even-in : (i : ℕ) → i * 2 / 2 ≡ i
+even-in i = grind
+
+-- One step of the conjunction: split both sides on one variable.
+pub sides-den : (env : Env) (t : List Node) (r : ℕ) (n : Node) → Table t → 0 < r / 2 →
+  get_elem? t (r / 2) ≡ Some n →
+  let odd = eqb (r % 2) 1 in
+  den env t r ≡ cond (env n.var) (den env t (cond odd (neg n.hi) n.hi)) (den env t (cond odd (neg n.lo) n.lo))
+sides-den env t r n h pos at =
+  let small = h.1 (r / 2) n pos at in
+  let base = row env t (r / 2) n at small.0 small.1 in
+  let half = even-in (r / 2) in
+  let flat : den env t (r / 2 * 2) ≡ get_or (vals env [] t) (r / 2) false =
+    let e : eqb (r / 2 * 2 % 2) 1 ≡ false = grind in
+    ap (λ b. cond b (not (get_or (vals env [] t) (r / 2 * 2 / 2) false)) (get_or (vals env [] t) (r / 2 * 2 / 2) false)) e
+      ∙ ap (λ i. get_or (vals env [] t) i false) half in
+  pick (eqb (r % 2) 1) (env n.var) (get_or (vals env [] t) (r / 2) false) (sym flat ∙ base)
+  where
+    pick : (odd v g : Bool) → g ≡ cond v (den env t n.hi) (den env t n.lo) →
+      cond odd (not g) g ≡
+      cond v (den env t (cond odd (neg n.hi) n.hi)) (den env t (cond odd (neg n.lo) n.lo))
+    pick true true g e = ap not e ∙ sym (neg-den env t n.hi)
+    pick true false g e = ap not e ∙ sym (neg-den env t n.lo)
+    pick false true g e = e
+    pick false false g e = e
+
+pub both-zero : (t : List Node) (a b : ℕ) → Table t → (a ≡ 0) ⊎ (b ≡ 0) → Both t 0 a b
+both-zero t a b h (inl z) env = let f = (zero-den env t h).0 in
+  f ∙ ap (λ v. v && den env t b) (sym (ap (λ i. den env t i) z ∙ f))
+both-zero t a b h (inr z) env = let f = (zero-den env t h).0 in
+  let g : den env t b ≡ false = ap (λ i. den env t i) z ∙ f in
+  f ∙ grind only g
+
+pub both-left : (t : List Node) (a b : ℕ) → Table t → a ≡ 1 → Both t b a b
+both-left t a b h z env =
+  ap (λ v. v && den env t b) (sym (ap (λ i. den env t i) z ∙ (zero-den env t h).1))
+
+pub both-right : (t : List Node) (a b : ℕ) → Table t → b ≡ 1 → Both t a a b
+both-right t a b h z env =
+  let g : den env t b ≡ true = ap (λ i. den env t i) z ∙ (zero-den env t h).1 in grind only g
+
+pub both-clash : (t : List Node) (a b : ℕ) → Table t → (a ≡ b → ⊥) → a / 2 ≡ b / 2 → Both t 0 a b
+both-clash t a b h apart same env =
+  let odd : eqb (a % 2) 1 ≡ not (eqb (b % 2) 1) = grind in
+  let one : den env t a ≡ not (den env t b) =
+    ap (λ i. flip a (get_or (vals env [] t) i false)) same ∙ grind only odd in
+  (zero-den env t h).0 ∙ grind only one
+
+pub sides-split : (t : List Node) (r : ℕ) (n : Node) → Table t → 2 ≤ r →
+  get_elem? t (r / 2) ≡ Some n → let odd = eqb (r % 2) 1 in
+  Split t r n.var (cond odd (neg n.lo) n.lo) (cond odd (neg n.hi) n.hi)
+sides-split t r n h big at env = sides-den env t r n h (grind only big) at
+
+pub ok-push : (m : Bdd) (n : Node) (hs ks : List ℕ) → Ok m → In m.nodes n.lo → In m.nodes n.hi →
+  length ks ≡ length m.next + 1 →
+  Ok (record { nodes = m.nodes ++ [ n ]; heads = hs; next = ks; memo = m.memo })
+ok-push m n hs ks h lo hi len =
+  (table-push m.nodes n h.0 lo hi,grind (lengths,len,h.1),
+   λ k e at. memo-ext m.nodes (m.nodes ++ [ n ]) e (ext-push m.nodes n) (h.2 k e at))
+
+pub push-branch : (env : Env) (t : List Node) (n : Node) (i : ℕ) → i ≡ length t →
+  In t n.lo → In t n.hi →
+  den env (t ++ [ n ]) (i * 2) ≡ cond (env n.var) (den env (t ++ [ n ]) n.hi) (den env (t ++ [ n ]) n.lo)
+push-branch env t n i e lo hi =
+  den-last env t n i e ∙
+    ap (λ v. cond (env n.var) v (den env t n.lo)) (sym (ref-append env t [ n ] n.hi hi)) ∙
+    ap (λ v. cond (env n.var) (den env (t ++ [ n ]) n.hi) v) (sym (ref-append env t [ n ] n.lo lo))

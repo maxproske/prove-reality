@@ -1,0 +1,115 @@
+-- All high-clock rows and keepers follow from one calculation. The
+-- only potentially partial operation is an unrecognized ALU request.
+-- Every existing solution survives even that case. A valid preceding
+-- selector state suffices for totality and is propagated by the step.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, refl, inl, inr, ◌≡◌, ◌⊎◌
+from std.Path use ap, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use Chip, live, Net
+from Rattle.unified.specs.Lemmas.EngineUnion use switches, bus
+from Rattle.unified.specs.Lemmas.EngineUnified use Priority
+from Rattle.dragster.crate.proofs.KeeperCore use Site
+from Rattle.dragster.crate.proofs.KeeperAcquire use Compact
+from Rattle.dragster.crate.proofs.PrechargeLoads use Loads
+from Rattle.dragster.crate.proofs.CpuSlice use view, Dark, original, masked
+from Rattle.dragster.crate.proofs.CpuSchedule use Local, Solved, solve, valid, restore
+from Rattle.dragster.crate.proofs.CpuPair use join, local, On, first, second, both, apart
+from Rattle.dragster.crate.proofs.CpuSheet use closed
+from Rattle.dragster.crate.proofs.CpuHigh use
+  depends, apply, independent, accept, disabled, self, region, Local as Part
+from Rattle.dragster.crate.proofs.CpuHighEdge use
+  Outside, running, full, phase, chip as previous
+from Rattle.dragster.crate.proofs.HighWarm use
+  direct, alu, off, group, deps, rank, height, limit, valid as checked
+from Rattle.dragster.crate.proofs.AluControl use members, Group, depends as operands
+from Rattle.dragster.crate.proofs.AluDecode use Rest, Request, Decoded, decode
+from Rattle.dragster.crate.proofs.AluStage use held
+from Rattle.dragster.crate.proofs.AluRunning use
+  apply as carry, independent as reduced, computed, fixed as retain
+from Rattle.dragster.crate.proofs.AluCheck use valid as matches, verify
+
+abbrev net : Net
+net = view switches off
+
+abbrev pub driver : Wire → Wire → Wire → Wire
+driver v x = join direct (apply true v x) (carry x)
+
+abbrev pub build : Wire → Wire → Wire
+build v x = solve net 1725 rank limit group (driver v x) true v x
+
+pub deps-ok : (v x : Wire) → Local group deps (driver v x)
+deps-ok v x =
+  local direct alu depends operands (apply true v x) (carry x)
+    (independent true v x) (reduced x)
+
+pub solution : (v x : Wire) → Solved net rank group (driver v x) true v x (build v x)
+solution v x =
+  valid net 1725 rank height limit group deps (driver v x) true v x (closed off)
+    checked.0 (deps-ok v x)
+
+pub free : (v x : Wire) (i : ℕ) → live (switches i).0 ≡ false → build v x i ≡ x i
+free v x i pin = (solution v x).1 i (checked.1.2 i pin)
+
+pub local-high : (v x : Wire) → x 1171 ≡ true → Part true v (build v x)
+local-high v x hi =
+  accept true v x (build v x) (free v x 1171 refl ∙ hi)
+    (first direct alu (apply true v x) (carry x) (build v x) (solution v x).0)
+
+pub dark : (v x : Wire) → x 1171 ≡ true → Dark off (build v x)
+dark v x hi = disabled true v (build v x) (free v x 1171 refl ∙ hi) (local-high v x hi)
+
+pub ordinary : (v x : Wire) → x 1171 ≡ true →
+  (i : ℕ) → alu i ≡ false → Site v (build v x) i
+ordinary v x hi i away alive =
+  let split : (direct i ≡ true) ⊎ (direct i ≡ false) = grind_qf in
+  elim split [
+    inl inner ↦ (local-high v x hi i inner).0
+  | inr other ↦ original switches off v (build v x) (dark v x hi) i
+      ((solution v x).2 i (grind_qf only (other,away)) (checked.1.0 i alive)) ]
+
+pub rest : (v x : Wire) → x 1171 ≡ true → Rest v (build v x)
+rest v x hi i outside = ordinary v x hi i (grind_qf only outside)
+
+pub decoded : (v x : Wire) → x 1171 ≡ true → Decoded (build v x)
+decoded v x hi =
+  let clk = phase true v (build v x) (free v x 1171 refl ∙ hi) (local-high v x hi) in
+  decode v (build v x) (rest v x hi) clk.0 (dark v x hi 710 refl)
+
+pub activity : (v x : Wire) → On alu (carry x) (build v x)
+activity v x = second direct alu (apply true v x) (carry x) (build v x)
+  (apart direct members refl) (solution v x).0
+
+other : (v x : Wire) → x 1171 ≡ true → Group v (build v x) → Outside v (build v x)
+other v x hi good i away live =
+  let split : (alu i ≡ true) ⊎ (alu i ≡ false) = grind_qf in
+  elim split [
+    inl inner ↦ good i inner live
+  | inr outer ↦ ordinary v x hi i outer live ]
+
+pub checked-step : (v x : Wire) → x 1171 ≡ true → matches (build v x) ≡ true →
+  Chip switches v (build v x)
+checked-step v x hi ok =
+  running v (build v x) (free v x 1171 refl ∙ hi) (local-high v x hi)
+    (other v x hi (verify v (build v x) ok))
+
+pub total : (u v x : Wire) (flip : Bool) → x 1171 ≡ true → Rest u v → Request v →
+  let w = build v x in
+  Request w × Decoded w × Chip switches v w × Compact flip v w × Loads v w × Priority switches bus v w
+total u v x flip hi before request =
+  let w = build v x in let clk = free v x 1171 refl ∙ hi in
+  let low = dark v x hi 710 refl in let high = local-high v x hi in
+  let op = held u v w before (rest v x hi) low request in
+  let ext = other v x hi (computed x v w (activity v x) op) in
+  let all = full flip v w clk high ext in
+  (op,decoded v x hi,running v w clk high ext,all.0,all.1,all.2)
+
+pub fixed : (v w : Wire) → w 1171 ≡ true → Chip switches v w → build v w ≡ w
+fixed v w hi law =
+  let part : Part true v w = λ i has. (law.0 i (region i has).0,law.1 i) in
+  let shut = disabled true v w hi part in
+  let old = self true v w ∙ previous v w hi law in
+  let linked = both direct alu (apply true v w) (carry w) w
+    (λ i _. ap (λ (s : Wire). s i) old) (retain v w (λ i _. law.0 i)) in
+  restore net 1725 rank limit group (driver v w) true v w (closed off) linked
+    (λ i _ pos. masked switches off v w shut i (law.0 i (checked.1.1 i pos)))

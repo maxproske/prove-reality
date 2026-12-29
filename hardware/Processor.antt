@@ -1,5 +1,6 @@
 -- The processor runs on sampled input pads alone. No ROM, RAM,
 -- console bus or model instruction number is used to select a byte.
+pub from Rattle.coupled.specs.Lemmas.Processor use Pads, pin, Read, Log, Cursor, port, Valid
 from Prim.Native.Nat use zero, suc
 from RattleGenerated.Prelude use
   Bool, List, Option, None, Some, [], ◌∷◌, false, true, refl, ℕ, ◌≡◌,
@@ -20,39 +21,6 @@ from Rattle.dragster.crate.proofs.Ready use pads, pad-byte
 from Rattle.dragster.crate.proofs.Tia use Wire
 from Rattle.dragster.crate.proofs.StartupBus use Store, Output
 from Rattle.dragster.crate.proofs.Contact use events, tick
-
-abbrev pub Pads : Type 0
-Pads = ℕ → Wire
-
-abbrev pub pin : Pads → ℕ → Wire
-pin cpu t = cpu (6 * t + 3)
-
--- Each retry is a separate clock. RDY is sampled on reads, never
--- used to delay a write. Time is the count of completed clocks.
-abbrev pub Read : Pads → ℕ → ℕ → ℕ → Type 0
-Read cpu t wait a =
-  let v = pin cpu (t + wait + 1) in
-  ((j : ℕ) → j < wait → let h = pin cpu (t + j + 1) in
-    (h 1156 ≡ true) × (h 89 ≡ false)) ×
-  (v 1156 ≡ true) × (v 89 ≡ true) × (pads v ≡ a)
-
-abbrev pub Log : Type 0
-Log = List (ℕ × ℕ × Option ℕ)
-
-abbrev pub Cursor : Type 0
-Cursor = ℕ × Log
-
-abbrev pub port : Pads → (ℕ → ℕ) → Bus Cursor
-port cpu wait = record {
-  value = λ z _. pad-byte (pin cpu (z.0 + wait z.0 + 1));
-  after_read = λ z a. (z.0 + wait z.0 + 1, (z.0,a % 8192,None) ∷ z.1);
-  after_write = λ z a v. (z.0 + 1, (z.0,a % 8192,Some v) ∷ z.1);
-}
-
-abbrev pub Valid : Pads → (ℕ → ℕ) → Log → Type 0
-Valid cpu wait [] = true ≡ true
-Valid cpu wait ((t,a,None) ∷ xs) = Valid cpu wait xs × Read cpu t (wait t) a
-Valid cpu wait ((t,a,Some v) ∷ xs) = Valid cpu wait xs × Store (pin cpu (t + 1)) a v
 
 -- Local instruction refinement goal. B relates the live transistor
 -- state at a fetch boundary to the architectural registers. Load the
@@ -211,18 +179,26 @@ abbrev Last : Pads → Watch → Type 0
 Last cpu w = (a v : ℕ) (xs : History) → w.history ≡ Some (a,v) ∷ xs →
   Store (pin cpu w.console.beam.now) a v
 
-pub output : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
-  (c : Cpu) (d : Machine) → At sys c d → Total rom keys c d → Output rom keys c d cpu
-output rom keys cpu sys c d initial ok n a v xs hit sel =
-  let b = bus rom keys in let r = run Machine b n c d in let w = empty r.1 in
+-- The processor drives its pins for every destination, including RIOT.
+pub last-write : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) → At sys c d →
+  (a v : ℕ) (xs : History) → events rom keys c d ≡ Some (a,v) ∷ xs →
+  Store (pin cpu (step Machine (bus rom keys) c d).1.beam.now) a v
+last-write rom keys cpu sys c d at a v xs hit =
+  let b = bus rom keys in let w = empty d in
   let m = marked rom keys in let proj = marks rom keys in
   let monitor : Monitor m cpu (Last cpu) =
     (λ p i h read a v xs hit. grind_qf only hit,
      λ p i j h write a v xs hit. grind_qf only (write,hit)) in
-  let at = live rom keys cpu sys c d initial ok n in
-  let last = one rom keys cpu sys m proj (Last cpu) monitor r.0 w at (λ a v xs hit. grind_qf only hit) in
-  let eq = step-same Watch Machine m b (λ w. w.console) proj r.0 w in
+  let last = one rom keys cpu sys m proj (Last cpu) monitor c w at (λ a v xs hit. grind_qf only hit) in
+  let eq = step-same Watch Machine m b (λ w. w.console) proj c w in
   subst (λ z. Store (pin cpu z.beam.now) a v) (sym eq.1) (last.0 a v xs hit)
+
+pub output : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) → At sys c d → Total rom keys c d → Output rom keys c d cpu
+output rom keys cpu sys c d initial ok n a v xs hit sel =
+  let r = run Machine (bus rom keys) n c d in
+  last-write rom keys cpu sys r.0 r.1 (live rom keys cpu sys c d initial ok n) a v xs hit
 
 -- A reset proof can discharge a prefix separately. All later
 -- instructions use the very same physical time and console state.

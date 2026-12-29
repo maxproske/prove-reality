@@ -1,0 +1,65 @@
+-- The projection retains precisely the bits observed by the CPU step.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, [], ◌∷◌, true, false, not, cond, length, refl, inl, inr,
+  ℕ, ◌+◌, ◌*◌, ◌-◌, ◌%◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌, None, Some
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or
+from Rattle.engine.types use Node
+from Rattle.engine.specs use Env, den
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use step
+from Rattle.coupled.specs.Lemmas.Processor use Pads, port, Cursor, Log
+from Rattle.coupled.specs.Lemmas.FetchCycle use instant
+from Rattle.coupled.specs.Lemmas.Bound use Fine
+from Rattle.coupled.specs.Lemmas.EngineOne use n8, n13
+from Rattle.coupled.specs.Lemmas.EnginePrior use prior, back
+from Rattle.coupled.specs.Lemmas.EngineState use state, state-same
+from Rattle.coupled.specs.Lemmas.EngineCycle use adr, byt
+from Rattle.coupled.specs.Lemmas.EngineRegisters use rv
+from Rattle.coupled.specs.Lemmas.EngineSeed use operand
+from Rattle.coupled.specs.Lemmas.EngineLift use regs
+from Rattle.coupled.specs.Lemmas.EngineRoute use codes
+from Rattle.coupled.specs.Lemmas.EngineTrail use trace, kind
+from Rattle.universal.specs.Lemmas.EngineUniversal use Case, path
+from Rattle.unified.specs.Lemmas.EngineFits use address-zero, Pure
+
+pub record View : Type 0 where
+  pub byte : ℕ
+  pub n : ℕ
+  pub wr : ℕ → Bool
+  pub a : ℕ → List ℕ
+  pub d : ℕ → List ℕ
+  pub q : ℕ
+  pub next : List ℕ
+  pub after : List ℕ
+
+abbrev pub Values : (ℕ → Node) → Env → Env → Type 0
+Values nodes e f =
+  (f 0 ≡ false) × (f 1 ≡ true) ×
+  ((i : ℕ) → 0 < i → i < 6060 → let n = nodes i in
+    f (2 * i) ≡ cond (e n.var) (f n.hi) (f n.lo)) ×
+  ((i : ℕ) → i < 6060 → f (2 * i + 1) ≡ not (f (2 * i)))
+
+abbrev pub number : Env → List ℕ → ℕ
+number f xs = n13 (λ k. f (regs xs k))
+
+abbrev pub data8 : Env → List ℕ → ℕ
+data8 f xs = n8 (λ k. f (regs xs k))
+
+-- Slot zero in View has wr false and no stored address or data.
+-- The assembly proof recovers the address from prior and back.
+abbrev pub Match : Case → View → Env → Env → Type 0
+Match l v e f =
+  (l.byte ≡ v.byte) × (l.n ≡ v.n) × (0 < v.n) ×
+  (l.tab 0 ≡ prior) × (l.a 0 ≡ back) × (l.wr 0 ≡ false) ×
+  (den e (l.tab 1) l.q ≡ f v.q) ×
+  (adr e (l.tab 1) l.exit.addr ≡ number f v.next) ×
+  ((k : ℕ) → k < 54 → den e (l.tab 1) (regs l.exit.after k) ≡ f (regs v.after k)) ×
+  ((j : ℕ) → 0 < j → j < v.n →
+    (l.wr j ≡ v.wr j) × (adr e (l.tab j) (l.a j) ≡ number f (v.a j)) ×
+    (v.wr j ≡ true → byt e (l.tab j) (l.d j) ≡ data8 f (v.d j)))
+
+abbrev pub Projection : (ℕ → Case) → (ℕ → View) → (ℕ → Node) → Type 0
+Projection cases views nodes = (e : Env) → (f : Env) × Values nodes e f ×
+  ((j : ℕ) → j < 190 → Match (cases j) (views j) e f)

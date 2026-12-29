@@ -1,0 +1,43 @@
+-- Sign characterisation of ADC/SBC overflow in cpu/specs/Ops.antt.
+-- The arbitrary-offset version is false (e.g. a=127, b=255, off=31
+-- overflows although a and b have opposite signs), so the additive
+-- statement is split into the binary case (off < 2) and the decimal
+-- high-nibble case (a, b multiples of 16, off < 32).
+from RattleGenerated.Prelude use
+  Bool, false, leb, not, pos, true, ℕ, ℤ,
+  ◌%◌, ◌&&◌, ◌||◌, ◌+◌, ◌-◌, ◌+ℤ◌, ◌-ℤ◌, ◌<◌, ◌≡◌, ◌/◌, ◌*◌
+from Rattle.cpu.specs.Ops use fits, signed
+
+abbrev pub add-sign : ℕ → ℕ → ℕ → Bool
+add-sign a b r =
+  (leb 128 a && leb 128 b && not (leb 128 r))
+    || (not (leb 128 a) && not (leb 128 b) && leb 128 r)
+
+abbrev pub sub-sign : ℕ → ℕ → ℕ → Bool
+sub-sign a b r =
+  (leb 128 a && not (leb 128 b) && not (leb 128 r))
+    || (not (leb 128 a) && leb 128 b && leb 128 r)
+
+pub adc-binary-sign : (a b off : ℕ) → a < 256 → b < 256 → off < 2 →
+  not (fits (signed a +ℤ signed b +ℤ pos off)) ≡ add-sign a b ((a + b + off) % 256)
+adc-binary-sign a b off ha hb hoff = grind_qf (ha, hb, hoff)
+
+pub adc-decimal-sign : (a b off : ℕ) → a < 256 → b < 256 → off < 32 →
+  a % 16 ≡ 0 → b % 16 ≡ 0 →
+  not (fits (signed a +ℤ signed b +ℤ pos off)) ≡ add-sign a b ((a + b + off) % 256)
+adc-decimal-sign a b off ha hb hoff ha16 hb16 = grind_qf (ha, hb, hoff, ha16, hb16)
+
+-- The exact term in adc_decimal: a/16*16 and b/16*16 are multiples of 16
+-- below 256, so the decimal statement above applies with off < 32.
+pub adc-decimal-high-sign : (a b off : ℕ) → a < 256 → b < 256 → off < 32 →
+  not (fits (signed (a / 16 * 16) +ℤ signed (b / 16 * 16) +ℤ pos off))
+    ≡ add-sign (a / 16 * 16) (b / 16 * 16)
+        (((a / 16 * 16) + (b / 16 * 16) + off) % 256)
+adc-decimal-high-sign a b off ha hb hoff =
+  adc-decimal-sign (a / 16 * 16) (b / 16 * 16) off
+    (omega only ha) (omega only hb) hoff (omega only ha) (omega only hb)
+
+pub sbc-sign : (a b borrow : ℕ) → a < 256 → b < 256 → borrow < 2 →
+  not (fits (signed a -ℤ signed b -ℤ pos borrow))
+    ≡ sub-sign a b ((a + 256 - b - borrow) % 256)
+sbc-sign a b borrow ha hb hborrow = grind_qf (ha, hb, hborrow)

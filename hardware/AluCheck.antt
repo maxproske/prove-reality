@@ -1,0 +1,105 @@
+-- Even a selector pattern which the PLA never emits can have a
+-- fixed point at power-on. Decide the literal pulled-site equations
+-- on the supplied seed before changing any isolated control plate.
+from RattleGenerated.Prelude use
+  ℕ, List, Bool, true, false, not, eqb, cond, [], refl, inl, inr,
+  ◌≡◌, ◌⊎◌, ◌∷◌, ◌&&◌
+from std.Path use ap, subst
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use Row, live, inside, Low, Joined
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.OverflowNet use empty
+from Rattle.dragster.crate.proofs.OverflowGate use Every, lookup
+from Rattle.dragster.crate.proofs.CpuFlood use Bounded, hit, witness, reaches
+from Rattle.dragster.crate.proofs.AluBuild use members, Group
+
+finite : Bounded switches 1725
+finite i hi = ap (λ (s : Row). s.0) (empty i hi)
+
+abbrev Driven : ℕ → Type 0
+Driven i = (live (switches i).0 ≡ true) × ((switches i).1 ≡ true)
+
+pub driven : (i : ℕ) → inside i members ≡ true → Driven i
+driven = lookup Driven members proofs
+  where
+    proofs : Every Driven members
+    proofs = ((refl,refl),((refl,refl),((refl,refl),((refl,refl),
+      ((refl,refl),((refl,refl),((refl,refl),((refl,refl),
+      ((refl,refl),((refl,refl),((refl,refl),((refl,refl),
+      ((refl,refl),((refl,refl),((refl,refl),((refl,refl),
+      ((refl,refl),((refl,refl),((refl,refl),((refl,refl),
+      ((refl,refl),((refl,refl),((refl,refl),((refl,refl),
+      ((refl,refl),((refl,refl),((refl,refl),((refl,refl),
+      ((refl,refl),((refl,refl),((refl,refl),((refl,refl),
+      ((refl,refl),((refl,refl),((refl,refl),((refl,refl),
+      ((refl,refl),((refl,refl),((refl,refl),((refl,refl),
+      ((refl,refl),((refl,refl),((refl,refl),((refl,refl),
+      ((refl,refl),((refl,refl),((refl,refl),((refl,refl),
+      ((refl,refl),((refl,refl),((refl,refl),((refl,refl),
+      ((refl,refl),((refl,refl),((refl,refl),((refl,refl),
+      ((refl,refl),((refl,refl),((refl,refl),((refl,refl),
+      ((refl,refl),((refl,refl),((refl,refl),((refl,refl),refl))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+
+pub voltage : Wire → Wire
+voltage w = hit switches w (eqb 558) 1725
+
+down : (w : Wire) (i : ℕ) → voltage w i ≡ true → Low switches w i
+unfolding voltage
+down w i lit =
+  let h = witness switches w (eqb 558) 1725 i lit in
+  subst (Joined switches w i)
+    (grind only h.2) h.1
+
+ground : (w : Wire) (i : ℕ) → Low switches w i → voltage w i ≡ true
+unfolding voltage
+ground w i p = reaches switches w (eqb 558) 1725 i finite (558,p,refl)
+
+abbrev same : Bool → Bool → Bool
+same a b = cond a b (not b)
+
+abbrev check : Wire → List ℕ → Bool
+check w [] = true
+check w (i ∷ is) = same (w i) (not (voltage w i)) && check w is
+
+abbrev pub valid : Wire → Bool
+valid w = check w members
+
+read : (w : Wire) (is : List ℕ) → check w is ≡ true →
+  (i : ℕ) → inside i is ≡ true → w i ≡ not (voltage w i)
+read w [] ok i bad = absurd (grind_qf only bad)
+read w (j ∷ is) ok i hit =
+  let cases : (eqb i j ≡ true) ⊎ (inside i is ≡ true) = grind_qf only hit in
+  elim cases [
+    inl here ↦
+      subst (λ k. w k ≡ not (voltage w k)) (let p : j ≡ i = grind only here in p)
+        (grind_qf only ok)
+  | inr tail ↦ read w is (grind_qf only ok) i tail ]
+
+write : (w : Wire) (is : List ℕ) →
+  ((i : ℕ) → inside i is ≡ true → w i ≡ not (voltage w i)) → check w is ≡ true
+write w [] h = refl
+write w (i ∷ is) h =
+  let first = h i (grind_qf) in
+  let tail = write w is (λ j hit. h j (grind_qf only hit)) in
+  grind_qf only (first,tail)
+
+pub verify : (v w : Wire) → valid w ≡ true → Group v w
+verify v w ok i here _ =
+  let h = read w members ok i here in let pull = (driven i here).1 in
+  let cases : (voltage w i ≡ true) ⊎ (voltage w i ≡ false) = grind_qf in
+  elim cases [
+    inl low ↦ inl (down w i low,grind_qf only (h,low))
+  | inr off ↦ inr (inl (λ p. absurd (grind_qf only (off,ground w i p)),
+      (i,([],refl),pull),grind_qf only (h,off))) ]
+
+pub previous : (v w : Wire) → Group v w → valid w ≡ true
+previous v w h =
+  write w members (λ i here.
+    let row = driven i here in
+    elim (h i here row.0) [
+      inl low ↦ grind_qf only (low.1,ground w i low.0)
+    | inr other ↦ elim other [
+        inl high ↦
+          let bad : voltage w i ≡ true → ⊥ = λ lit. high.0 (down w i lit) in
+          grind_qf only (high.2,bad)
+      | inr idle ↦ absurd (idle.1 (i,([],refl),row.1)) ] ])

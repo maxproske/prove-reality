@@ -1,0 +1,86 @@
+-- Conditional branches. The sign and the low-byte carry determine
+-- whether the discarded read on the old page is needed.
+from RattleGenerated.Prelude use
+  Bool, true, false, not, cond, eqb, leb, refl, ℕ,
+  ◌+◌, ◌%◌, ◌/◌, ◌≡◌, ◌<◌, ◌&&◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.engine.specs use Env
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use word, low, high, ahead, jump, target, After
+from Rattle.coupled.specs.Lemmas.Processor use Pads, Cursor, port
+from Rattle.coupled.specs.Lemmas.FetchCycle use instant
+from Rattle.pure.specs.Lemmas.EngineArithmetic use Bits, ripple, total
+from Rattle.pure.specs.Lemmas.EngineRipple use carry8
+from Rattle.pure.specs.Lemmas.EngineByte use n8-lt256
+from Rattle.pure.specs.Lemmas.EngineSplit use n16-lt65536, n16-mod256
+from Rattle.coupled.specs.Lemmas.EngineOne use n8, n16, xor
+from Rattle.pure.specs.Lemmas.EngineStepView use Outcome
+from Rattle.packet.specs.Lemmas.EngineView use View
+from Rattle.pure.specs.Lemmas.EngineIndexed use test
+from Rattle.pure.specs.Lemmas.EngineWord use is-negative
+from Rattle.pure.specs.Lemmas.EngineBranch use sign-extend, target-form, target-same-page, sign-extend-n16
+from Rattle.pure.specs.Lemmas.EngineCompute use plus-word
+
+pub branch-address : (a b : Bits) (p d : ℕ) → n16 a ≡ p → n8 b ≡ d →
+  n16 (total a (sign-extend b) false) ≡ target p d
+branch-address a b p d s t =
+  plus-word a (sign-extend b) p (cond (leb 128 d) (65280 + d) d) s
+    (sign-extend-n16 b ∙ ap (λ k. cond (leb 128 k) (65280 + k) k) t)
+  ∙ sym (target-form p d (omega only (s,n16-lt65536 a)) (omega only (t,n8-lt256 b)))
+
+abbrev pub same : Bits → Bits → Bool
+same a b = not (xor (b 7) (ripple a b false 8))
+
+abbrev pub matches : ℕ → ℕ → Bool
+matches p d = eqb (high (target p d)) (high p)
+
+pub branch-page : (a b : Bits) (p d : ℕ) → n16 a ≡ p → n8 b ≡ d → same a b ≡ matches p d
+branch-page a b p d s t =
+  let r : n8 a ≡ p % 256 = sym (n16-mod256 a) ∙ ap (λ x. x % 256) s in
+  let z : n8 a + n8 b + 0 ≡ p % 256 + d = omega only (r,t) in
+  let carry = carry8 a b false ∙ ap (leb 256) z in
+  ap (λ y. not (xor y (ripple a b false 8))) (is-negative b d t)
+    ∙ ap (λ y. not (xor (leb 128 d) y)) carry
+    ∙ sym (target-same-page p d (omega only (s,n16-lt65536 a)) (omega only (t,n8-lt256 b)))
+    ∙ swap (high p) (high (target p d))
+  where
+    swap : (x y : ℕ) → eqb x y ≡ eqb y x
+    swap x y = grind
+
+abbrev pub route : Bool → Bool → Bool → Bool → Bool
+route true page taken-bit same-page = taken-bit && test page same-page
+route false page taken-bit same-page = not taken-bit
+
+abbrev pub turn : Pads → Cpu → Cursor → ℕ → ℕ → Bool → Bool → After Cursor
+turn cpu c b p d taken-bit page =
+  let m = port cpu instant in let to = target p d in
+  cond taken-bit
+    (cond page
+      (record { cpu = jump c to; bus = m.after_read b p; cycles = 3 })
+      (record { cpu = jump c to; bus = m.after_read (m.after_read b p) (word (low to) (high p)); cycles = 4 }))
+    (record { cpu = jump c p; bus = b; cycles = 2 })
+
+split : (go page taken-bit same-page : Bool) (P : Bool → Bool → Type 0) → (P false page → P false same-page) →
+  route go page taken-bit same-page ≡ true → P go page → P taken-bit same-page
+    -- In the untaken case the output is independent of the page.
+split false page taken-bit same-page P skip ok h =
+  let off : taken-bit ≡ false = grind_qf only ok in
+  subst (λ b. P b same-page) (sym off) (skip h)
+split true true taken-bit same-page P skip ok h =
+  let y : taken-bit ≡ true = grind_qf only ok in
+  let s : same-page ≡ true = grind_qf only ok in
+  subst (λ b. P b same-page) (sym y) (subst (P true) (sym s) h)
+split true false taken-bit same-page P skip ok h =
+  let y : taken-bit ≡ true = grind_qf only ok in
+  let s : same-page ≡ false = grind_qf only ok in
+  subst (λ b. P b same-page) (sym y) (subst (P true) (sym s) h)
+
+pub turn-done : (v : View) (f : Env) (cpu : Pads) (t : ℕ) (c : Cpu) (b : Cursor)
+  (p d : ℕ) (go page y s actual : Bool) →
+  f v.q ≡ route go page y s → y ≡ actual → s ≡ matches p d → f v.q ≡ true →
+  Outcome v f c t (turn cpu c b p d go page) →
+  Outcome v f c t (turn cpu c b p d actual (matches p d))
+turn-done v f cpu t c b p d go page y s actual gate a h g =
+  let good = gate ∙ ap (λ z. route go page z s) a ∙ ap (route go page actual) h in
+  split go page actual (matches p d)
+    (λ x u. Outcome v f c t (turn cpu c b p d x u)) (λ x. x) (sym good ∙ g)

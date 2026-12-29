@@ -9,7 +9,9 @@ from std.Path use ap, sym, subst, fun_ext, ◌∙◌
 from Rattle.dragster.crate.proofs.ReceiverLock use Stream, lines, edge, unique
 from Rattle.dragster.crate.proofs.Composite use
   Signal, Pulses, sync, mask, score, mix, Channel, Timing, Visible, separate as discriminate
-from Rattle.dragster.crate.proofs.Filter use Bounds, output, beam as channel
+from Rattle.dragster.crate.proofs.Filter use Bounds, output
+from Rattle.dragster.crate.proofs.FilterMargin use Marked, bounded, channel
+from Rattle.dragster.crate.proofs.Composite use ideal
 from Rattle.dragster.crate.proofs.Graphics use Wire, asNat, SyncDecode, SyncLatch, reduceSyncLatch,
   SyncDriver, syncOut, Net, high
 from Rattle.dragster.crate.proofs.Scan use readout
@@ -1034,6 +1036,46 @@ Reception s w a start =
   Timing s w × Locked a start × Channel w z ×
   ((Blank z × (reading a n ≡ None)) ⊎ Visible z)
 
+pub acquire-at : (rom : List ℕ) (keys : Controllers) (c : Cpu) (d : Machine) (j n x : ℕ)
+  (lane : Lane rom keys c d j n x) (beam cpu : ℕ → Wire) (gain noise : Stream) →
+  Bound rom → c.pc ≡ vector rom → Wired c → DelayCode rom →
+  Running beam → Cable beam cpu → Transfer beam cpu →
+  let h = lane.0 in let b = bus rom keys in let s = run Machine b j c d in
+  let a = car s.1.ram x in
+  (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
+  let entry = run Machine b (h.0.3 clean over).0 s.0 s.1 in
+  let o = release entry.1.beam in
+  let hist = (run (Observed Machine) (tap Machine b) 151 entry.0 (empty entry.1)).1.history in
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  let cfg = setup beam first (distance first o) in
+  let signal = output (λ k. mix (beam k)) gain noise in
+  Marked beam gain noise o → Outputs cpu o hist → Scans cfg → Horizontal cfg → Vertical beam cpu o →
+  Reception cfg (slice beam o) signal (6 * o) ×
+  (6 * o + 3648 < 6 * (run Machine b (j + n) c d).1.beam.now)
+acquire-at rom keys c d j n x lane beam cpu gain noise bound reset wired code clk cable pins
+    clean over limits outputs raster gates cells =
+  let h = lane.0 in let b = bus rom keys in let s = run Machine b j c d in
+  let view = h.0.3 clean over in let entry = run Machine b view.0 s.0 s.1 in
+  let o = release entry.1.beam in
+  let hist = (run (Observed Machine) (tap Machine b) 151 entry.0 (empty entry.1)).1.history in
+  let image = (view.2.4 beam).1 in
+  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
+  let cfg = setup beam first (distance first o) in let w = slice beam o in
+  let a = output (λ k. mix (beam k)) gain noise in
+  let phase = release-phase rom keys c d code j n x h clean over in
+  let count = (room rom keys c d bound reset wired code j n x h clean over).1 phase in
+  let link : (y : ℕ) → w y ≡ scan cfg (suc (cfg.n + y)) =
+    λ y. fun_ext (λ t. ap beam (omega only count.1)) in
+  let valid = slots cpu o hist image.3 image.4 outputs cells.2 in
+  let pads = vertical beam cpu o (omega only count.1) clk cable pins cells valid in
+  let time = timing cfg w count.0 raster gates link pads in
+  let marker = pulses cfg w (lines (λ i. mix (beam i)) (6 * o)) raster link time (ideal w) in
+  let ch = channel beam gain noise (6 * o) (limits marker) in
+  let locked = lock a (6 * o) (pulses cfg w (lines a (6 * o)) raster link time ch) in
+  let through = transfer w a (6 * o) ch in
+  ((time,locked,through,inspect a (6 * o + 3648)),
+   omega only (lane.2 clean over).0)
+
 pub acquire : (rom : List ℕ) (keys : Controllers) (c : Cpu) (d : Machine) (j n x : ℕ)
   (lane : Lane rom keys c d j n x) (beam cpu : ℕ → Wire) (gain noise : Stream) →
   Bound rom → c.pc ≡ vector rom → Wired c → DelayCode rom →
@@ -1050,25 +1092,8 @@ pub acquire : (rom : List ℕ) (keys : Controllers) (c : Cpu) (d : Machine) (j n
   Outputs cpu o hist → Scans cfg → Horizontal cfg → Vertical beam cpu o →
   Reception cfg (slice beam o) signal (6 * o) ×
   (6 * o + 3648 < 6 * (run Machine b (j + n) c d).1.beam.now)
-acquire rom keys c d j n x lane beam cpu gain noise bound reset wired code clk cable pins limits
-    clean over outputs raster gates cells =
-  let h = lane.0 in let b = bus rom keys in let s = run Machine b j c d in
-  let view = h.0.3 clean over in let entry = run Machine b view.0 s.0 s.1 in
-  let o = release entry.1.beam in
-  let hist = (run (Observed Machine) (tap Machine b) 151 entry.0 (empty entry.1)).1.history in
-  let image = (view.2.4 beam).1 in
-  let first = release (run Machine b (h.0.0.0 + 227) s.0 s.1).1.beam in
-  let cfg = setup beam first (distance first o) in let w = slice beam o in
-  let a = output (λ k. mix (beam k)) gain noise in
-  let phase = release-phase rom keys c d code j n x h clean over in
-  let count = (room rom keys c d bound reset wired code j n x h clean over).1 phase in
-  let link : (y : ℕ) → w y ≡ scan cfg (suc (cfg.n + y)) =
-    λ y. fun_ext (λ t. ap beam (omega only count.1)) in
-  let valid = slots cpu o hist image.3 image.4 outputs cells.2 in
-  let pads = vertical beam cpu o (omega only count.1) clk cable pins cells valid in
-  let time = timing cfg w count.0 raster gates link pads in
-  let ch = channel beam (6 * o) gain noise limits in
-  let locked = lock a (6 * o) (pulses cfg w (lines a (6 * o)) raster link time ch) in
-  let through = transfer w a (6 * o) ch in
-  ((time,locked,through,inspect a (6 * o + 3648)),
-   omega only (lane.2 clean over).0)
+acquire rom keys c d j n x lane beam cpu gain noise bound reset wired code clk cable pins limits clean over =
+  let s = run Machine (bus rom keys) j c d in
+  let o = release (run Machine (bus rom keys) (lane.0.0.3 clean over).0 s.0 s.1).1.beam in
+  acquire-at rom keys c d j n x lane beam cpu gain noise bound reset wired code clk cable pins
+    clean over (λ _. bounded beam gain noise (6 * o) limits)

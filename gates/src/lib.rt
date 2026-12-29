@@ -1,0 +1,123 @@
+//! Restrict each documented byte's guard to true, and the successor's
+//! care to the incoming care. Reject every unresolved case.
+#![targets("x86_64-linux")]
+
+use engine::{Bdd, Node, negate, support};
+use bridge::Cut;
+use fixed::CODES;
+ghost { from Rattle.engine.specs use Table, Ok as Valid };
+ghost { from Rattle.engine.specs.Support use Reads, on };
+ghost { from Rattle.bridge.specs use mask };
+ghost { from Rattle.guards.specs.Lemmas.EngineGuards use bit, child, Restricted, Guard, Guards, Details };
+
+#[total]
+fn table(m: &Bdd) -> bool
+    ensures { result ≡ true → Table m.now.nodes }
+{
+    if m.nodes.len() == 0 { return false; }
+    let z = m.nodes[0];
+    if z.var != 0 { return false; }
+    if z.lo != 0 { return false; }
+    if z.hi != 0 { return false; }
+    for i in 1..m.nodes.len() {
+        let n = m.nodes[i];
+        if n.lo / 2 >= i { return false; }
+        if n.hi / 2 >= i { return false; }
+    }
+    true
+}
+
+#[total]
+fn valid(m: &Bdd) -> bool
+    ensures { result ≡ true → Valid m.now }
+{
+    if !table(m) { return false; }
+    if m.nodes.len() == 0 { return false; }
+    if m.next.len() != m.nodes.len() { return false; }
+    for e in &m.memo {
+        if e.a != 0 { return false; }
+        if e.b != 0 { return false; }
+        if e.r != 0 { return false; }
+    }
+    true
+}
+
+#[total]
+fn branch(parent: usize, edge: usize) -> usize
+    ensures { result ≡ child parent edge }
+{
+    if parent % 2 == 1 { negate(edge) } else { edge }
+}
+
+#[total]
+fn pick(byte: usize, n: Node) -> usize
+    requires { 6 ≤ n.var × n.var < 14 }
+    ensures { result ≡ cond (bit byte n.var) n.hi n.lo }
+{
+    if (byte >> (n.var as usize - 6)) % 2 == 1 { n.hi } else { n.lo }
+}
+
+#[total]
+fn reduce(v: &[Node], byte: usize, x: usize, y: usize, fuel: usize) -> bool
+    ensures { result ≡ true → Restricted v.now byte x y }
+{
+    if x == y { return true; }
+    if fuel == 0 { return false; }
+    if x < 2 { return false; }
+    if x / 2 >= v.len() { return false; }
+    let n = v[x / 2];
+    if n.var >= 6 {
+        if n.var >= 14 { return false; }
+        return reduce(v, byte, branch(x, pick(byte, n)), y, fuel - 1);
+    }
+    if y < 2 { return false; }
+    if y / 2 >= v.len() { return false; }
+    let m = v[y / 2];
+    if n.var != m.var { return false; }
+    if !reduce(v, byte, branch(x, n.lo), branch(y, m.lo), fuel - 1) { return false; }
+    reduce(v, byte, branch(x, n.hi), branch(y, m.hi), fuel - 1)
+}
+
+#[total]
+fn route(v: &[Node], q: usize, care: usize, g: usize, byte: usize) -> bool
+    ensures { result ≡ true → Guard v.now q care g byte }
+{
+    if g / 2 >= v.len() { return false; }
+    if !reduce(v, byte, g, 1, 9) { return false; }
+    reduce(v, byte, care, q, 9)
+}
+
+#[total]
+fn guards(v: &[Node], q: usize, care: usize, gs: &[usize], ops: &[usize]) -> bool
+    ensures { result ≡ true → Guards v.now q care gs.now ops.now (length ops.now) }
+{
+    if gs.len() != ops.len() { return false; }
+    for i in 0..ops.len() {
+        if !route(v, q, care, gs[i], ops[i]) { return false; }
+    }
+    true
+}
+
+#[total]
+fn quiet(m: &Bdd, roots: &[usize]) -> bool
+    requires ok { Valid m.now }
+    ensures { result ≡ true → Reads m.now.nodes [] roots.now (on mask) }
+{
+    let mask = [false, false, false, false, false, false, true, true, true, true, true, true, true, true];
+    support::clear(m, &[], roots, &mask)
+}
+
+#[total]
+pub fn verify(m: &Bdd, q: usize, x: &Cut) -> bool
+    ensures { result ≡ true → Details m.now.nodes q x.now }
+{
+    if !valid(m) { return false; }
+    if !quiet(m, &[q]) { return false; }
+    if x.addr.len() < 13 { return false; }
+    if !quiet(m, &x.addr) { return false; }
+    if x.after.len() < 54 { return false; }
+    if !quiet(m, &x.after) { return false; }
+    if !shape::read(&m.nodes, &x.data, 0) { return false; }
+    if x.care / 2 >= m.nodes.len() { return false; }
+    guards(&m.nodes, q, x.care, &x.guards, &CODES)
+}

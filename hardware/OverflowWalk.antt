@@ -1,0 +1,71 @@
+-- Transport the physical switch law, including both forms of charge
+-- retention, for every component outside the seven SO nodes.
+from RattleGenerated.Prelude use
+  List, true, false, [], ℕ, inl, inr, ◌≡◌, ◌∷◌
+from std.Path use subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.CpuConduction use
+  on, live, Walk, Joined, Low, High, Settled
+from Rattle.unified.specs.Lemmas.EngineUnion use switches, bus
+from Rattle.unified.specs.Lemmas.EngineUnified use Priority
+from Rattle.engine.specs.Law use precharge, terminal
+from Rattle.dragster.crate.proofs.OverflowPins use cleared
+from Rattle.dragster.crate.proofs.OverflowNet use Outside, Interface, same, wire, endpoint
+
+abbrev Equal : Wire → Wire → Type 0
+Equal a b = (i j : ℕ) → Outside i → on a j (switches i).0 false ≡ on b j (switches i).0 false
+
+walk : (a b : Wire) (i j : ℕ) (xs : List ℕ) → Equal a b → Outside i →
+  Walk switches a i j xs → Outside j × Walk switches b i j xs
+walk a b i j [] equal out path =
+  (subst Outside path out,path)
+walk a b i j (h ∷ hs) equal out path =
+  let rest = walk a b h j hs equal (endpoint a i h out path.0) path.1 in
+  (rest.0,(sym (equal i h out) ∙ path.0,rest.1))
+
+transfer : (a b : Wire) (i j : ℕ) → Equal a b → Outside i →
+  Joined switches a i j → Outside j × Joined switches b i j
+transfer a b i j equal out path =
+  let moved = walk a b i j path.0 equal out path.1 in (moved.0,(path.0,moved.1))
+
+forward : (w : Wire) → Interface w → Equal w (cleared w)
+forward w h i j o = sym (wire w i j h o)
+
+backward : (w : Wire) → Interface w → Equal (cleared w) w
+backward w h i j o = wire w i j h o
+
+raise : (a b : Wire) (i : ℕ) → Equal a b → Outside i → High switches a i → High switches b i
+raise a b i E out up = (up.0,(transfer a b i up.0 E out up.1).1,up.2)
+
+ground : (a b : Wire) (i : ℕ) → Equal a b → Outside i → Low switches a i → Low switches b i
+ground a b i E out down = (transfer a b i 558 E out down).1
+
+pub settled : (v w : Wire) (i : ℕ) → Interface w → Outside i →
+  Settled switches v w i → Settled switches (cleared v) (cleared w) i
+settled v w i h out (inl down) =
+  inl (ground w (cleared w) i (forward w h) out down.0,same w i out ∙ down.1)
+settled v w i h out (inr (inl up)) =
+  inr (inl (λ d. up.0 (ground (cleared w) w i (backward w h) out d),
+            raise w (cleared w) i (forward w h) out up.1,same w i out ∙ up.2))
+settled v w i h out (inr (inr rest)) =
+  inr (inr (λ d. rest.0 (ground (cleared w) w i (backward w h) out d),
+    λ u. rest.1 (raise (cleared w) w i (backward w h) out u),
+    λ level uniform. same w i out ∙ rest.2 level (λ j path.
+       let moved = transfer w (cleared w) i j (forward w h) out path in
+       let p = uniform j moved.1 in (p.0,sym (same v j moved.0) ∙ p.1))))
+
+pub priority : (v w : Wire) (i : ℕ) → Interface w → Outside i →
+  Priority switches bus v w → live (switches i).0 ≡ true →
+  (Low switches (cleared w) i → ⊥) → (High switches (cleared w) i → ⊥) →
+  (m : ℕ) → Joined switches (cleared w) i m → bus m ≡ true → precharge m ≡ true →
+  ((j : ℕ) → Joined switches (cleared w) i j → terminal j ≡ true) →
+  ((j : ℕ) → Joined switches (cleared w) i j → bus j ≡ true →
+    ((switches j).2 ≡ true) × (cleared v j ≡ true)) → cleared w i ≡ true
+priority v w i h out rule exists low high m path big trigger only-terminals uniform =
+  same w i out ∙ rule i exists (λ d. low (ground w (cleared w) i (forward w h) out d))
+    (λ u. high (raise w (cleared w) i (forward w h) out u))
+    m (transfer (cleared w) w i m (backward w h) out path).1 big trigger
+    (λ j walk. only-terminals j (transfer w (cleared w) i j (forward w h) out walk).1)
+    (λ j walk heavy.
+       let moved = transfer w (cleared w) i j (forward w h) out walk in
+       let p = uniform j moved.1 heavy in (p.0,sym (same v j moved.0) ∙ p.1))

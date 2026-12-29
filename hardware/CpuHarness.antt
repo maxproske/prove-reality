@@ -1,0 +1,88 @@
+-- Every CPU sample settles and has the seven input connections.
+-- The data pads have no board input obligation on an output cycle.
+-- Thus even the temporary history before the read response is wired,
+-- and suffices to establish the oscillator phase.
+from RattleGenerated.Prelude use ℕ, List, true, refl, ◌≡◌, ◌+◌, ◌<◌, ◌≤◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.physical.specs.Lemmas.CpuSilicon use switches as raw
+from Rattle.physical.specs.Lemmas.CpuConduction use Chip
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip as Television
+from Rattle.dragster.crate.proofs.BoardNet use Wiring, transfer, traces, Fall
+from Rattle.dragster.crate.proofs.BoardOutput use write
+from Rattle.dragster.crate.proofs.BoardInput use cpu
+from Rattle.dragster.crate.proofs.BoardSocket use Board, positive
+from Rattle.dragster.crate.proofs.InputBoard use Every, lookup
+from Rattle.dragster.crate.proofs.ColdRun use Pulse
+from Rattle.dragster.crate.proofs.SocketCells use attach, on-write
+from Rattle.dragster.crate.proofs.ReleaseClock use effective, recognized
+from Rattle.dragster.crate.proofs.OscillatorPhase use Alternates, threshold
+from Rattle.dragster.crate.proofs.TiaBoard use mounted, television, prior
+from Rattle.dragster.crate.proofs.TiaPins use connected, fixed
+from Rattle.dragster.crate.proofs.CpuPilot use Source, Prior, release
+from Rattle.dragster.crate.proofs.KeeperAcquire use Acquisition
+from Rattle.dragster.crate.proofs.FirstPower use First
+from Rattle.dragster.crate.proofs.CpuRise use near, edge
+from Rattle.dragster.crate.proofs.CpuBoot use Active
+from Rattle.dragster.crate.proofs.ReadyClock use acquired, Locked
+from Rattle.dragster.crate.proofs.DataClock use Levels, levels
+
+pub before-read : (rom : List ℕ) (b p : Pads) (first : ℕ) →
+  Wiring b (attach rom p first) → Wiring b p
+before-read rom b p first h i n =
+  let P = transfer b p i in let x = h i in
+  let hold = λ (j : ℕ) (e : Fall p i) (ok : write (b (i + 1)) ≡ true).
+    on-write rom p first i j (grind_qf only (x 16 e,ok)) in
+  let rules : Every P traces =
+    (x 0,(x 1,(x 2,(x 3,(x 4,(x 5,(x 6,(x 7,
+    (x 8,(x 9,(x 10,(x 11,(x 12,(x 13,(x 14,(x 15,(x 16,
+    ((λ e ok. x 17 e ok ∙ hold 1005 e ok),
+    ((λ e ok. x 18 e ok ∙ hold 82 e ok),
+    ((λ e ok. x 19 e ok ∙ hold 945 e ok),
+    ((λ e ok. x 20 e ok ∙ hold 650 e ok),
+    ((λ e ok. x 21 e ok ∙ hold 1393 e ok),
+    ((λ e ok. x 22 e ok ∙ hold 175 e ok),
+    ((λ e ok. x 23 e ok ∙ hold 1591 e ok),
+    ((λ e ok. x 24 e ok ∙ hold 1349 e ok),
+    (x 25,refl)))))))))))))))))))))))))) in
+  lookup P traces tt rules n
+
+abbrev pub Live : Pads → Pads → Pads → ℕ → Type 0
+Live b x p r = ((k : ℕ) → Source b x p r k) × ((k : ℕ) → Chip raw (p k) (p k))
+
+abbrev pub Contacts : Pads → Pads → ℕ → Type 0
+Contacts v p r = Television v × Alternates v × Wiring v p × Pulse p r
+
+pub wired : (rom : List ℕ) (b x p : Pads) (delay : ℕ) →
+  let v = television b p in let r = release b p delay in
+  Live b x p r → Contacts v p r
+wired rom b x p delay h =
+  let v = television b p in let r = release b p delay in
+  let c = cpu v p r in let q = λ (u : Pads). attach rom u (effective u r + 42) in
+  let same = connected b p r (positive v delay) h.1 (λ i.
+    let a = h.0 i in (a.0,x i,a.1,a.2)) in
+  let m = mounted rom b p delay in
+  let hw = subst (λ u. Board rom v (q u) r) same m.1 in
+  (m.0,hw.0,before-read rom v p (effective p r + 42) hw.1,hw.2)
+
+pub old : (rom : List ℕ) (b p : Pads) (delay : ℕ) →
+  let r = threshold b + delay in
+  Board rom b p r → Television b → Acquisition p r →
+  (release b p delay ≡ r) × Prior b p (release b p delay)
+old rom b p delay board law cpu-law =
+  let eq = ap (λ t. threshold t + delay) (prior rom b p delay board law cpu-law).0 in
+  (eq,subst (Prior b p) (sym eq) (fixed rom b p delay board law cpu-law))
+
+pub awake : (b x p : Pads) (r : ℕ) →
+  Live b x p r → Pulse p r → Active p (effective p r) (edge r (recognized p r)) → First p
+awake b x p r h line cold k =
+  let t = effective p r in let bound = (near r (recognized p r)).0 in
+  (h.1 k,λ pos off.
+    let pin = sym (line k (omega only pos)) ∙ off in
+    let earlier : k < r = grind_qf only pin in
+    (cold k (omega only (earlier,bound))).0.1 pos off)
+
+pub clock : (b p : Pads) (r : ℕ) → threshold b ≤ r → Contacts b p r → First p →
+  Locked b × Levels b p
+clock b p r le h live =
+  (acquired b p r h.1 h.2 h.0 le h.3 live,levels b p h.0 h.2 live)

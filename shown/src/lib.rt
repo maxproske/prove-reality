@@ -1,0 +1,68 @@
+//! Check every observable reference from one raw lane against its CPU view.
+#![targets("x86_64-linux")]
+
+use engine::Node;
+use lane::{Sheet, Clock};
+ghost { from Rattle.packet.specs.Lemmas.EngineProjection use Ref };
+ghost { from Rattle.layout.specs.Lemmas.EngineDisplay use Span, Position, Following, Shown };
+
+#[total]
+fn hit(v: &[Node], ids: &[usize], r: usize, expected: usize) -> bool
+    ensures { result ≡ true → Ref v.now ids.now r expected }
+{
+    if r / 2 >= v.len() { return false; }
+    projected::maps(ids, r, expected)
+}
+
+#[total]
+fn span(v: &[Node], ids: &[usize], n: usize, xs: &[usize], row: &[usize], j: usize) -> bool
+    ensures { result ≡ true → Span v.now ids.now n xs.now row.now j }
+{
+    if n > 54 { return false; }
+    if j > 202 { return false; }
+    if xs.len() < n { return false; }
+    if row.len() < j + n { return false; }
+    for k in 0..n {
+        if !hit(v, ids, xs[k], row[j + k]) { return false; }
+    }
+    true
+}
+
+#[total]
+fn position(v: &[Node], ids: &[usize], c: &Clock, row: &[usize], j: usize) -> bool
+    ensures { result ≡ true → Position v.now ids.now c.now row.now j }
+{
+    if j >= row.len() { return false; }
+    if j > 180 { return false; }
+    if c.write != (row[j] == 1) { return false; }
+    if !span(v, ids, 13, &c.addr, row, j + 1) { return false; }
+    if !c.write { return true; }
+    span(v, ids, 8, &c.data, row, j + 14)
+}
+
+#[total]
+fn following(v: &[Node], ids: &[usize], t: &Sheet, row: &[usize]) -> bool
+    ensures { result ≡ true → Following v.now ids.now t.now row.now (length t.now.later) }
+{
+    if t.later.len() > 5 { return false; }
+    for i in 0..t.later.len() {
+        if !position(v, ids, &t.later[i], row, 70 + 22 * (i + 1)) { return false; }
+    }
+    true
+}
+
+#[total]
+pub fn verify(v: &[Node], ids: &[usize], t: &Sheet, row: &[usize]) -> bool
+    ensures { result ≡ true → Shown v.now ids.now t.now row.now }
+{
+    if row.len() != 202 { return false; }
+    if t.byte != row[0] { return false; }
+    if t.later.len() > 5 { return false; }
+    if t.later.len() + 2 != row[1] { return false; }
+    if !hit(v, ids, t.q, row[2]) { return false; }
+    if !span(v, ids, 13, &t.exit.addr, row, 3) { return false; }
+    if !span(v, ids, 54, &t.exit.after, row, 16) { return false; }
+    if row[70] != 0 { return false; }
+    if !span(v, ids, 13, &t.a1, row, 71) { return false; }
+    following(v, ids, t, row)
+}

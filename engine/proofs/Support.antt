@@ -1,0 +1,354 @@
+-- The sweep of support.rt, and what its answer is good for. No goal is
+-- cited here, so the native kit checks every line.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+  Bool, List, Option, Some, [], ◌∷◌, true, false, cond, eqb, ltb, not, length, refl, inl, inr, ℕ,
+  ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or, get_elem?, set, length-set, get_or-set_same, get_or-set-ne, get_or-eq_default
+from Rattle.engine.types use Node, settle-Pair
+from Rattle.engine.specs use Env, flip, vals, den, In, Table
+from Rattle.engine.specs.Settle use any, pair, Covers, Pairs
+from Rattle.engine.specs.Support use
+  on, touch, Grows, Closed, Quiet, Swept, Hit, Hits, Roots, Clear, Reads
+from Rattle.engine.crate.proofs.Table use zero-den, row, inside
+from Rattle.engine.crate.proofs.Spread use item, set-at
+
+-- ---- One mark
+
+pub touch-length : (x : List Bool) (i : ℕ) → length (touch x i) ≡ length x
+touch-length x i = pick (ltb i (length x))
+  where
+    pick : (b : Bool) → length (cond b (set x i true) x) ≡ length x
+    pick true = length-set x i true
+    pick false = refl
+
+pub touch-hit : (x : List Bool) (i : ℕ) → i < length x → on (touch x i) i ≡ true
+touch-hit x i lt =
+  let e : ltb i (length x) ≡ true = grind only lt in
+  ap (λ (b : Bool). on (cond b (set x i true) x) i) e ∙ get_or-set_same x i true false lt
+
+pub touch-grows : (x : List Bool) (i : ℕ) → Grows x (touch x i)
+touch-grows x i k h = pick (ltb i (length x)) refl
+  where
+    pick : (b : Bool) → ltb i (length x) ≡ b → on (cond b (set x i true) x) k ≡ true
+    pick true e = grind only (set-at x i k true false (grind only e),h)
+    pick false e = h
+
+-- A mark changes nothing above it.
+pub touch-above : (x : List Bool) (i k : ℕ) → i < k → on (touch x i) k ≡ on x k
+touch-above x i k lt = pick (ltb i (length x))
+  where
+    pick : (b : Bool) → on (cond b (set x i true) x) k ≡ on x k
+    pick true = get_or-set-ne x i k true false (λ e. absurd (omega only (e,lt)))
+    pick false = refl
+
+pub grows-refl : (x : List Bool) → Grows x x
+grows-refl x i h = h
+
+pub grows-trans : (x y z : List Bool) → Grows x y → Grows y z → Grows x z
+grows-trans x y z a b i h = b i (a i h)
+
+-- ---- The sweep
+
+-- Above the table nothing is owed.
+pub swept-top : (t : List Node) (mark late : ℕ → Bool) (i : ℕ) → length t ≤ i → Swept t mark late i
+swept-top t mark late i top j n le at on = absurd (omega only (top,le,inside t j n at))
+
+-- A row without a mark owes nothing.
+pub swept-skip : (t : List Node) (x : List Bool) (late : ℕ → Bool) (i : ℕ) → on x i ≡ false →
+  Swept t (on x) late (i + 1) → Swept t (on x) late i
+swept-skip t x late i off old j n le at mj =
+  let split : (j ≡ i) ⊎ (i + 1 ≤ j) = omega only le in
+  elim split [
+    inl same ↦ absurd (grind only (same,off,mj))
+  | inr above ↦ old j n above at mj ]
+
+-- A row on a variable that is not late, once the two rows it points
+-- at are marked. They are not above it, so no finished row changes.
+pub swept-mark : (t : List Node) (x : List Bool) (late : ℕ → Bool) (i : ℕ) (n : Node) →
+  get_elem? t i ≡ Some n → late n.var ≡ false → n.lo / 2 ≤ i → n.hi / 2 ≤ i → i < length x →
+  Swept t (on x) late (i + 1) → Swept t (on (touch (touch x (n.lo / 2)) (n.hi / 2))) late i
+swept-mark t x late i n at off lo hi len old j m le aj mj =
+  let y = touch x (n.lo / 2) in let z = touch y (n.hi / 2) in
+  let ly : length y ≡ length x = touch-length x (n.lo / 2) in
+  let g1 : Grows x y = touch-grows x (n.lo / 2) in
+  let g2 : Grows y z = touch-grows y (n.hi / 2) in
+  let split : (j ≡ i) ⊎ (i + 1 ≤ j) = omega only le in
+  elim split [
+    inl same ↦
+      let nm : n ≡ m = grind only (same,at,aj) in
+      subst (λ (q : Node). (on z (q.lo / 2) ≡ true) × (on z (q.hi / 2) ≡ true) × (late q.var ≡ false)) nm
+        (g2 (n.lo / 2) (touch-hit x (n.lo / 2) (omega only (lo,len))),
+         touch-hit y (n.hi / 2) (omega only (hi,len,ly)),off)
+  | inr above ↦
+      let back : on x j ≡ true =
+        sym (touch-above x (n.lo / 2) j (omega only (lo,above))) ∙
+        sym (touch-above y (n.hi / 2) j (omega only (hi,above))) ∙ mj in
+      let r = old j m above aj back in
+      (g2 (m.lo / 2) (g1 (m.lo / 2) r.0),g2 (m.hi / 2) (g1 (m.hi / 2) r.1),r.2) ]
+
+-- At the bottom the marked rows are closed and quiet.
+pub swept-held : (t : List Node) (mark late : ℕ → Bool) → Swept t mark late 0 →
+  Closed t mark × Quiet t mark late
+swept-held t mark late s =
+  (λ i n at on. let r = s i n omega at on in (r.0,r.1),
+   λ i n at on. (s i n omega at on).2)
+
+-- ---- The references that are marked before the sweep
+
+pub hit-grows : (t : List Node) (x y : List Bool) (r : ℕ) → Grows x y → Hit t (on x) r → Hit t (on y) r
+hit-grows t x y r g h = (h.0,g (r / 2) h.1)
+
+-- A reference whose row the table has is a hit once it is marked.
+pub hit-new : (t : List Node) (x : List Bool) (r : ℕ) → length x ≡ length t →
+  ltb (r / 2) (length x) ≡ true → Hit t (on (touch x (r / 2))) r
+hit-new t x r len lt =
+  let small : r / 2 < length x = grind only lt in
+  (omega only (small,len),touch-hit x (r / 2) small)
+
+-- The marks before any pair: row 0, which every constant names.
+pub hits-start : (t : List Node) (w : List settle-Pair) (x y : List Bool) → length x ≡ length t →
+  y ≡ touch x 0 → ltb 0 (length x) ≡ true →
+  (length y ≡ length t) × (on y 0 ≡ true) × Hits t w (on y) 0
+hits-start t w x y len is lt =
+  let small : 0 < length x = grind only lt in
+  subst (λ (l : List Bool). (length l ≡ length t) × (on l 0 ≡ true) × Hits t w (on l) 0) (sym is)
+    (touch-length x 0 ∙ len,touch-hit x 0 small,λ j lt. absurd (omega only lt))
+
+-- One more pair of the cover.
+pub hits-step : (t : List Node) (w : List settle-Pair) (x y z : List Bool) (k : ℕ) (p : settle-Pair) →
+  get_elem? w k ≡ Some p → length x ≡ length t → on x 0 ≡ true →
+  y ≡ touch x (p.zero / 2) → ltb (p.zero / 2) (length x) ≡ true →
+  z ≡ touch y (p.one / 2) → ltb (p.one / 2) (length y) ≡ true →
+  Hits t w (on x) k →
+  (length z ≡ length t) × (on z 0 ≡ true) × Hits t w (on z) (k + 1)
+hits-step t w x y z k p at len base isy lty isz ltz old =
+  let u = touch x (p.zero / 2) in let v = touch u (p.one / 2) in
+  let lu : length u ≡ length t = touch-length x (p.zero / 2) ∙ len in
+  let g1 : Grows x u = touch-grows x (p.zero / 2) in
+  let g2 : Grows u v = touch-grows u (p.one / 2) in
+  let ltu : ltb (p.one / 2) (length u) ≡ true = subst (λ (l : List Bool). ltb (p.one / 2) (length l) ≡ true) isy ltz in
+  let same : pair w k ≡ p = item w k any p at in
+  let new : Hit t (on v) p.zero × Hit t (on v) p.one =
+    (hit-grows t u v p.zero g2 (hit-new t x p.zero len lty),hit-new t u p.one lu ltu) in
+  let all : Hits t w (on v) (k + 1) = λ j lt.
+    let split : (j < k) ⊎ (j ≡ k) = omega only lt in
+    elim split [
+      inl prev ↦ let o = old j prev in
+        (hit-grows t u v (pair w j).zero g2 (hit-grows t x u (pair w j).zero g1 o.0),
+         hit-grows t u v (pair w j).one g2 (hit-grows t x u (pair w j).one g1 o.1))
+    | inr last ↦ subst (λ (q : settle-Pair). Hit t (on v) q.zero × Hit t (on v) q.one)
+        (sym (ap (λ (i : ℕ). pair w i) last ∙ same)) new ] in
+  let end : z ≡ v = isz ∙ ap (λ (l : List Bool). touch l (p.one / 2)) isy in
+  subst (λ (l : List Bool). (length l ≡ length t) × (on l 0 ≡ true) × Hits t w (on l) (k + 1)) (sym end)
+    (touch-length u (p.one / 2) ∙ lu,g2 0 (g1 0 base),all)
+
+pub hits-grow : (t : List Node) (w : List settle-Pair) (x y : List Bool) (k : ℕ) → Grows x y →
+  Hits t w (on x) k → Hits t w (on y) k
+hits-grow t w x y k g h j lt =
+  (hit-grows t x y (pair w j).zero g (h j lt).0,hit-grows t x y (pair w j).one g (h j lt).1)
+
+pub roots-grow : (t : List Node) (roots : List ℕ) (x y : List Bool) (k : ℕ) → Grows x y →
+  Roots t roots (on x) k → Roots t roots (on y) k
+roots-grow t roots x y k g h j lt = hit-grows t x y (get_or roots j 0) g (h j lt)
+
+pub roots-start : (t : List Node) (roots : List ℕ) (mark : ℕ → Bool) → Roots t roots mark 0
+roots-start t roots mark j lt = absurd (omega only lt)
+
+-- One more of the listed references. The cover's marks stay.
+pub roots-step : (t : List Node) (w : List settle-Pair) (roots : List ℕ) (x y : List Bool) (j r : ℕ) →
+  get_elem? roots j ≡ Some r → length x ≡ length t → on x 0 ≡ true →
+  y ≡ touch x (r / 2) → ltb (r / 2) (length x) ≡ true →
+  Hits t w (on x) (length w) → Roots t roots (on x) j →
+  (length y ≡ length t) × (on y 0 ≡ true) × Hits t w (on y) (length w) × Roots t roots (on y) (j + 1)
+roots-step t w roots x y j r at len base is lt hits old =
+  let u = touch x (r / 2) in
+  let g : Grows x u = touch-grows x (r / 2) in
+  let same : get_or roots j 0 ≡ r = item roots j 0 r at in
+  let all : Roots t roots (on u) (j + 1) = λ i small.
+    let split : (i < j) ⊎ (i ≡ j) = omega only small in
+    elim split [
+      inl prev ↦ hit-grows t x u (get_or roots i 0) g (old i prev)
+    | inr last ↦ subst (Hit t (on u)) (sym (ap (λ (q : ℕ). get_or roots q 0) last ∙ same))
+        (hit-new t x r len lt) ] in
+  subst (λ (l : List Bool). (length l ≡ length t) × (on l 0 ≡ true) × Hits t w (on l) (length w) ×
+      Roots t roots (on l) (j + 1)) (sym is)
+    (touch-length x (r / 2) ∙ len,g 0 base,hits-grow t w x u (length w) g hits,all)
+
+-- ---- The answer
+
+-- Marks x before the sweep and y after it. Past the end of the cover
+-- a pair is two constants, and they name row 0.
+pub reads-of : (t : List Node) (w : List settle-Pair) (roots : List ℕ) (x y : List Bool) (late : ℕ → Bool) →
+  Table t → on x 0 ≡ true → Hits t w (on x) (length w) → Roots t roots (on x) (length roots) →
+  Grows x y → Closed t (on y) × Quiet t (on y) late → Reads t w roots late
+reads-of t w roots x y late tab base hits rs g held =
+  let pos : 0 < length t = (zero-den (λ (v : ℕ). false) t tab).2 in
+  let zero : on y 0 ≡ true = g 0 base in
+  let each : (n : ℕ) → Hit t (on y) (pair w n).zero × Hit t (on y) (pair w n).one = λ n.
+    let split : (n < length w) ⊎ (length w ≤ n) = omega in
+    elim split [
+      inl small ↦ hits-grow t w x y (length w) g hits n small
+    | inr past ↦
+        let none : pair w n ≡ any = get_or-eq_default w any past in
+        subst (λ (q : settle-Pair). Hit t (on y) q.zero × Hit t (on y) q.one) (sym none)
+          ((omega only pos,zero),(omega only pos,zero)) ] in
+  (on y,tab,λ n. ((each n).0.0,(each n).1.0),held.0,held.1,λ n. ((each n).0.1,(each n).1.1),
+   roots-grow t roots x y (length roots) g rs)
+
+pub reads-clear : (t : List Node) (w : List settle-Pair) (roots : List ℕ) (late : ℕ → Bool) →
+  Reads t w roots late → Clear t w late
+reads-clear t w roots late r = (r.0,r.1,r.2,r.3,r.4,r.5)
+
+-- Fewer late variables ask for less.
+pub clear-less : (t : List Node) (w : List settle-Pair) (late big : ℕ → Bool) →
+  ((x : ℕ) → late x ≡ true → big x ≡ true) → Clear t w big → Clear t w late
+clear-less t w late big sub c =
+  (c.0,c.1,c.2,c.3,λ i n at on. grind only (sub n.var,c.4 i n at on),c.5)
+
+pub reads-less : (t : List Node) (w : List settle-Pair) (roots : List ℕ) (late big : ℕ → Bool) →
+  ((x : ℕ) → late x ≡ true → big x ≡ true) → Reads t w roots big → Reads t w roots late
+reads-less t w roots late big sub c =
+  (c.0,c.1,c.2,c.3,λ i n at on. grind only (sub n.var,c.4 i n at on),c.5,c.6)
+
+-- ---- What a closed quiet set is good for
+
+even-val : (env : Env) (t : List Node) (i : ℕ) →
+  den env t (i * 2) ≡ get_or (vals env [] t) i false
+even-val env t i =
+  let half : i * 2 / 2 ≡ i = grind in
+  let even : eqb (i * 2 % 2) 1 ≡ false = grind in
+  ap (λ b. cond b (not (get_or (vals env [] t) (i * 2 / 2) false))
+      (get_or (vals env [] t) (i * 2 / 2) false)) even
+    ∙ ap (λ j. get_or (vals env [] t) j false) half
+
+lookup : (t : List Node) (i : ℕ) → i < length t → (n : Node) × (get_elem? t i ≡ Some n)
+lookup [] i lt = absurd (grind lt)
+lookup (x ∷ t) zero lt = (x,refl)
+lookup (x ∷ t) (suc i) lt = lookup t i (grind lt)
+
+-- Two environments that agree on the variables of the marked rows.
+abbrev pub Alike : List Node → (ℕ → Bool) → Env → Env → Type 0
+Alike t mark env other = (i : ℕ) (n : Node) → get_elem? t i ≡ Some n → mark i ≡ true →
+  env n.var ≡ other n.var
+
+marked : (t : List Node) (mark : ℕ → Bool) (env other : Env) → Table t → Closed t mark →
+  Alike t mark env other → (k i : ℕ) → i < k → i < length t → mark i ≡ true →
+  get_or (vals env [] t) i false ≡ get_or (vals other [] t) i false
+marked t mark env other tab closed alike zero i lt len on = absurd (omega only lt)
+marked t mark env other tab closed alike (suc k) zero lt len on =
+  (zero-den env t tab).0 ∙ sym (zero-den other t tab).0
+marked t mark env other tab closed alike (suc k) (suc j) lt len on =
+  let nd = lookup t (suc j) len in
+  let n = nd.0 in
+  let low = tab.1 (suc j) n omega nd.1 in
+  let cl = closed (suc j) n nd.1 on in
+  let glo = marked t mark env other tab closed alike k (n.lo / 2)
+    (omega only (low.0,lt)) (omega only (low.0,len)) cl.0 in
+  let ghi = marked t mark env other tab closed alike k (n.hi / 2)
+    (omega only (low.1,lt)) (omega only (low.1,len)) cl.1 in
+  let dlo : den env t n.lo ≡ den other t n.lo = ap (λ (b : Bool). flip n.lo b) glo in
+  let dhi : den env t n.hi ≡ den other t n.hi = ap (λ (b : Bool). flip n.hi b) ghi in
+  sym (even-val env t (suc j)) ∙ row env t (suc j) n nd.1 low.0 low.1 ∙
+    ap (λ (b : Bool). cond b (den env t n.hi) (den env t n.lo)) (alike (suc j) n nd.1 on) ∙
+    ap (λ (b : Bool). cond (other n.var) b (den env t n.lo)) dhi ∙
+    ap (λ (b : Bool). cond (other n.var) (den other t n.hi) b) dlo ∙
+    sym (row other t (suc j) n nd.1 low.0 low.1) ∙ even-val other t (suc j)
+
+-- A reference whose row is marked has one value under both.
+pub den-marked : (t : List Node) (mark : ℕ → Bool) (env other : Env) → Table t → Closed t mark →
+  Alike t mark env other → (r : ℕ) → In t r → mark (r / 2) ≡ true → den env t r ≡ den other t r
+den-marked t mark env other tab closed alike r inside on =
+  ap (λ (b : Bool). flip r b)
+    (marked t mark env other tab closed alike (r / 2 + 1) (r / 2) omega inside on)
+
+-- Environments that differ only on late variables are alike on a quiet set.
+pub quiet-alike : (t : List Node) (mark late : ℕ → Bool) (env other : Env) → Quiet t mark late →
+  ((x : ℕ) → late x ≡ false → env x ≡ other x) → Alike t mark env other
+quiet-alike t mark late env other quiet same i n at on = same n.var (quiet i n at on)
+
+-- A clear cover allows the same samples however the late variables
+-- are chosen. With other = patch late new env this is dragster's
+-- clear-covers, and with late = fresh it is what Apart was asked for,
+-- of the rows that the cover reads and of no other row.
+pub clear-same : (t : List Node) (w : List settle-Pair) (late : ℕ → Bool) → Clear t w late →
+  (env other : Env) → ((x : ℕ) → late x ≡ false → env x ≡ other x) →
+  (y : ℕ → Bool) → Covers env t w y → Covers other t w y
+clear-same t w late c env other same y cover n = pick (y n) (cover n)
+  where
+    alike : Alike t c.0 env other
+    alike = quiet-alike t c.0 late env other c.4 same
+    pick : (b : Bool) → den env t (cond b (pair w n).one (pair w n).zero) ≡ true →
+      den other t (cond b (pair w n).one (pair w n).zero) ≡ true
+    pick true g = sym (den-marked t c.0 env other c.1 c.3 alike (pair w n).one (c.2 n).1 (c.5 n).1) ∙ g
+    pick false g = sym (den-marked t c.0 env other c.1 c.3 alike (pair w n).zero (c.2 n).0 (c.5 n).0) ∙ g
+
+-- The listed references keep their values too: a care, an address,
+-- the registers of a template.
+pub reads-same : (t : List Node) (w : List settle-Pair) (roots : List ℕ) (late : ℕ → Bool) →
+  Reads t w roots late → (env other : Env) → ((x : ℕ) → late x ≡ false → env x ≡ other x) →
+  (k : ℕ) → k < length roots → den env t (get_or roots k 0) ≡ den other t (get_or roots k 0)
+reads-same t w roots late c env other same k lt =
+  den-marked t c.0 env other c.1 c.3 (quiet-alike t c.0 late env other c.4 same)
+    (get_or roots k 0) (c.6 k lt).0 (c.6 k lt).1
+
+-- ---- The goals of support.rt, each from the facts it has
+
+-- root, where the table has the row and where it does not.
+pub root-then : (x y : List Bool) (i n : ℕ) → n ≡ length x → i < n → y ≡ set x i true →
+  (y ≡ touch x i) × (true ≡ ltb i (length x))
+root-then x y i n len lt is =
+  let e : ltb i (length x) ≡ true = grind only (len,lt) in
+  (is ∙ ap (λ (b : Bool). cond b (set x i true) x) (sym e),sym e)
+
+pub root-else : (x y : List Bool) (i n : ℕ) → n ≡ length x → n ≤ i → y ≡ x →
+  (y ≡ touch x i) × (false ≡ ltb i (length x))
+root-else x y i n len ge is =
+  let e : ltb i (length x) ≡ false = grind only (len,ge) in
+  (is ∙ ap (λ (b : Bool). cond b (set x i true) x) (sym e),sym e)
+
+-- visit, where it leaves the marks alone.
+pub visit-same : (x y : List Bool) → y ≡ x → (length y ≡ length x) × Grows x y
+visit-same x y is = (ap length is,subst (Grows x) (sym is) (grows-refl x))
+
+pub visit-skip : (t : List Node) (x y : List Bool) (late : ℕ → Bool) (i : ℕ) → y ≡ x →
+  on x i ≡ false → Swept t (on x) late (i + 1) → Swept t (on y) late i
+visit-skip t x y late i is off old =
+  subst (λ (l : List Bool). Swept t (on l) late i) (sym is) (swept-skip t x late i off old)
+
+-- visit, at a marked row that passed its three tests.
+pub visit-mark : (t : List Node) (x y z : List Bool) (late : ℕ → Bool) (i : ℕ) (n : Node) →
+  get_elem? t i ≡ Some n → late n.var ≡ false → n.lo / 2 ≤ i → n.hi / 2 ≤ i →
+  length x ≡ length t → y ≡ touch x (n.lo / 2) → z ≡ touch y (n.hi / 2) →
+  Swept t (on x) late (i + 1) →
+  (length z ≡ length x) × Grows x z × Swept t (on z) late i
+visit-mark t x y z late i n at off lo hi len isy isz old =
+  let u = touch x (n.lo / 2) in let v = touch u (n.hi / 2) in
+  let end : z ≡ v = isz ∙ ap (λ (l : List Bool). touch l (n.hi / 2)) isy in
+  let small : i < length x = omega only (len,inside t i n at) in
+  subst (λ (l : List Bool). (length l ≡ length x) × Grows x l × Swept t (on l) late i) (sym end)
+    (touch-length u (n.hi / 2) ∙ touch-length x (n.lo / 2),
+     grows-trans x u v (touch-grows x (n.lo / 2)) (touch-grows u (n.hi / 2)),
+     swept-mark t x late i n at off lo hi small old)
+
+-- close: one more row, and the end.
+pub close-next : (t : List Node) (x y z : List Bool) (late : ℕ → Bool) (i : ℕ) →
+  length y ≡ length t → Grows x y → length z ≡ length y → Grows y z → Swept t (on z) late i →
+  (length z ≡ length t) × Grows x z × Swept t (on z) late i
+close-next t x y z late i len g lz gz s = (lz ∙ len,grows-trans x y z g gz,s)
+
+pub close-end : (t : List Node) (y : List Bool) (late : ℕ → Bool) (i : ℕ) → i ≡ 0 →
+  Swept t (on y) late i → Closed t (on y) × Quiet t (on y) late
+close-end t y late i none s = swept-held t (on y) late (subst (Swept t (on y) late) none s)
+
+-- clear: the cover is done when k is its length.
+pub hits-all : (t : List Node) (w : List settle-Pair) (x : List Bool) (k : ℕ) → k ≡ length w →
+  Hits t w (on x) k → Hits t w (on x) (length w)
+hits-all t w x k full h = subst (Hits t w (on x)) full h
+
+pub clear-end : (t : List Node) (w : List settle-Pair) (roots : List ℕ) (x y : List Bool) (late : ℕ → Bool)
+  (j : ℕ) → Table t → j ≡ length roots → on x 0 ≡ true → Hits t w (on x) (length w) →
+  Roots t roots (on x) j → Grows x y → Closed t (on y) × Quiet t (on y) late → Reads t w roots late
+clear-end t w roots x y late j tab full base hits rs g held =
+  reads-of t w roots x y late tab base hits (subst (Roots t roots (on x)) full rs) g held

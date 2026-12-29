@@ -1,0 +1,108 @@
+-- Generic numeric composition of bit functions: joining bytes and
+-- splitting words and bytes into halves.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, true, false, cond, ltb, refl, ℕ,
+  ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌^◌, ◌≡◌, ◌<◌
+from std.Path use ap, ◌∙◌
+from native.Nat use pow-suc
+from Rattle.coupled.specs.Lemmas.EngineOne use b1, val, n8, n16, n16-val, val-lt
+from Rattle.pure.specs.Lemmas.EngineArithmetic use Bits
+
+abbrev pub join : Bits → Bits → Bits
+join a b i = cond (ltb i 8) (a i) (b (i - 8))
+
+wtc : (b : Bool) (k : ℕ) → cond b k 0 ≡ b1 b * k
+wtc true k = omega
+wtc false k = omega
+
+pub n8-val : (f : Bits) → n8 f ≡ val f 8
+n8-val f = omega (wtc (f 0) 1,wtc (f 1) 2,wtc (f 2) 4,wtc (f 3) 8,wtc (f 4) 16,wtc (f 5) 32,wtc (f 6) 64,wtc (f 7) 128)
+
+-- The generic split of val at m: the low m bits plus the rest shifted.
+pub pow-add : (m n : ℕ) → 2 ^ (m + n) ≡ 2 ^ m * 2 ^ n
+pow-add m zero = grind
+pow-add m (suc n) = grind only (pow-suc 2 (m + n),pow-suc 2 n,pow-add m n)
+
+pub val-split : (f : Bits) (m n : ℕ) → val f (m + n) ≡ val f m + 2 ^ m * val (λ i. f (m + i)) n
+val-split f m zero = grind
+val-split f m (suc n) = grind only (pow-add m n,pow-suc 2 (m + n),pow-suc 2 n,val-split f m n)
+
+
+pub val-split4 : (f : Bits) → val f 8 ≡ val f 4 + 16 * val (λ i. f (4 + i)) 4
+val-split4 f = val-split f 4 4
+
+pub val-split8 : (f : Bits) → val f 16 ≡ val f 8 + 256 * val (λ i. f (8 + i)) 8
+val-split8 f = val-split f 8 8
+
+pub ltb8-low : (i : ℕ) → i < 8 → ltb i 8 ≡ true
+ltb8-low i lt = grind only lt
+
+pub ltb8-high : (i : ℕ) → ltb (8 + i) 8 ≡ false
+ltb8-high i = grind
+
+pub join-low : (a b : Bits) (i : ℕ) → i < 8 → join a b i ≡ a i
+join-low a b i lt = pick (ltb i 8) (a i) (b (i - 8)) (ltb8-low i lt)
+  where
+    pick : (c : Bool) (x y : Bool) → c ≡ true → cond c x y ≡ x
+    pick true x y h = refl
+    pick false x y h = absurd (grind only h)
+
+pub join-high : (a b : Bits) (i : ℕ) → join a b (8 + i) ≡ b i
+join-high a b i = pick (ltb (8 + i) 8) (a (8 + i)) (b (8 + i - 8)) (ltb8-high i) (ap b omega)
+  where
+    pick : (c : Bool) (x y : Bool) → c ≡ false → y ≡ b i → cond c x y ≡ b i
+    pick true x y h e = absurd (grind only h)
+    pick false x y h e = e
+
+pub val-same : (f g : Bits) (n : ℕ) → ((b : ℕ) → b < n → f b ≡ g b) → val f n ≡ val g n
+val-same f g zero h = refl
+val-same f g (suc n) h =
+  ap (λ q. q + b1 (f n) * 2 ^ n) (val-same f g n (λ b lt. h b (omega only lt))) ∙
+    ap (λ q. val g n + b1 q * 2 ^ n) (h n omega)
+
+p4 : 2 ^ 4 ≡ 16
+p4 = refl
+
+p8 : 2 ^ 8 ≡ 256
+p8 = refl
+
+p16 : 2 ^ 16 ≡ 65536
+p16 = refl
+
+pub join-n16 : (a b : Bits) → n16 (join a b) ≡ n8 b * 256 + n8 a
+join-n16 a b = omega (n16-val (join a b),val-split8 (join a b),
+  val-same (join a b) a 8 (λ i lt. join-low a b i lt),
+  val-same (λ i. join a b (8 + i)) b 8 (λ i lt. join-high a b i),
+  n8-val a,n8-val b)
+
+pub n16-mod256 : (a : Bits) → (n16 a) % 256 ≡ n8 a
+n16-mod256 a = omega (n16-val a,val-split8 a,n8-val a,val-lt a 8,p8)
+
+pub n16-div256 : (a : Bits) → n16 a / 256 ≡ n8 (λ i. a (8 + i))
+n16-div256 a = omega (n16-val a,val-split8 a,n8-val (λ i. a (8 + i)),val-lt a 8,p8)
+
+pub n16-lt65536 : (a : Bits) → n16 a < 65536
+n16-lt65536 a = omega only (p16,n16-val a,val-lt a 16)
+
+pub n8-mod16 : (a : Bits) → n8 a % 16 ≡ val a 4
+n8-mod16 a = omega (n8-val a,val-split4 a,val-lt a 4,p4)
+
+pub n8-div16 : (a : Bits) → n8 a / 16 ≡ val (λ i. a (4 + i)) 4
+n8-div16 a = omega (n8-val a,val-split4 a,n8-val (λ i. a (4 + i)),val-lt a 4,p4)
+
+-- Shorter names, in the style of EngineOne.low13.
+pub n16-join : (a b : Bits) → n16 (join a b) ≡ n8 b * 256 + n8 a
+n16-join a b = join-n16 a b
+
+pub low8 : (a : Bits) → (n16 a) % 256 ≡ n8 a
+low8 a = n16-mod256 a
+
+pub high8 : (a : Bits) → n16 a / 256 ≡ n8 (λ i. a (8 + i))
+high8 a = n16-div256 a
+
+pub low4 : (a : Bits) → n8 a % 16 ≡ val a 4
+low4 a = n8-mod16 a
+
+pub high4 : (a : Bits) → n8 a / 16 ≡ val (λ i. a (4 + i)) 4
+high4 a = n8-div16 a

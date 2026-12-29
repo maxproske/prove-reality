@@ -1,0 +1,107 @@
+-- The release time is an external RES contact. No cartridge,
+-- instruction boundary, phase choice or acquisition time occurs here.
+from RattleGenerated.Prelude use
+  ℕ, true, false, refl, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌, inl, inr
+from std.Path use subst
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.FirstPower use First, Before, before
+from Rattle.dragster.crate.proofs.ResetSteps use Step, project as step
+from Rattle.dragster.crate.proofs.CpuConduction use Chip
+from Rattle.dragster.crate.proofs.CpuSilicon use switches as original
+from Rattle.engine.types use net-Net
+from Rattle.engine.specs.Law use Chip as Block
+from Rattle.coupled.specs.Lemmas.EngineCycle use Lawful
+from Rattle.unified.specs.Lemmas.EngineUnion use switches, extra, bus
+from Rattle.unified.specs.Lemmas.EngineUnified use
+  Powered, Priority, Packed, suffix, shrink, project
+from Rattle.dragster.crate.proofs.OverflowLaw use adjust
+from Rattle.dragster.crate.proofs.OverflowPins use changed
+from Rattle.dragster.crate.proofs.Supply use supplied, raised, chip, priority
+
+-- The switch graph is fixed. During reset only the observed holds
+-- are needed. The relationship between sample k, reset rise r and
+-- destination index t covers every possible release within a CPU
+-- cycle. No CPU execution, board timing or cartridge is used here.
+abbrev pub Silicon : Pads → ℕ → Type 0
+Silicon die r = (k : ℕ) →
+  let v = die (k - 1) in let w = die k in
+  (k < r + 36 → Before k v w) ×
+  (k < r + 36 → (t : ℕ) → 3 ≤ t → r + t ≤ k + 21 → k + 16 ≤ r + t → Step t v w) ×
+  (r + 36 ≤ k → Chip switches v w) ×
+  (r + 103 ≤ k → Priority switches bus v w)
+
+pub from-reset : (die : Pads) (r : ℕ) →
+  ((k : ℕ) → let v = die (k - 1) in let w = die k in
+    (k < r + 36 → Chip original v w) ×
+    (r + 36 ≤ k → Chip switches v w) ×
+    (r + 103 ≤ k → Priority switches bus v w)) → Silicon die r
+from-reset die r h k =
+  (λ le. before k (die (k - 1)) (die k) ((h k).0 le),
+   λ le t _ _ _. step t (die (k - 1)) (die k) ((h k).0 le),(h k).1,(h k).2)
+
+pub uniform : (die : Pads) (r : ℕ) → Powered die → Silicon die r
+uniform die r old = from-reset die r (λ k.
+  let v = die (k - 1) in let w = die k in
+  (λ _. shrink original extra v w (old k).2,
+   λ _. (old k).2,λ le. (old k).3 (omega only le)))
+
+pub from-vcc : (die : Pads) (r : ℕ) →
+  ((k : ℕ) → let v = die (k - 1) in let w = die k in
+    (k < r + 36 → Chip original v w) ×
+    (r + 36 ≤ k → Chip switches v w) ×
+    (r + 103 ≤ k → (w 657 ≡ true) × Priority switches bus v w)) → Silicon die r
+from-vcc die r old = from-reset die r (λ k. ((old k).0,(old k).1,λ le. ((old k).2 le).1))
+
+pub legacy : (die : Pads) (r : ℕ) → Silicon die r →
+  (k t : ℕ) → 3 ≤ t → r + t ≤ k + 21 → k + 16 ≤ r + t → Step t (die (k - 1)) (die k)
+legacy die r h k t start lo hi =
+  let split : (k < r + 36) ⊎ (r + 36 ≤ k) = omega in
+  elim split [
+    inl early ↦ (h k).1 early t start lo hi
+  | inr later ↦ step t (die (k - 1)) (die k)
+      (shrink original extra (die (k - 1)) (die k) ((h k).2 later)) ]
+
+pub first : (die : Pads) (r : ℕ) → Silicon die r → First die
+first die r h k =
+  let split : (k < r + 36) ⊎ (r + 36 ≤ k) = omega in
+  elim split [
+    inl early ↦ (h k).0 early
+  | inr later ↦ before k (die (k - 1)) (die k)
+      (shrink original extra (die (k - 1)) (die k) ((h k).2 later)) ]
+
+-- Internal interface at the vector phase. The running trace starts
+-- nine samples later. Its first packed transition is from 57 to 58.
+abbrev pub Current : Pads → ℕ → Type 0
+Current die m = (k : ℕ) → m < k →
+  let v = die (k - 1) in let w = die k in
+  Chip switches v w ×
+  (m + 67 ≤ k → (w 558 ≡ false) × (w 657 ≡ true) × Priority switches bus v w)
+
+abbrev pub Ground : Pads → Type 0
+Ground die = (k : ℕ) → die k 558 ≡ false
+
+pub direct : (die : Pads) (r m : ℕ) → Silicon die r → Ground die →
+  r + 36 ≤ m → Current (supplied die) m
+direct die r m h g le k lt =
+  let v = die (k - 1) in let w = die k in
+  (chip v w ((h k).2 (omega only (le,lt))),λ at.
+    (g k,refl,priority v w ((h k).3 (omega only (le,at)))))
+
+pub quiet : (die : Pads) (r m : ℕ) → Silicon die r → Ground die →
+  r + 36 ≤ m → ((k : ℕ) → m < k → die k 1672 ≡ true) → Current (changed (supplied die)) m
+quiet die r m h g le so k lt =
+  let regular = direct die r m h g le k lt in
+  let prev = (h (k - 1)).2 (omega only (le,lt)) in
+  let p = die (k - 1 - 1) in let v = die (k - 1) in
+  let next = adjust (raised p) (raised v) (raised (die k))
+    (chip p v prev) regular.0 (λ _. so k lt) in
+  (next.0,λ at. let y = regular.1 at in (y.0,y.1,next.1 y.2))
+
+pub lawful : (net : net-Net) (die : Pads) (m : ℕ) →
+  Packed switches bus net → Current die m → Lawful net (suffix die (m + 9)) 57
+lawful net die m pack h k le =
+  let n = m + 9 + (k + 1) in
+  let rule = h n omega in let full = rule.1 (omega only le) in
+  let event = project switches bus net (die (n - 1)) (die n) n pack
+    (full.0,full.1,rule.0,λ _. full.2) omega in
+  subst (λ j. Block net (die j) (die n)) omega event

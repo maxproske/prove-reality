@@ -1,0 +1,91 @@
+-- For an observation horizon after reset, the levels in the finite
+-- input window determine both possible reset schedules, the selected
+-- schedule, and the emitted samples. The rule need only agree up to
+-- that horizon, including for arbitrary earlier finite buffers.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, not, cond, ltb, leb, refl, ◌≡◌, ◌+◌, ◌-◌, ◌≤◌, ◌&&◌
+from std.Path use ap, sym, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.TiaPins use feed
+from Rattle.dragster.crate.proofs.BoardCausal use Through
+from Rattle.dragster.crate.proofs.ReleaseClock use recognized, effective
+from Rattle.dragster.crate.proofs.CpuInputs use pins, history, trial, schedule
+from Rattle.dragster.crate.proofs.CpuPilot use pilot, last, range
+from Rattle.dragster.crate.proofs.CpuBoot use Init, begin, raw
+from Rattle.dragster.crate.proofs.CpuRise use test, choice, moment, edge, boot
+from Rattle.dragster.crate.proofs.CpuPrefix use step
+from Rattle.dragster.crate.proofs.CpuExtend use Rule, advance, settle
+from Rattle.dragster.crate.proofs.CpuSupply use reset, start, run, computed
+from Rattle.dragster.crate.proofs.CpuCandidate use trial as candidate, time, raw as plain
+
+pub recognition : (p q : Pads) (r s n : ℕ) → r ≡ s → r ≤ n → Through p q n →
+  recognized p r ≡ recognized q s
+recognition p q r s n same le h =
+  let old = h (r - 1) (omega only le) in let now = h r le in
+  let eq : recognized p r ≡ recognized q r =
+    λ z. old z 943 && not (old z 710) && not (now z 943) && now z 854 in
+  eq ∙ ap (recognized q) same
+
+pub timing : (p q : Pads) (r s n : ℕ) → r ≡ s → r ≤ n → Through p q n →
+  effective p r ≡ effective q s
+timing p q r s n same le h =
+  let seen = recognition p q r s n same le h in
+  λ z. moment (same z) (seen z)
+
+abbrev pub Timing : Pads → Pads → Pads → Pads → ℕ → ℕ → Init → Type 0
+Timing b c x y delay n init =
+  (reset b x delay ≡ reset c y delay) ×
+  (start b x delay init ≡ start c y delay init) ×
+  Through (boot b x delay init) (boot c y delay init) n
+
+pub initial : (b c x y : Pads) (delay n : ℕ) (init : Init) →
+  reset b x delay ≤ n → Through b c (n + 1) → Through x y n → Timing b c x y delay n init
+initial b c x y delay n init late h a =
+  let p = pilot b x in let q = pilot c y in let j = last b p in let l = last c q in
+  let r = reset b x delay in let s = reset c y delay in
+  let range_ = range b p delay in let before : 26 ≤ n = omega only (range_.0,range_.2,late) in
+  let clock = schedule b c x y delay (λ i le. h i (omega only (before,le)))
+    (λ i le. a i (omega only (before,le))) in
+  let earlier = trial b c x y n h a in
+  let try : (d : Bool) → Through (test b x j r init d) (test c y l s init d) n = λ d.
+    history (begin b x j r (moment r d) (edge r d) init)
+      (begin c y l s (moment s d) (edge s d) init) n (λ i le. fun_ext (λ u.
+        let eq = pins b c u r i (x i) (λ m bound. h m (omega only (le,bound))) in
+        let now : feed b u r i (x i) ≡ feed c u s i (y i) =
+          eq ∙ (λ z. feed c u (clock.0 z) i (a i le z)) in
+        λ z. cond (leb i (clock.1 z)) (earlier i le z)
+          (step (edge (clock.0 z) d i) (moment (clock.0 z) d) i
+            (u (i - 1)) (now z) (init i (now z))))) in
+  let selected : choice b x j r init ≡ choice c y l s init =
+    let ask = recognition x y r s n clock.0 late a in
+    let read = recognition (test b x j r init true) (test c y l s init true)
+      r s n clock.0 late (try true) in
+    λ z. ask z && read z in
+  let prefix : Through (boot b x delay init) (boot c y delay init) n =
+    λ k le. try (choice b x j r init) k le ∙ ap (λ d. test c y l s init d k) selected in
+  (clock.0,timing (boot b x delay init) (boot c y delay init) r s n clock.0 late prefix,prefix)
+
+pub continue : (b c x y : Pads) (delay n : ℕ) (init : Init) (f g : Rule) →
+  Timing b c x y delay n init → Through b c (n + 1) → Through x y n →
+  ((i : ℕ) → i ≤ n → f i ≡ g i) →
+  Through (run b x delay init f) (run c y delay init g) n
+continue b c x y delay n init f g schedule_ h a same =
+  let p = boot b x delay init in let q = boot c y delay init in
+  let r = reset b x delay in let s = reset c y delay in
+  let t = start b x delay init in let u = start c y delay init in
+  history (advance b x p r (t + 36) f) (advance c y q s (u + 36) g) n
+    (λ i le. fun_ext (λ past.
+      let eq = pins b c past r i (x i) (λ m bound. h m (omega only (le,bound))) in
+      let now : feed b past r i (x i) ≡ feed c past s i (y i) =
+        eq ∙ (λ z. feed c past (schedule_.0 z) i (a i le z)) in
+      λ z. cond (ltb i (schedule_.1 z + 36)) (schedule_.2 i le z)
+        (settle (now z) (same i le z past (now z)))))
+
+pub proposal : (b c x y : Pads) (delay n : ℕ) →
+  reset b x delay ≤ n → Through b c (n + 1) → Through x y n →
+  (reset b x delay ≡ reset c y delay) × (time b x delay ≡ time c y delay) ×
+  Through (candidate b x delay) (candidate c y delay) n
+proposal b c x y delay n late h a =
+  let schedule_ = initial b c x y delay n raw late h a in
+  let eq = (computed b x delay raw plain).1 ∙ schedule_.1 ∙ sym (computed c y delay raw plain).1 in
+  (schedule_.0,eq,continue b c x y delay n raw plain plain schedule_ h a (λ _ _. refl))

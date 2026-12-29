@@ -1,0 +1,174 @@
+-- Continue from a certified first branch. Every next opcode and operand
+-- comes from a completed physical read. The device controls all holds.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  List, Option, Some, None, [], true, false, not, eqb, leb, refl, ℕ,
+  ◌∷◌, ◌+◌, ◌%◌, ◌≡◌, ◌<◌, ◌≤◌
+from std.Path use ap, subst, ◌∙◌
+from native.List use get_or
+from Rattle.cpu.types use Cpu, Instr, Store, RegA, ZpX, OneByte, Txs, Inx, Branch, Bne
+from Rattle.cpu.specs.Step use step, ahead
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.crate.proofs.FetchCycle use
+  Drive, Ready, instant, Open, Act, prefix, at-pc, read-now
+from Rattle.dragster.crate.proofs.HeldFetch use Data
+from Rattle.dragster.crate.proofs.Bound use Fine
+from Rattle.dragster.crate.proofs.Processor use Pads, Cursor, Log, pin, port, Valid
+from Rattle.dragster.crate.proofs.CpuLoopState use Reply
+from Rattle.dragster.crate.proofs.Ready use pads, pad-byte
+from Rattle.dragster.crate.proofs.Refine use operand
+from Rattle.dragster.crate.proofs.IoSelect use cartridge, DataPins, offset
+from Rattle.dragster.crate.proofs.StartupMatch use Code
+
+abbrev Outcome : Pads → Data → Cpu × Cursor × Option ℕ → Type 0
+Outcome cpu B x = Drive cpu x.1.1 × (Valid cpu instant x.1.1 → Fine x.2 → B x.0 x.1.0)
+
+abbrev pub Trial : Pads → Data → Cpu → ℕ → Type 0
+Trial cpu B c t = Outcome cpu B (step Cursor (port cpu instant) c (t,[]))
+
+abbrev rise : ℕ → ℕ
+rise t = t + 0 + 1
+
+abbrev two : ℕ → ℕ → ℕ → Log
+two t a b = [ (rise t,b,None), (t,a,None) ]
+
+socket-at : (rom : List ℕ) (cpu : Pads) (t : ℕ) →
+  Reply rom cpu → let v = pin cpu (t + 1) in
+    v 1156 ≡ true → v 89 ≡ true → v 1237 ≡ true → DataPins v (get_or rom (offset v) 0)
+socket-at rom cpu t socket =
+  subst (λ v. v 1156 ≡ true → v 89 ≡ true → v 1237 ≡ true → DataPins v (get_or rom (offset v) 0))
+    (ap cpu omega) (socket t)
+
+-- The second drive is obtained from the first decoded opcode, before
+-- any constraint is used on the second byte.
+pair : (rom : List ℕ) (cpu : Pads) (B : Data) (c : Cpu) (t x y : ℕ) (op : Instr) →
+  Open cpu → Reply rom cpu → Trial cpu B c t → Ready cpu t →
+  4096 ≤ c.pc % 8192 → 4096 ≤ ahead c.pc 1 % 8192 →
+  get_or rom (c.pc % 8192 % 2048) 0 % 256 ≡ x →
+  get_or rom (ahead c.pc 1 % 8192 % 2048) 0 % 256 ≡ y →
+  decode x ≡ Some op →
+  let m = port cpu instant in let d : Cursor = (t,[]) in
+  (m.value d c.pc ≡ x) × (m.value (m.after_read d c.pc) (ahead c.pc 1) ≡ y) ×
+  Valid cpu instant (two t (c.pc % 8192) (ahead c.pc 1 % 8192)) × Ready cpu (rise (rise t))
+pair rom cpu B c t x y op more socket trial ready a b one two decoded =
+  let m = port cpu instant in let d : Cursor = (t,[]) in
+  let f = m.after_read d c.pc in let addr = ahead c.pc 1 in
+  let first = at-pc cpu c d trial.0 in
+  let h = first.1 refl ready in
+  let v = pin cpu (t + 1) in
+  let r : m.value d c.pc ≡ x =
+    ap (λ i. pad-byte (pin cpu i)) {x = t + 0 + 1} {y = t + 1} omega ∙
+    cartridge rom v (socket-at rom cpu t socket h.0 ready) (omega only (a,h.1)) ∙
+    ap (λ k. get_or rom (k % 2048) 0 % 256) h.1 ∙ one in
+  let opcode : decode (m.value d c.pc) ≡ Some op = ap decode r ∙ decoded in
+  let next = operand m (Act cpu) (prefix cpu) op c f (grind only (trial.0,opcode)) in
+  let go : Ready cpu (rise t) = subst (Ready cpu) omega (more t ready (grind_qf only h.0)) in
+  let old = read-now cpu d c.pc first refl ready in
+  let p = next.1 (refl,old) go in
+  let q = pin cpu (rise t + 1) in
+  let r2 : m.value f addr ≡ y =
+    ap (λ i. pad-byte (pin cpu i)) {x = rise t + 0 + 1} {y = rise t + 1} omega ∙
+    cartridge rom q (socket-at rom cpu (rise t) socket p.0 go) (omega only (b,p.1)) ∙
+    ap (λ k. get_or rom (k % 2048) 0 % 256) p.1 ∙ two in
+  (r,r2,((refl,old),read-now cpu f addr next (refl,old) go),
+   subst (Ready cpu) omega (more (rise t) go (grind_qf only p.0)))
+
+-- Each use of Core either holds an opcode with low RDY or commits all
+-- the bus actions calculated above. Ordinary reads give the next RDY.
+abbrev pub Core : Pads → Data → Type 0
+Core cpu B =
+  ((c : Cpu) (t : ℕ) → B c t → pin cpu (t + 1) 89 ≡ false → B c (t + 1)) ×
+  ((c : Cpu) (t : ℕ) → B c t → Ready cpu t → Trial cpu B c t)
+
+abbrev pub System : List ℕ → Pads → Data → Type 0
+System rom cpu B = Code rom × Reply rom cpu × Open cpu × Core cpu B
+
+abbrev pub before : Cpu → ℕ → Cpu
+before c i = record c { a = 0; x = i; pc = 0xF006 }
+
+abbrev stored : Cpu → ℕ → Cpu
+stored c i = record (before c i) { pc = 0xF008 }
+
+abbrev copied : Cpu → ℕ → Cpu
+copied c i = record (stored c i) { s = i; pc = 0xF009 }
+
+abbrev pub compared : Cpu → ℕ → Cpu
+compared c i = let j = (i + 1) % 256 in
+  record (copied c i) { pc = 0xF00A; x = j; zero = eqb j 0; negative = leb 128 j }
+
+abbrev pub back : Cpu → ℕ → Cpu
+back c i = record (compared c i) { pc = 0xF006 }
+
+abbrev pub after : Cpu → Cpu
+after c = record (compared c 255) { pc = 0xF00C }
+
+third : (cpu : Pads) (t a b z : ℕ) →
+  Open cpu → Drive cpu ((rise (rise t),z,None) ∷ two t a b) →
+  Valid cpu instant (two t a b) → Ready cpu (rise (rise t)) →
+  Valid cpu instant ((rise (rise t),z,None) ∷ two t a b) × Ready cpu (rise (rise (rise t)))
+third cpu t a b z open_ drive valid ready =
+  let v = drive.1 valid ready in
+  ((valid,(λ j lt. absurd (omega only lt),ap (λ i. pin cpu i 1156) omega ∙ v.0,
+    ap (λ i. pin cpu i 89) omega ∙ ready,ap (λ i. pads (pin cpu i)) omega ∙ v.1)),
+   subst (Ready cpu) omega (open_ (rise (rise t)) ready (grind_qf only v.0)))
+
+pub store : (rom : List ℕ) (cpu : Pads) (B : Data) (c : Cpu) (i t : ℕ) →
+  System rom cpu B → B (before c i) t → Ready cpu t → B (stored c i) (t + 4)
+store rom cpu B c i t h state ready =
+  let p = before c i in let e = h.3.1 p t state ready in
+  let k = pair rom cpu B p t 0x95 0 (Store RegA ZpX) h.2 h.1 e ready omega omega h.0.6 h.0.7 refl in
+  let log = (rise (rise t),0,None) ∷ two t 4102 4103 in
+  let last = (rise (rise (rise t)),(0 + i) % 256 % 8192,Some 0) ∷ log in
+  let shape : step Cursor (port cpu instant) p (t,[]) ≡
+    (stored c i,(rise (rise (rise t)) + 1,last),Some 4) = grind only (k.0,k.1) in
+  let run = subst (Outcome cpu B) shape e in
+  let d = third cpu t 4102 4103 0 h.2 run.0.0 k.2 k.3 in
+  subst (B (stored c i)) omega (run.1 (d.0,run.0.1 d.0 d.1) (4,refl))
+
+pub held : (cpu : Pads) (B : Data) (c : Cpu) (t n : ℕ) →
+  Core cpu B → B c t →
+  ((j : ℕ) → j < n → pin cpu (t + j + 1) 89 ≡ false) → B c (t + n)
+held cpu B c t zero core state stalled = subst (B c) omega state
+held cpu B c t (suc n) core state stalled =
+  let old = held cpu B c t n core state (λ j lt. stalled j (omega only lt)) in
+  subst (B c) omega (core.0 c (t + n) old (stalled n omega))
+
+pub approach : (rom : List ℕ) (cpu : Pads) (B : Data) (c : Cpu) (i t : ℕ) →
+  System rom cpu B → B (stored c i) t → Ready cpu t →
+  Trial cpu B (compared c i) (t + 4) × Ready cpu (t + 4)
+approach rom cpu B c i t h state ready =
+  let m = port cpu instant in let txs = stored c i in let inx = copied c i in
+  let u = rise (rise t) in let v = rise (rise u) in
+  let e = h.3.1 txs t state ready in
+  let k = pair rom cpu B txs t 0x9A 0xE8 (OneByte Txs) h.2 h.1 e ready omega omega h.0.8 h.0.9 refl in
+  let left : step Cursor m txs (t,[]) ≡ (inx,(u,two t 4104 4105),Some 2) = grind only k.0 in
+  let l = (subst (Outcome cpu B) left e).1 k.2 (2,refl) in
+  let f = h.3.1 inx u l k.3 in
+  let g = pair rom cpu B inx u 0xE8 0xD0 (OneByte Inx) h.2 h.1 f k.3 omega omega h.0.9 h.0.10 refl in
+  let right : step Cursor m inx (u,[]) ≡ (compared c i,(v,two u 4105 4106),Some 2) = grind only g.0 in
+  let r = (subst (Outcome cpu B) right f).1 g.2 (2,refl) in
+  let reach = subst (B (compared c i)) {y = t + 4} omega r in
+  let good : Ready cpu (t + 4) = subst (Ready cpu) omega g.3 in
+  (h.3.1 (compared c i) (t + 4) reach good,good)
+
+pub taken : (rom : List ℕ) (cpu : Pads) (B : Data) (c : Cpu) (i t : ℕ) →
+  System rom cpu B → i < 255 → Trial cpu B (compared c i) t → Ready cpu t →
+  B (back c i) (t + 3) × Ready cpu (t + 3)
+taken rom cpu B c i t h lt e ready =
+  let p = compared c i in let m = port cpu instant in let u = rise (rise t) in
+  let k = pair rom cpu B p t 0xD0 0xFA (Branch Bne) h.2 h.1 e ready omega omega h.0.10 h.0.11 refl in
+  let on : not (eqb ((i + 1) % 256) 0) ≡ true = grind only lt in
+  let shape : step Cursor m p (t,[]) ≡
+    (back c i,(rise u,(u,4108,None) ∷ two t 4106 4107),Some 3) = grind only (k.0,k.1,on) in
+  let run = subst (Outcome cpu B) shape e in
+  let d = third cpu t 4106 4107 4108 h.2 run.0 k.2 k.3 in
+  (subst (B (back c i)) omega (run.1 d.0 (3,refl)),subst (Ready cpu) omega d.1)
+
+pub finish : (rom : List ℕ) (cpu : Pads) (B : Data) (c : Cpu) (t : ℕ) →
+  System rom cpu B → Trial cpu B (compared c 255) t → Ready cpu t → B (after c) (t + 2)
+finish rom cpu B c t h e ready =
+  let p = compared c 255 in
+  let k = pair rom cpu B p t 0xD0 0xFA (Branch Bne) h.2 h.1 e ready omega omega h.0.10 h.0.11 refl in
+  let shape : step Cursor (port cpu instant) p (t,[]) ≡
+    (after c,(rise (rise t),two t 4106 4107),Some 2) = grind only k.0 in
+  subst (B (after c)) omega ((subst (Outcome cpu B) shape e).1 k.2 (2,refl))

@@ -1,0 +1,184 @@
+-- The release threshold is determined before the RES edge, even
+-- when the first oscillator sample is high and RSYNC restarts the
+-- divider search. No switch, contact or clock premise is needed.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, cond, leb, refl, inl, inr,
+  ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌≤◌, ◌&&◌, ◌||◌
+from std.Path use ap, sym, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire, count, until-clear
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.BoardNet use cut
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+from Rattle.dragster.crate.proofs.FreeClock use origin
+from Rattle.dragster.crate.proofs.ColdOrigin use begin
+from Rattle.dragster.crate.proofs.ColdRun use earliest-reset
+from Rattle.dragster.crate.proofs.OscillatorPhase use phase, threshold
+from Rattle.dragster.crate.proofs.BoardOutput use video
+
+-- Read only the divider and horizontal counter nodes from the raw
+-- scan. None is a board-driven address, data or control input.
+pub video-threshold : (b p : Pads) → threshold (video b p) ≡ threshold b
+video-threshold b p = refl
+
+abbrev offset : Bool → Bool → ℕ
+offset false false = 0
+offset true false = 2
+offset true true = 4
+offset false true = 6
+
+abbrev spot : Pads → ℕ
+spot b = offset (b 3 56) (b 3 398) + 3
+
+abbrev distance : Wire → ℕ
+distance v = (until-clear (count v)).0
+
+model : (b : Pads) → origin b ≡ offset (b 3 56) (b 3 398) + 8 * distance (b (spot b))
+model b = refl
+
+abbrev touched : Pads → ℕ → Bool
+touched b zero = false
+touched b (suc i) =
+  touched b i || (leb (i + 3) (origin b + 12) && b (i + 3) 826)
+
+selection : (b : Pads) → begin b ≡ cond (touched b 16) 16 0
+selection b = refl
+
+-- The last inspected row of the first search is either the end
+-- of the acquisition window or the final candidate at 18. A second
+-- search starts at 16 and ends after sampling its own counter.
+abbrev clip : Pads → ℕ
+clip b = cond (leb (origin b + 12) 18) (origin b + 12) 18
+
+abbrev last : Pads → ℕ
+last b = cond (touched b 16) (16 + spot (cut b 16)) (clip b)
+
+abbrev pub observed : Pads → ℕ
+observed b = phase b + last (cut b (phase b))
+
+abbrev pub Prefix : Pads → Pads → ℕ → Type 0
+Prefix b c m = (j : ℕ) → 1 ≤ j → j ≤ m → (n : ℕ) → b j n ≡ c j n
+
+short : (x y : Bool) → offset x y ≤ 6
+short false false = omega
+short true false = omega
+short true true = omega
+short false true = omega
+
+spot-bound : (b : Pads) → (3 ≤ spot b) × (spot b ≤ 9) × (spot b ≤ origin b + 3)
+spot-bound b =
+  (omega,omega only (short (b 3 56) (b 3 398)),omega only (model b))
+
+clip-bound : (b : Pads) →
+  (12 ≤ clip b) × (clip b ≤ 18) × (clip b ≤ origin b + 12)
+clip-bound b = (grind_qf,grind_qf,grind_qf)
+
+bound : (b : Pads) → (12 ≤ last b) × (last b ≤ 25) × (last b + 16 ≤ earliest-reset b)
+bound b =
+  let x = cut b 16 in
+  let view : (k : ℕ) → ℕ = λ k. k + origin (cut b k) + 28 in
+  elim (either (touched b 16)) [
+    inl hit ↦
+      let end : last b ≡ 16 + spot x = taken (touched b 16) (16 + spot x) (clip b) hit in
+      let eq = ap view (selection b ∙ taken (touched b 16) 16 0 hit) in
+      (omega only (end,(spot-bound x).0),omega only (end,(spot-bound x).1),
+        omega only (end,(spot-bound x).2,eq))
+  | inr off ↦
+      let end : last b ≡ clip b = skipped (touched b 16) (16 + spot x) (clip b) off in
+      let same : cut b 0 ≡ b = fun_ext (λ i. ap b omega) in
+      let eq : earliest-reset b ≡ 0 + origin b + 28 =
+        ap view (selection b ∙ skipped (touched b 16) 16 0 off) ∙
+        ap (λ z. 0 + origin z + 28) same in
+      (omega only (end,(clip-bound b).0),omega only (end,(clip-bound b).1),
+        omega only (end,(clip-bound b).2,eq)) ]
+
+pub bounds : (b : Pads) →
+  (12 + phase b ≤ observed b) × (observed b ≤ 25 + phase b) ×
+  (observed b ≤ 26) × (observed b + 16 ≤ threshold b)
+bounds b =
+  let k = phase b in let h = bound (cut b k) in
+  let one : k ≤ 1 = grind_qf in
+  (omega only h.0,omega only h.1,omega only (h.1,one),omega only h.2)
+
+slice : (b c : Pads) (m k n : ℕ) → Prefix b c m → k + n ≤ m →
+  Prefix (cut b k) (cut c k) n
+slice b c m k n same le i lo hi = same (k + i) (omega only lo) (omega only (le,hi))
+
+spot-agrees : (b c : Pads) → b 3 ≡ c 3 → spot b ≡ spot c
+spot-agrees b c same = λ t. offset (same t 56) (same t 398) + 3
+
+same-origin : (b c : Pads) → Prefix b c (spot b) → origin b ≡ origin c
+same-origin b c h =
+  let init : b 3 ≡ c 3 = fun_ext (h 3 omega (spot-bound b).0) in
+  let obs : b (spot b) ≡ c (spot c) =
+    fun_ext (h (spot b) (omega only (spot-bound b).0) omega) ∙ ap c (spot-agrees b c init) in
+  model b ∙ (λ t. offset (init t 56) (init t 398) + 8 * distance (obs t)) ∙ sym (model c)
+
+-- A disabled 826 test does not use the underlying level. This lets
+-- the proof stop at the actual clipped horizon, even when it is 12.
+masked : (g h x y : Bool) → g ≡ h → (g ≡ true → x ≡ y) → g && x ≡ h && y
+masked true h x y eq active = active refl ∙ ap (λ b. b && y) eq
+masked false h x y eq active = ap (λ b. b && y) eq
+
+same-touch : (b c : Pads) (n : ℕ) → n ≤ 16 → origin b ≡ origin c →
+  Prefix b c (clip b) → touched b n ≡ touched c n
+same-touch b c zero le eq h = refl
+same-touch b c (suc i) le eq h =
+  let test : ℕ → Bool = λ a. leb (i + 3) (a + 12) in
+  let when : test (origin b) ≡ true → b (i + 3) 826 ≡ c (i + 3) 826 =
+    λ open_. h (i + 3) omega (grind only (le,open_)) 826 in
+  let head = same-touch b c i (omega only le) eq h in
+  let tail = masked (test (origin b)) (test (origin c)) (b (i + 3) 826)
+    (c (i + 3) 826) (ap test eq) when in
+  λ t. head t || tail t
+
+window : (b c : Pads) → Prefix b c (last b) →
+  (earliest-reset b ≡ earliest-reset c) × (last b ≡ last c)
+window b c h =
+  let x = cut b 16 in let y = cut c 16 in
+  let view : Pads → ℕ → ℕ = λ d k. k + origin (cut d k) + 28 in
+  let top : clip b ≤ last b =
+    grind only ((clip-bound b).1,(spot-bound x).0) in
+  let initial : Prefix b c (clip b) =
+    λ j lo hi. h j lo (omega only (hi,top)) in
+  let start = same-origin b c (λ j lo hi.
+    initial j lo (omega only (hi,(spot-bound b).1,(clip-bound b).0))) in
+  let test = same-touch b c 16 omega start initial in
+  let trigger = selection b ∙ ap (λ z. cond z 16 0) test ∙ sym (selection c) in
+  elim (either (touched b 16)) [
+    inl hit ↦
+      let block = selection b ∙ taken (touched b 16) 16 0 hit in
+      let end : last b ≡ 16 + spot x = taken (touched b 16) (16 + spot x) (clip b) hit in
+      let other : last c ≡ 16 + spot y =
+        taken (touched c 16) (16 + spot y) (clip c) (sym test ∙ hit) in
+      let again = slice b c (last b) 16 (spot x) h (omega only end) in
+      let pivot = spot-agrees x y (fun_ext (again 3 omega (spot-bound x).0)) in
+      (ap (view b) block ∙ ap (λ n. 16 + n + 28) (same-origin x y again) ∙
+         ap (view c) (sym block ∙ trigger),
+       end ∙ ap (λ n. 16 + n) pivot ∙ sym other)
+  | inr off ↦
+      let block = selection b ∙ skipped (touched b 16) 16 0 off in
+      let end : last b ≡ clip b = skipped (touched b 16) (16 + spot x) (clip b) off in
+      let other = skipped (touched c 16) (16 + spot y) (clip c) (sym test ∙ off) in
+      let zeroed : (d : Pads) → cut d 0 ≡ d = λ d. fun_ext (λ i. ap d omega) in
+      let same = ap origin (zeroed b) ∙ start ∙ sym (ap origin (zeroed c)) in
+      (ap (view b) block ∙ ap (λ n. 0 + n + 28) same ∙
+         ap (view c) (sym block ∙ trigger),
+       end ∙ ap (λ n. cond (leb (n + 12) 18) (n + 12) 18) start ∙ sym other) ]
+
+pub known : (b c : Pads) → Prefix b c (observed b) →
+  (threshold b ≡ threshold c) × (observed b ≡ observed c)
+known b c h =
+  let k = phase b in
+  let eq : k ≡ phase c = ap (λ x. cond x 1 0) (h 1 omega (omega only (bounds b).0) 2461) in
+  let tail = slice b c (observed b) k (last (cut b k)) h omega in
+  let agree = window (cut b k) (cut c k) tail in
+  (ap (λ n. k + n) agree.0 ∙ ap (λ j. j + earliest-reset (cut c j)) eq,
+   ap (λ n. k + n) agree.1 ∙ ap (λ j. j + last (cut c j)) eq)
+
+pub release : (b c p q : Pads) (delay : ℕ) →
+  Prefix b c (threshold b + delay - 16) →
+  threshold (video b p) + delay ≡ threshold (video c q) + delay
+release b c p q delay h =
+  let same = known b c (λ j lo hi. h j lo (omega only (hi,(bounds b).3))) in
+  ap (λ t. t + delay) (video-threshold b p ∙ same.0 ∙ sym (video-threshold c q))

@@ -1,0 +1,99 @@
+-- Ripple-carry addition on little-endian bit strings, as numbers.
+-- EngineArithmetic.ripple is the carry into bit i and total is the sum
+-- bit. For every width n the low n sum bits plus the carry out of bit
+-- n - 1, weighted by 2 ^ n, are exactly the operands plus the carry in.
+-- At 8 and 16 bits this is the modulo sum and the leb threshold carry
+-- of the binary adder (Ops.adc_binary: carry = leb 256 sum).
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, true, false, cond, leb, refl, ℕ,
+  ◌+◌, ◌*◌, ◌%◌, ◌^◌, ◌≡◌, ◌&&◌, ◌||◌
+from native.Nat use pow-suc
+from Rattle.coupled.specs.Lemmas.EngineOne use b1, xor, val, n8, n16, n16-val, val-lt
+from Rattle.pure.specs.Lemmas.EngineArithmetic use Bits, ripple, total
+
+wt : (b : Bool) (k : ℕ) → cond b k 0 ≡ b1 b * k
+wt true k = omega
+wt false k = omega
+
+n8-val : (f : ℕ → Bool) → n8 f ≡ val f 8
+n8-val f = omega (wt (f 0) 1,wt (f 1) 2,wt (f 2) 4,wt (f 3) 8,wt (f 4) 16,wt (f 5) 32,wt (f 6) 64,
+  wt (f 7) 128)
+
+p8 : 2 ^ 8 ≡ 256
+p8 = refl
+
+p16 : 2 ^ 16 ≡ 65536
+p16 = refl
+
+-- The full adder at one bit: sum bit and carry out against the three
+-- incoming bits, weighted. The step of ripple-val is this at bit n,
+-- with P = 2 ^ n and Q = 2 ^ (suc n) = P * 2.
+pub ripple-val : (a b : Bits) (c : Bool) (n : ℕ) →
+  val (total a b c) n + b1 (ripple a b c n) * 2 ^ n ≡ val a n + val b n + b1 c
+ripple-val a b c zero = omega
+ripple-val a b c (suc n) =
+  pick (a n) (b n) (ripple a b c n) (2 ^ n) (2 ^ suc n)
+    (val (total a b c) n) (val a n) (val b n) (b1 c)
+    (ripple-val a b c n) (pow-suc 2 n)
+  where
+    pick : (x y k : Bool) (P Q vt va vb bc : ℕ) →
+      vt + b1 k * P ≡ va + vb + bc → Q ≡ P * 2 →
+      vt + b1 (xor (xor x y) k) * P + b1 ((x && y) || (xor x y && k)) * Q ≡
+        va + b1 x * P + (vb + b1 y * P) + bc
+    pick true true true P Q vt va vb bc h q = omega (h,q)
+    pick true true false P Q vt va vb bc h q = omega (h,q)
+    pick true false true P Q vt va vb bc h q = omega (h,q)
+    pick true false false P Q vt va vb bc h q = omega (h,q)
+    pick false true true P Q vt va vb bc h q = omega (h,q)
+    pick false true false P Q vt va vb bc h q = omega (h,q)
+    pick false false true P Q vt va vb bc h q = omega (h,q)
+    pick false false false P Q vt va vb bc h q = omega (h,q)
+
+pub total8 : (a b : Bits) (c : Bool) →
+  n8 (total a b c) ≡ (n8 a + n8 b + b1 c) % 256
+total8 a b c = pick (ripple a b c 8) (ripple-val a b c 8)
+  where
+    pick : (k : Bool) →
+      val (total a b c) 8 + b1 k * 2 ^ 8 ≡ val a 8 + val b 8 + b1 c →
+      n8 (total a b c) ≡ (n8 a + n8 b + b1 c) % 256
+    pick true e = omega (e,n8-val (total a b c),n8-val a,n8-val b,
+      val-lt (total a b c) 8,val-lt a 8,val-lt b 8,p8)
+    pick false e = omega (e,n8-val (total a b c),n8-val a,n8-val b,
+      val-lt (total a b c) 8,val-lt a 8,val-lt b 8,p8)
+
+pub total16 : (a b : Bits) (c : Bool) →
+  n16 (total a b c) ≡ (n16 a + n16 b + b1 c) % 65536
+total16 a b c = pick (ripple a b c 16) (ripple-val a b c 16)
+  where
+    pick : (k : Bool) →
+      val (total a b c) 16 + b1 k * 2 ^ 16 ≡ val a 16 + val b 16 + b1 c →
+      n16 (total a b c) ≡ (n16 a + n16 b + b1 c) % 65536
+    pick true e = omega (e,n16-val (total a b c),n16-val a,n16-val b,
+      val-lt (total a b c) 16,val-lt a 16,val-lt b 16,p16)
+    pick false e = omega (e,n16-val (total a b c),n16-val a,n16-val b,
+      val-lt (total a b c) 16,val-lt a 16,val-lt b 16,p16)
+
+pub carry8 : (a b : Bits) (c : Bool) →
+  ripple a b c 8 ≡ leb 256 (n8 a + n8 b + b1 c)
+carry8 a b c = pick (ripple a b c 8) (ripple-val a b c 8)
+  where
+    pick : (k : Bool) →
+      val (total a b c) 8 + b1 k * 2 ^ 8 ≡ val a 8 + val b 8 + b1 c →
+      k ≡ leb 256 (n8 a + n8 b + b1 c)
+    pick true e = grind_qf only (e,n8-val a,n8-val b,
+      val-lt (total a b c) 8,val-lt a 8,val-lt b 8,p8)
+    pick false e = grind_qf only (e,n8-val a,n8-val b,
+      val-lt (total a b c) 8,val-lt a 8,val-lt b 8,p8)
+
+pub carry16 : (a b : Bits) (c : Bool) →
+  ripple a b c 16 ≡ leb 65536 (n16 a + n16 b + b1 c)
+carry16 a b c = pick (ripple a b c 16) (ripple-val a b c 16)
+  where
+    pick : (k : Bool) →
+      val (total a b c) 16 + b1 k * 2 ^ 16 ≡ val a 16 + val b 16 + b1 c →
+      k ≡ leb 65536 (n16 a + n16 b + b1 c)
+    pick true e = grind_qf only (e,n16-val a,n16-val b,
+      val-lt (total a b c) 16,val-lt a 16,val-lt b 16,p16)
+    pick false e = grind_qf only (e,n16-val a,n16-val b,
+      val-lt (total a b c) 16,val-lt a 16,val-lt b 16,p16)

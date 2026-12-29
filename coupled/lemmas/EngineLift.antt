@@ -1,0 +1,118 @@
+-- Names and references across the two tables at a cut.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, Some, [], ◌∷◌, true, cond, eqb, length, refl, inl, inr, ℕ, ◌+◌, ◌*◌, ◌/◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or, get_elem?
+from Rattle.engine.types use Node, settle-Pair
+from Rattle.engine.specs use Env, den, In, Ext, Table
+from Rattle.engine.specs.Settle use pair
+from Rattle.coupled.specs.Lemmas.BddTable use zero-den, inside
+from Rattle.coupled.specs.Lemmas.Processor use Pads, pin
+from Rattle.coupled.specs.Lemmas.EngineWays use feed, Joins, some-way
+from Rattle.coupled.specs.Lemmas.EngineNumbers use slot, line, w
+from Rattle.coupled.specs.Lemmas.EngineRegisters use rv, idx, rest, found, regs-apart-rest
+from Rattle.coupled.specs.Lemmas.EngineRebase use rebind, tpair, Slot, slot-of, Twin
+from Rattle.coupled.specs.Lemmas.EngineSlots use Checked
+from Rattle.coupled.specs.Lemmas.EngineOne use Built, built-zero, built-one, built-neg, ordered, ordered-at
+
+has-row : (rows : List Node) (i : ℕ) → i < length rows → (n : Node) × (get_elem? rows i ≡ Some n)
+has-row [] i lt = absurd (omega only lt)
+has-row (n ∷ ns) zero lt = (n,refl)
+has-row (n ∷ ns) (suc i) lt = has-row ns i (omega only lt)
+
+-- All even and complemented references in the source list are legal.
+pub built-in : (u : List Node) (mp : ℕ → ℕ) (rows : List Node) → Built u mp rows →
+  (r : ℕ) → r / 2 ≤ length rows → In u (mp r)
+built-in u mp rows b zero le = (built-zero u mp rows b).0
+built-in u mp rows b (suc zero) le = (built-one u mp rows b).0
+built-in u mp rows b (suc (suc k)) le =
+  let i = k / 2 in let n = has-row rows i (omega only le) in
+  let cases : (suc (suc k) ≡ 2 * i + 2) ⊎ (suc (suc k) ≡ 2 * i + 3) = omega in
+  elim cases [
+    inl e ↦ subst (λ r. In u (mp r)) (sym e) (b.3 i n.0 n.1).0
+  | inr e ↦ subst (λ r. In u (mp r)) (sym e) (built-neg u mp rows b i n.0 n.1).0 ]
+
+-- Every row equation remains true after the checker grows the table.
+pub built-ext : (t u : List Node) (mp : ℕ → ℕ) (rows : List Node) → ordered rows 1 ≡ true →
+  Built t mp rows → Table u → Ext t u → Built u mp rows
+built-ext t u mp rows sorted b tu ext =
+  (tu,b.1,b.2,λ i n at.
+    let old = b.3 i n at in
+    let limits = ordered-at rows 1 i n sorted at in
+    let len = inside rows i n at in
+    let hi = built-in t mp rows b n.hi (omega only (len,limits.1)) in
+    let lo = built-in t mp rows b n.lo (omega only (len,limits.0)) in
+    (omega only (old.0,ext.0),old.1,
+     λ env. ext.1 (mp (2 * i + 2)) old.0 env ∙ old.2 env ∙
+       grind_qf only (ext.1 (mp n.hi) hi env,ext.1 (mp n.lo) lo env)))
+
+abbrev pub mapped : (ℕ → ℕ) → List ℕ → List ℕ
+mapped mp [] = []
+mapped mp (r ∷ rs) = mp r ∷ mapped mp rs
+
+pub mapped-at : (mp : ℕ → ℕ) (rs : List ℕ) → mp 0 ≡ 0 →
+  (r : ℕ) → get_or (mapped mp rs) r 0 ≡ mp (get_or rs r 0)
+mapped-at mp [] base r = sym base
+mapped-at mp (x ∷ xs) base zero = refl
+mapped-at mp (x ∷ xs) base (suc r) = mapped-at mp xs base r
+
+abbrev pub regs : List ℕ → ℕ → ℕ
+regs rs r = get_or rs r 0
+
+-- Exactly what the template-construction loop writes, including the
+-- absence of a claim past its last node.
+abbrev pub template : (ℕ → ℕ) → List ℕ → List settle-Pair
+template r [] = []
+template r (x ∷ xs) = tpair r x ∷ template r xs
+
+pub templated : (r : ℕ → ℕ) (xs : List ℕ) (n : ℕ) →
+  pair (template r xs) n ≡ tpair r (get_or xs n 0)
+templated r [] n = refl
+templated r (x ∷ xs) zero = refl
+templated r (x ∷ xs) (suc n) = templated r xs n
+
+-- Feed only the operand variables after rebasing the register bits.
+-- This is valid even if the mixed template table also contains rows
+-- with operand variables. No Apart or Clear on the template is needed.
+abbrev pub freshened : Pads → ℕ → List Node → (ℕ → ℕ) → Env → Env
+freshened cpu t u after env = feed rest slot line cpu t (rebind u after idx env)
+
+pub fresh-reg : (cpu : Pads) (t : ℕ) (u : List Node) (after : ℕ → ℕ) (env : Env)
+  (k : ℕ) → k < 54 → freshened cpu t u after env (rv k) ≡ den env u (after k)
+fresh-reg cpu t u after env k lt =
+  let e = rebind u after idx env in
+  ap (λ (on : Bool). cond on (pin cpu (t + slot (rv k) + 1) (line (rv k))) (e (rv k)))
+    (regs-apart-rest k lt) ∙ ap (λ r. den env u (after r)) (found k lt)
+
+pub fresh-slots : (cpu : Pads) (s : ℕ) (t u v : List Node) (w : List settle-Pair) (care is : ℕ)
+  (after r : ℕ → ℕ) (xs : List ℕ) → Table t → Table v →
+  ((k : ℕ) → k < 54 → In t (after k)) →
+  ((k : ℕ) → k < 54 → (env : Env) → den env v (r k) ≡ env (rv k)) →
+  Checked u w after care is (λ n. get_or xs n 0) →
+  (n : ℕ) → Slot t u v (freshened cpu s t after) w (template r xs) care is n
+fresh-slots cpu s t u v w care is after r xs tt tv ins lits checked n =
+  let f = freshened cpu s t after in
+  let h = template r xs in let x = get_or xs n 0 in
+  let twin : (k : ℕ) → k < 54 → In t (after k) × Twin t v f (after k) (r k) =
+    λ k lt. (ins k lt,λ env. lits k lt (f env) ∙ fresh-reg cpu s t after env k lt) in
+  let c = checked n in
+  elim c.1 [
+    inl z ↦ slot-of t u v f w h care is n after r 54 x 0 tt tv twin
+        (omega only c.0) (templated r xs n) (λ one. absurd (omega only (z,one)))
+  | inr a ↦ slot-of t u v f w h care is n after r 54 x a.0 tt tv twin
+        (omega only c.0) (templated r xs n) (λ one. (a.1,a.2)) ]
+
+-- A single unconditional case has a genuine one-element path join.
+abbrev pub select : ℕ → ℕ
+select k = cond (eqb k 0) 0 1
+
+pub singleton : (u : List Node) → Table u → Joins u (λ k. 1) select 1
+singleton u tab zero lt env = grind_qf only (zero-den env u tab)
+singleton u tab (suc k) lt env = absurd (omega only lt)
+
+pub dispatch : (u : List Node) → Table u → (env : Env) →
+  (k : ℕ) × (k < 1) × (den env u 1 ≡ true)
+dispatch u tab env =
+  let both = zero-den env u tab in
+  some-way u (λ k. 1) select env both.0 1 (singleton u tab) both.1

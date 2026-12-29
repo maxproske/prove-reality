@@ -1,0 +1,94 @@
+-- Compute the CPU prefix consumed by the television's divider search.
+-- At each inspected sample the reset will still be asserted. The
+-- placeholder release time need only be later than the current sample.
+from RattleGenerated.Prelude use
+  ℕ, Bool, false, leb, ◌≡◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.BoardTiming use bounds, observed
+from Rattle.dragster.crate.proofs.BoardCausal use Through
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.FirstPower use Before
+from Rattle.dragster.crate.proofs.CpuHighStart use Start
+from Rattle.dragster.crate.proofs.CpuPrefix use early, before, pins, restore, observed as prepare
+from Rattle.dragster.crate.proofs.TiaBoard use television
+from Rattle.dragster.crate.proofs.TiaFeed use beam, known, timing
+from Rattle.dragster.crate.proofs.TiaDelay use Earlier
+from Rattle.dragster.crate.proofs.TiaPins use Same, same, feed, waiting, reset
+from Rattle.dragster.crate.proofs.CpuStream use Advance, run, buffer, past, fixed
+
+abbrev pub last : Pads → Pads → ℕ
+last b p = observed (beam b p)
+
+abbrev pub release : Pads → Pads → ℕ → ℕ
+release b p delay = threshold (television b p) + delay
+
+pub range : (b p : Pads) (delay : ℕ) →
+  (12 ≤ last b p) × (last b p ≤ 26) × (last b p + 16 ≤ release b p delay)
+range b p delay =
+  let h = bounds (beam b p) in
+  (omega only h.0,h.2,omega only (h.3,(timing b p).0))
+
+abbrev pub drive : Pads → Pads → Advance
+drive b x k a = early k (a (k - 1)) (feed b a (k + 1) k (x k))
+
+abbrev pub pilot : Pads → Pads → Pads
+pilot b x = run (drive b x)
+
+abbrev pub Source : Pads → Pads → Pads → ℕ → ℕ → Type 0
+Source b x q r k = (a : Pads) × Earlier a q k × Same (feed b a r k (x k)) (q k)
+
+abbrev pub Prior : Pads → Pads → ℕ → Type 0
+Prior b p r = (a : Pads) (k : ℕ) → Earlier a p k → feed b a r k (p k) ≡ p k
+
+pub prior-level : (b x q : Pads) (r k : ℕ) → Source b x q r k → 0 < k → q k 159 ≡ leb r k
+prior-level b x q r k h pos = sym h.2.6 ∙ reset b h.0 r k (x k) pos
+
+pub source : (b x : Pads) (r k : ℕ) → k < r → Source b x (pilot b x) r k
+source b x r k lt =
+  let a = buffer (drive b x) k in let u = feed b a (k + 1) k (x k) in
+  let v = a (k - 1) in
+  (a,past (drive b x) k,subst (λ z. Same z (pilot b x k))
+    (waiting b a (k + 1) r k (x k) omega lt) (same u (pilot b x k) (pins k v u)))
+
+pub first : (b x : Pads) (k : ℕ) →
+  let p = pilot b x in Before k (p (k - 1)) (p k)
+first b x k =
+  let a = buffer (drive b x) k in let p = pilot b x in
+  let h = before k (a (k - 1)) (feed b a (k + 1) k (x k)) in
+  (h.0,λ pos. (subst (λ v. Before k v (p k))
+    (past (drive b x) k (k - 1) (omega only pos)) h).1 pos)
+
+low : (r k : ℕ) → k < r → leb r k ≡ false
+low r k lt = grind_qf only lt
+
+pub start : (b x : Pads) (delay : ℕ) (rise : Bool) (t k : ℕ) →
+  let p = pilot b x in let r = release b p delay in
+  r ≤ t + 1 → k ≤ last b p → Start rise t k (p (k - 1)) (p k)
+start b x delay rise t k order le =
+  let p = pilot b x in let r = release b p delay in let h = range b p delay in
+  let lt : k < r = omega only (le,h.2) in
+  prepare rise t k (p (k - 1)) (p k) (omega only (h.0,h.2,order)) (omega only (h.2,order,le))
+    (λ pos. prior-level b x p r k (source b x r k lt) (omega only pos) ∙
+       low r k lt) (first b x k)
+
+pub same-time : (b p q : Pads) (delay : ℕ) → Through p q (last b p) →
+  (release b p delay ≡ release b q delay) × (last b p ≡ last b q)
+same-time b p q delay h =
+  let eq = known b p q h in (ap (λ k. k + delay) eq.0,eq.1)
+
+pub previous : (b p : Pads) (delay : ℕ) →
+  let r = release b p delay in
+  Prior b p r → ((i : ℕ) → i ≤ last b p → Before i (p (i - 1)) (p i)) →
+  Through (pilot b p) p (last b p)
+previous b p delay contact law =
+  let r = release b p delay in let stop = last b p in
+  let step : (k : ℕ) → k < stop + 1 → (a : Pads) → Earlier a p k → drive b p k a ≡ p k =
+    λ k lt a h.
+    let eq = waiting b a (k + 1) r k (p k) omega (omega only (lt,(range b p delay).2)) ∙
+             contact a k h in
+    let valid = law k (omega only lt) in
+    let hold : Before k (a (k - 1)) (p k) =
+      (valid.0,λ pos. (subst (λ v. Before k v (p k)) (sym (h (k - 1) (omega only pos))) valid).1 pos) in
+    ap (early k (a (k - 1))) eq ∙ restore k (a (k - 1)) (p k) hold in
+  λ j le. fixed (drive b p) p (stop + 1) step j (omega only le)

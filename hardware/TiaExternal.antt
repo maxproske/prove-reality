@@ -1,0 +1,186 @@
+-- Replace the external levels of a solved history by any external
+-- drives producing those same terminal voltages. No driven terminal
+-- is used for a guess. Thus every choice order gives the same result.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use ℕ, Bool, List, [], ◌∷◌, cond, eqb, not, true, false, refl,
+  ◌&&◌, ◌||◌, ◌≡◌, ◌⊎◌, inl, inr, ◌-◌, ◌≤◌, ◌<◌
+from std.Path use ap, subst, fun_ext, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.TiaContacts use member, all, select
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.TiaPrior use seed, preserve
+from Rattle.dragster.crate.proofs.TiaSocket use Pins, socket
+from Rattle.dragster.crate.proofs.TiaFormula use
+  Formula, low, high, old, open-pin, here, inv, both, either, mux, value
+from Rattle.dragster.crate.proofs.TiaEquations use row, At, System
+from Rattle.dragster.crate.proofs.TiaRows use outside, encode
+from Rattle.dragster.crate.proofs.TiaReduction use row as reduced, Reduced, lift
+from Rattle.dragster.crate.proofs.TiaPropagation use
+  Stage, agrees, start, step, progress, rounds, off, determined, congruent
+from Rattle.dragster.crate.proofs.TiaOrder use Sorted, cut, finish
+from Rattle.dragster.crate.proofs.TiaRanks use rank, limit, sorted
+from Rattle.dragster.crate.proofs.TiaSolve use solve, schedule, Feedback
+from Rattle.dragster.crate.proofs.TiaRealization use Accepted, run
+
+abbrev driven : Wire
+driven n = member n [ 403,876,2333,2456,1427,2571 ]
+
+abbrev overlay : Wire → Wire → Wire
+overlay x b n = cond (driven n) (x n) (b n)
+
+previous : (x b : Wire) (i : ℕ) → driven i ≡ false → seed (overlay x b) i ≡ seed b i
+previous x b i h = grind_qf only h
+
+pads : (x b : Pads) (t : ℕ) → Pins (x t) (b t) → socket x b t ≡ overlay (x t) (b t)
+pads x b t pins = fun_ext (λ n. grind_qf only (pins n))
+
+six : (P : ℕ → Type 0) → P 403 → P 876 → P 2333 → P 2456 → P 1427 → P 2571 →
+  (n : ℕ) → driven n ≡ true → P n
+six P a b c d e f n inside =
+  let cases : (403 ≡ n) ⊎ (876 ≡ n) ⊎ (2333 ≡ n) ⊎ (2456 ≡ n) ⊎
+      (1427 ≡ n) ⊎ (2571 ≡ n) = grind_qf only inside in
+  elim cases [
+    inl i ↦ subst P i a
+  | inr (inl i) ↦ subst P i b
+  | inr (inr (inl i)) ↦ subst P i c
+  | inr (inr (inr (inl i))) ↦ subst P i d
+  | inr (inr (inr (inr (inl i)))) ↦ subst P i e
+  | inr (inr (inr (inr (inr i)))) ↦ subst P i f ]
+
+-- The four paddle contacts and two read drivers only refer to their
+-- own external levels. Each other row ignores all six external levels.
+abbrev internal : Formula → Bool
+internal low = true
+internal high = true
+internal (old i) = not (driven i)
+internal (open-pin i) = not (driven i)
+internal (here _) = true
+internal (inv f) = internal f
+internal (both f g) = internal f && internal g
+internal (either f g) = internal f && internal g
+internal (mux a f g) = internal a && internal f && internal g
+
+abbrev independent : Wire
+independent n = driven n || (internal (row n).0 && internal (row n).1)
+
+checked : all independent 0 2660 ≡ true
+checked = refl
+
+direct : (n : ℕ) → driven n ≡ false → (internal (row n).0 && internal (row n).1) ≡ true
+direct n clear =
+  let cases : (n < 2660) ⊎ (2660 ≤ n) = omega in
+  elim cases [
+    inl lt ↦ grind_qf only (clear,select independent 0 n 2660 checked omega (omega only lt))
+  | inr ge ↦ ap (λ p. internal p.0 && internal p.1) (outside n ge) ∙ grind_qf only clear ]
+
+abbrev Same : Wire → Wire → Type 0
+Same u v = (n : ℕ) → driven n ≡ false → u n ≡ v n
+
+equal : (u q x b : Wire) → Same u q → (f : Formula) → internal f ≡ true →
+  value u (overlay x b) b f ≡ value q b b f
+equal u q x b prev low h = refl
+equal u q x b prev high h = refl
+equal u q x b prev (old i) h = prev i (grind_qf only h)
+equal u q x b prev (open-pin i) h = grind_qf only h
+equal u q x b prev (here i) h = refl
+equal u q x b prev (inv f) h = ap not (equal u q x b prev f h)
+equal u q x b prev (both f g) h =
+  grind_qf only (equal u q x b prev f (grind_qf only h),equal u q x b prev g (grind_qf only h))
+equal u q x b prev (either f g) h =
+  grind_qf only (equal u q x b prev f (grind_qf only h),equal u q x b prev g (grind_qf only h))
+equal u q x b prev (mux a f g) h =
+  grind_qf only (equal u q x b prev a (grind_qf only h),
+    equal u q x b prev f (grind_qf only h),equal u q x b prev g (grind_qf only h))
+
+system : (u q x b : Wire) → Same u q → Pins x b → System q b b → System u (overlay x b) b
+system u q x b prev pins law n =
+  let cases : (driven n ≡ true) ⊎ (driven n ≡ false) = grind_qf in
+  elim cases [
+    inl ext ↦ six (At u (overlay x b) b)
+      (pins 403 refl,refl) (pins 876 refl,refl) (pins 2333 refl,refl) (pins 2456 refl,refl)
+      (grind_qf only (pins 1427 refl),refl) (grind_qf only (pins 2571 refl),refl) n ext
+  | inr int ↦
+      let ok = direct n int in
+      ((law n).0 ∙ sym (equal u q x b prev (row n).0 (grind_qf only ok)),
+        equal u q x b prev (row n).1 (grind_qf only ok) ∙ (law n).1) ]
+
+abbrev Matches : (ℕ → ℕ) → Wire → Wire → Type 0
+Matches r x b = (n : ℕ) → cut r n ≡ true → x n ≡ b n
+
+matches : (x b : Wire) → Matches rank (overlay x b) b
+matches x b n marked =
+  let pass = six (λ i. cut rank i ≡ false) refl refl refl refl refl refl n in
+  grind_qf only (pass,marked)
+
+-- Only the already known voltages are compared before each pass.
+-- A fresh driven pad may still hold its external input in the table.
+abbrev Valid : Stage → Wire → Type 0
+Valid s b = agrees s.0 s.1 b
+
+advance : (u x b : Wire) (s : Stage) (ask : Wire) → Reduced u x b →
+  ((n : ℕ) → ask n ≡ true → x n ≡ b n) → Valid s b → Valid (step u x s ask) b
+advance u x b s ask law guess before n known =
+  let eq : progress u x s n ≡ true → value u x s.1 (reduced n).0 ≡ b n =
+    λ ready. determined u x s.0 s.1 b (reduced n).0 before ready ∙ sym (law n) in
+  grind_qf only (before n,eq,known,guess n)
+
+passes : (u x b : Wire) (s : Stage) (d : ℕ) → Reduced u x b →
+  Valid s b → Valid (rounds u x s d) b
+passes u x b s zero law before = before
+passes u x b s (suc d) law before =
+  advance u x b (rounds u x s d) off law (λ n hit. absurd (grind_qf only hit))
+    (passes u x b s d law before)
+
+ordered : (r : ℕ → ℕ) (d : ℕ) (u x b : Wire) (order : List ℕ) →
+  Reduced u x b → Matches r x b → Valid (schedule r d u x order) b
+ordered r d u x b [] law ok =
+  passes u x b (start x) d law (λ n hit. absurd (grind_qf only hit))
+ordered r d u x b (n ∷ ns) law ok =
+  let s = schedule r d u x ns in
+  let ask : Wire = λ i. eqb i n && cut r i in
+  passes u x b (step u x s ask) d law
+    (advance u x b s ask law (λ i hit. ok i (grind_qf only hit)) (ordered r d u x b ns law ok))
+
+abbrev Result : (ℕ → ℕ) → ℕ → List ℕ → Wire → Wire → Wire → Type 0
+Result r d order u x b =
+  let s = solve r d u x order in Feedback u x s × (s.1 ≡ b)
+
+exact : (r : ℕ → ℕ) (d : ℕ) → Sorted r d → (order : List ℕ) (u x b : Wire) →
+  System u x b → Matches r x b → Result r d order u x b
+exact r d sorted order u x b system ok =
+  let law = lift u x b system in
+  let s = schedule r d u x order in let z = solve r d u x order in
+  let valid : Valid z b = passes u x b (step u x s (cut r)) d law
+    (advance u x b s (cut r) law ok (ordered r d u x b order law ok)) in
+  let id = λ (n : ℕ). valid n (finish r d sorted u x s n) in
+  (λ n ask. id n ∙ law n ∙ sym (congruent u x z.1 b (reduced n).0 id),fun_ext id)
+
+abbrev earlier : Pads → List ℕ → ℕ → Wire
+earlier z order zero = seed (z 0)
+earlier z order (suc t) = run order z t
+
+history : (order : List ℕ) (x b : Pads) → Chip b → ((t : ℕ) → Pins (x t) (b t)) →
+  (i : ℕ) → let z = socket x b in let u = earlier z order i in
+  Feedback u (z i) (solve rank limit u (z i) order) × (run order z i ≡ b i)
+history order x b h pins zero =
+  let z = overlay (x 0) (b 0) in
+  let base = preserve (b 0) (encode (b 0) (b 0) (h 0)) in
+  let now = system (seed z) (seed (b 0)) (x 0) (b 0) (previous (x 0) (b 0)) (pins 0) base in
+  subst (λ w. Result rank limit order (seed w) w (b 0)) (sym (pads x b 0 (pins 0)))
+    (exact rank limit sorted order (seed z) z (b 0) now (matches (x 0) (b 0)))
+history order x b h pins (suc t) =
+  let z = socket x b in let q = run order z t in
+  let prev : q ≡ b t = (history order x b h pins t).1 in
+  let same : q ≡ b (suc t - 1) = prev ∙ ap b omega in
+  let v = b (suc t) in let raw = x (suc t) in let w = overlay raw v in
+  let old = encode (b (suc t - 1)) v (h (suc t)) in
+  let now = system q (b (suc t - 1)) raw v (λ n _. ap (λ y. y n) same) (pins (suc t)) old in
+  subst (λ a. Result rank limit order q a v) (sym (pads x b (suc t) (pins (suc t))))
+    (exact rank limit sorted order q w v now (matches raw v))
+
+pub represent : (order : List ℕ) (x b : Pads) → Chip b → ((i : ℕ) → Pins (x i) (b i)) →
+  let z = socket x b in Accepted order z × (run order z ≡ b)
+represent order x b h pins =
+  let check = history order x b h pins in
+  (((check 0).0,λ t. (check (suc t)).0),fun_ext (λ i. (check i).1))

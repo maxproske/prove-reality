@@ -1,0 +1,122 @@
+-- Compact, nonoverlapping encodings for the executable net's fields.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, [], ◌∷◌, ◌++◌, true, false, eqb, take, drop, length, refl, Some,
+  ℕ, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌≡◌, ◌≤◌, ◌<◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or, get_elem?, lengths
+from Rattle.engine.types use net-Net, net-Channel, net-Block, net-Keep, net-Level
+from Rattle.physical.specs.Lemmas.CpuConduction use Net
+from Rattle.physical.specs.Lemmas.EnginePhysical use Wiring, Matched
+from Rattle.unified.specs.Lemmas.EngineUnified use Labels, Packed
+from Rattle.unified.specs.Lemmas.EngineUnion use switches, bus
+from Rattle.netproof.specs.Lemmas.EngineNetwork use every, member, aligned, keep, matched, wired
+
+abbrev pub field : {A : Type 0} → (ℕ → A) → List ℕ → ℕ → ℕ → List A
+field f words j zero = []
+field f words j (suc n) = f (get_or words j 0) ∷ field f words (suc j) n
+
+abbrev pub agrees : {A : Type 0} → (ℕ → A) → List A → List ℕ → ℕ → ℕ → Type 0
+agrees f xs words j n = (i : ℕ) → i < n → get_elem? xs i ≡ Some (f (get_or words (j + i) 0))
+
+pub fields : {A : Type 0} → (f : ℕ → A) (xs : List A) (words : List ℕ) (j n : ℕ) →
+  length xs ≡ n → agrees f xs words j n → xs ≡ field f words j n
+fields f [] words j zero size all = refl
+fields f [] words j (suc n) size all = absurd (omega only size)
+fields f (x ∷ xs) words j zero size all = absurd (omega only size)
+fields f (x ∷ xs) words j (suc n) size all =
+  let at : x ≡ f (get_or words j 0) = grind only (all 0 omega) in
+  let tail = fields f xs words (suc j) n (omega only size)
+    (λ i lt. all (suc i) (omega only lt) ∙ ap (λ r. Some (f (get_or words r 0)))
+      (let eq : j + suc i ≡ suc j + i = omega in eq)) in
+  ap (λ y. y ∷ xs) at ∙ ap (λ ys. f (get_or words j 0) ∷ ys) tail
+
+abbrev pub pin : ℕ → ℕ
+pin x = x % 2048
+
+abbrev pub pull : ℕ → Bool
+pull x = eqb ((x / 2048) % 2) 1
+
+abbrev pub store : ℕ → Bool
+store x = eqb ((x / 4096) % 2) 1
+
+abbrev pub large : ℕ → Bool
+large x = eqb ((x / 8192) % 2) 1
+
+abbrev pub channel : ℕ → net-Channel
+channel x = record { gate = pin x; a = (x / 2048) % 128; b = x / 262144 }
+
+abbrev pub level : ℕ → net-Level
+level x = record { node = pin x; high = pull x }
+
+abbrev pub block-span : ℕ → ℕ
+block-span h = 1 + (h % 128) + h / 128
+
+abbrev pub keep-span : ℕ → ℕ
+keep-span h = 1 + ((h / 4096) % 16) + h / 65536
+
+abbrev pub block : List ℕ → net-Block
+block xs =
+  let h = get_or xs 0 0 in let n = h % 128 in let m = h / 128 in
+  record { nodes = field pin xs 1 n; pull = field pull xs 1 n; store = field store xs 1 n;
+    big = field large xs 1 n; channels = field channel xs (1 + n) m }
+
+abbrev pub keeper : List ℕ → net-Keep
+keeper xs =
+  let h = get_or xs 0 0 in let n = (h / 4096) % 16 in let m = h / 65536 in
+  record { node = pin h; high = pull h;
+    before = field level xs 1 n; after = field level xs (1 + n) m }
+
+abbrev pub span : (ℕ → ℕ) → List ℕ → ℕ
+span width xs = width (get_or xs 0 0)
+
+abbrev pub chunks : (ℕ → ℕ) → List ℕ → ℕ → List (List ℕ)
+chunks width xs zero = []
+chunks width xs (suc n) =
+  let k = span width xs in
+  take k xs ∷ chunks width (drop k xs) n
+
+abbrev pub Linked : {A : Type 0} → (ℕ → ℕ) → (List ℕ → A) → List A → List ℕ → Type 0
+Linked width read [] words = true ≡ true
+Linked width read (x ∷ xs) words =
+  let k = span width words in
+  (x ≡ read (take k words)) × Linked width read xs (drop k words)
+
+pub joined : {A : Type 0} → (width : ℕ → ℕ) (read : List ℕ → A) (xs : List A)
+  (words : List ℕ) (valid : A → Bool) →
+  Linked width read xs words → every (λ row. valid (read row)) (chunks width words (length xs)) ≡ true →
+  every valid xs ≡ true
+joined width read [] words valid link all = refl
+joined width read (x ∷ xs) words valid link all =
+  let k = span width words in
+  let first : valid (read (take k words)) ≡ true = grind_qf only all in
+  let tail = joined width read xs (drop k words) valid link.1 (grind_qf only all) in
+  grind_qf only (ap valid link.0,first,tail)
+
+abbrev pub BlockRow : List ℕ → Bool
+BlockRow row = aligned switches bus (block row)
+
+abbrev pub KeepRow : List ℕ → Bool
+KeepRow row = keep switches (keeper row)
+
+abbrev pub Blocks : List ℕ → Type 0
+Blocks xs = every BlockRow (chunks block-span xs 1016) ≡ true
+
+abbrev pub Keeps : List ℕ → Type 0
+Keeps xs = every KeepRow (chunks keep-span xs 1522) ≡ true
+
+pub pack : (net : net-Net) (xs ys : List ℕ) → Blocks xs → Keeps ys →
+  net.ground ≡ 558 → net.supply ≡ 657 →
+  length net.blocks ≡ 1016 → Linked block-span block net.blocks xs →
+  length net.keeps ≡ 1522 → Linked keep-span keeper net.keeps ys →
+  Packed switches bus net
+pack net xs ys blocks keeps ground supply size-b match-b size-k match-k =
+  let verified = joined block-span block net.blocks xs (aligned switches bus) match-b
+    (subst (λ n. every BlockRow (chunks block-span xs n) ≡ true) (sym size-b) blocks) in
+  let saved = joined keep-span keeper net.keeps ys (keep switches) match-k
+    (subst (λ n. every KeepRow (chunks keep-span ys n) ≡ true) (sym size-k) keeps) in
+  let local = member (aligned switches bus) net.blocks verified in
+  let checked = member (keep switches) net.keeps saved in
+  ((ground,supply,λ q b at. (wired switches bus b (local q b at)).0),
+   λ q b at. (wired switches bus b (local q b at)).1,
+   λ q k at. matched switches k (checked q k at))

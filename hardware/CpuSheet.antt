@@ -1,0 +1,45 @@
+-- Validate a phase-specific certificate on the complete switch graph.
+-- Every live row gets a positive rank, including rows that become
+-- isolated when a clock gate is cut. Only inactive rows are free.
+from RattleGenerated.Prelude use ℕ, Bool, true, false, ltb, cond, eqb, inl, inr, ◌≡◌, ◌&&◌, ◌⊎◌, ◌<◌, ◌≤◌
+from std.Path use ap
+from Rattle.physical.specs.Lemmas.CpuConduction use Row, live
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.CpuFlood use Bounded
+from Rattle.dragster.crate.proofs.CpuSlice use view, finite
+from Rattle.dragster.crate.proofs.CpuRank use Order
+from Rattle.dragster.crate.proofs.CpuSchedule use Inputs, check, Ranked
+from Rattle.dragster.crate.proofs.OverflowNet use all, select, empty
+
+pub bounded : Bounded switches 1725
+bounded i hi = ap (λ (s : Row). s.0) (empty i hi)
+
+pub closed : (off : Wire) → Bounded (view switches off) 1725
+closed off = finite switches off 1725 bounded
+
+abbrev pub test : Wire → Order → Order → ℕ → Wire → Inputs → ℕ → Bool
+test off r d limit c deps i =
+  check (view switches off) r d limit c deps i &&
+    cond (live (switches i).0) (ltb 0 (r i)) (eqb (r i) 0)
+
+abbrev pub Complete : Order → Type 0
+Complete r =
+  ((i : ℕ) → live (switches i).0 ≡ true → 0 < r i) ×
+  ((i : ℕ) → 0 < r i → live (switches i).0 ≡ true) ×
+  ((i : ℕ) → live (switches i).0 ≡ false → r i ≡ 0)
+
+pub verify : (off : Wire) (r d : Order) (limit : ℕ) (c : Wire) (deps : Inputs) →
+  all (test off r d limit c deps) 0 1725 ≡ true →
+  ((i : ℕ) → 1725 ≤ i → (r i ≡ 0) × (d i ≡ 0) × (c i ≡ false)) →
+  Ranked (view switches off) r d limit c deps × Complete r
+verify off r d limit c deps cert extra =
+  let at : (i : ℕ) → test off r d limit c deps i ≡ true = λ i.
+    let split : (i < 1725) ⊎ (1725 ≤ i) = omega in
+    elim split [
+      inl lt ↦ select (test off r d limit c deps) 0 i 1725 cert omega (omega only lt)
+    | inr hi ↦ grind only (extra i hi,bounded i hi,closed off i hi) ] in
+  ((λ i. grind_qf only (at i)),
+   ((λ i bit. grind_qf only (at i,bit)),
+   (λ i pos. grind_qf only (at i,pos)),
+    λ i bit. grind_qf only (at i,bit)))

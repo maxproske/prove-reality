@@ -1,0 +1,104 @@
+//! The rows that a cover reads.
+//!
+//! A path's table also holds rows that its cover never reaches, such as
+//! the ones on the next opcode's byte. `clear` marks the rows that the
+//! cover and a list of further references name, then sweeps the table
+//! once from its last row down. A marked row marks the two rows it
+//! points at, and those are never above it, so one sweep closes the
+//! set. It answers true only if no marked row is on a variable that
+//! `bad` flags. Rows without a mark are not looked at.
+use crate::settle::Pair;
+use crate::Bdd;
+
+ghost { from Rattle.engine.specs.Support use on, touch as touch_at, Grows, Swept, Closed, Quiet, Reads };
+
+#[total]
+fn flag(x: &[bool], i: usize) -> bool
+    ensures { result ≡ on x.now i }
+{
+    if i < x.len() { x[i] } else { false }
+}
+
+/// Mark the row of reference r. False if there is no such row.
+#[total]
+fn root(mark: &mut Vec<bool>, r: usize) -> bool
+    ensures is { mark.new ≡ touch_at mark.old (r / 2) }
+    ensures hit { result ≡ ltb (r / 2) (length mark.old) }
+{
+    let i = r / 2;
+    if i < mark.len() { mark[i] = true; true } else { false }
+}
+
+/// No marks, one place for each row.
+#[total]
+fn blank(n: usize) -> Vec<bool>
+    ensures { length result ≡ n }
+{
+    let mut mark: Vec<bool> = Vec::with_capacity(n);
+    let mut i: usize = 0;
+    while i < n {
+        mark.push(false);
+        i += 1;
+    }
+    mark
+}
+
+/// Row i, once every row above it is done.
+#[total]
+fn visit(m: &Bdd, bad: &[bool], mark: &mut Vec<bool>, i: usize) -> bool
+    requires len { length mark.old ≡ length m.now.nodes }
+    requires i { i < length m.now.nodes }
+    requires above { Swept m.now.nodes (on mark.old) (on bad.now) (i + 1) }
+    ensures len { length mark.new ≡ length mark.old }
+    ensures more { Grows mark.old mark.new }
+    ensures is { result ≡ true → Swept m.now.nodes (on mark.new) (on bad.now) i }
+{
+    if !flag(mark, i) { return true; }
+    let n = m.nodes[i];
+    if flag(bad, n.var as usize) { return false; }
+    if n.lo / 2 > i { return false; }
+    if n.hi / 2 > i { return false; }
+    root(mark, n.lo);
+    root(mark, n.hi);
+    true
+}
+
+/// Sweep down the table.
+#[total]
+fn close(m: &Bdd, bad: &[bool], mark: &mut Vec<bool>) -> bool
+    requires len { length mark.old ≡ length m.now.nodes }
+    ensures more { Grows mark.old mark.new }
+    ensures is { result ≡ true → Closed m.now.nodes (on mark.new) × Quiet m.now.nodes (on mark.new) (on bad.now) }
+{
+    let mut i = m.nodes.len();
+    while i > 0 {
+        i -= 1;
+        if !visit(m, bad, mark, i) { return false; }
+    }
+    true
+}
+
+/// True only if no row that the cover w or a reference of `roots` reads
+/// is on a variable flagged in `bad`. A reference outside the table is
+/// refused.
+#[total]
+pub fn clear(m: &Bdd, w: &[Pair], roots: &[usize], bad: &[bool]) -> bool
+    requires ok { specs.Ok m.now }
+    ensures is { result ≡ true → Reads m.now.nodes w.now roots.now (on bad.now) }
+{
+    let mut mark = blank(m.nodes.len());
+    if !root(&mut mark, 0) { return false; }
+    let mut k: usize = 0;
+    while k < w.len() {
+        let p = w[k];
+        if !root(&mut mark, p.zero) { return false; }
+        if !root(&mut mark, p.one) { return false; }
+        k += 1;
+    }
+    let mut j: usize = 0;
+    while j < roots.len() {
+        if !root(&mut mark, roots[j]) { return false; }
+        j += 1;
+    }
+    close(m, bad, &mut mark)
+}

@@ -1,0 +1,109 @@
+-- A common raw index for the 6507 and TIA following either initial
+-- oscillator level. The original ADC stream is passed unchanged.
+from RattleGenerated.Prelude use
+  ℕ, List, true, ◌≡◌, ◌+◌, ◌-◌, ◌≤◌
+from std.Path use ap, fun_ext, ◌∙◌
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.specs.Bound use Bound, Lift, TOP
+from Rattle.dragster.specs.Rules use Fastest
+from Rattle.dragster.specs.Scope use Hardware, Kernel, Stages
+from Rattle.dragster.specs.Video use Font, Program
+from Rattle.dragster.crate.proofs.Continuous use Machine, bus
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.BoardNet use Wiring, cut
+from Rattle.dragster.crate.proofs.MemoryBoard use Contacts
+from Rattle.dragster.crate.proofs.ReleaseClock use Power, effective
+from Rattle.dragster.crate.proofs.ReleaseHistory use
+  start, index, waits, base, alignment, raw-at, vector-at, screen-at, Result
+from Rattle.dragster.crate.proofs.ReleaseScreen use Readings
+from Rattle.dragster.crate.proofs.StartupMatch use initial as cold-state
+from Rattle.dragster.crate.proofs.SocketBus use samples
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.Filter use Bounds
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip as TiaChip
+from Rattle.dragster.crate.proofs.TiaClock use Oscillator
+from Rattle.dragster.crate.proofs.ResetFrame use
+  Pulse, earliest-reset, running, socket-origin, vector-phase, registers, FrameFor, cold-television, cold-readings
+from Rattle.dragster.crate.proofs.OscillatorPhase use
+  Alternates, phase, threshold, joint, timing, included, same
+from Rattle.driver.specs use Certified
+
+pub raw : (tv die : Pads) (delay : ℕ) →
+  let k = phase tv in let b = cut tv k in let p = cut die k in
+  let r = threshold tv + delay in let t = start b p delay in
+  let n = index b t in let first = k + base b n in
+  (k + t ≡ effective die r) ×
+  (effective die r + 36 ≤ first) × (first ≤ effective die r + 41) ×
+  (raw-at b p n ≡ cut die (first - 54)) ×
+  (socket-origin (raw-at b p n) ≡ cut die (first - 3)) ×
+  (vector-at b p n ≡ cut die first) ×
+  (running (vector-at b p n) ≡ cut die (first + 9)) ×
+  (screen-at b n ≡ cut tv (first + 9))
+raw tv die delay =
+  let k = phase tv in let b = cut tv k in let p = cut die k in
+  let r = threshold tv + delay in let s = earliest-reset b + delay in
+  let t = start b p delay in
+  let eq : k + t ≡ effective die r = timing die k s omega ∙ ap (effective die) omega in
+  let bounds = alignment b p delay in
+  (eq,omega only (eq,bounds.0),omega only (eq,bounds.1),
+   fun_ext (λ i. ap die omega),fun_ext (λ i. ap die omega),fun_ext (λ i. ap die omega),
+   fun_ext (λ i. ap die omega),fun_ext (λ i. ap tv omega))
+
+-- At the original polarity the raw controls, selected release
+-- branch, all CPU samples, and all beam samples are unchanged.
+pub original : (tv die : Pads) (delay : ℕ) → Oscillator tv →
+  let k = phase tv in let b = cut tv k in let p = cut die k in
+  let t = start tv die delay in let s = start b p delay in
+  let i = index tv t in let j = index b s in
+  (k ≡ 0) × (threshold tv + delay ≡ earliest-reset tv + delay) ×
+  (s ≡ t) × (j ≡ i) × (waits b s ≡ waits tv t) × (k + base b j ≡ base tv i) ×
+  (raw-at b p j ≡ raw-at tv die i) × (vector-at b p j ≡ vector-at tv die i) ×
+  (running (vector-at b p j) ≡ running (vector-at tv die i)) × (screen-at b j ≡ screen-at tv i)
+original tv die delay tick =
+  let h = included tv tick in let k = phase tv in
+  let b = same tv k h.1 in let p = same die k h.1 in
+  let t = start tv die delay in let s = start (cut tv k) (cut die k) delay in
+  let time : s ≡ t =
+    ap (λ v. start (cut tv k) v delay) p ∙ ap (λ u. start u die delay) b in
+  let n : index (cut tv k) s ≡ index tv t = ap (index (cut tv k)) time ∙ ap (λ v. index v t) b in
+  let off = ap (base (cut tv k)) n ∙ ap (λ v. base v (index tv t)) b in
+  let old = ap (raw-at (cut tv k) (cut die k)) n ∙
+      ap (λ v. raw-at (cut tv k) v (index tv t)) p ∙ ap (λ w. raw-at w die (index tv t)) b in
+  let row = ap vector-phase old in
+  (h.1,ap (λ a. a + delay) h.2,time,n,
+   ap (waits (cut tv k)) time ∙ ap (λ v. waits v t) b,omega only (h.1,off),
+   old,row,ap running row,ap (screen-at (cut tv k)) n ∙ ap (λ v. screen-at v (index tv t)) b)
+
+pub television : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
+  Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
+  (initial : Machine) (die tv : Pads) (delay : ℕ) (gain noise : Stream) →
+  let k = phase tv in let b = cut tv k in let p = cut die k in
+  let r = threshold tv + delay in let t = start b p delay in
+  let offset = index b t in let extra = waits b t in
+  let v = vector-at b p offset in let beam = screen-at b offset in
+  let cpu = running v in let keys = samples cpu in
+  let d = cold-state initial extra beam in let c = registers (cpu 5) in
+  Alternates tv → Wiring tv die → Pulse die r → Power die r →
+  Contacts rom die (effective die r + 42) → Certified → TiaChip tv → Bounds gain noise →
+  (i n : ℕ) → let pc = λ (j : ℕ). (run Machine (bus rom keys) j c d).0.pc in
+  i ≤ n → pc i ≡ TOP → pc n ≡ 0xF226 →
+  FrameFor true rom keys c d v beam gain noise n
+television rom bound lift fastest checks font program hw initial die tv delay gain noise
+    tick wires pulse power memory cert chip =
+  let k = phase tv in let h = joint rom tv die delay tick wires pulse power memory chip in
+  cold-television rom bound lift fastest checks font program hw initial
+    (cut die k) (cut tv k) delay gain noise h.0 h.1 h.2 h.3 h.4 cert h.5
+
+pub readings : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
+  Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
+  (initial : Machine) (die tv : Pads) (delay : ℕ) (signal : Stream) →
+  let k = phase tv in let b = cut tv k in let p = cut die k in
+  let r = threshold tv + delay in let t = start b p delay in
+  Alternates tv → Wiring tv die → Pulse die r → Power die r →
+  Contacts rom die (effective die r + 42) → Certified → TiaChip tv →
+  Result b p t (Readings initial b signal)
+readings rom bound lift fastest checks font program hw initial die tv delay signal
+    tick wires pulse power memory cert chip =
+  let k = phase tv in let h = joint rom tv die delay tick wires pulse power memory chip in
+  cold-readings rom bound lift fastest checks font program hw initial
+    (cut die k) (cut tv k) delay signal h.0 h.1 h.2 h.3 h.4 cert h.5

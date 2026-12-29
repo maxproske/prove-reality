@@ -1,0 +1,165 @@
+-- Separate all eight input paths from the rest of the network.
+-- Only the PHI1 transfer transistors can lead out of a data driver.
+-- Check every incidence, feedback reference and charge assignment.
+from RattleGenerated.Prelude use
+  Bool, List, ℕ, true, false, not, cond, eqb, [], refl, inl, inr,
+  ◌≡◌, ◌⊎◌, ◌<◌, ◌≤◌, ◌∷◌, ◌++◌, ◌||◌, ◌&&◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  Edges, Levels, Keeper, Row, Settled, Walk, Joined, Keeps, Test, on, inside, live, Low, High
+from Rattle.unified.specs.Lemmas.EngineUnion use Delta, switches, bus, extra
+from Rattle.unified.specs.Lemmas.EngineUnified use Priority
+from Rattle.engine.specs.Law use precharge, terminal
+from Rattle.dragster.crate.proofs.OverflowNet use all, select, empty, no-extra
+from Rattle.dragster.crate.proofs.InputBank use capture, group
+from Rattle.dragster.crate.proofs.InputPins use edited, decode
+
+pub same : (w d : Wire) (i : ℕ) → edited i ≡ false → capture w d i ≡ w i
+same w d i out = grind_qf only out
+
+abbrev pub Outside : ℕ → Type 0
+Outside i = inside i group ≡ false
+
+pub outside : (i : ℕ) → Outside i → edited i ≡ false
+outside i h = grind_qf only h
+
+abbrev terminals : Edges → Bool
+terminals [] = true
+terminals (e ∷ es) =
+  not (edited e.0) && ((not (inside e.1 group) || eqb e.0 710) && terminals es)
+
+abbrev guards : Levels → Bool
+guards [] = true
+guards (x ∷ xs) = not (edited x.0) && guards xs
+
+abbrev tests : List Keeper → Bool
+tests [] = true
+tests (k ∷ ks) = guards k.1 && (guards k.2 && tests ks)
+
+abbrev valid : ℕ → Row → Bool → Bool
+valid i r heavy =
+  ((not (edited i) || not heavy) &&
+   ((not (edited i) || not r.2 || r.1 || inside i decode) &&
+    (tests r.3 && (inside i group || terminals r.0))))
+
+abbrev check : ℕ → Bool
+check i = valid i (switches i) (bus i)
+
+checked : all check 0 1725 ≡ true
+checked = refl
+
+facts : (i : ℕ) →
+  (bus i ≡ true → edited i ≡ false) ×
+  ((switches i).2 ≡ true → (switches i).1 ≡ false → edited i ≡ true → inside i decode ≡ true) ×
+  (tests (switches i).3 ≡ true) × (Outside i → terminals (switches i).0 ≡ true)
+facts i =
+  let ok : check i ≡ true =
+    let split : (i < 1725) ⊎ (1725 ≤ i) = omega in
+    elim split [
+      inl lt ↦ select check 0 i 1725 checked omega (omega only lt)
+    | inr ge ↦
+      let f = λ (s : Row) (d : Delta). valid i (s.0,s.1,s.2 || d.0,s.3 ++ d.2) d.1 in
+      ap (λ s. f s (extra i)) (empty i ge) ∙ ap (f ([],false,false,[])) (no-extra i ge) ∙ grind_qf ] in
+  let bits :
+    ((not (edited i) || not (bus i)) &&
+     ((not (edited i) || not (switches i).2 || (switches i).1 || inside i decode) &&
+     (tests (switches i).3 && (inside i group || terminals (switches i).0)))) ≡ true = ok in
+  (λ h. grind_qf only (h,bits),
+   λ store bare hit. grind_qf only (store,bare,hit,bits),
+   grind_qf only bits,λ h. grind_qf only (h,bits))
+
+pub light : (i : ℕ) → bus i ≡ true → edited i ≡ false
+light i = (facts i).0
+
+pub lone : (i : ℕ) → (switches i).2 ≡ true → (switches i).1 ≡ false → edited i ≡ true → inside i decode ≡ true
+lone i = (facts i).1
+
+edges : (w : Wire) (bit : Wire) (j : ℕ) (es : Edges) (a : Bool) →
+  w 710 ≡ false → terminals es ≡ true → (a ≡ true → Outside j) →
+  (on (capture w bit) j es a ≡ on w j es a) × (on w j es a ≡ true → Outside j)
+edges w bit j [] a off ok guard = (refl,guard)
+edges w bit j (e ∷ es) a off ok guard =
+  let bits : (not (edited e.0) && ((not (inside e.1 group) || eqb e.0 710) && terminals es)) ≡ true = ok in
+  let next = λ (b : Bool). cond (eqb j e.1) (a || b) a in
+  let enabled : next (w e.0) ≡ true → Outside j = λ t.
+    let split : (a ≡ true) ⊎ ((eqb j e.1 ≡ true) × (w e.0 ≡ true)) = grind_qf only t in
+    elim split [
+      inl old ↦ guard old
+    | inr hit ↦
+        let addr : j ≡ e.1 = grind only hit.0 in
+        let gate : eqb e.0 710 ≡ false = grind only (off,hit.1) in
+        ap (λ x. inside x group) addr ∙ grind_qf only (bits,gate) ] in
+  let rest = edges w bit j es (next (w e.0)) off (grind_qf only bits) enabled in
+  (ap (λ b. on (capture w bit) j es (next b)) (same w bit e.0 (grind_qf only bits)) ∙ rest.0,rest.1)
+
+walk : (w : Wire) (bit : Wire) (i j : ℕ) (xs : List ℕ) → w 710 ≡ false → Outside i →
+  (Walk switches w i j xs → Walk switches (capture w bit) i j xs) ×
+  (Walk switches (capture w bit) i j xs → Walk switches w i j xs)
+walk w bit i j [] off out = (λ p. p,λ p. p)
+walk w bit i j (k ∷ ks) off out =
+  let e = edges w bit k (switches i).0 false off ((facts i).3 out)
+    (λ impossible. absurd (grind_qf only impossible)) in
+  (λ p. (e.0 ∙ p.0,(walk w bit k j ks off (e.1 p.0)).0 p.1),
+   λ p. let ok = sym e.0 ∙ p.0 in (ok,(walk w bit k j ks off (e.1 ok)).1 p.1))
+
+forward : (w : Wire) (bit : Wire) (i j : ℕ) → w 710 ≡ false → Outside i →
+  Joined switches w i j → Joined switches (capture w bit) i j
+forward w bit i j off out p = (p.0,(walk w bit i j p.0 off out).0 p.1)
+
+back : (w : Wire) (bit : Wire) (i j : ℕ) → w 710 ≡ false → Outside i →
+  Joined switches (capture w bit) i j → Joined switches w i j
+back w bit i j off out p = (p.0,(walk w bit i j p.0 off out).1 p.1)
+
+pub settled : (v w : Wire) (bit : Wire) (i : ℕ) → w 710 ≡ false → Outside i →
+  Settled switches v w i → Settled switches v (capture w bit) i
+settled v w bit i off out (inl down) =
+  inl (forward w bit i 558 off out down.0,same w bit i (outside i out) ∙ down.1)
+settled v w bit i off out (inr (inl up)) =
+  inr (inl (λ d. up.0 (back w bit i 558 off out d),
+     (up.1.0,forward w bit i up.1.0 off out up.1.1,up.1.2),same w bit i (outside i out) ∙ up.2))
+settled v w bit i off out (inr (inr rest)) =
+  inr (inr (λ d. rest.0 (back w bit i 558 off out d),
+     λ h. rest.1 (h.0,back w bit i h.0 off out h.1,h.2),
+     λ b uniform. same w bit i (outside i out) ∙ rest.2 b
+       (λ j path. uniform j (forward w bit i j off out path))))
+
+pub priority : (v w : Wire) (bit : Wire) (i : ℕ) → w 710 ≡ false → Outside i →
+  Priority switches bus v w →
+  let b = capture w bit in
+  live (switches i).0 ≡ true →
+  (Low switches b i → ⊥) →
+  (High switches b i → ⊥) →
+  (m : ℕ) → Joined switches b i m → bus m ≡ true → precharge m ≡ true →
+  ((j : ℕ) → Joined switches b i j → terminal j ≡ true) →
+  ((j : ℕ) → Joined switches b i j → bus j ≡ true → ((switches j).2 ≡ true) × (v j ≡ true)) →
+  b i ≡ true
+priority v w bit i off out rule present low high m path heavy trigger only-terminals uniform =
+  same w bit i (outside i out) ∙
+  rule i present (λ d. low (forward w bit i 558 off out d))
+    (λ a. high (a.0,forward w bit i a.0 off out a.1,a.2))
+    m (back w bit i m off out path) heavy trigger
+    (λ j p. only-terminals j (forward w bit i j off out p))
+    (λ j p. uniform j (forward w bit i j off out p))
+abbrev pub Agrees : Wire → Wire → Type 0
+Agrees a b = (i : ℕ) → edited i ≡ false → b i ≡ a i
+
+read : (w b : Wire) (ts : Levels) → Agrees w b → guards ts ≡ true → Test b ts → Test w ts
+read w b [] agree ok seen = refl
+read w b (x ∷ xs) agree ok seen =
+  let bits : (not (edited x.0) && guards xs) ≡ true = ok in
+  (sym (agree x.0 (grind_qf only bits)) ∙ seen.0,read w b xs agree (grind_qf only bits) seen.1)
+
+keeps : (v w a b : Wire) (i : ℕ) (ks : List Keeper) → Agrees v a → Agrees w b →
+  edited i ≡ false → tests ks ≡ true → Keeps v w i ks → Keeps a b i ks
+keeps v w a b i [] old now out ok h = refl
+keeps v w a b i (k ∷ ks) old now out ok h =
+  let bits : (guards k.1 && (guards k.2 && tests ks)) ≡ true = ok in
+  (λ bit pre post. now i out ∙ h.0 (sym (old i out) ∙ bit)
+     (read v a k.1 old (grind_qf only bits) pre) (read w b k.2 now (grind_qf only bits) post),
+   keeps v w a b i ks old now out (grind_qf only bits) h.1)
+
+pub feedback : (v w a b : Wire) (i : ℕ) → Agrees v a → Agrees w b → edited i ≡ false →
+  Keeps v w i (switches i).3 → Keeps a b i (switches i).3
+feedback v w a b i old now stable =
+  keeps v w a b i (switches i).3 old now stable (facts i).2

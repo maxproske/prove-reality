@@ -1,0 +1,183 @@
+//! Admit a switched opcode path only after checking both fetches, all holds,
+//! all selected and unselected templates, and every solver input.
+#![targets("x86_64-linux")]
+
+use engine::{Bdd, drive};
+use engine::net::{Block, Net};
+use engine::run::Plan;
+use engine::settle::Pair;
+use bridge::{Book, Cut, call, finish, wait};
+ghost { from Rattle.engine.specs use Table, Ok as Valid };
+ghost { from Rattle.engine.specs.Settle use Pairs, Sound, Fits };
+ghost { from Rattle.bridge.specs use stop };
+
+#[derive(Drop)]
+pub struct Track {
+    pub a1: Vec<usize>,
+    pub d1: Vec<usize>,
+    pub a2: Vec<usize>,
+    pub d2: Vec<usize>,
+    pub a3: Vec<usize>,
+    pub d3: Vec<usize>,
+    pub tip: Vec<usize>,
+    pub seed_map: Vec<usize>,
+    pub entry_map: Vec<usize>,
+    pub exit_map: Vec<usize>,
+    pub entry: Cut,
+    pub exit: Cut,
+}
+
+#[total]
+fn fits(b: &Block) -> bool
+    ensures { result ≡ true → Fits b.now }
+{
+    for c in &b.channels {
+        if c.a >= b.nodes.len() { return false; }
+        if c.b >= b.nodes.len() { return false; }
+    }
+    true
+}
+
+#[total]
+fn sound(net: &Net) -> bool
+    ensures { result ≡ true → Sound net.now }
+{
+    for b in &net.blocks {
+        if !fits(b) { return false; }
+    }
+    true
+}
+
+#[total]
+fn covers(m: &Bdd, x: &[Pair]) -> bool
+    ensures { result ≡ true → Pairs m.now.nodes x.now }
+{
+    if m.nodes.len() == 0 { return false; }
+    for p in x {
+        if p.zero / 2 >= m.nodes.len() { return false; }
+        if p.one / 2 >= m.nodes.len() { return false; }
+    }
+    true
+}
+
+#[total]
+fn table(m: &Bdd) -> bool
+    ensures { result ≡ true → Table m.now.nodes }
+{
+    if m.nodes.len() == 0 { return false; }
+    let z = m.nodes[0];
+    if z.var != 0 { return false; }
+    if z.lo != 0 { return false; }
+    if z.hi != 0 { return false; }
+    for i in 1..m.nodes.len() {
+        let n = m.nodes[i];
+        if n.lo / 2 >= i { return false; }
+        if n.hi / 2 >= i { return false; }
+    }
+    true
+}
+
+#[total]
+fn valid(m: &Bdd) -> bool
+    ensures { result ≡ true → Valid m.now }
+{
+    if !table(m) { return false; }
+    if m.nodes.len() == 0 { return false; }
+    if m.next.len() != m.nodes.len() { return false; }
+    for e in &m.memo {
+        if e.a != 0 { return false; }
+        if e.b != 0 { return false; }
+        if e.r != 0 { return false; }
+    }
+    true
+}
+
+#[total]
+fn exact(a: &[usize], b: &[usize]) -> bool
+    ensures { result ≡ true → a.now ≡ b.now }
+{
+    if a.len() != b.len() { return false; }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false; }
+    }
+    true
+}
+
+#[total]
+fn row(ts: &[usize], byte: usize, xs: &[usize]) -> bool
+    requires { byte < 256 }
+    ensures { result ≡ true → specs.Row ts.now byte xs.now }
+{
+    if xs.len() != 1725 { return false; }
+    let start = byte * 1725;
+    let end = start + 1725;
+    if end > ts.len() { return false; }
+    exact(&ts[start..end], xs)
+}
+
+
+#[total]
+fn aligned(b: &Book, t: &Track) -> bool
+    ensures { result ≡ true → specs.Rows b.now t.now }
+{
+    if !row(&b.templates, 149, &t.seed_map) { return false; }
+    if !row(&b.templates, 154, &t.entry_map) { return false; }
+    row(&b.templates, 232, &t.exit_map)
+}
+
+/// STA zp,X at F006 through the next admitted fetch.
+#[total]
+fn incoming(mut m: Bdd, x: Vec<Pair>, net: &Net, p: &Plan, b: &Book, t: &Track, fuel: usize) -> bool
+    requires ok { Valid m }
+    requires start { Pairs m.nodes x }
+    requires net { Sound net.now }
+    ensures is { result ≡ true → specs.Incoming net.now b.now t.now (stop m.nodes x) }
+{
+    let pin = drive::tip(&t.a1, &t.d1);
+    let y = match call(&mut m, net, p, 1, x, &pin) {
+        Some(first) => first,
+        None => return false,
+    };
+    let read = drive::whole(&t.a2, &t.d2, false, false);
+    let z = match call(&mut m, net, p, 1, y, &read) {
+        Some(second) => second,
+        None => return false,
+    };
+    let write = drive::whole(&t.a3, &t.d3, true, false);
+    let w = match call(&mut m, net, p, 1, z, &write) {
+        Some(third) => third,
+        None => return false,
+    };
+    wait(m, w, net, p, b, &t.entry, fuel)
+}
+
+/// TXS at F008 through the INX cut.
+#[total]
+fn outgoing(mut m: Bdd, x: Vec<Pair>, net: &Net, p: &Plan, b: &Book, t: &Track) -> bool
+    requires ok { Valid m }
+    requires start { Pairs m.nodes x }
+    requires net { Sound net.now }
+    ensures is { result ≡ true → specs.Outgoing net.now b.now t.now (stop m.nodes x) }
+{
+    let pin = drive::tip(&t.exit.addr, &t.tip);
+    let y = match call(&mut m, net, p, 1, x, &pin) {
+        Some(first) => first,
+        None => return false,
+    };
+    finish(m, y, net, p, b, &t.exit)
+}
+
+/// All safety preconditions are checked, including the acceleration structures.
+#[total]
+pub fn verify(net: &Net, p: &Plan, b: &Book, t: &Track, m: Bdd, x: Vec<Pair>, n: Bdd, y: Vec<Pair>, fuel: usize) -> bool
+    ensures is { result ≡ true → specs.Proved net.now b.now t.now (stop m.nodes x) (stop n.nodes y) }
+{
+    if !sound(net) { return false; }
+    if !aligned(b, t) { return false; }
+    if !valid(&m) { return false; }
+    if !valid(&n) { return false; }
+    if !covers(&m, &x) { return false; }
+    if !covers(&n, &y) { return false; }
+    if !incoming(m, x, net, p, b, t, fuel) { return false; }
+    outgoing(n, y, net, p, b, t)
+}

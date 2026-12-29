@@ -1,0 +1,67 @@
+-- The first two reads leave RAM untouched. The same cartridge and
+-- RAM wiring at subsequent samples can therefore start twelve
+-- samples later with the original memory, even across retries.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, List, true, false, cond, not, refl, ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌≡◌, ◌&&◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.specs.Atari use written
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Ready use pad-byte
+from Rattle.dragster.crate.proofs.IoSelect use ram, cell
+from Rattle.dragster.crate.proofs.Processor use pin
+from Rattle.dragster.crate.proofs.SocketBus use Ram, memory, Drives, Socket, held
+from Rattle.dragster.crate.proofs.CpuConduction use Chip
+from Rattle.dragster.crate.proofs.CpuSilicon use switches, BootCircuit, VectorCircuit
+from Rattle.dragster.crate.proofs.ResetSteps use ResetCircuit
+
+abbrev pub pulses : (ℕ → Wire) → ℕ → Wire
+pulses c i = c (3 + 6 * (i / 2) + 2 * (i % 2))
+
+abbrev pub before : (ℕ → Wire) → ℕ → Wire
+before c i = pulses c (i - 15)
+
+pub boot : (c p : ℕ → Wire) → ((i : ℕ) → c (i + 54) ≡ p i) →
+  ResetCircuit c → BootCircuit p
+boot c p same h i range =
+  let rule = (h (i + 54) (grind only range)).3 (grind only range) in
+  let e : c (i + 54 + 1) ≡ p (i + 1) = ap c omega ∙ same (i + 1) in
+  subst (Chip switches (p i)) e
+    (subst (λ v. Chip switches v (c (i + 54 + 1))) (same i) rule)
+
+pub vector : (c p : ℕ → Wire) → ((i : ℕ) → c (i + 3) ≡ p i) →
+  BootCircuit c → VectorCircuit p
+vector c p same h i range =
+  let rule = h (i + 3) (grind only range) in
+  let e : c (i + 3 + 1) ≡ p (i + 1) = ap c omega ∙ same (i + 1) in
+  subst (Chip switches (p i)) e
+    (subst (λ v. Chip switches v (c (i + 3 + 1))) (same i) rule)
+
+abbrev update : Ram → Wire → Ram
+update m v = cond (not (v 1156) && ram v) (written m (cell v) (pad-byte v)) m
+
+abbrev Align : (ℕ → Wire) → (ℕ → Wire) → Type 0
+Align c p = (t : ℕ) → pin c (2 + t + 1) ≡ pin p (t + 1)
+
+shift : (c p : ℕ → Wire) (m : Ram) → Align c p → memory c m 2 ≡ m →
+  (t : ℕ) → memory c m (2 + t) ≡ memory p m t
+shift c p m match old zero = old
+shift c p m match old (suc t) =
+  let k : 2 + suc t ≡ suc (2 + t) = omega in
+  ap (memory c m) k ∙
+  ap (λ a. update a (pin c (2 + t + 1))) (shift c p m match old t) ∙
+  ap (update (memory p m t)) (match t)
+
+pub running : (rom : List ℕ) (c p : ℕ → Wire) (m : Ram) →
+  ((i : ℕ) → c (i + 12) ≡ p i) → Socket rom c m →
+  c 9 1156 ≡ true → c 15 1156 ≡ true → Socket rom p m
+running rom c p m same sock lo hi =
+  let at : Align c p = λ t. ap c omega ∙ same (6 * (t + 1) + 3) in
+  let old : memory c m 2 ≡ m =
+    held c m 1 1 (λ i lt. ap (λ k. c k 1156) (omega only lt) ∙ hi) ∙
+    held c m 0 1 (λ i lt. ap (λ k. c k 1156) (omega only lt) ∙ lo) in
+  λ t read ready.
+    let e = at t in
+    let d = sock (2 + t) (ap (λ v. v 1156) e ∙ read) (ap (λ v. v 89) e ∙ ready) in
+    subst (Drives rom (memory p m t)) e
+      (subst (λ a. Drives rom a (pin c (2 + t + 1))) (shift c p m at old t) d)

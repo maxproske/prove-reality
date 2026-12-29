@@ -1,0 +1,116 @@
+-- Whole reads and writes leading to a fetch, followed by any checked
+-- number of retries. The external RDY level is the only retry input.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use List, [], ◌∷◌, ◌++◌, true, false, inl, inr, ℕ, ◌+◌, ◌*◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌
+from std.Path use sym, subst, ◌∙◌
+from Rattle.engine.types use net-Net, path-Step
+from Rattle.engine.specs use Env, Ext
+from Rattle.engine.specs.Settle use Covers
+from Rattle.engine.specs.Drive use whole, dsteps, dadr, ddat
+from Rattle.coupled.specs.Lemmas.BddTable use ext-refl, ext-trans, zero-den
+from Rattle.coupled.specs.Lemmas.BddChain use All, all-none, all-more, all-first
+from Rattle.coupled.specs.Lemmas.Processor use Pads, pin
+from Rattle.coupled.specs.Lemmas.FetchCycle use Ready
+from Rattle.coupled.specs.Lemmas.Ready use pads
+from Rattle.coupled.specs.Lemmas.EngineTrail use Stop
+from Rattle.coupled.specs.Lemmas.EngineCycle use bind, Board, Lawful, turn, adr, shown-address
+from Rattle.coupled.specs.Lemmas.EngineDrive use fed-read, adr-shown
+from Rattle.coupled.specs.Lemmas.EngineNumbers use w
+from Rattle.coupled.specs.Lemmas.EngineWays use Lits
+from Rattle.coupled.specs.Lemmas.EngineSeed use operand
+from Rattle.coupled.specs.Lemmas.EngineWindow use Advanced
+
+pub reading : (net : net-Net) (cpu : Pads) (u j : ℕ) (old : Env)
+  (s h : Stop) (a d : List ℕ) →
+  Lawful net cpu (6 * u + 3) → Board cpu (6 * u + 3) → 1 ≤ j → j < 15 → Ready cpu (u + j) →
+  Advanced net s.tab h.tab 1 s.cov h.cov (whole a d false false) →
+  Covers (operand cpu u old) s.tab s.cov (pin cpu (u + j)) → Lits s.tab d (w j) →
+  let env = operand cpu u old in let y = pin cpu (u + j + 1) in
+  (y 1156 ≡ true) × (y 539 ≡ false) × (pads y ≡ adr env s.tab a) × Covers env h.tab h.cov y
+reading net cpu u j old s h a d law board one small go adv cover lits =
+  let env = operand cpu u old in let y = pin cpu (u + j + 1) in
+  let zd = zero-den env s.tab adv.0 in
+  let giv = all-more env s.tab (bind 89 1) (ddat d) y (go ∙ sym zd.1)
+    (fed-read cpu u j old s.tab d one small lits) in
+  let asks = bind 1156 1 ∷ bind 539 0 ∷ dadr a in
+  let ans = turn s.tab h.tab net 1 s.cov h.cov (bind 89 1 ∷ ddat d) asks cpu (6 * u + 3) (u + j)
+    env adv.4 law board omega adv.0 zd.1 cover giv in
+  let r = all-first env s.tab (bind 1156 1) (bind 539 0 ∷ dadr a) y ans.0 in
+  let k = all-first env s.tab (bind 539 0) (dadr a) y r.1 in
+  (r.0 ∙ zd.1,k.0 ∙ zd.0,shown-address env s.tab a y (adr-shown env s.tab a y k.1),ans.1)
+
+pub writing : (net : net-Net) (cpu : Pads) (u j : ℕ) (env : Env)
+  (s h : Stop) (a d : List ℕ) →
+  Lawful net cpu (6 * u + 3) → Board cpu (6 * u + 3) →
+  Advanced net s.tab h.tab 1 s.cov h.cov (whole a d true false) →
+  Covers env s.tab s.cov (pin cpu (u + j)) →
+  let y = pin cpu (u + j + 1) in
+  (y 1156 ≡ false) × (y 539 ≡ false) × All env s.tab (dadr a ++ ddat d) y × Covers env h.tab h.cov y
+writing net cpu u j env s h a d law board adv cover =
+  let y = pin cpu (u + j + 1) in let zd = zero-den env s.tab adv.0 in
+  let ask = dadr a ++ ddat d in
+  let ans = turn s.tab h.tab net 1 s.cov h.cov [] (bind 1156 0 ∷ bind 539 0 ∷ ask)
+    cpu (6 * u + 3) (u + j) env adv.4 law board omega adv.0 zd.1 cover (all-none env s.tab y) in
+  let r = all-first env s.tab (bind 1156 0) (bind 539 0 ∷ ask) y ans.0 in
+  let k = all-first env s.tab (bind 539 0) ask y r.1 in
+  (r.0 ∙ zd.0,k.0 ∙ zd.0,k.1,ans.1)
+
+abbrev pub retry : List ℕ → List ℕ → List path-Step
+retry a d = dsteps a d false true false 6 0 6
+
+abbrev pub Wait : net-Net → List ℕ → List ℕ → (ℕ → Stop) → ℕ → Type 0
+Wait net a d f n = (j : ℕ) → j < n →
+  Advanced net (f j).tab (f (j + 1)).tab 1 (f j).cov (f (j + 1)).cov (retry a d)
+
+abbrev pub Off : Pads → ℕ → ℕ → Type 0
+Off cpu u n = (j : ℕ) → j < n → pin cpu (u + j + 1) 89 ≡ false
+
+abbrev pub Shown : Pads → ℕ → Type 0
+Shown cpu t =
+  let y = pin cpu (t + 1) in
+  (y 1156 ≡ true) × (y 539 ≡ true) × (y 862 ≡ true) × (y 248 ≡ true)
+
+pub one-retry : (net : net-Net) (cpu : Pads) (u j : ℕ) (env : Env) (s h : Stop) (a d : List ℕ) →
+  Lawful net cpu (6 * u + 3) → Board cpu (6 * u + 3) → pin cpu (u + j + 1) 89 ≡ false →
+  Advanced net s.tab h.tab 1 s.cov h.cov (retry a d) → Covers env s.tab s.cov (pin cpu (u + j)) →
+  let y = pin cpu (u + j + 1) in
+  Shown cpu (u + j) × (pads y ≡ adr env s.tab a) × Covers env h.tab h.cov y
+one-retry net cpu u j env s h a d law board off adv cover =
+  let y = pin cpu (u + j + 1) in let zd = zero-den env s.tab adv.0 in
+  let ask = bind 1156 1 ∷ bind 539 1 ∷ bind 862 1 ∷ bind 248 1 ∷ dadr a in
+  let given = all-more env s.tab (bind 89 0) [] y (off ∙ sym zd.0) (all-none env s.tab y) in
+  let ans = turn s.tab h.tab net 1 s.cov h.cov (bind 89 0 ∷ []) ask cpu (6 * u + 3) (u + j)
+    env adv.4 law board omega adv.0 zd.1 cover given in
+  let rw = all-first env s.tab (bind 1156 1) (bind 539 1 ∷ bind 862 1 ∷ bind 248 1 ∷ dadr a) y ans.0 in
+  let sy = all-first env s.tab (bind 539 1) (bind 862 1 ∷ bind 248 1 ∷ dadr a) y rw.1 in
+  let hi = all-first env s.tab (bind 862 1) (bind 248 1 ∷ dadr a) y sy.1 in
+  let hl = all-first env s.tab (bind 248 1) (dadr a) y hi.1 in
+  ((rw.0 ∙ zd.1,sy.0 ∙ zd.1,hi.0 ∙ zd.1,hl.0 ∙ zd.1),
+    shown-address env s.tab a y (adr-shown env s.tab a y hl.1),ans.1)
+
+pub wait-ext : (net : net-Net) (a d : List ℕ) (f : ℕ → Stop) (n : ℕ) →
+  Wait net a d f n → Ext (f 0).tab (f n).tab
+wait-ext net a d f zero h = ext-refl (f 0).tab
+wait-ext net a d f (suc n) h =
+  let e = wait-ext net a d f n (λ j lt. h j (omega only lt)) in
+  let move = (h n omega).2 in
+  ext-trans (f 0).tab (f n).tab (f (suc n)).tab e
+    (subst (λ i. Ext (f n).tab (f i).tab) omega move)
+
+pub waiting : (net : net-Net) (cpu : Pads) (u : ℕ) (env : Env) (a d : List ℕ) (f : ℕ → Stop) (n : ℕ) →
+  Lawful net cpu (6 * u + 3) → Board cpu (6 * u + 3) → Off cpu u n → Wait net a d f n →
+  Covers env (f 0).tab (f 0).cov (pin cpu u) →
+  Covers env (f n).tab (f n).cov (pin cpu (u + n)) ×
+  ((j : ℕ) → j < n → Shown cpu (u + j) × (pads (pin cpu (u + j + 1)) ≡ adr env (f j).tab a))
+waiting net cpu u env a d f zero law board off adv cover =
+  (subst (λ i. Covers env (f 0).tab (f 0).cov (pin cpu i)) omega cover,λ j lt. absurd (omega only lt))
+waiting net cpu u env a d f (suc n) law board off adv cover =
+  let prev = waiting net cpu u env a d f n law board (λ j lt. off j (omega only lt))
+    (λ j lt. adv j (omega only lt)) cover in
+  let h = one-retry net cpu u n env (f n) (f (n + 1)) a d law board (off n omega) (adv n omega) prev.0 in
+  let out = subst (λ i. Covers env (f i).tab (f i).cov (pin cpu (u + n + 1)))
+    (let e : n + 1 ≡ suc n = omega in e) h.2 in
+  let P = λ (j : ℕ). Shown cpu (u + j) × (pads (pin cpu (u + j + 1)) ≡ adr env (f j).tab a) in
+  (subst (λ i. Covers env (f (suc n)).tab (f (suc n)).cov (pin cpu i)) omega out,
+   λ j lt. let split : (j < n) ⊎ (j ≡ n) = omega only lt in
+   elim split [ inl small ↦ prev.1 j small | inr same ↦ subst P (sym same) (h.0,h.1) ])

@@ -11,7 +11,7 @@ from Rattle.dragster.specs.Scope use RasterSafe
 from Rattle.dragster.crate.proofs.Processor use
   Pads, pin, Read, Cursor, Valid, port, Instruction
 from Rattle.dragster.crate.proofs.StartupBus use Store
-from Rattle.dragster.crate.proofs.SocketBus use Ram, Socket
+from Rattle.dragster.crate.proofs.SocketBus use Ram, Since
 from Rattle.dragster.crate.proofs.Ready use pad-byte, pads
 from Rattle.dragster.crate.proofs.StartupLock use fetch
 from Rattle.dragster.crate.proofs.FetchCycle use
@@ -29,7 +29,7 @@ from Rattle.dragster.crate.proofs.Coupling use Circuit, Wires, reset
 from Rattle.dragster.crate.proofs.Wsync use Feedback, wsync
 from Rattle.dragster.crate.proofs.PhaseLock use Origin
 from Rattle.dragster.crate.proofs.FetchCycle use propagate, read, continuous
-from Rattle.dragster.crate.proofs.BranchPad use Circuit as ReadCircuit
+from Rattle.dragster.crate.proofs.BranchPad use Sampled as ReadCircuit
 
 abbrev Holds : Pads → ℕ → ℕ → Type 0
 Holds cpu t n = (i : ℕ) → i < n →
@@ -133,12 +133,12 @@ finish cpu n t i j h after = elim h [
 
 pub processor : (rom : List ℕ) (b cpu : Pads) (q : ℕ) (initial : Ram)
   (graph : RasterSafe rom) (B : Cpu → ℕ → Type 0) →
-  Running b cpu q → Open cpu → Socket rom cpu initial → Core cpu B → Fetch cpu B →
+  Running b cpu q → Open cpu → Core cpu B → Fetch cpu B →
   Instruction cpu (delay b q) (Live graph cpu initial B q)
-processor rom b cpu q initial graph B scan advance socket core rd c t state =
+processor rom b cpu q initial graph B scan advance core rd c t state =
   let n = delay b q in let a = t + n t in
   let h = wait rom b cpu q initial graph B scan core rd c (n t) t state.0 state.1 refl in
-  let one = active rom cpu initial graph B advance socket core rd c a h.2 h.1 in
+  let one = active rom cpu initial graph B advance core rd c a h.2 h.1 in
   let fast = port cpu instant in let timed = port cpu n in
   let x = step Cursor fast c (a,[]) in let y = step Cursor timed c (t,[]) in
   let sim = instruction Cursor Cursor fast timed (λ d. Valid cpu instant d.1)
@@ -156,7 +156,7 @@ processor rom b cpu q initial graph B scan advance socket core rd c t state =
 pub connect : (rom : List ℕ) (b cpu : Pads) (q : ℕ) (initial : Ram)
   (x : Cpu) (d : Machine) (B : Cpu → ℕ → Type 0) →
   (graph : RasterSafe rom) → Placed graph x d.ram → d.ram ≡ memory cpu initial d.beam.now →
-  Socket rom cpu initial → Core cpu B → B x d.beam.now →
+  Since rom cpu initial d.beam.now → Core cpu B → B x d.beam.now →
   q ≤ d.beam.now → d.beam.phase % 76 ≡ (d.beam.now - q) % 76 → d.beam.hold ≡ false →
   ((j : ℕ) → q < j → j ≤ d.beam.now → wsync (pin cpu j) ≡ false) →
   (((j : ℕ) → d.beam.now < j → reset (pin cpu j) ≡ false) → Origin b q) →
@@ -168,10 +168,10 @@ connect rom b cpu q initial x d B graph placed ram sock core live lo phase empty
     clk cable chip net wire feedback =
   let advance = propagate b cpu clk cable net wire feedback in
   let rd = read b cpu B clk cable chip core in
-  let state : Boundary graph cpu initial B x d.beam.now = (subst (Placed graph x) ram placed, live) in
-  let order = continuous rom cpu initial graph B advance sock core rd x d.beam.now state in
+  let state : Boundary graph cpu initial B x d.beam.now = (subst (Placed graph x) ram placed, live,sock) in
+  let order = continuous rom cpu initial graph B advance core rd x d.beam.now state in
   let free = origin (λ j late. (order j late).0) in
   let scan = running b cpu q free cable net wire feedback in
-  let proc = processor rom b cpu q initial graph B scan advance sock core rd in
+  let proc = processor rom b cpu q initial graph B scan advance core rd in
   service rom b cpu q initial x d (delay b q) (Live graph cpu initial B q) graph placed ram sock
     proc (lo,state) lo phase empty stopped (λ _. free) cable net wire feedback

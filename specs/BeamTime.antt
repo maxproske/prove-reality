@@ -11,6 +11,7 @@ from Rattle.cpu.types use
 from Rattle.cpu.specs.Step use step, target, word
 from Rattle.cpu.specs.Decode use decode
 from Rattle.dragster.types use lift-State as State, lift-Next as Next, Stuck, One, Two
+from Rattle.dragster.types use lift-Cell as Cell, Kept, Byte, Lost
 from Rattle.dragster.specs.Abstract use Under, a_step, blank, Holds, top_state
 from Rattle.dragster.specs.Atari use Atari
 from Rattle.dragster.specs.Palette use initial_clear
@@ -150,7 +151,8 @@ paint_at rom s i =
   (leb i 187 || avoids rom s 13) && (leb i 188 || avoids rom s 14) &&
   (leb i 189 || avoids rom s 15) && (leb i 193 || avoids rom s 6) &&
   (leb i 194 || avoids rom s 7) && (leb i 290 || avoids rom s 9) &&
-  (leb i 301 || avoids rom s 8) && motion_at rom s i && not (eqb s.pc 0xF200)
+  (leb i 301 || avoids rom s 8) && motion_at rom s i &&
+  not (eqb s.pc 0xF200) && not (eqb s.pc 0xF209)
 
 -- For the full run, require bit 7 high at every RMW and both
 -- stack writes. Neither access can select the TIA on a 13-bit bus.
@@ -207,12 +209,38 @@ abbrev pub passage : ℕ → ℕ → Bool
 passage p q =
   cond (retrace p) (retrace q || eqb p 0xF298) (not (retrace q) || eqb q 0xF226) &&
   (not (position_call p) || eqb p 0xF524 || position_call q) &&
-  (not (eqb q 0xF524) || eqb p 0xF522)
+  (not (eqb q 0xF524) || eqb p 0xF522) &&
+  (not (eqb q 0xF226) || eqb p 0xF223)
 
 abbrev pub passages : ℕ → Next → Bool
 passages p Stuck = false
 passages p (One t) = passage p t.pc
 passages p (Two t u) = passage p t.pc && passage p u.pc
+
+-- The position routine is called from both sides of the drawing
+-- boundary. Its stack byte distinguishes returns to $F016 or $F30C.
+-- Unknown tags may activate the source check but cannot justify
+-- a destination in this shared code.
+abbrev pub game_tag : Cell → Bool → Bool
+game_tag Kept fallback = fallback
+game_tag (Byte v) fallback = eqb v 0x15 || eqb v 0x0B
+game_tag Lost fallback = fallback
+
+abbrev pub game_pc : ℕ → Bool → Bool
+game_pc p tag =
+  (leb 0xF004 p && leb p 0xF013) || (leb 0xF226 p && leb p 0xF4E4) ||
+  (leb 0xF6D3 p && leb p 0xF6F3) || (leb 0xF4E9 p && leb p 0xF52C && tag)
+
+abbrev pub game_at : State → Bool → Bool
+game_at s fallback = game_pc s.pc (game_tag (get_or s.ram 126 Lost) fallback)
+
+abbrev pub game_edge : State → Bool
+game_edge t = eqb t.pc 0xF016 || (not (eqb t.pc 0xF226) && game_at t false)
+
+abbrev pub game_edges : Next → Bool
+game_edges Stuck = false
+game_edges (One t) = game_edge t
+game_edges (Two t u) = game_edge t && game_edge u
 
 -- Moving the low operand by three lets the existing effective-address
 -- check test $00/$40 instead of $03/$43. JSR and RMW are also subject
@@ -222,12 +250,6 @@ vertical_op op v s =
   cond (eqb s.pc 0xF298)
     (eqb op 0x85 && eqb v 0 && elim s.a [ None ↦ false | Some a ↦ eqb a 0 ])
     (retrace s.pc || checked_op op ((v + 3) % 256) s)
-
-abbrev pub vertical_at : List ℕ → State → Bool
-vertical_at rom s =
-  let k = s.pc % 2048 in
-  vertical_op (get_or rom k 0 % 256) (get_or rom (k + 1) 0 % 256) s &&
-  passages s.pc (a_step rom s)
 
 abbrev pub one : Option ℕ → Bool
 one None = false
@@ -610,6 +632,45 @@ edge lo hi p op a b = edge_for (member lo hi) (eqb lo 0xF22B) p op a b
 abbrev pub octet : List ℕ → ℕ → ℕ
 octet rom p = get_or rom (p % 2048) 0 % 256
 
+-- A positive label certifies progress to the drawing endpoint. Zero
+-- leaves an instruction outside the certificate, including timer
+-- polling. Every score-row store must have a positive label.
+abbrev pub decrement : ℕ → Bool
+decrement p = eqb p 0xF07E || eqb p 0xF513
+
+abbrev pub repeat : ℕ → Bool
+repeat p = eqb p 0xF07F || eqb p 0xF514
+
+-- Equal labels are reserved for a DEY/BPL pair. An independent
+-- concrete argument uses the Y register and the negative flag.
+abbrev pub delay_edge : List ℕ → ℕ → ℕ → Bool
+delay_edge rom p q =
+  (decrement p && repeat q && eqb (octet rom p) 0x88) ||
+  (repeat p && decrement q && eqb (octet rom p) 0x10)
+
+abbrev pub Lower : List ℕ → List State → List ℕ → ℕ → ℕ → State → Type 0
+Lower rom seen ds p d t =
+  (j : ℕ) × (u : State) × (get_elem? seen j ≡ Some u) × Under t u ×
+  (0 < get_or ds j 0) × (get_or ds j 0 ≤ d) ×
+  (get_or ds j 0 ≡ d → delay_edge rom p t.pc ≡ true)
+
+abbrev pub Descend : List ℕ → List State → List ℕ → ℕ → ℕ → Next → Type 0
+Descend rom seen ds p d Stuck = ⊥
+Descend rom seen ds p d (One t) = Lower rom seen ds p d t
+Descend rom seen ds p d (Two t u) = Lower rom seen ds p d t × Lower rom seen ds p d u
+
+abbrev pub Grade : List ℕ → List State → List ℕ → ℕ → State → Type 0
+Grade rom seen ds i s =
+  let d = get_or ds i 0 in
+  (s.pc ≡ 0xF1DC → 0 < d) × (s.pc ≡ 0xF04D → 0 < d) ×
+  (0 < d → s.pc ≢ 0xF226 → Descend rom seen ds s.pc d (a_step rom s))
+
+abbrev pub Grades : List ℕ → List State → List ℕ → Type 0
+Grades rom seen ds = (i : ℕ) (s : State) → get_elem? seen i ≡ Some s → Grade rom seen ds i s
+
+abbrev pub Routes : List ℕ → List State → Type 0
+Routes rom seen = (ds : List ℕ) × Grades rom seen ds
+
 abbrev pub Edge : List ℕ → ℕ → ℕ → ℕ → Type 0
 Edge rom lo hi p = member lo hi p ≡ true →
   edge lo hi p (octet rom p) (octet rom (p + 1)) (octet rom (p + 2)) ≡ true
@@ -681,6 +742,64 @@ short_op Brk h = false
 
 abbrev pub low_op : ℕ → ℕ → Bool
 low_op op h = elim (decode op) [ None ↦ false | Some i ↦ short_op i h ]
+
+-- All writes outside the low two pages occur at the two timer
+-- reloads. Keep their data separate on every path, including resets.
+abbrev pub timer_at : List ℕ → State → Bool
+timer_at rom s =
+  let k = s.pc % 2048 in
+  cond (eqb s.pc 0xF223) (known s.a 33)
+    (cond (eqb s.pc 0xF2C5) (known s.a 25)
+      (low_op (get_or rom k 0 % 256) (get_or rom (k + 2) 0 % 256)))
+
+-- Count entries to the first row of a score strip, including the slot
+-- skipped on the disqualification path through $F209.
+abbrev pub strip_first : State → Bool
+strip_first s = eqb s.pc 0xF1DC && known s.y 7
+
+abbrev pub strip_rank : State → ℕ
+strip_rank s =
+  let x : ℕ = elim (get_or s.ram 42 Lost) [ Byte v ↦ v | Kept ↦ 0 | Lost ↦ 0 ] in
+  cond (ltb s.pc 0xF051 || game_at s false) 0
+    (cond (leb 0xF1DC s.pc && leb s.pc 0xF20D && not (strip_first s)) (x + 1) x)
+
+abbrev pub strip_known : State → Bool
+strip_known s =
+  let lane : Bool = elim (get_or s.ram 42 Lost) [ Byte v ↦ true | Kept ↦ false | Lost ↦ false ] in
+  let row : Bool = elim s.y [ Some y ↦ true | None ↦ false ] in
+  ltb s.pc 0xF051 || game_at s false ||
+    (not (game_at s true) && lane && (not (eqb s.pc 0xF1DC) || row))
+
+abbrev pub strip_edge : State → State → Bool
+strip_edge s t =
+  let a = strip_rank s in let b = strip_rank t in
+  strip_known t &&
+  (not (eqb t.pc 0xF1DE) || eqb s.pc 0xF1DC) &&
+  (not (eqb s.pc 0xF1DC) || eqb t.pc 0xF1DE) &&
+  (not (eqb s.pc 0xF223) || eqb t.pc 0xF226) &&
+  (eqb s.pc 0xF223 || leb a b) &&
+  (not (strip_first s) || ltb a b) &&
+  (eqb s.pc 0xF223 || strip_first s || eqb t.pc 0xF209 || eqb a b)
+
+abbrev pub strip_edges : State → Next → Bool
+strip_edges s Stuck = false
+strip_edges s (One t) = strip_edge s t
+strip_edges s (Two t u) = strip_edge s t && strip_edge s u
+
+abbrev pub strip_at : List ℕ → State → Bool
+strip_at rom s =
+  let valid : Bool = elim s.a [
+    Some a ↦ cond (eqb a 7 || eqb a 10) (strip_first s) (not (strip_first s))
+  | None ↦ false ] in
+  strip_known s && leb (strip_rank s) 2 && (not (eqb s.pc 0xF1DC) || valid) &&
+    strip_edges s (a_step rom s)
+
+abbrev pub vertical_at : List ℕ → State → Bool
+vertical_at rom s =
+  let k = s.pc % 2048 in
+  vertical_op (get_or rom k 0 % 256) (get_or rom (k + 1) 0 % 256) s &&
+  passages s.pc (a_step rom s) &&
+  (not (game_at s true) || game_edges (a_step rom s)) && timer_at rom s && strip_at rom s
 
 abbrev pub Before : List ℕ → List State → List ℕ → State → Type 0
 Before rom seen ds s =

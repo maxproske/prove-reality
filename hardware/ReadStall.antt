@@ -1,0 +1,141 @@
+-- A fresh stall cannot start in a run of reads. Work on raw
+-- board samples. Only PHI2 falls after a low sample the bus.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, true, false, not, inl, inr, ◌≡◌, ◌⊎◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌, ◌&&◌
+from std.Path use ap, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use
+  Wire, writing, address2, Captured, capture, behavior
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.BoardNet use Wiring, Off, Fall
+from Rattle.dragster.crate.proofs.PadNet use from-chip, ports
+from Rattle.dragster.crate.proofs.Retention use low
+
+abbrev Free : Wire → Type 0
+Free v = (p : Wire) × Captured p v × ((writing p && address2 p) ≡ false)
+
+abbrev Quiet : Pads → Pads → ℕ → Type 0
+Quiet b c j = (b j 1482 ≡ false) × (c j 421 ≡ false → Free (b j))
+
+-- Directly use the unforced pair at 1482. This includes the first
+-- samples of the raw trace, before any divider alignment.
+unforced : (b : Pads) → Chip b → (i : ℕ) →
+  b i 1482 ≡ false → b (i + 1) 332 ≡ false → b (i + 1) 1482 ≡ false
+unforced b net i old strobe =
+  let j = i + 1 in let v = b j in
+  let past : b (j - 1) 1482 ≡ false = ap (λ n. b n 1482) omega ∙ old in
+  -- WSYNC includes a discharge gated by 232, also needed for clear.
+  -- Thus set and clear could not have discharged both prior plates.
+  let q = net (j - 1) in
+  grind_qf only (strobe,past,(q 1482).0,(q 1907).0,(q 332).0,(net j 1482).0)
+
+pad : (b c : Pads) → Chip b → Wiring b c → (i : ℕ) → Fall c i → c i 89 ≡ not (b i 1482)
+pad b c net wires i edge =
+  let s = ((ports b (from-chip b net)).0 i).0 in
+  let v = b i in
+  let a : v 950 ≡ not (v 2146) = s.57 in
+  let d : v 2146 ≡ not (v 1482) = s.58 in
+  let e : v 769 ≡ not (v 950) = s.59 in
+  wires i 4 edge ∙ (grind_qf only (a,d,e))
+
+abbrev Request : Pads → Pads → ℕ → Type 0
+Request b c t = Fall c t × ((writing (b (t + 1)) && address2 (b (t + 1))) ≡ true)
+
+-- While CLK2 stays high, 332 remains low regardless of any
+-- intermediate address or direction levels. Only the final high
+-- needs a retained copy for the following low interval.
+selected : (b c : Pads) → Chip b → Wiring b c → (i : ℕ) → Off c i →
+  c i 421 ≡ true → b i 1482 ≡ false → Request b c i ⊎ Quiet b c (i + 1)
+selected b c net wires i off clk old =
+  let v = b (i + 1) in
+  let s = ((ports b (from-chip b net)).0 (i + 1)).0 in
+  let high = wires i 5 ∙ clk in let cap = capture v s high in
+  let strobe : v 332 ≡ false = (behavior v v s cap).0 ∙ (grind_qf only high) in
+  let next = unforced b net i old strobe in
+  let phase : (c (i + 1) 421 ≡ true) ⊎ (c (i + 1) 421 ≡ false) = grind_qf in
+  elim phase [
+    inl more ↦ inr (next,λ low. absurd (grind_qf only (more,low)))
+  | inr last ↦
+      let on = writing v && address2 v in
+      let choose : (on ≡ true) ⊎ (on ≡ false) = grind_qf in
+      elim choose [
+        inl hit ↦ inl ((off,clk,last),hit)
+      | inr miss ↦ inr (next,λ _. (v,cap,miss)) ] ]
+
+stored : (b c : Pads) → Chip b → Wiring b c → (i : ℕ) →
+  c i 421 ≡ false → Free (b i) → Free (b (i + 1))
+stored b c net wires i clk prior =
+  let circuit = ports b (from-chip b net) in
+  let r = low (b i) (b (i + 1)) (circuit.0 i).0 (circuit.1 i (wires i 5 ∙ clk)).0 in
+  let d = prior.1 in
+  (prior.0,(r.0 ∙ d.0,r.1 ∙ d.1,r.2 ∙ d.2,r.3 ∙ d.3,r.4 ∙ d.4,r.5 ∙ d.5,r.6 ∙ d.6),prior.2)
+
+abbrev Event : Pads → Pads → ℕ → ℕ → Type 0
+Event b c i j = (t : ℕ) × (i ≤ t) × (t < j) × Request b c t
+
+-- No sampling period is assumed. An unbounded sequence of lows
+-- keeps the last select pins, and a high captures new ones.
+seek : (b c : Pads) → Chip b → Wiring b c → (i d : ℕ) →
+  Fall c i → c i 89 ≡ true →
+  let j = i + d + 1 in Event b c i j ⊎ Quiet b c j
+seek b c net wires i zero edge ready =
+  let old : b i 1482 ≡ false = grind_qf only (pad b c net wires i edge,ready) in
+  elim (selected b c net wires i edge.0 edge.1 old) [
+    inl hit ↦ inl (i,omega,omega,hit)
+  | inr free ↦ inr (subst (Quiet b c) omega free) ]
+seek b c net wires i (suc d) edge ready =
+  let j = i + d + 1 in let k = i + suc d + 1 in
+  elim (seek b c net wires i d edge ready) [
+    inl event ↦ inl (event.0,event.1,omega only event.2,event.3)
+  | inr quiet ↦
+      let phase : (c j 421 ≡ true) ⊎ (c j 421 ≡ false) = grind_qf in
+      let off : Off c j = (edge.0.0,edge.0.1,omega only edge.0.2,edge.0.3) in
+      elim phase [
+        inl high ↦ elim (selected b c net wires j off high quiet.0) [
+          inl hit ↦ inl (j,omega,omega,hit)
+        | inr free ↦ inr (subst (Quiet b c) omega free) ]
+      | inr low ↦
+          let f = stored b c net wires j low (quiet.1 low) in
+          let gate = ((ports b (from-chip b net)).0 (j + 1)).0 in
+          let strobe : b (j + 1) 332 ≡ false =
+            (behavior f.0 (b (j + 1)) gate f.1).0 ∙ (grind_qf only f.2) in
+          inr (subst (Quiet b c) omega (unforced b net j quiet.0 strobe,λ _. f)) ] ]
+
+-- Address pins A6,A8,A9,A10,A11 can be either level.
+abbrev pub Wsync : Wire → Type 0
+Wsync p = (p 1156 ≡ false) × (p 1493 ≡ false) × (p 1237 ≡ false) ×
+  (p 268 ≡ false) × (p 451 ≡ true) × (p 1340 ≡ false) × (p 211 ≡ false) ×
+  (p 435 ≡ false) × (p 736 ≡ false)
+
+pub cause : (b c : Pads) → Chip b → Wiring b c → (i j : ℕ) →
+  Fall c i → c i 89 ≡ true → i < j → Fall c j → c j 89 ≡ false →
+  (t : ℕ) × (i ≤ t) × (t < j) × Fall c t × Wsync (c t)
+cause b c net wires i j first ready later last stalled =
+  let k = i + (j - i - 1) + 1 in let eq : k ≡ j = omega only later in
+  elim (seek b c net wires i (j - i - 1) first ready) [
+    inl event ↦
+      let t = event.0 in let edge = event.3.0 in let selected = event.3.1 in
+      let rw : c t 1156 ≡ false = grind_qf only (wires t 16 edge,selected) in
+      (t,event.1,omega only (eq,event.2),edge,
+       (rw,grind_qf only (wires t 14 edge rw,selected),grind_qf only (wires t 15 edge rw,selected),
+        grind_qf only (wires t 8 edge (grind_qf only selected),selected),
+        grind_qf only (wires t 9 edge (grind_qf only selected),selected),
+        grind_qf only (wires t 10 edge (grind_qf only selected),selected),
+        grind_qf only (wires t 11 edge (grind_qf only selected),selected),
+        grind_qf only (wires t 12 edge (grind_qf only selected),selected),
+        grind_qf only (wires t 13 edge (grind_qf only selected),selected)))
+  | inr idle ↦
+      let final = subst (Quiet b c) eq idle in
+      absurd (grind_qf only (stalled,final.0,pad b c net wires j last)) ]
+
+pub reads : (b c : Pads) → Chip b → Wiring b c → (i j : ℕ) →
+  Fall c i → c i 89 ≡ true → i < j → Fall c j →
+  ((t : ℕ) → i ≤ t → t < j → Fall c t → c t 1156 ≡ true) → c j 89 ≡ true
+reads b c net wires i j first ready later last read =
+  let line : (c j 89 ≡ true) ⊎ (c j 89 ≡ false) = grind_qf in
+  elim line [
+    inl pass ↦ pass
+  | inr fail ↦
+      let e = cause b c net wires i j first ready later last fail in
+      absurd (grind_qf only (e.4.0,read e.0 e.1 e.2 e.3)) ]

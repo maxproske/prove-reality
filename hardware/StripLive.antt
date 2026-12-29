@@ -1,0 +1,210 @@
+-- Once drawing has started no timer poll can keep the processor
+-- from its drawing endpoint. Equal graph labels admit just two
+-- DEY/BPL loops, both descending on the concrete machine.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  List, Option, Some, cond, true, inl, inr, refl, ℕ, ◌+◌, ◌*◌, ◌-◌,
+  ◌≡◌, ◌≢◌, ◌<◌, ◌≤◌, ◌⊎◌
+from native.List use get_or, get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu, OneByte, Dey, Branch, Bpl
+from Rattle.cpu.specs.Step use step, run
+from Rattle.cpu.specs.Decode use decode
+from Rattle.dragster.types use lift-State as State, lift-Next as Next, One, Two, Stuck
+from Rattle.dragster.specs.Abstract use a_step, Holds, Keeps
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Bound use DRAWN, Bound, Wired, vector, machine
+from Rattle.dragster.specs.BeamTime use decrement, repeat, delay_edge, octet, Lower, Descend
+from Rattle.dragster.specs.Position use Initialized
+from Rattle.dragster.specs.Scope use RasterSafe
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Console use console-bound, replay-step
+from Rattle.dragster.crate.proofs.Quiet use Member, reach
+from Rattle.dragster.crate.proofs.Position use after-reset
+from Rattle.dragster.crate.proofs.Sound use Meets, Steps, step-sound
+from Rattle.dragster.crate.proofs.Walk use under-meets
+from Rattle.dragster.crate.proofs.Period use fetched
+from Rattle.dragster.crate.proofs.Processor use Pads, pin
+from Rattle.dragster.crate.proofs.StripPins use Capture, strict
+from Rattle.dragster.crate.proofs.StripRank use Trace
+from Rattle.dragster.crate.proofs.TimerWrites use reload, FirstAfter, Trigger, next
+from Rattle.dragster.crate.proofs.VerticalSync use times
+
+-- DEY from zero wraps to 255. The negative flag forces the
+-- subsequent BPL to leave, so this case receives the lowest value.
+abbrev count : Cpu → ℕ
+count c = cond (decrement c.pc) (2 * c.y + 2)
+  (cond (repeat c.pc) (cond c.negative 1 (2 * c.y + 3)) 0)
+
+small : (c : Cpu) → c.y < 256 → count c < 1024
+small c byte = grind only byte
+
+classify : (rom : List ℕ) (p q : ℕ) → delay_edge rom p q ≡ true →
+  ((decrement p ≡ true) × (repeat q ≡ true) × (octet rom p ≡ 0x88)) ⊎
+  ((repeat p ≡ true) × (decrement q ≡ true) × (octet rom p ≡ 0x10))
+classify rom p q ok = grind only ok
+
+loop : (rom : List ℕ) (world : ℕ → ℕ) (c : Cpu) (b : Atari) →
+  let n = (step Atari (machine rom world) c b).0 in
+  delay_edge rom c.pc n.pc ≡ true → count n < count c
+loop rom world c b ok =
+  let m = machine rom world in let n = (step Atari m c b).0 in
+  let op : m.value b c.pc ≡ octet rom c.pc = grind only ok in
+  elim (classify rom c.pc n.pc ok) [
+    inl first ↦
+      let code : m.value b c.pc ≡ 0x88 = op ∙ first.2 in
+      let eq = ap (λ z. z.0) (fetched Atari m c b (OneByte Dey) (ap decode code)) in
+      grind only (first.0,first.1,eq)
+  | inr second ↦
+      let code : m.value b c.pc ≡ 0x10 = op ∙ second.2 in
+      let eq = ap (λ z. z.0) (fetched Atari m c b (Branch Bpl) (ap decode code)) in
+      grind only (second.0,second.1,eq)
+  ]
+
+abbrev Follows : List ℕ → List State → List ℕ → ℕ → ℕ →
+  (ℕ → ℕ) → Cpu → Atari → Type 0
+Follows rom seen ds p d before c b =
+  (j : ℕ) × (u : State) × (get_elem? seen j ≡ Some u) × Meets before u c b ×
+  (0 < get_or ds j 0) × (get_or ds j 0 ≤ d) ×
+  (get_or ds j 0 ≡ d → delay_edge rom p c.pc ≡ true)
+
+lower : (rom : List ℕ) (seen : List State) (ds : List ℕ) (p d : ℕ)
+  (before : ℕ → ℕ) (t : State) (c : Cpu) (b : Atari) →
+  Lower rom seen ds p d t → Meets before t c b → Follows rom seen ds p d before c b
+lower rom seen ds p d before t c b edge fit =
+  (edge.0,edge.1,edge.2,under-meets before t edge.1 c b edge.3 fit,
+   edge.4,edge.5,λ same. ap (delay_edge rom p) fit.0.0 ∙ edge.6 same)
+
+follow : (rom : List ℕ) (seen : List State) (ds : List ℕ) (p d : ℕ)
+  (before : ℕ → ℕ) (next : Next) (r : Cpu × Atari × Option ℕ) →
+  Descend rom seen ds p d next → Steps before next r →
+  Follows rom seen ds p d before r.0 r.1
+follow rom seen ds p d before Stuck r h step = absurd h
+follow rom seen ds p d before (One t) r h step = lower rom seen ds p d before t r.0 r.1 h step.0
+follow rom seen ds p d before (Two t u) r h step =
+  elim step.0 [
+    inl left ↦ lower rom seen ds p d before t r.0 r.1 h.0 left
+  | inr right ↦ lower rom seen ds p d before u r.0 r.1 h.1 right
+  ]
+
+-- Keep the same reference RAM and graph membership throughout the
+-- descent. Each edge strictly reduces the combined natural measure.
+abbrev Mark : {rom : List ℕ} → RasterSafe rom → (ℕ → ℕ) → Cpu → Machine → ℕ → Type 0
+Mark graph before c d n =
+  (h : Member graph before c d.ram) × (0 < get_or graph.4.0 h.0 0) ×
+  (1024 * get_or graph.4.0 h.0 0 + count c ≤ n)
+
+shrink : (a b x y n : ℕ) → b ≤ a → (b ≡ a → y < x) → y < 1024 →
+  1024 * a + x ≤ suc n → 1024 * b + y ≤ n
+shrink a b x y n le less cap bound =
+  let split : (b < a) ⊎ (b ≡ a) = omega only le in
+  elim split [
+    inl strict ↦ omega only (strict,cap,bound)
+  | inr eq ↦ omega only (eq,less eq,bound)
+  ]
+
+advance : (rom : List ℕ) (keys : Inputs) (graph : RasterSafe rom) (before : ℕ → ℕ)
+  (c : Cpu) (d : Machine) (n : ℕ) →
+  Mark graph before c d (suc n) → c.pc ≢ DRAWN →
+  let r = step Machine (bus rom keys) c d in Mark graph before r.0 r.1 n
+advance rom keys graph before c d n marked away =
+  let h = marked.0 in let s = h.1 in let ds = graph.4.0 in let level = get_or ds h.0 0 in
+  let grade = graph.4.1 h.0 s h.2 in
+  let edges = grade.2 marked.1 (λ pc. away (h.3.0 ∙ pc)) in
+  let w = replay-step Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) c d in
+  let b : Atari = record { ram = d.ram; heard = 0 } in
+  let r = step Atari (machine rom w.0) c b in
+  let q = step Machine (bus rom keys) c d in
+  let moves = step-sound rom w.0 before s c b h.3 h.4 in
+  let next = follow rom graph.0 ds s.pc level before (a_step rom s) r edges moves in
+  let same : get_or ds next.0 0 ≡ level → count r.0 < count c = λ eq.
+    loop rom w.0 c b (ap (λ k. delay_edge rom k r.0.pc) h.3.0 ∙ next.6 eq) in
+  let fit : Member graph before q.0 q.1.ram =
+    (next.0,next.1,next.2,subst (Holds next.1) w.1.0 next.3.0,subst (Keeps before next.1) w.1.1 next.3.1) in
+  let bound = small r.0 next.3.0.12 in
+  let shrunk = shrink level (get_or ds next.0 0) (count c) (count r.0) n next.5 same bound marked.2 in
+  (fit,next.4,subst (λ z. 1024 * get_or ds next.0 0 + count z ≤ n) w.1.0 shrunk)
+
+abbrev pub End : List ℕ → Inputs → Cpu → Machine → ℕ → Type 0
+End rom keys c d i =
+  let pc = λ (k : ℕ). (run Machine (bus rom keys) k c d).0.pc in
+  (m : ℕ) × (i ≤ m) × (pc m ≡ DRAWN) ×
+  ((k : ℕ) → i ≤ k → pc k ≡ DRAWN → m ≤ k)
+
+resolve : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → (graph : RasterSafe rom) → (before : ℕ → ℕ) →
+  (n i : ℕ) → let r = run Machine (bus rom keys) i c d in
+  Mark graph before r.0 r.1 n → End rom keys c d i
+resolve rom keys c d bound reset wired graph before zero i h = absurd (omega only (h.1,h.2))
+resolve rom keys c d bound reset wired graph before (suc n) i h =
+  let b = bus rom keys in let r = λ (i : ℕ). run Machine b i c d in let s = r i in
+  let test : (s.0.pc ≡ DRAWN) ⊎ (s.0.pc ≢ DRAWN) = omega in
+  elim test [
+    inl done ↦ (i,omega,done,λ k le _. le)
+  | inr away ↦
+      let down = advance rom keys graph before s.0 s.1 n h away in
+      let fine = (console-bound Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys)
+        bound d c reset wired i).0 in
+      let same = join Machine b i 1 (suc i) c d omega fine in
+      let pc : (r (suc i)).0 ≡ (step Machine b s.0 s.1).0 = same.0 ∙ grind only in
+      let ram : (r (suc i)).1 ≡ (step Machine b s.0 s.1).1 = same.1 ∙ grind only in
+      let next = subst (λ z. Mark graph before (r (suc i)).0 z n) (sym ram)
+        (subst (λ z. Mark graph before z (step Machine b s.0 s.1).1 n) (sym pc) down) in
+      let later = resolve rom keys c d bound reset wired graph before n (suc i) next in
+      (later.0,omega only later.1,later.2,λ k lo hit.
+        let diff : i ≢ k = λ eq. away (ap (λ j. (r j).0.pc) eq ∙ hit) in
+        later.3 k (omega only (diff,lo)) hit)
+  ]
+
+-- No play length, bus schedule or instruction bound enters here.
+pub finish : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom →
+  (i : ℕ) → 273 ≤ i →
+  let pc = (run Machine (bus rom keys) i c d).0.pc in
+  (pc ≡ 0xF1DC) ⊎ (pc ≡ 0xF04D) → End rom keys c d i
+finish rom keys c d bound reset wired init graph i late entry =
+  let b = bus rom keys in let dev = device rom keys in let ram = λ (z : Machine). z.ram in
+  let wire = wiring rom keys in let t = run Machine b 273 c d in let r = run Machine b i c d in
+  let valid = (console-bound Machine rom dev ram wire bound d c reset wired 273).0 in
+  let start = after-reset Machine rom dev ram wire init bound d c reset wired in
+  let h = (reach Machine rom dev ram wire graph t.0 t.1 start (i - 273)).0 in
+  let eq = join Machine b 273 (i - 273) i c d (omega only late) valid in
+  let at : Member graph t.1.ram r.0 r.1.ram =
+    (h.0,h.1,h.2,subst (Holds h.1) (sym eq.0) h.3,
+     subst (λ z. Keeps t.1.ram h.1 z.ram) (sym eq.1) h.4) in
+  let grade = graph.4.1 h.0 h.1 h.2 in
+  let positive : 0 < get_or graph.4.0 at.0 0 = elim entry [
+    inl row ↦ grade.0 (sym at.3.0 ∙ row)
+  | inr after ↦ grade.1 (sym at.3.0 ∙ after)
+  ] in
+  resolve rom keys c d bound reset wired graph t.1.ram
+    (1024 * get_or graph.4.0 at.0 0 + count r.0) i (at,positive,omega)
+
+-- A score row already implies a later physical timer reload. Its
+-- earliest such reload coincides with the end just established.
+pub reloaded : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (cpu : Pads) →
+  Bound rom → c.pc ≡ vector rom → Wired c → Initialized rom → RasterSafe rom →
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  let now = λ (i : ℕ). (r i).1.beam.now in
+  Trace rom keys c d →
+  ((k : ℕ) → (r k).0.pc ≡ DRAWN → reload (pin cpu (now k)) ≡ true) →
+  ((u : ℕ) → now 273 < u → reload (pin cpu u) ≡ true → Trigger rom keys c d u) →
+  (u w : ℕ) → Capture rom keys c d cpu u w → (t : ℕ) × FirstAfter cpu (6 * u) t
+reloaded rom keys c d cpu bound reset wired init graph order every decode u w h =
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  let now = λ (i : ℕ). (r i).1.beam.now in
+  let clock = times rom keys c d bound reset wired in
+  let i = h.0 in let late : 273 ≤ i = omega only h.1 in
+  let pc : (r i).0.pc ≡ 0xF1DC = grind_qf only h.2 in
+  let stop = finish rom keys c d bound reset wired init graph i late (inl pc) in
+  let m = stop.0 in
+  let after : suc i < m =
+    let before = λ (eq : i ≡ m). ap (λ k. (r k).0.pc) eq ∙ stop.2 in
+    let skip = λ (eq : suc i ≡ m). ap (λ k. (r k).0.pc) eq ∙ stop.2 in
+    let a : i ≢ m = λ eq. absurd (omega only (pc,before eq)) in
+    let b : suc i ≢ m = λ eq. absurd (omega only ((order i late).0.1 pc,skip eq)) in
+    omega only (a,b,stop.1) in
+  let seen = strict rom keys c d clock (suc i) m after in
+  (now m,next rom keys c d cpu clock decode i m (now m) late refl (every m stop.2)
+    stop.3 (6 * u) (omega only h.6) (omega only (h.3,seen)))

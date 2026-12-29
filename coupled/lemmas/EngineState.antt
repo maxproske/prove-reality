@@ -1,0 +1,70 @@
+-- From the 54 references in a template or at the end of a path to
+-- the CPU's actual record. At the cut the PC names the following byte.
+-- Recover the unadvanced 16-bit PC as part of the same record.
+from Prim.Native.Nat use zero
+from RattleGenerated.Prelude use Bool, List, Some, refl, ℕ, ◌+◌, ◌%◌, ◌^◌, ◌≡◌, ◌<◌
+from std.Path use ap, sym, ◌∙◌
+from native.List use get_or
+from Rattle.cpu.types use Cpu, OneByte, Implied
+from Rattle.cpu.specs.Decode use decode
+from Rattle.cpu.specs.Ops use implied
+from Rattle.cpu.specs.Step use Bus, step, ahead, jump
+from Rattle.engine.types use Node
+from Rattle.engine.specs use Env, den
+from Rattle.coupled.specs.Lemmas.EngineOne use n8, n16, n16-val, val-lt, Seen, seen-same
+
+abbrev pub state : (ℕ → Bool) → Cpu
+state g = record {
+  a = n8 (λ b. g b); x = n8 (λ b. g (8 + b)); y = n8 (λ b. g (16 + b));
+  s = n8 (λ b. g (24 + b)); pc = (n16 (λ b. g (38 + b)) + 65535) % 65536;
+  carry = g 32; zero = g 33; irq_off = g 34; decimal = g 35; overflow = g 36; negative = g 37 }
+
+pub sees-state : (g : ℕ → Bool) → Seen g (state g)
+sees-state g =
+  let f = λ (b : ℕ). g (38 + b) in
+  let p : 2 ^ 16 ≡ 65536 = refl in
+  let small : n16 f < 65536 = omega only (p,n16-val f,val-lt f 16) in
+  (refl,refl,refl,refl,refl,refl,refl,refl,refl,refl,omega only small)
+
+-- Extensionality includes the independent C, Z, I, D, V and N flags.
+pub state-of : (g : ℕ → Bool) (c : Cpu) → Seen g c → c.pc < 65536 → state g ≡ c
+state-of g c bits small =
+  let pc : (state g).pc ≡ c.pc = omega only (bits.10,small) in
+  grind_qf only (bits.0,bits.1,bits.2,bits.3,bits.4,bits.5,bits.6,bits.7,bits.8,bits.9,pc)
+
+pub state-same : (g h : ℕ → Bool) → ((r : ℕ) → r < 54 → g r ≡ h r) → state g ≡ state h
+state-same g h same =
+  state-of g (state h) (seen-same h g (state h) (λ r lt. sym (same r lt)) (sees-state h)) omega
+
+abbrev pub bits : Env → List Node → (ℕ → ℕ) → List ℕ → ℕ → Bool
+bits env u mp refs r = den env u (mp (get_or refs r 0))
+
+-- The actual CPU step, including the two bus updates, for any bus.
+-- Its execution is by the CPU's own decoder and Step.exec.
+abbrev pub Moves : (B : Type 0) → Bus B → B → Cpu → Cpu → Type 0
+Moves B bus b c d =
+  step B bus c b ≡ (d,bus.after_read (bus.after_read b c.pc) (ahead c.pc 1),Some 2)
+
+pub one-step : (B : Type 0) (bus : Bus B) (b : B) (c : Cpu) (op : Implied) (out : ℕ → Bool) →
+  decode (bus.value b c.pc) ≡ Some (OneByte op) →
+  Seen out (jump (implied op c) (ahead c.pc 1)) →
+  Moves B bus b c (state out)
+one-step B bus b c op out code after =
+  let d = jump (implied op c) (ahead c.pc 1) in
+  let e : state out ≡ d = state-of out d after omega in
+  let shape : Moves B bus b c d = grind only code in
+  shape ∙ ap (λ q. (q,bus.after_read (bus.after_read b c.pc) (ahead c.pc 1),Some 2)) (sym e)
+
+-- No premise about opcode behaviour. A template valuation, the input
+-- and output row equalities and the decoded opcode suffice.
+pub one-refined : (B : Type 0) (bus : Bus B) (b : B) (c : Cpu) (op : Implied)
+  (before vars source after : ℕ → Bool) →
+  decode (bus.value b c.pc) ≡ Some (OneByte op) →
+  ((r : ℕ) → r < 54 → before r ≡ vars r) →
+  ((r : ℕ) → r < 54 → after r ≡ source r) →
+  ((x : Cpu) → Seen vars x → Seen source (jump (implied op x) (ahead x.pc 1))) →
+  Seen before c → Moves B bus b c (state after)
+one-refined B bus b c op before vars source after code start finish model seen =
+  let d = jump (implied op c) (ahead c.pc 1) in
+  one-step B bus b c op after code
+    (seen-same source after d (λ r lt. sym (finish r lt)) (model c (seen-same before vars c start seen)))

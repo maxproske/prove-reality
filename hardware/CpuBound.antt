@@ -1,0 +1,67 @@
+-- A uniform finite input window for both complete output histories.
+-- Include one closing clock edge for the last CPU read, and one
+-- further oscillator level for the last trial sample.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use ℕ, List, cond, ltb, ◌≡◌, ◌+◌, ◌-◌, ◌≤◌
+from std.Path use ap, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.BoardCausal use Through
+from Rattle.dragster.crate.proofs.TiaPrefix use test, prefix-through, test-through
+from Rattle.dragster.crate.proofs.TiaExtend use series
+from Rattle.dragster.crate.proofs.TiaTotal use next, run as fallback
+from Rattle.dragster.crate.proofs.TiaBoard use signals, television as screen
+from Rattle.dragster.crate.proofs.ReleaseClock use effective
+from Rattle.dragster.crate.proofs.DataSocket use run
+from Rattle.dragster.crate.proofs.DataFeed use ordered
+from Rattle.dragster.crate.proofs.CpuInputs use sources, stream
+from Rattle.dragster.crate.proofs.CpuFinite use proposal, timing
+from Rattle.dragster.crate.proofs.CpuSupply use reset
+from Rattle.dragster.crate.proofs.CpuDrive use drive
+from Rattle.dragster.crate.proofs.CpuHorizon use driven, select
+from Rattle.dragster.crate.proofs.CpuBoard use television, processor
+
+series-through : (x y : Pads) (t j : ℕ) → Through x y j →
+  series next x t j ≡ series next y t j
+series-through x y t zero h = prefix-through x y 0 h
+series-through x y t (suc j) h =
+  let prior = series-through x y t j (λ i le. h i (omega only le)) in
+  λ z. cond (ltb j t) (prefix-through x y (suc j) h z)
+    (next (prior z) (h (suc j) omega z))
+
+pub video : (b c p q : Pads) (n : ℕ) → 30 ≤ n → Through b c n → Through p q n →
+  Through (screen b p) (screen c q) n
+video b c p q n late h a =
+  let x = signals b p in let y = signals c q in
+  let eq : Through x y n = λ i le. sources b c p q i
+    (λ j bound. h j (omega only (bound,le))) (λ j bound. a j (omega only (bound,le))) in
+  let seen = test-through x y 30 (λ i le. eq i (omega only (late,le))) in
+  let same = select (series next x 30) (series next y 30) (fallback x) (fallback y) n (test y 30)
+    (λ i le. series-through x y 30 i (λ j bound. eq j (omega only (le,bound))))
+    (λ i le. stream b c p q i (λ j bound. h j (omega only (le,bound)))
+       (λ j bound. a j (omega only (le,bound)))) in
+  λ i le. ap (λ d. cond d (series next x 30) (fallback x) i) seen ∙ same i le
+
+pub socket : (rom : List ℕ) (p q : Pads) (r s n m : ℕ) →
+  r ≡ s → r ≤ m → n + 1 ≤ m → Through p q m →
+  Through (run rom p (effective p r + 42)) (run rom q (effective q s + 42)) n
+socket rom p q r s n m same late ge h i le =
+  let eq = timing p q r s m same late h in
+  let now = h i (omega only (ge,le)) in
+  ordered rom p q (effective p r + 42) i
+    (λ j lt. let here = h j (omega only (ge,le,lt)) in (λ k _. ap (λ w. w k) here,λ _. here),
+      λ k _. ap (λ w. w k) now)
+    now (ap (λ w. w 421) (h (i + 1) (omega only (ge,le)))) ∙
+    ap (λ t. run rom q (t + 42) i) eq
+
+pub finite : (rom : List ℕ) (b c x y : Pads) (delay m n : ℕ) →
+  reset b x delay + 68 ≤ m → n + 15 ≤ m → Through b c (m + 1) → Through x y m →
+  Through (television rom b x delay) (television rom c y delay) n ×
+  Through (processor rom b x delay) (processor rom c y delay) n
+finite rom b c x y delay m n late ge h a =
+  let p = drive rom b x delay in let q = drive rom c y delay in
+  let r = reset b x delay in let s = reset c y delay in
+  let same = (proposal b c x y delay m (omega only late) h a).0 in
+  let prefix = driven rom b c x y delay m (m - 14) late (omega only ge) h a in
+  let out = video b c p q (m - 14) (omega only late) (λ j le. h j (omega only le)) prefix in
+  (λ j le. out j (omega only (le,ge)),
+   socket rom p q r s n (m - 14) same (omega only late) (omega only ge) prefix)

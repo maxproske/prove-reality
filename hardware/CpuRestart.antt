@@ -1,0 +1,113 @@
+-- Every falling edge on the acquired oscillator has a three-sample
+-- low interval and a three-sample high interval. A guarded interval
+-- reestablishes the decimal invariant even for an arbitrary prefix.
+from RattleGenerated.Prelude use
+  ℕ, true, false, not, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌≤◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.BoardNet use cut
+from Rattle.dragster.crate.proofs.FreeClock use wave
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.ReleaseClock use effective, recognized
+from Rattle.dragster.crate.proofs.ReadyClock use Locked, falling
+from Rattle.dragster.crate.proofs.DataClock use Levels
+from Rattle.dragster.crate.proofs.CpuRise use near as bounds
+from Rattle.dragster.crate.proofs.CpuSupply use Connected
+from Rattle.dragster.crate.proofs.CpuStroke use High, Low
+from Rattle.dragster.crate.proofs.KeeperCore use Dc
+from Rattle.dragster.crate.proofs.InputShift use Edge
+from Rattle.dragster.crate.proofs.AluStage use Guard
+from Rattle.dragster.crate.proofs.CpuDecimal use Safe
+from Rattle.dragster.crate.proofs.CpuSafety use six
+
+abbrev pub Fall : Pads → ℕ → Type 0
+Fall p k = (p k 943 ≡ true) × (p (k + 1) 943 ≡ false)
+
+abbrev pub Window : Pads → ℕ → Type 0
+Window p k =
+  High (p k) × Low (p (k + 1)) × Low (p (k + 2)) × Low (p (k + 3)) ×
+  High (p (k + 4)) × High (p (k + 5)) × High (p (k + 6))
+
+pub fall : (p : Pads) (k : ℕ) → Window p k → Fall p k
+fall p k h = (h.0.0,h.1.0)
+
+pub cycle : (b p : Pads) (k n : ℕ) (lock : Locked b) → Levels b p →
+  k ≡ lock.0 + (6 * n + 3) → Window p k
+cycle b p k n lock pins at =
+  let o = lock.0 in let h = wave (cut b o) n lock.2 in
+  let next = wave (cut b o) (n + 1) lock.2 in
+  let up : (i j : ℕ) → i ≡ o + j → cut b o j 1123 ≡ true → High (p i) =
+    λ i j eq bit.
+      let high = ap (λ t. b t 1123) eq ∙ bit in
+      ((pins i).1 ∙ high,(pins i).2 ∙ ap not high) in
+  let down : (i j : ℕ) → i ≡ o + j → cut b o j 1123 ≡ false → Low (p i) =
+    λ i j eq bit.
+      let low = ap (λ t. b t 1123) eq ∙ bit in
+      ((pins i).1 ∙ low,(pins i).2 ∙ ap not low) in
+  (up k (6 * n + 3) at h.0,
+   down (k + 1) (6 * n + 4) (omega only at) h.1,
+   down (k + 2) (6 * n + 5) (omega only at) h.2,
+   down (k + 3) (6 * n + 6) (omega only at) h.3,
+   up (k + 4) (6 * n + 7) (omega only at) h.4,
+   up (k + 5) (6 * n + 8) (omega only at) h.5,
+   up (k + 6) (6 * (n + 1) + 3) (omega only at) next.0)
+
+abbrev pub Grid : Pads → ℕ → Type 0
+Grid p k = Window p (k - 6) × Window p k × Window p (k + 6)
+
+pub around : (b p : Pads) (k : ℕ) → Locked b → Levels b p →
+  threshold b ≤ k → Fall p k → Grid p k
+around b p k lock pins late here =
+  let end = falling b k lock late (sym (pins k).1 ∙ here.0)
+    (sym (pins (k + 1)).1 ∙ here.1) in
+  let n = end.0 in let step = cycle b p in
+  (step (k - 6) (n - 1) lock pins (omega only (lock.1,end.1,late)),
+   step k n lock pins (omega only (lock.1,end.1)),
+   step (k + 6) (n + 1) lock pins (omega only (lock.1,end.1)))
+
+pub grid : (b p : Pads) (r k : ℕ) → Connected b p r → threshold b ≤ r →
+  effective p r + 48 ≤ k → Fall p k → Grid p k
+grid b p r k net le late =
+  around b p k net.2 net.3 (omega only (le,late,(bounds r (recognized p r)).0))
+
+pub nearby : (b p : Pads) (j : ℕ) → Locked b → Levels b p → threshold b ≤ j →
+  (k : ℕ) × (j ≤ k) × (k ≤ j + 5) × Fall p k
+nearby b p j lock pins late =
+  let o = lock.0 in let n = (j - o + 2) / 6 in let k = o + (6 * n + 3) in
+  (k,omega only (late,lock.1),omega only (late,lock.1),
+   fall p k (cycle b p k n lock pins (omega only (late,lock.1))))
+
+pub near : (b p : Pads) (r j : ℕ) → Connected b p r → threshold b ≤ r →
+  effective p r + 48 ≤ j → (k : ℕ) × (j ≤ k) × (k ≤ j + 5) × Fall p k
+near b p r j net le late =
+  nearby b p j net.2 net.3 (omega only (le,late,(bounds r (recognized p r)).0))
+
+abbrev pub Steps : Pads → ℕ → ℕ → Type 0
+Steps p t k = (j : ℕ) → t + 36 ≤ j → j ≤ k → Edge (p (j - 1)) (p j)
+
+pub point : (p : Pads) (t k : ℕ) → t + 48 ≤ k → Window p (k - 6) →
+  Steps p t k → Dc (p (k - 6)) (p (k - 6)) → p (k - 6) 67 ≡ false →
+  Guard (p (k - 6)) → Safe (p k)
+point p t k late h steps dc free guard =
+  let i = k - 6 in
+  let move : (a b : ℕ) → t + 36 ≤ b → b ≤ k → a + 1 ≡ b → Edge (p a) (p b) =
+    λ a b lo hi eq. subst (λ u. Edge (p u) (p b)) (omega only eq) (steps b lo hi) in
+  let va = move i (i + 1) (omega only late) (omega only late) omega in
+  let ab = move (i + 1) (i + 2) (omega only late) (omega only late) omega in
+  let bq = move (i + 2) (i + 3) (omega only late) (omega only late) omega in
+  let qx = move (i + 3) (i + 4) (omega only late) (omega only late) omega in
+  let xy = move (i + 4) (i + 5) (omega only late) (omega only late) omega in
+  let yw = move (i + 5) (i + 6) (omega only late) (omega only late) omega in
+  let done = six (p i) (p (i + 1)) (p (i + 2)) (p (i + 3)) (p (i + 4)) (p (i + 5)) (p (i + 6))
+    dc h.0 h.1 h.2 h.3 h.4 h.5 h.6 va ab bq qx xy yw free guard in
+  subst (λ j. Safe (p j)) (omega only late) done
+
+pub restart : (b p : Pads) (r k : ℕ) → Connected b p r → threshold b ≤ r →
+  let t = effective p r in
+  t + 48 ≤ k → Fall p k → Steps p t k →
+  ((j : ℕ) → Dc (p j) (p j)) →
+  ((j : ℕ) → t + 35 ≤ j → j ≤ k → p j 67 ≡ false) →
+  (Guard (p k) → Guard (p (k - 6))) → Guard (p k) → Safe (p k)
+restart b p r k net le late here steps dc free back guard =
+  point p (effective p r) k late (grid b p r k net le late here).0 steps (dc (k - 6))
+    (free (k - 6) (omega only late) omega) (back guard)

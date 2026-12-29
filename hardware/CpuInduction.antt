@@ -1,0 +1,59 @@
+-- At each horizon either the proposal has passed the exact circuit
+-- tests there, or the solver has supplied its continuation invariant.
+-- No assumption about the existence of a first failure is needed.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use ℕ, List, true, false, inl, inr, ◌≡◌, ◌+◌, ◌≤◌, ◌⊎◌
+from std.Path use subst, sym
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.crate.proofs.DataSocket use run
+from Rattle.dragster.crate.proofs.CpuMounted use After
+from Rattle.dragster.crate.proofs.CpuAfter use After as All, Late
+from Rattle.dragster.crate.proofs.CpuTransfer use Strong
+from Rattle.dragster.crate.proofs.CpuProgress use Power, Sample, Stop, Entry, progress
+
+abbrev pub Driver : List ℕ → Pads → Pads → ℕ → ℕ → Wire → Type 0
+Driver rom b p r t use-old =
+  let q = run rom p (t + 42) in
+  Power b p r t ×
+  (use-old (t + 35) ≡ false → Strong (q (t + 35))) ×
+  ((j : ℕ) → use-old j ≡ true → After p q r t j) ×
+  ((k : ℕ) → use-old k ≡ true → use-old (suc k) ≡ false → Stop q t k) ×
+  ((j : ℕ) → t + 36 ≤ j → use-old j ≡ false → Sample p q j)
+
+abbrev Through : Pads → Pads → ℕ → ℕ → Wire → ℕ → Type 0
+Through p q r t f k = After p q r t k × (f k ≡ false → Strong (q k))
+
+pub next : (rom : List ℕ) (b p : Pads) (r t : ℕ) (f : Wire) → Driver rom b p r t f →
+  let q = run rom p (t + 42) in
+  (k : ℕ) → t + 35 ≤ k → Through p q r t f k → Through p q r t f (suc k)
+next rom b p r t f h k ge through =
+  let q = run rom p (t + 42) in
+  elim (either (f (suc k))) [
+    inl keep ↦ (h.2 (suc k) keep,λ fail. absurd (grind_qf only (keep,fail)))
+  | inr fail ↦
+      let enter : Entry q t k = elim (either (f k)) [
+        inl keep ↦ inr (h.3 k keep fail)
+      | inr off ↦ inl (through.1 off) ] in
+      let full = progress rom b p r t k h.0 ge through.0 enter
+        (h.4 (suc k) (omega only ge) fail) in
+      (full.0,λ _. full.1) ]
+
+pub through : (rom : List ℕ) (b p : Pads) (r t : ℕ) (f : Wire) → Driver rom b p r t f →
+  (k : ℕ) → t + 35 ≤ k → Through p (run rom p (t + 42)) r t f k
+through rom b p r t f h zero ge = absurd (omega only ge)
+through rom b p r t f h (suc k) ge =
+  let q = run rom p (t + 42) in
+  let split : (t + 35 ≡ suc k) ⊎ (t + 35 ≤ k) = omega only ge in
+  elim split [
+    inl eq ↦ subst (Through p q r t f) eq
+      (λ j lo hi. absurd (omega only (lo,hi)),h.1)
+  | inr le ↦ next rom b p r t f h k le (through rom b p r t f h k le) ]
+
+pub finish : (rom : List ℕ) (b p : Pads) (r t : ℕ) (f : Wire) → Driver rom b p r t f →
+  Late rom p r
+finish rom b p r t f h =
+  let valid : All p (run rom p (t + 42)) r t = λ k ge.
+    (through rom b p r t f h k (omega only ge)).0 k ge omega in
+  subst (λ m. All p (run rom p (m + 42)) r m) (sym h.0.2) valid

@@ -1,0 +1,74 @@
+-- A total low sample after a high with decoded commands, or after
+-- another low holding those commands. A non-SYNC stalled read may
+-- release the selectors and is covered even without prior commands.
+from RattleGenerated.Prelude use ℕ, false, not, refl, inl, inr, ◌≡◌
+from std.Path use ◌∙◌
+from Rattle.physical.specs.Lemmas.CpuConduction use live, Chip
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.crate.proofs.KeeperCore use Dc
+from Rattle.dragster.crate.proofs.KeeperOld use erase
+from Rattle.dragster.crate.proofs.InputShift use any
+from Rattle.dragster.crate.proofs.AluDecode use Decoded, Request
+from Rattle.dragster.crate.proofs.AluStage use Guard
+from Rattle.dragster.crate.proofs.CpuStroke use Low
+from Rattle.dragster.crate.proofs.CpuCase use
+  off, build as run, Safe, complete, levels, remembered, disabled, free as pins
+from Rattle.dragster.crate.proofs.CpuParts use seed
+from Rattle.dragster.crate.proofs.CpuBuffers use patch, alternatives, free as unchanged
+from Rattle.dragster.crate.proofs.CpuOutside use outside
+from Rattle.dragster.crate.proofs.CpuPoutGate use guard
+from Rattle.dragster.crate.proofs.CpuDecimal use Ready
+from Rattle.dragster.crate.proofs.CpuDecimalGate use Valid, plates, transfer, repair
+from Rattle.dragster.crate.proofs.CpuSafety use start, more, safe
+from Rattle.dragster.crate.proofs.CpuFinishLow use solve
+from Rattle.dragster.crate.proofs.CpuTransfer use Strong
+from Rattle.dragster.crate.proofs.PrechargeLoads use Loads
+
+abbrev pub Need : Wire → Type 0
+Need v = Guard v → Safe v × Valid v × Decoded v × (v 943 ≡ false → Ready v)
+
+abbrev pub build : Wire → Wire → Wire
+build v x = patch (run v x)
+
+pub free : (v x : Wire) (i : ℕ) → live (switches i).0 ≡ false → build v x i ≡ x i
+free v x i pin = unchanged (run v x) i pin ∙ pins v x i pin
+
+abbrev Held : Wire → Wire → Type 0
+Held v w = Low w × Safe w × Valid w × Request w × Decoded w × (guard v ≡ false → Ready w)
+
+-- No command, decode or phase bit occurs in the output buffer bank.
+carried : (v w : Wire) → Held v w → Held v (patch w)
+carried v w h = alternatives w (Held v) h h
+
+pub initial : (v x : Wire) → x 1171 ≡ false → Need v →
+  let w = build v x in Chip switches v w × Loads v w × Held v w
+initial v x low need =
+  let w = run v x in let o = off v in
+  let h = complete v x in let a = levels o v x w low h in let clk = a.0 in
+  let cmd = remembered o v x w clk.0 h.1 (λ g. (need g).0) in
+  let mask = disabled o w cmd.0 clk a.1 cmd.1 in
+  let core = outside o v x w low clk mask.0 cmd.1.0 mask.1 h in
+  let saved = h.1.1 in
+  let opened = λ (unheld : guard v ≡ false).
+    repair false v (seed x) w saved (λ g. absurd (grind_qf only (g,unheld))) refl refl refl in
+  let valid : Valid w = elim (either (guard v)) [
+    inl g ↦ transfer v w (plates false v (seed x) w clk.0 saved) g clk.0 (need g).1
+  | inr vacant ↦ (opened vacant).0 ] in
+  let final = solve v x w clk valid (λ g. (need g).2) saved core.1 h.1.4 core.0 core.2 in
+  (final.0,final.1,carried v w (clk,cmd.1,valid,final.2,final.3,λ f. (opened f).1))
+
+pub total : (v x : Wire) → x 1171 ≡ false → Dc v v → v 67 ≡ false →
+  v 710 ≡ not (v 943) → Need v →
+  let w = build v x in Chip switches v w × Loads v w × Strong w
+total v x lo dc released phase need =
+  let w = build v x in let answer = initial v x lo need in
+  let update = any v w answer.0 in let h = answer.2 in
+  let aligned : Ready w = elim (either (guard v)) [
+    inl g ↦ elim (either (v 943)) [
+      inl hi ↦ start v w dc (hi,grind_qf only (hi,phase)) h.0 update released g
+    | inr low ↦ more v w dc (low,grind_qf only (low,phase)) h.0 update ((need g).3 low) ]
+  | inr unheld ↦ h.5 unheld ] in
+  let decimal = safe w (erase v w (λ i _. answer.0.0 i)) h.0 aligned in
+  (answer.0,answer.1,(h.3,h.4,decimal,λ _. (aligned,h.2,h.1)))

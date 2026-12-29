@@ -1,0 +1,125 @@
+-- After the last TIA timing observation the reset edge can be fixed.
+-- Both trial schedules share that entire prefix. The selector input
+-- is separate to allow a final sample with a known ALU request.
+from RattleGenerated.Prelude use ℕ, Bool, leb, cond, inl, inr, ◌≡◌, ◌⊎◌, ◌-◌, ◌+◌, ◌<◌, ◌≤◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Pick use taken, skipped
+from Rattle.dragster.crate.proofs.BoardCausal use Through
+from Rattle.dragster.crate.proofs.TiaDelay use Earlier
+from Rattle.dragster.crate.proofs.TiaPins use feed, same, Same
+from Rattle.dragster.crate.proofs.CpuStream use Advance, run, buffer, past, fixed as reproduce
+from Rattle.dragster.crate.proofs.CpuHighStart use Start
+from Rattle.dragster.crate.proofs.CpuPrefix use step, free, fixed, total, ready
+from Rattle.dragster.crate.proofs.CpuPilot use pilot, Source, Prior, source as initial, last, release,
+  range, start
+from Rattle.dragster.crate.proofs.AluDecode use Request, Rest, Decoded
+from Rattle.dragster.crate.proofs.AluFree use fresh
+
+abbrev pub Init : Type 0
+Init = ℕ → Wire → Wire
+
+abbrev pub raw : Init
+raw k v = v
+
+abbrev pub begin : Pads → Pads → ℕ → ℕ → ℕ → (ℕ → Bool) → Init → Advance
+begin b x n r t rise choose k a =
+  let u = feed b a r k (x k) in
+  cond (leb k n) (pilot b x k) (step (rise k) t k (a (k - 1)) u (choose k u))
+
+abbrev pub Early : Pads → Pads → ℕ → ℕ → ℕ → (ℕ → Bool) → Type 0
+Early b x n r t rise =
+  let p = pilot b x in
+  (k : ℕ) → k ≤ n → Source b x p r k × Start (rise k) t k (p (k - 1)) (p k)
+
+abbrev pub Trial : Pads → Pads → Pads → ℕ → ℕ → ℕ → (ℕ → Bool) → Type 0
+Trial b x q n r t rise =
+  Through (pilot b x) q n × ((k : ℕ) → Source b x q r k) ×
+  ((k : ℕ) → k < t + 36 → Start (rise k) t k (q (k - 1)) (q k))
+
+pub observed : (b x : Pads) (delay t : ℕ) (rise : ℕ → Bool) →
+  let p = pilot b x in let r = release b p delay in
+  r ≤ t + 1 → Early b x (last b p) r t rise
+observed b x delay t rise order k le =
+  let p = pilot b x in
+  (initial b x (release b p delay) k (omega only (le,(range b p delay).2)),
+   start b x delay (rise k) t k order le)
+
+pub through : (b x : Pads) (n r t : ℕ) (rise : ℕ → Bool) (choose : Init) →
+  Through (pilot b x) (run (begin b x n r t rise choose)) n
+through b x n r t rise choose k le =
+  let a = buffer (begin b x n r t rise choose) k in let u = feed b a r k (x k) in
+  sym (taken (leb k n) (pilot b x k) (step (rise k) t k (a (k - 1)) u (choose k u))
+    (grind_qf only le))
+
+pub after : (b x : Pads) (n r t : ℕ) (rise : ℕ → Bool) (choose : Init) (k : ℕ) →
+  let f = begin b x n r t rise choose in let q = run f in
+  let a = buffer f k in let u = feed b a r k (x k) in
+  n < k → q k ≡ step (rise k) t k (q (k - 1)) u (choose k u)
+after b x n r t rise choose k lt =
+  let f = begin b x n r t rise choose in let q = run f in
+  let a = buffer f k in let u = feed b a r k (x k) in
+  skipped (leb k n) (pilot b x k) (step (rise k) t k (a (k - 1)) u (choose k u))
+    (grind_qf only lt) ∙
+  ap (λ v. step (rise k) t k v u (choose k u)) (past f k (k - 1) (omega only lt))
+
+pub copy-source : (b x p q : Pads) (r k : ℕ) →
+  Source b x p r k → Through p q k → Source b x q r k
+copy-source b x p q r k h eq =
+  (h.0,λ j lt. h.1 j lt ∙ eq j (omega only lt),
+    subst (λ w. Same (feed b h.0 r k (x k)) w) (eq k omega) h.2)
+
+pub computed : (b x : Pads) (n r t : ℕ) (rise : ℕ → Bool) (choose : Init) →
+  let f = begin b x n r t rise choose in let q = run f in
+  Early b x n r t rise → Trial b x q n r t rise
+computed b x n r t rise choose h =
+  let f = begin b x n r t rise choose in let q = run f in let p = pilot b x in
+  let eq = through b x n r t rise choose in
+  let split : (k : ℕ) → (k ≤ n) ⊎ (n < k) = λ k. omega in
+  (eq,
+   λ k. elim (split k) [
+     inl le ↦ copy-source b x p q r k (h k le).0 (λ j ok. eq j (omega only (le,ok)))
+   | inr lt ↦
+       let a = buffer f k in let u = feed b a r k (x k) in let v = q (k - 1) in
+       (a,past f k,same u (q k) (λ i pin.
+         ap (λ w. w i) (after b x n r t rise choose k lt) ∙
+         free (rise k) t k v u (choose k u) i pin)) ],
+   λ k stop. elim (split k) [
+     inl le ↦ subst (Start (rise k) t k (q (k - 1))) (eq k le)
+       (subst (λ v. Start (rise k) t k v (p k)) (eq (k - 1) (omega only le)) (h k le).1)
+   | inr lt ↦
+       let a = buffer f k in let u = feed b a r k (x k) in let v = q (k - 1) in
+       subst (Start (rise k) t k v) (sym (after b x n r t rise choose k lt))
+         (total (rise k) t k v u (choose k u) stop).0 ])
+
+pub clean : (b x : Pads) (n r t : ℕ) (rise : ℕ → Bool) (choose : Init) (k : ℕ) →
+  let q = run (begin b x n r t rise choose) in let w = q k in
+  n < k → k < t + 36 → choose k ≡ fresh → Rest w w × Request w × Decoded w
+clean b x n r t rise choose k lt stop pick =
+  let f = begin b x n r t rise choose in let q = run f in
+  let a = buffer f k in let u = feed b a r k (x k) in let v = q (k - 1) in
+  let eq = after b x n r t rise choose k lt ∙ ap (λ c. step (rise k) t k v u (c u)) pick in
+  let good = ready (rise k) t k v u stop in
+  subst (λ w. Rest w w × Request w × Decoded w) (sym eq)
+    ((total (rise k) t k v u (fresh u) stop).1,good.0,good.1)
+
+abbrev pub Active : Pads → ℕ → (ℕ → Bool) → Type 0
+Active p t rise = (k : ℕ) → k < t + 36 → Start (rise k) t k (p (k - 1)) (p k)
+
+pub exact : (b p : Pads) (n r t : ℕ) (rise : ℕ → Bool) →
+  Through (pilot b p) p n → Prior b p r → Active p t rise →
+  Earlier (run (begin b p n r t rise raw)) p (t + 36)
+exact b p n r t rise init inputs law =
+  let f = begin b p n r t rise raw in
+  reproduce f p (t + 36) (λ k stop a h.
+    let u = feed b a r k (p k) in
+    let body : Wire → Wire → Wire = λ v w. step (rise k) t k v w w in
+    let cases : (k ≤ n) ⊎ (n < k) = omega in
+    elim cases [
+      inl le ↦ taken (leb k n) (pilot b p k) (body (a (k - 1)) u) (grind_qf only le) ∙ init k le
+    | inr lt ↦
+        let v = p (k - 1) in
+        skipped (leb k n) (pilot b p k) (body (a (k - 1)) u) (grind_qf only lt) ∙
+        ap (λ z. body z u) (h (k - 1) (omega only lt)) ∙
+        ap (body v) (inputs a k h) ∙ fixed (rise k) t k v (p k) (law k stop) ])

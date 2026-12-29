@@ -1,0 +1,231 @@
+-- For a finite CPU prefix the charge laws after the horizon are
+-- unavailable. Keep the original static solution there. The board
+-- still sees the same writes, clock and control pins at every sample.
+from RattleGenerated.Prelude use
+  ℕ, List, true, false, not, cond, leb, refl, inl, inr,
+  ◌≡◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+from Rattle.dragster.crate.proofs.TiaDelay use Earlier
+from Rattle.dragster.crate.proofs.BoardNet use Wiring, traces, transfer
+from Rattle.dragster.crate.proofs.InputBoard use Every, lookup
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.ReleaseClock use recognized, effective
+from Rattle.dragster.crate.proofs.FirstPower use First, Charge, before
+from Rattle.dragster.crate.proofs.SocketCells use enabled, attach, reason
+from Rattle.dragster.crate.proofs.ReadyClock use Locked
+from Rattle.dragster.crate.proofs.CpuConduction use Chip
+from Rattle.dragster.crate.proofs.CpuSilicon use switches as raw
+from Rattle.unified.specs.Lemmas.EngineUnion use switches, extra
+from Rattle.unified.specs.Lemmas.EngineUnified use shrink
+from Rattle.dragster.crate.proofs.PrechargeLoads use Loads
+from Rattle.dragster.crate.proofs.InputShift use Edge, any
+from Rattle.dragster.crate.proofs.InputStep use Law, weaken
+from Rattle.dragster.crate.proofs.InputPhase use late
+from Rattle.dragster.crate.proofs.KeeperCore use Dc
+from Rattle.dragster.crate.proofs.KeeperAcquire use Compact, recover-step
+from Rattle.dragster.crate.proofs.KeeperOld use reset
+from Rattle.dragster.crate.proofs.CpuBoot use Active
+from Rattle.dragster.crate.proofs.CpuRise use edge, near
+from Rattle.dragster.crate.proofs.CpuHarness use Contacts
+from Rattle.dragster.crate.proofs.CpuSupply use Connected, change
+from Rattle.dragster.crate.proofs.DataClock use Levels, after, History
+from Rattle.dragster.crate.proofs.DataOrder use next
+from Rattle.dragster.crate.proofs.DataFeed use ordered
+from Rattle.dragster.crate.proofs.DataSocket use run, active, idle, early, wiring
+from Rattle.dragster.crate.proofs.DataBoundary use settled
+from Rattle.dragster.crate.proofs.DataGate use Rest
+from Rattle.dragster.crate.proofs.DataLive use exterior, high, step, quiet
+
+pub agree : (rom : List ℕ) (p q : Pads) (first j : ℕ) →
+  ((i : ℕ) → i ≤ j → p i ≡ q i) → p (j + 1) 421 ≡ q (j + 1) 421 →
+  run rom p first j ≡ run rom q first j
+agree rom p q first j same clk =
+  let now = same j omega in
+  ordered rom p q first j
+    (λ i lt. let here = same i (omega only lt) in (λ n _. ap (λ w. w n) here,λ _. here),
+     λ n _. ap (λ w. w n) now) now clk
+
+pub causal : (rom : List ℕ) (b c p q : Pads) (first j : ℕ) →
+  threshold b ≤ first → threshold c ≤ first →
+  Locked b → Locked c → Levels b p → Levels c q →
+  ((i : ℕ) → i ≤ j → p i ≡ q i) → run rom p first j ≡ run rom q first j
+causal rom b c p q first j le1 le2 lock1 lock2 wires1 wires2 same =
+  let cases : (j < first) ⊎ (first ≤ j) = omega in
+  elim cases [
+    inl lt ↦ early rom p first j lt ∙ same j omega ∙ sym (early rom q first j lt)
+  | inr ge ↦ agree rom p q first j same
+      (next b p j (omega only (le1,ge)) lock1 wires1 ∙
+       ap (λ w. not (w 421)) (same (j - 2) omega) ∙
+       sym (next c q j (omega only (le2,ge)) lock2 wires2)) ]
+
+abbrev pub After : Pads → Pads → ℕ → ℕ → ℕ → Type 0
+After p q r t k = (j : ℕ) → t + 36 ≤ j → j ≤ k →
+  Compact (late p r (j - 1)) (q (j - 1)) (p j) ×
+  (t + 103 ≤ j → Loads (q (j - 1)) (p j))
+
+abbrev pub Edges : Pads → ℕ → ℕ → Type 0
+Edges p t k = (j : ℕ) → t + 36 ≤ j → j ≤ k → Edge (p (j - 1)) (p j)
+
+abbrev pub Warm : Pads → ℕ → ℕ → Type 0
+Warm p t k = (j : ℕ) → t + 36 ≤ j → j ≤ t + 102 → j ≤ k → Chip raw (p (j - 1)) (p j)
+
+abbrev start : Pads → ℕ → ℕ → ℕ → ℕ
+start p r k i = cond (leb i k) (effective p r + 42) (i + 1)
+
+abbrev pub mount : List ℕ → Pads → ℕ → ℕ → Pads
+mount rom p r k i = run rom p (start p r k i) i
+
+pub prefix : (rom : List ℕ) (p : Pads) (r k j : ℕ) → j ≤ k →
+  mount rom p r k j ≡ run rom p (effective p r + 42) j
+prefix rom p r k j le =
+  ap (λ n. run rom p n j) (taken (leb j k) (effective p r + 42) (j + 1) (grind only le))
+
+pub suffix : (rom : List ℕ) (p : Pads) (r k j : ℕ) → k < j → mount rom p r k j ≡ p j
+suffix rom p r k j lt =
+  ap (λ n. run rom p n j) (skipped (leb j k) (effective p r + 42) (j + 1) (grind only lt)) ∙
+  early rom p (j + 1) j omega
+
+pub same-time : (rom : List ℕ) (p : Pads) (r k : ℕ) → effective (mount rom p r k) r ≡ effective p r
+same-time rom p r k = refl
+
+pub same-release : (rom : List ℕ) (p : Pads) (first r : ℕ) → effective (run rom p first) r ≡ effective p r
+same-release rom p first r = refl
+
+pub prior : (rom : List ℕ) (p : Pads) (r k : ℕ) → Earlier p (mount rom p r k) (effective p r + 42)
+prior rom p r k i lt =
+  let cases : (i ≤ k) ⊎ (k < i) = omega in
+  elim cases [
+    inl le ↦ sym (prefix rom p r k i le ∙ early rom p (effective p r + 42) i lt)
+  | inr gt ↦ sym (suffix rom p r k i gt) ]
+
+pub wired : (rom : List ℕ) (b p : Pads) (r k : ℕ) → Wiring b p → Wiring b (mount rom p r k)
+wired rom b p r k h i n =
+  let P = transfer b (mount rom p r k) i in
+  let x = wiring rom b p (start p r k i) h i in
+  let rules : Every P traces =
+    (x 0,(x 1,(x 2,(x 3,(x 4,(x 5,(x 6,(x 7,
+    (x 8,(x 9,(x 10,(x 11,(x 12,(x 13,(x 14,(x 15,(x 16,
+    (x 17,(x 18,(x 19,(x 20,(x 21,(x 22,(x 23,(x 24,
+    (x 25,refl)))))))))))))))))))))))))) in
+  lookup P traces tt rules n
+
+-- At an enabled sample the previous sample cannot itself have been
+-- enabled. Its static DC proof therefore comes from the original CPU.
+-- The three samples needed for output isolation are all in the past.
+pub driven : (rom : List ℕ) (b p : Pads) (r k i : ℕ) →
+  let t = effective p r in let first = t + 42 in let q = run rom p first in
+  threshold b ≤ r → Connected b p r → After p q r t k → i ≤ k →
+  enabled p first i ≡ true → Chip switches (q (i - 1)) (q i)
+driven rom b p r k i le h work end on =
+  let t = effective p r in let first = t + 42 in let q = run rom p first in
+  let u = i - 1 in let v = q u in let w = p i in
+  let past : History q t i = λ j ge lt.
+    let a = q (j - 1) in
+    let d = exterior (late p r (j - 1)) a (p j) (work j ge (omega only (lt,end))).0 in
+    elim (either (enabled p first j)) [
+      inr off ↦ subst (Rest a) (sym (idle rom p first j off)) d
+    | inl hit ↦ subst (Rest a) (sym (active rom p first j hit))
+        (λ n out here. settled (attach rom p first j) a (p j) n
+          (high b p first j h.3 hit).1 out (d n out here)) ] in
+  let ge = after p first i on in
+  let up : p (u + 1) 421 ≡ true =
+    ap (λ j. p j 421) (let at : u + 1 ≡ i = omega only ge in at) ∙
+    grind_qf only (reason p first i on).0.0 in
+  let same : v ≡ p u = elim (either (enabled p first u)) [
+    inl earlier ↦ absurd (grind_qf only (up,(reason p first u earlier).0.0))
+  | inr off ↦ idle rom p first u off ] in
+  let old : Dc v v = subst (λ a. Dc a a) (sym same) (reset (p u) (h.1 u).0) in
+  let law = recover-step (late p r u) v w old (work i (omega only ge) end).0 in
+  let full = law.0 (quiet b p r t i h.3 on) in
+  (step rom b p t i (grind only le) h.2 h.3 past on (λ j _. (full.0 j,full.1 j))).0
+
+pub static : (rom : List ℕ) (b p : Pads) (r k : ℕ) →
+  let t = effective p r in let q = run rom p (t + 42) in
+  threshold b ≤ r → Connected b p r → After p q r t k →
+  (j : ℕ) → j ≤ k → Chip raw (q j) (q j)
+static rom b p r k le h work j end =
+  let first = effective p r + 42 in let q = run rom p first in
+  elim (either (enabled p first j)) [
+    inr off ↦ subst (λ w. Chip raw w w) (sym (idle rom p first j off)) (h.1 j).0
+  | inl on ↦ (before j (q (j - 1)) (q j)
+      (shrink raw extra (q (j - 1)) (q j) (driven rom b p r k j le h work end on))).0 ]
+
+pub law : (rom : List ℕ) (b p : Pads) (r k : ℕ) →
+  let t = effective p r in let q = run rom p (t + 42) in
+  threshold b ≤ r → Connected b p r → After p q r t k →
+  (j : ℕ) → t + 36 ≤ j → j ≤ k → Law (late p r (j - 1)) (q (j - 1)) (q j)
+law rom b p r k le h work j ge end =
+  let t = effective p r in let first = t + 42 in let q = run rom p first in
+  let v = q (j - 1) in let f = late p r (j - 1) in
+  elim (either (enabled p first j)) [
+    inl on ↦ weaken f v (q j) (driven rom b p r k j le h work end on)
+  | inr off ↦
+      let dc = reset v (static rom b p r k le h work (j - 1) (omega only end)) in
+      subst (Law f v) (sym (idle rom p first j off))
+        (recover-step f v (p j) dc (work j ge end).0) ]
+
+pub actual : (rom : List ℕ) (b p : Pads) (r k : ℕ) →
+  let t = effective p r in let q = run rom p (t + 42) in
+  threshold b ≤ r → Connected b p r → Active p t (edge r (recognized p r)) →
+  After p q r t k →
+  Contacts b q r × (effective q r ≡ t) × Active q (effective q r) (edge r (recognized q r)) ×
+  Edges q t k × Warm q t k × ((j : ℕ) → j ≤ k → Dc (q j) (q j))
+actual rom b p r k le h begin work =
+  let t = effective p r in let first = t + 42 in let q = run rom p first in
+  let steps = law rom b p r k le h work in
+  let now = static rom b p r k le h work in
+  let edges : Edges q t k = λ j ge end.
+    let result = steps j ge end in
+    elim (either (late p r (j - 1))) [
+      inl hit ↦ result.1 hit
+    | inr off ↦ any (q (j - 1)) (q j) (result.0 off) ] in
+  let warm : Warm q t k = λ j ge early_ end.
+    let bound = (near r (recognized p r)).1 in
+    let off : leb (r + 103) (j - 1) ≡ false = grind only (early_,bound) in
+    shrink raw extra (q (j - 1)) (q j) ((steps j ge end).0 (grind_qf only off)) in
+  ((h.0.0,h.0.1,wiring rom b p first h.0.2,h.0.3),refl,
+   change p q r (λ j lt. sym (early rom p first j (omega only lt))) begin,
+   edges,warm,λ j end. reset (q j) (now j end))
+
+-- Beyond the horizon only the reset-time keeper clause can refer to
+-- the previous sample. While reset is asserted, neither sample changed.
+pub connected : (rom : List ℕ) (b p : Pads) (r k : ℕ) →
+  let t = effective p r in let q = run rom p (t + 42) in
+  threshold b ≤ r → Connected b p r → After p q r t k → Connected b (mount rom p r k) r
+connected rom b p r k le h work =
+  let z = mount rom p r k in let eq = prior rom p r k in let t = effective p r in
+  let bound = (near r (recognized p r)).0 in
+  let dc : (j : ℕ) → Chip raw (z j) (z j) = λ j.
+    let cases : (j ≤ k) ⊎ (k < j) = omega in
+    elim cases [
+      inl end ↦ subst (λ w. Chip raw w w) (sym (prefix rom p r k j end))
+        (static rom b p r k le h work j end)
+    | inr later ↦ subst (λ w. Chip raw w w) (sym (suffix rom p r k j later)) (h.1 j).0 ] in
+  let first : First z = λ j. (dc j,λ pos low.
+    let off : leb r j ≡ false = sym (h.0.3 j (omega only pos)) ∙ low in
+    let lt : j < r = grind only off in
+    subst (Charge (z (j - 1))) (eq j (omega only (lt,bound)))
+      (subst (λ v. Charge v (p j)) (eq (j - 1) (omega only (lt,bound))) ((h.1 j).1 pos low))) in
+  ((h.0.0,h.0.1,wired rom b p r k h.0.2,h.0.3),first,h.2,h.3)
+
+pub total : (rom : List ℕ) (b p : Pads) (r k : ℕ) →
+  let t = effective p r in let q = run rom p (t + 42) in let z = mount rom p r k in
+  threshold b ≤ r → Connected b p r → Active p t (edge r (recognized p r)) →
+  After p q r t k →
+  Connected b z r × (effective z r ≡ t) × Active z (effective z r) (edge r (recognized z r)) ×
+  Edges z t k × Warm z t k × ((j : ℕ) → Dc (z j) (z j))
+total rom b p r k le h begin work =
+  let z = mount rom p r k in let t = effective p r in let q = run rom p (t + 42) in
+  let eq = prefix rom p r k in let result = actual rom b p r k le h begin work in
+  let mounted = connected rom b p r k le h work in
+  let edges : Edges z t k = λ j ge end.
+    subst (Edge (z (j - 1))) (sym (eq j end))
+      (subst (λ v. Edge v (q j)) (sym (eq (j - 1) (omega only end))) (result.3 j ge end)) in
+  let warm : Warm z t k = λ j ge early_ end.
+    subst (Chip raw (z (j - 1))) (sym (eq j end))
+      (subst (λ v. Chip raw v (q j)) (sym (eq (j - 1) (omega only end)))
+        (result.4 j ge early_ end)) in
+  (mounted,refl,change p z r (λ j lt. prior rom p r k j (omega only lt)) begin,
+   edges,warm,λ j. reset (z j) (mounted.1 j).0)

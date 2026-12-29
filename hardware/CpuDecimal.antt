@@ -1,0 +1,266 @@
+-- A decimal request requires T0-ADC/SBC in an earlier high sample.
+-- Delay and enable conditions come from the actual switch paths.
+from RattleGenerated.Prelude use
+  ℕ, true, false, [], refl, inl, inr, ◌≡◌, ◌∷◌, ◌⊎◌
+from std.Path use ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use live, Settled, Keeps, shut
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.CpuHighEdge use still
+from Rattle.dragster.crate.proofs.KeeperStudy use rest
+from Rattle.dragster.crate.proofs.CpuHints use recover, Hints, required
+from Rattle.dragster.crate.proofs.CpuKeeperTest use held
+from Rattle.dragster.crate.proofs.AluDecode use Rest, outside, up, down
+from Rattle.dragster.crate.proofs.AluStage use Guard
+from Rattle.dragster.crate.proofs.CpuOverlap use Binary
+from Rattle.dragster.crate.proofs.KeeperCore use isolated
+from Rattle.dragster.crate.proofs.Pick use either
+
+abbrev pub Early : Wire → Type 0
+Early w = (w 561 ≡ true) × (w 680 ≡ true)
+
+abbrev pub Idle : Wire → Type 0
+Idle w = (w 599 ≡ false) × (w 1450 ≡ false)
+
+abbrev pub IR : Wire → Type 0
+IR w = (w 310 ≡ false) × (w 1675 ≡ false)
+
+abbrev pub Ready : Wire → Type 0
+Ready w = Early w ⊎
+  ((w 197 ≡ false) × (w 554 ≡ false) × (w 449 ≡ false) × (w 596 ≡ false)) ⊎
+  ((w 197 ≡ true) × IR w)
+
+abbrev pub Safe : Wire → Type 0
+Safe w = Idle w ⊎ ((w 1533 ≡ true) × (w 1161 ≡ true)) ⊎ ((w 1533 ≡ false) × IR w)
+
+abbrev pub Legal : Wire → Type 0
+Legal w = w 1505 ≡ false → w 55 ≡ false → Binary w
+
+abbrev pub Keep : Wire → Wire → Type 0
+Keep v w =
+  Keeps v w 561 (switches 561).3 × Keeps v w 680 (switches 680).3 ×
+  Keeps v w 310 (switches 310).3 × Keeps v w 1675 (switches 1675).3
+
+pub forget : (v w : Wire) (i : ℕ) → Settled switches v w i → Settled switches w w i
+forget v w i h =
+  elim h [
+    inl low ↦ inl low
+  | inr other ↦ elim other [
+      inl high ↦ inr (inl high)
+    | inr idle ↦ inr (inr (idle.0,idle.1,λ bit all. (all i ([],refl)).1)) ] ]
+
+pub row : (v w : Wire) → Rest v w → (i : ℕ) (h : Hints) → outside i ≡ true →
+  live (switches i).0 ≡ true → required w w i h ≡ true
+row v w dc i h remote exists = recover w w i h
+  (forget v w i (dc i remote exists),still w i (rest i))
+
+abbrev inv : ℕ → Hints
+inv i = ([ [ 558 ] ],[ [] ],[ [ i ] ])
+
+-- 787 is a specialization of 575. When neither applies the sources
+-- of 561 and 680 cannot discharge.
+pub early : (v w : Wire) → Rest v w → w 943 ≡ true →
+  (w 575 ≡ false ⊎ w 439 ≡ false) → Early w
+early v w dc high old =
+  let x = row v w dc in
+  let sbc : w 575 ≡ false → w 787 ≡ false =
+    grind_qf only (x 575 (inv 575) refl refl,x 787 (inv 787) refl refl) in
+  let a = x 561 ([],[ [ 29 ] ],[ [ 561,29 ],[ 561,29,51 ] ]) refl refl in
+  let b = x 673 ([],[ [] ],[ [ 673 ],[ 673,1053 ] ]) refl refl in
+  let c = x 1304 ([ [ 558 ] ],[],[]) refl refl in
+  let d = x 680 ([],[ [ 1688 ] ],[ [ 680,1688 ] ]) refl refl in
+  (grind_qf only (high,old,sbc,a),grind_qf only (high,old,b,c,d))
+
+pub lower : (v w : Wire) → Rest v w → w 943 ≡ false → w 710 ≡ true → Ready w → Safe w
+lower v w dc lo hi ready =
+  elim ready [
+    inl idle ↦ inl
+      (down v w 599 [ 533,558 ] dc refl refl (hi,(idle.0,refl)),
+       down v w 1450 [ 1526,558 ] dc refl refl (hi,(idle.1,refl)))
+  | inr (inl cycle) ↦
+      let a = up v w 198 198 [] [ 198 ] dc refl refl refl refl refl refl
+        (grind_qf only cycle.0) in
+      let b = down v w 248 [ 558 ] dc refl refl (a,refl) in
+      let c = up v w 819 819 [] [ 819 ] dc refl refl refl refl refl refl
+        (grind_qf only (cycle.2,cycle.3)) in
+      let d = down v w 1380 [ 558 ] dc refl refl (grind_qf only c,refl) in
+      inr (inl
+        (up v w 1533 1180 [ 1180 ] [ 1533,1180 ] dc refl refl refl
+           (hi,refl) refl refl (grind_qf only (b,cycle.1)),
+         up v w 1161 109 [ 109 ] [ 1161,109 ] dc refl refl refl
+           (hi,refl) refl refl (grind_qf only d)))
+  | inr (inr stall) ↦
+      let a = down v w 198 [ 558 ] dc refl refl (stall.0,refl) in
+      let b = up v w 424 424 [] [ 424 ] dc refl refl refl refl refl refl (grind_qf only a) in
+      let c = up v w 248 657 [ 657 ] [ 248,657,902,1272,1276,1624,1679 ] dc refl refl refl
+        (b,refl) refl refl (grind_qf only a) in
+      inr (inr (down v w 1533 [ 1180,558 ] dc refl refl (hi,(grind_qf only c,refl)),stall.1)) ]
+
+pub idle : (v w : Wire) → Rest v w → w 943 ≡ true → Idle w → Binary w
+idle v w dc hi h =
+  let on = up v w 725 725 [] [ 725 ] dc refl refl refl refl refl refl (grind_qf only h.0) in
+  let a = up v w 1499 1499 [] [ 1499 ] dc refl refl refl refl refl refl (grind_qf only h.1) in
+  let b = down v w 709 [ 558 ] dc refl refl (a,refl) in
+  let on2 = up v w 1201 657 [ 657 ] [ 1201,657 ] dc refl refl refl
+    (a,refl) refl refl (grind_qf only b) in
+  let gate = down v w 700 [ 558 ] dc refl refl (on2,refl) in
+  (down v w 393 [ 1179,558 ] dc refl refl (hi,(grind_qf only on,refl)),
+   up v w 1341 695 [ 695 ] [ 1341,695,619 ] dc refl refl refl
+     (hi,refl) refl refl (grind_qf only gate),
+   down v w 581 [ 306,558 ] dc refl refl (hi,(on,refl)),
+   down v w 1565 [ 700,558 ] dc refl refl (hi,(on2,refl)))
+
+-- Between an accepted T0 and the next transaction, 1533 holds
+-- the clock-2 strobe while 1161 excludes every clock-1 read.
+pub no-read : (v w : Wire) → Rest v w → w 943 ≡ true →
+  w 1533 ≡ true → w 1161 ≡ true → w 55 ≡ true
+no-read v w dc hi a b =
+  let x = row v w dc in
+  let n732 = down v w 732 [ 558 ] dc refl refl (b,refl) in
+  let n964 = down v w 964 [ 558 ] dc refl refl (grind_qf only a,refl) in
+  let n17 = up v w 17 17 [] [ 17,554 ] dc refl refl refl refl refl refl
+    (grind_qf only (n732,n964)) in
+  let c = up v w 1536 657 [ 657 ] [ 1536,657 ] dc refl refl refl
+    (n17,refl) refl refl (grind_qf only (n732,n964)) in
+  let d = up v w 669 669 [] [ 669 ] dc refl refl refl refl refl refl
+    (grind_qf only (c,x 303 (inv 303) refl refl,x 1504 (inv 1504) refl refl)) in
+  let e = down v w 1228 [ 558 ] dc refl refl (d,refl) in
+  up v w 55 11 [ 11 ] [ 55,11,1563 ] dc refl refl refl (hi,refl) refl refl
+    (grind_qf only (c,e,x 4 (inv 4) refl refl,x 167 (inv 167) refl refl,
+       x 1342 (inv 1342) refl refl,x 1396 (inv 1396) refl refl))
+
+abbrev Good : Wire → Type 0
+Good w = (w 328 ≡ true) × (w 194 ≡ false) × (w 337 ≡ true) × (w 895 ≡ false)
+
+good : (v w : Wire) → Rest v w → IR w → Good w
+good v w dc ir =
+  let a = up v w 328 328 [] [ 328 ] dc refl refl refl refl refl refl (grind_qf only ir.0) in
+  let b = up v w 337 337 [] [ 337 ] dc refl refl refl refl refl refl (grind_qf only ir.1) in
+  (a,down v w 194 [ 558 ] dc refl refl (a,refl),
+   b,down v w 895 [ 558 ] dc refl refl (b,refl))
+
+-- A stalled T0 holds the two instruction bits that exclude PLA,
+-- TXA, TYA and LDA. The other three sources need clock-2.
+pub no-write : (v w : Wire) → Rest v w → w 943 ≡ true →
+  w 1533 ≡ false → IR w → w 1505 ≡ true
+no-write v w dc hi a ir =
+  let x = row v w dc in let h = good v w dc ir in
+  let clock = up v w 156 156 [] [ 156 ] dc refl refl refl refl refl refl (grind_qf only a) in
+  let t = down v w 1133 [ 558 ] dc refl refl (grind_qf only h.0,refl) in
+  let flags = up v w 996 996 [] [ 996 ] dc refl refl refl refl refl refl (grind_qf only t) in
+  up v w 1505 1455 [ 1455 ] [ 1505,1455 ] dc refl refl refl (hi,refl) refl refl
+    (grind_qf only (clock,h.2,flags,x 131 (inv 131) refl refl,
+       x 179 (inv 179) refl refl,x 257 (inv 257) refl refl,x 822 (inv 822) refl refl,
+       x 1243 (inv 1243) refl refl,x 1324 (inv 1324) refl refl,x 1420 (inv 1420) refl refl))
+
+pub legal : (v w : Wire) → Rest v w → w 943 ≡ true → Safe w → Legal w
+legal v w dc hi safe store read =
+  elim safe [
+    inl blank ↦ idle v w dc hi blank
+  | inr (inl cycle) ↦ absurd (grind_qf only (read,no-read v w dc hi cycle.0 cycle.1))
+  | inr (inr stall) ↦ absurd (grind_qf only (store,no-write v w dc hi stall.0 stall.1)) ]
+
+copy : (u v w : Wire) → Rest u v → Keep v w → IR v →
+  (w 710 ≡ false ⊎ w 879 ≡ false) → IR w
+copy u v w before h ir clock =
+  let valid = good u v before ir in
+  let a = held v w 310 (switches 310).3 h.2 in
+  let b = held v w 1675 (switches 1675).3 h.3 in
+  (grind_qf only (clock,ir.0,a,valid.0,valid.1),
+   grind_qf only (clock,ir.1,b,valid.2,valid.3))
+
+pub upper : (u v w : Wire) → Rest u v → Rest v w → Keep v w →
+  w 710 ≡ false → Safe v → Safe w
+upper u v w before dc h off safe =
+  let a = isolated v w 1533 (dc 1533 refl) refl refl refl refl (shut off refl) in
+  elim safe [
+    inl blank ↦ inl
+      (isolated v w 599 (dc 599 refl) refl refl refl refl (shut off refl) ∙ blank.0,
+       isolated v w 1450 (dc 1450 refl) refl refl refl refl (shut off refl) ∙ blank.1)
+  | inr (inl cycle) ↦ inr (inl
+      (a ∙ cycle.0,isolated v w 1161 (dc 1161 refl) refl refl refl refl (shut off refl) ∙ cycle.1))
+  | inr (inr stall) ↦ inr (inr (a ∙ stall.0,copy u v w before h stall.1 (inl off))) ]
+
+-- The first plate can be supplied from a stall choice when the guard
+-- releases. In every guarded transfer its value is compulsory.
+pub retain : (v w : Wire) → Keep v w → Guard v → w 943 ≡ false → Early v → Early w
+retain v w h guard low old =
+  let a = held v w 561 (switches 561).3 h.0 in
+  let b = held v w 680 (switches 680).3 h.1 in
+  (grind_qf only (a,guard,low,old.0),grind_qf only (b,guard,low,old.1))
+
+stall : (u v w : Wire) → Rest u v → Rest v w → Keep v w →
+  w 197 ≡ true → IR v → Ready w
+stall u v w before dc h wait ir =
+  let a = down v w 198 [ 558 ] dc refl refl (wait,refl) in
+  let b = up v w 424 424 [] [ 424 ] dc refl refl refl refl refl refl (grind_qf only a) in
+  let c = up v w 248 657 [ 657 ] [ 248,657,902,1272,1276,1624,1679 ] dc refl refl refl
+    (b,refl) refl refl (grind_qf only a) in
+  let d = down v w 879 [ 558 ] dc refl refl (grind_qf only c,refl) in
+  inr (inr (wait,copy u v w before h ir (inr d)))
+
+cycle : (v w : Wire) → Rest v w → w 943 ≡ false →
+  v 197 ≡ false → v 554 ≡ false → v 449 ≡ false → v 596 ≡ false → Ready w
+cycle v w dc low a b c d =
+  inr (inl
+    (isolated v w 197 (dc 197 refl) refl refl refl refl (shut low refl) ∙ a,
+     isolated v w 554 (dc 554 refl) refl refl refl refl (shut low refl) ∙ b,
+     isolated v w 449 (dc 449 refl) refl refl refl refl (shut low refl) ∙ c,
+     isolated v w 596 (dc 596 refl) refl refl refl refl (shut low refl) ∙ d))
+
+pub more : (u v w : Wire) → Rest u v → Rest v w → Keep v w →
+  v 943 ≡ false → w 943 ≡ false → Ready v → Ready w
+more u v w before dc h last low ready =
+  elim ready [
+    inl blank ↦ inl (retain v w h (grind_qf only last) low blank)
+  | inr (inl run) ↦ cycle v w dc low run.0 run.1 run.2 run.3
+  | inr (inr stop) ↦ stall u v w before dc h
+      (isolated v w 197 (dc 197 refl) refl refl refl refl (shut low refl) ∙ stop.0) stop.1 ]
+
+pub decode : (u v : Wire) → Rest u v → v 943 ≡ true → v 710 ≡ false →
+  v 575 ≡ true → IR v × (v 17 ≡ false) × (v 554 ≡ false)
+decode u v dc high low op =
+  let x = row u v dc in
+  let current = x 575 (inv 575) refl refl in
+  let a : v 328 ≡ true =
+    let power = x 194 ([],[ [] ],[ [ 194,310,724 ] ]) refl refl in
+    grind_qf only (current,op,low,power) in
+  let b : v 337 ≡ true =
+    let power = x 895 ([],[ [] ],[ [ 895,1675,74 ] ]) refl refl in
+    grind_qf only (current,op,low,power) in
+  let timing = x 1536 ([],[ [ 657 ] ],[ [ 1536,657 ] ]) refl refl in
+  let c = x 17 ([ [ 558 ] ],[ [] ],[ [ 17,554 ] ]) refl refl in
+  let d = x 554 ([ [ 17,558 ] ],[ [ 17 ] ],[ [ 554,17 ] ]) refl refl in
+  ((down u v 310 [ 194,558 ] dc refl refl (high,(a,refl)),
+    down u v 1675 [ 895,558 ] dc refl refl (high,(b,refl))),
+   grind_qf only (current,op,timing,c),
+   grind_qf only (current,op,timing,c,d,high))
+
+-- On an accepted ADC or SBC, 646 and 372 together discharge 596.
+-- The reset input is only needed here, to discharge 449 as well.
+pub issued : (u v : Wire) → Rest u v → v 943 ≡ true → v 67 ≡ false →
+  v 17 ≡ false → v 197 ≡ false → (v 449 ≡ false) × (v 596 ≡ false)
+issued u v dc high released op accept =
+  let a = up u v 198 198 [] [ 198 ] dc refl refl refl refl refl refl (grind_qf only accept) in
+  let b = down u v 248 [ 558 ] dc refl refl (a,refl) in
+  let c = up u v 372 372 [] [ 372 ] dc refl refl refl refl refl refl (grind_qf only b) in
+  let d = up u v 646 646 [] [ 646 ] dc refl refl refl refl refl refl (grind_qf only op) in
+  let e = row u v dc 67 ([],[ [] ],[ [ 67,449,1036 ] ]) refl refl in
+  let f : v 1395 ≡ true = grind_qf only (e,released) in
+  (down u v 449 [ 67,558 ] dc refl refl (high,(f,refl)),
+   down u v 596 [ 1085,1172,558 ] dc refl refl (high,(c,(d,refl))))
+
+pub fall : (u v w : Wire) → Rest u v → Rest v w → Keep v w →
+  v 943 ≡ true → v 710 ≡ false → v 67 ≡ false → w 943 ≡ false →
+  (Early v → Early w) → Ready w
+fall u v w before dc h high off released low copy-early =
+  elim (either (v 575)) [
+    inl op ↦
+      let f = decode u v before high off op in
+      elim (either (v 197)) [
+        inl wait ↦ stall u v w before dc h
+          (isolated v w 197 (dc 197 refl) refl refl refl refl (shut low refl) ∙ wait) f.0
+      | inr accepted ↦
+          let g = issued u v before high released f.1 accepted in
+          cycle v w dc low accepted f.2 g.0 g.1 ]
+  | inr idle ↦ inl (copy-early (early u v before high (inl idle))) ]

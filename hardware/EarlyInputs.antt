@@ -1,0 +1,220 @@
+-- The first admissible raw reset rise can be recognized at the
+-- previous PH0 high. The effective edge is then one sample earlier,
+-- with one rather than two complete CPU clocks before the reset window.
+from RattleGenerated.Prelude use
+  ℕ, List, cond, eqb, true, false, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌≤◌, ◌<◌
+from std.Path use ap, subst, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.CpuReset use Release
+from Rattle.dragster.crate.proofs.ResetStart use Phases, Rest, VectorLaws, vector-cycles
+from Rattle.dragster.crate.proofs.CpuBoundary use timing
+from Rattle.dragster.crate.proofs.CpuStages use Cycle
+from Rattle.dragster.crate.proofs.CpuRead use Conduction, Enabled, phi2-pad
+from Rattle.dragster.crate.proofs.CpuConduction use Chip
+from Rattle.dragster.crate.proofs.CpuSilicon use switches
+from Rattle.dragster.crate.proofs.ResetSteps use ResetCircuit, Step
+from Rattle.dragster.crate.proofs.FirstPower use First
+from Rattle.dragster.crate.proofs.ResetBoard use Board, later as offset
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip as TiaChip, suffix as tia-suffix
+from Rattle.dragster.crate.proofs.TiaClock use Oscillator
+from Rattle.dragster.crate.proofs.BoardNet use
+  Wiring, cut, leads, interrupts, overflow, suffix as wired-suffix
+from Rattle.dragster.crate.proofs.ColdOrigin use begin, even, power, quiet
+from Rattle.dragster.crate.proofs.ColdEdges use oscillator, cable
+from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.FreeClock use Clock, origin, skip, later, wave
+from Rattle.dragster.crate.proofs.EnginePower use Ground, Silicon, legacy, first
+from Rattle.dragster.crate.proofs.EngineBneBoard use Controls
+from Rattle.dragster.crate.proofs.ColdRun use
+  ColdStart, Pulse, Powered, window, cpu-window, prefix, startup, vector-phase, socket-origin, running, earliest-reset
+
+pub source : (b p : Pads) (r : ℕ) → TiaChip b → Wiring b p →
+  r ≡ origin b + 27 → Pulse p r →
+  let raw = skip (cpu-window b p) 1 in
+  ((i : ℕ) → 0 < i → i ≤ 21 → window b p i 159 ≡ false) ×
+  Release (prefix raw) × Enabled (running (vector-phase raw))
+source b p r net wires at line =
+  let o = origin b in
+  let raw = skip (cpu-window b p) 1 in
+  let active : (i : ℕ) → 18 ≤ i → raw i 159 ≡ true = λ i le.
+    line (o + (3 + (6 * 1 + i))) omega ∙ (grind only (at,le)) in
+  let pins : Release (prefix raw) =
+    (active 18 omega,active 21 omega,active 24 omega,active 27 omega,
+     active 30 omega,active 33 omega,active 36 omega,active 39 omega,
+     active 42 omega,active 45 omega,active 48 omega,active 51 omega,
+     active 54 omega,active 56 omega,active 60 omega) in
+  (λ i pos le. line (o + i) (omega only pos) ∙ (grind only (at,le)),pins,λ n.
+    let k = 54 + ((6 * n + 3) + 9) in
+    let irq = interrupts b p net wires (o + (3 + (6 * 1 + k))) omega
+      (ap (λ i. p i 159) omega ∙ active (k - 1) omega) (active k omega) in
+    (active k omega,irq.0,irq.1))
+
+pub engine : (tv die : Pads) (r : ℕ) → TiaChip tv → Wiring tv die →
+  r + 1 ≡ earliest-reset tv → Pulse die r →
+  let tia = cut tv (begin tv) in let chip = cut die (begin tv) in
+  let base = begin tv + origin tia + 63 in
+  let cpu = running (vector-phase (skip (cpu-window tia chip) 1)) in
+  Controls cpu × (r + 36 ≤ base) ×
+  ((i : ℕ) → base < i → die i 1672 ≡ die (r + 1) 1672) × Ground die
+engine tv die r net wires at line =
+  let base = begin tv + origin (cut tv (begin tv)) + 63 in
+  let high : (i : ℕ) → r ≤ i → die i 159 ≡ true = λ i le.
+    line i (omega only (le,at)) ∙ (grind only le) in
+  (λ k.
+     let t = base + 9 + k in
+     let hi = high t (omega only at) in
+     let now = interrupts tv die net wires t omega (high (t - 1) (omega only at)) hi in
+     let pins = λ (v : Wire). (v 159 ≡ true) × (v 103 ≡ true) × (v 1297 ≡ true) in
+     subst pins (ap die omega) (hi,now.0,now.1),
+   omega only at,
+   λ i lt. overflow tv die wires (r + 1) i omega (omega only (at,lt))
+     (high (r + 1 - 1) omega) (high (r + 1) omega) (high i (omega only (at,lt))),
+   λ i. (leads tv die net wires i).0)
+
+pub linked : (b p : Pads) → TiaChip b → Wiring b p → Powered p → Cable b p
+linked b p net tracks drive i =
+  let h = leads b p net tracks i in
+  (phi2-pad (p i) (p i) (drive i).0 h.0,h.1,h.2)
+
+pub acquired : (b p : Pads) (r : ℕ) → Oscillator b → Wiring b p →
+  r + 1 ≡ earliest-reset b → Pulse p r → Powered p → TiaChip b →
+  let k = begin b in let u = cut b k in let v = cut p k in
+  ColdStart u × Oscillator u × Wiring u v × Pulse v (r - k) × Powered v × TiaChip u
+acquired b p r tick tracks at line drive net =
+  let k = begin b in
+  let link = linked b p net tracks drive in
+  let cold = quiet b p 0 net tick link tracks drive
+    (λ i lo hi. line i lo ∙ (grind only (hi,at))) in
+  (cold,oscillator b k (even b) tick,wired-suffix b p k tracks,
+   λ i lo. line (k + i) (omega only lo) ∙ (grind only at),
+   power p k drive,tia-suffix b k net)
+
+-- The destination in the reset circuit has raw index k + 6 + j.
+-- Consequently the enabled mask is at the upper endpoint r+j=k'+21.
+-- The later vector and the running CPU retain the very same history.
+pub circuit : (tv die : Pads) (r : ℕ) → r + 1 ≡ earliest-reset tv → Silicon die r →
+  let tia = cut tv (begin tv) in let chip = cut die (begin tv) in
+  let cpu = running (vector-phase (skip (cpu-window tia chip) 1)) in
+  ResetCircuit (skip (window tia chip) 1) × Conduction cpu × First (window tia chip)
+circuit tv die r at law =
+  let b = begin tv in let s = origin (cut tv b) in
+  let p = window (cut tv b) (cut die b) in
+  let reset : ResetCircuit (skip p 1) = λ i range.
+    let lo : 2 ≤ i = grind only range in
+    let k = b + (s + (6 * 1 + (i + 1))) in
+    let h = legacy die r law k (i + 1) (omega only lo)
+      (omega only at) (omega only at) in
+    subst (λ j. Step (i + 1) (die j) (die k)) omega h in
+  (reset,λ i.
+     let k = b + (s + (3 + (6 * 1 + (54 + ((i + 1) + 9))))) in
+     let j = i + 67 in
+     let h = legacy die r law k j omega (omega only at) (omega only at) in
+     subst (λ n. Chip switches (die n) (die k)) omega (h.3 omega),
+   power (cut die b) s (power die b (first die r law)))
+
+-- The running origin is ten complete CPU cycles beyond the
+-- established board cut at the second cycle.
+pub board : (s p : Pads) → Board (skip s 2) (skip p 2) →
+  Board (later (skip s 1)) (running (vector-phase (skip (λ i. p (3 + i)) 1)))
+board s p h =
+  let b = skip s 2 in let c = skip p 2 in
+  let out = offset b c 10 h in
+  let x : skip b 10 ≡ later (skip s 1) = fun_ext (λ i. ap s omega) in
+  let y : skip c 10 ≡ running (vector-phase (skip (λ i. p (3 + i)) 1)) =
+    fun_ext (λ i. ap p omega) in
+  subst (Board (later (skip s 1))) y (subst (λ v. Board v (skip c 10)) x out)
+
+pub running-tia : (s : Pads) → TiaChip (skip s 2) → TiaChip (later (skip s 1))
+running-tia s h =
+  let same : (λ i. skip s 2 (60 + i)) ≡ later (skip s 1) = fun_ext (λ i. ap s omega) in
+  subst TiaChip same (tia-suffix (skip s 2) 60 h)
+
+together : (b p : Pads) (k : ℕ) (u v : Pads) → Cable b p →
+  ((i : ℕ) → cut b k i ≡ u i) → ((i : ℕ) → cut p k i ≡ v i) → Cable u v
+together b p k u v source x y =
+  subst (Cable u) (fun_ext y)
+    (subst (λ z. Cable z (cut p k)) (fun_ext x) (cable b p k source))
+
+pub common : (b p : Pads) → Cable b p →
+  let s = window b b in let source = skip s 1 in
+  let raw = skip (cpu-window b p) 1 in let v = vector-phase raw in
+  Cable s (window b p) × Cable (later source) (running v) ×
+  Cable (skip source 10) (λ i. v (3 + i)) ×
+  Cable (skip source 9) (socket-origin raw) × Cable source (skip (window b p) 1)
+common b p h =
+  let s = window b b in let source = skip s 1 in
+  let raw = skip (cpu-window b p) 1 in let v = vector-phase raw in
+  let k = origin b in
+  (cable b p k h,
+   together b p (k + 72) (later source) (running v) h
+     (λ i. ap b omega) (λ i. ap p omega),
+   together b p (k + 66) (skip source 10) (λ i. v (3 + i)) h
+     (λ i. ap b omega) (λ i. ap p omega),
+   together b p (k + 60) (skip source 9) (socket-origin raw) h
+     (λ i. ap b omega) (λ i. ap p omega),
+   together b p (k + 6) source (skip (window b p) 1) h
+     (λ i. ap b omega) (λ i. ap p omega))
+
+
+-- The initial high is supplied by the observed divider. The second
+-- high and all later phases follow from the ordinary clock after
+-- the next six samples. There is no full first-cycle premise.
+pub phases : (s p : Pads) (a : ℕ) → Cable s p → Clock (skip s 2) →
+  let c = skip p 1 in let raw = skip (λ i. p (3 + i)) 1 in
+  c a 1171 ≡ true → c 6 1171 ≡ false →
+  Phases (λ i. c (cond (eqb i 0) a (3 + 3 * i))) (prefix raw)
+phases s p a wire clk hi lo =
+  let h = wave (skip s 2) in
+  ((wire 21).1 ∙ (h 1 clk).0,
+   (wire 24).1 ∙ (h 1 clk).3,
+   (wire 26).1 ∙ (h 1 clk).5,
+   (wire 27).1 ∙ (h 2 clk).0,
+   (wire 30).1 ∙ (h 2 clk).3,
+   (wire 33).1 ∙ (h 3 clk).0,
+   (wire 36).1 ∙ (h 3 clk).3,
+   (wire 39).1 ∙ (h 4 clk).0,
+   (wire 42).1 ∙ (h 4 clk).3,
+   (wire 45).1 ∙ (h 5 clk).0,
+   (wire 48).1 ∙ (h 5 clk).3,
+   (wire 51).1 ∙ (h 6 clk).0,
+   (wire 54).1 ∙ (h 6 clk).3,
+   (wire 57).1 ∙ (h 7 clk).0,
+   (wire 60).1 ∙ (h 7 clk).3,
+   (wire 63).1 ∙ (h 8 clk).0,
+   (wire 65).1 ∙ (h 8 clk).2,
+   (wire 69).1 ∙ (h 9 clk).0,
+   (wire 71).1 ∙ (h 9 clk).2,
+   (wire 75).1 ∙ (h 10 clk).0,
+   hi,lo,(wire 15).1 ∙ (h 0 clk).0,(wire 18).1 ∙ (h 0 clk).3)
+
+pub vectors : (rom : List ℕ) (s p : Pads) → Cable s p → Clock (skip s 2) →
+  let raw = skip (λ i. p (3 + i)) 1 in
+  VectorLaws rom (startup (vector-phase raw)) → Rest rom (startup (vector-phase raw))
+vectors rom s p wire clk laws =
+  let raw = skip (λ i. p (3 + i)) 1 in
+  let h = wave (skip s 2) in
+  vector-cycles rom (startup (vector-phase raw)) laws
+    ((wire 65).1 ∙ (h 8 clk).2)
+    ((wire 69).1 ∙ (h 9 clk).0)
+    ((wire 71).1 ∙ (h 9 clk).2)
+    ((wire 75).1 ∙ (h 10 clk).0)
+    ((wire 77).1 ∙ (h 10 clk).2)
+    ((wire 81).1 ∙ (h 11 clk).0)
+
+pub late : (s p : Pads) → Cable s p → Clock (skip s 2) →
+  (i : ℕ) → 1 ≤ i → Cycle (skip p 1) i
+late s p wire clk i le =
+  let h = timing (skip s 2) (skip p 2) clk (cable s p 12 wire) (i - 1) in
+  (ap (λ j. p j 943) (omega only le) ∙ h.0,
+   ap (λ j. p j 710) (omega only le) ∙ h.1,
+   ap (λ j. p j 943) (omega only le) ∙ h.2,
+   ap (λ j. p j 710) (omega only le) ∙ h.3,
+   ap (λ j. p j 943) (omega only le) ∙ h.4,
+   ap (λ j. p j 710) (omega only le) ∙ h.5,
+   ap (λ j. p j 943) (omega only le) ∙ h.6,
+   ap (λ j. p j 710) (omega only le) ∙ h.7,
+   ap (λ j. p j 943) (omega only le) ∙ h.8,
+   ap (λ j. p j 710) (omega only le) ∙ h.9,
+   ap (λ j. p j 943) (omega only le) ∙ h.10,
+   ap (λ j. p j 710) (omega only le) ∙ h.11)

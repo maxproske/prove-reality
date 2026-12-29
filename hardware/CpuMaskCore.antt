@@ -1,0 +1,151 @@
+-- A restricted register lane only needs the gates of channels
+-- reachable through open contacts. Check closure and support on
+-- each incident edge. The two register inverters are computed
+-- internally by the two-bit solver and are common to both trials.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, false, cond, not, eqb, [], ◌∷◌, refl, ◌≡◌, ◌&&◌, ◌||◌
+from std.Path use ap, sym, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use inside, Edges, escape
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.CpuMonotone use safe, Adds, pick, decrease
+from Rattle.dragster.crate.proofs.CpuLane use Cell, Lane, mark, controls, feed, result
+from Rattle.dragster.crate.proofs.CpuBits use Bits, solve
+from Rattle.dragster.crate.proofs.CpuAStores use choose
+from Rattle.dragster.crate.proofs.CpuKeeperTest use
+  keep, Agree, supports, independent as stable
+
+abbrev pub low : List ℕ → Wire → Wire
+low off w i = not (eqb i 943 || inside i off) && w i
+
+abbrev on : List ℕ → List ℕ → Wire
+on off gs i = inside i gs && not (eqb i 943 || inside i off)
+
+abbrev own : Lane → Wire
+own l i = eqb i l.0.1 || eqb i l.1.1
+
+abbrev none : Wire
+none _ = false
+
+abbrev checked : List ℕ → List ℕ → Wire → Wire → Edges → Bool
+checked room dep enabled tied [] = true
+checked room dep enabled tied (e ∷ es) =
+  (not (enabled e.0) || inside e.0 dep) &&
+  (not (enabled e.0 || tied e.0) || inside e.1 room) &&
+  checked room dep enabled tied es
+
+abbrev closed : List ℕ → List ℕ → Wire → Wire → List ℕ → Bool
+closed room dep enabled tied [] = true
+closed room dep enabled tied (i ∷ is) =
+  checked room dep enabled tied (switches i).0 && closed room dep enabled tied is
+
+row : (room dep : List ℕ) (enabled tied : Wire) (xs : List ℕ) →
+  closed room dep enabled tied xs ≡ true → (i : ℕ) → inside i xs ≡ true →
+  checked room dep enabled tied (switches i).0 ≡ true
+row room dep enabled tied [] ok i here = grind_qf only here
+row room dep enabled tied (j ∷ js) ok i here =
+  let rest = row room dep enabled tied js (grind_qf only ok) i in
+  grind_qf only (rest,ok,here)
+
+abbrev Within : List ℕ → Wire → Wire → Wire → Wire → Type 0
+Within dep enabled tied u v = (j : ℕ) →
+  (not (enabled j) || inside j dep) ≡ true →
+  (u j ≡ v j) × (u j ≡ true → (enabled j || tied j) ≡ true)
+
+safe-row : (room dep : List ℕ) (enabled tied u v : Wire) (es : Edges) →
+  checked room dep enabled tied es ≡ true → Within dep enabled tied u v →
+  safe room u v es ≡ true
+safe-row room dep enabled tied u v [] ok h = refl
+safe-row room dep enabled tied u v (e ∷ es) ok h =
+  let at = h e.0 (grind_qf only ok) in
+  let tail = safe-row room dep enabled tied u v es (grind_qf only ok) h in
+  grind_qf only (ok,at.0,at.1,tail)
+
+leak : (room dep : List ℕ) (enabled tied u v : Wire) (es : Edges) →
+  checked room dep enabled tied es ≡ true → Within dep enabled tied u v →
+  (s : List ℕ) → escape u s es ≡ escape v s es
+leak room dep enabled tied u v [] ok h s = refl
+leak room dep enabled tied u v (e ∷ es) ok h s =
+  let at = h e.0 (grind_qf only ok) in
+  let tail = leak room dep enabled tied u v es (grind_qf only ok) h s in
+  grind_qf only (at.0,tail)
+
+both : (a b : Bool) → (b ≡ true → a ≡ true) → (a ≡ true → b ≡ true) → a ≡ b
+both a b left right = grind_qf only (left,right)
+
+pick-same : (room dep : List ℕ) (enabled tied u v : Wire) →
+  closed room dep enabled tied room ≡ true → Within dep enabled tied u v →
+  (i : ℕ) → inside i room ≡ true → (hold : Bool) (old : Wire) (x y : Bool) → x ≡ y →
+  pick hold old u i x ≡ pick hold old v i y
+pick-same room dep enabled tied u v ok h i here hold old x y eq =
+  let all = row room dep enabled tied room ok in
+  let rev : Within dep enabled tied v u = λ j has.
+    let a = h j has in (sym a.0,λ high. a.1 (a.0 ∙ high)) in
+  let go : Adds room u v = λ j has.
+    safe-row room dep enabled tied u v (switches j).0 (all j has) h in
+  let back : Adds room v u = λ j has.
+    safe-row room dep enabled tied v u (switches j).0 (all j has) rev in
+  let a = both (pick hold old u i x) (pick hold old v i x)
+    (decrease room u v i go here hold old x)
+    (decrease room v u i back here hold old x) in
+  a ∙ ap (pick hold old v i) eq
+
+abbrev pub direct : ℕ → List ℕ → List ℕ → List ℕ → List ℕ → Bool
+direct i gs off room dep =
+  inside i room && supports dep (switches i).3 && closed room dep (on off gs) none room
+
+pub store : (i : ℕ) (gs off room dep : List ℕ) → direct i gs off room dep ≡ true →
+  (v x w z : Wire) → Agree dep w z → choose i gs v x (low off w) ≡ choose i gs v x (low off z)
+store i gs off room dep ok v x w z match =
+  let access = λ (a : Wire) (j : ℕ). inside j gs && low off a j in
+  let u = access w in let t = access z in
+  let charge = λ (a : Wire). cond (keep v a i (switches i).3) (v i) (x i) in
+  let old = stable dep v u t i (switches i).3 (grind_qf only ok)
+    (λ j has. grind_qf only (match j has)) in
+  pick-same room dep (on off gs) none u t (grind_qf only ok)
+    (λ j has. grind_qf only (match j,has)) i (grind_qf only ok)
+    true v (charge u) (charge t) (grind_qf only old)
+
+abbrev contact : Cell → List ℕ → List ℕ → Bool
+contact d room dep = inside d.0 room && inside d.3 room && inside d.4 dep
+
+abbrev pub valid : Lane → List ℕ → List ℕ → List ℕ → Bool
+valid l off room dep =
+  contact l.0 room dep && contact l.1 room dep &&
+  closed room dep (on off l.3) (own l) room
+
+abbrev start : Cell → Bool → Wire → Wire → Wire → Bool
+start d hold v x c = cond (hold && mark d v c) (v d.0) (x d.0)
+
+abbrev response : Lane → Bool → Wire → Wire → Wire → Bits → Bits
+response l hold v x c b =
+  let u = feed l c b in
+  (pick hold v u l.0.0 (start l.0 hold v x c),
+   pick hold v u l.1.0 (start l.1 hold v x c))
+
+pair : (a b : Bits) → a.0 ≡ b.0 → a.1 ≡ b.1 → a ≡ b
+pair a b x y k = (x k,y k)
+
+pub lane : (l : Lane) (off room dep : List ℕ) → valid l off room dep ≡ true →
+  (hold : Bool) (v x w z : Wire) → Agree dep w z →
+  result l hold v x (low off w) ≡ result l hold v x (low off z)
+lane l off room dep ok hold v x w z match =
+  let enabled = on off l.3 in let tied = own l in
+  let u = controls l (low off w) in let t = controls l (low off z) in
+  let all : closed room dep enabled tied room ≡ true = grind_qf only ok in
+  let common : Within dep enabled tied u t =
+    λ j has. grind_qf only (match j,has) in
+  let body : (b : Bits) → Within dep enabled tied (feed l u b) (feed l t b) =
+    λ b j has. grind_qf only (match j,has) in
+  let equal = λ (b : Bits) (d : Cell) (h : contact d room dep ≡ true).
+    let law = row room dep enabled tied room all d.3 (grind_qf only h) in
+    let path = leak room dep enabled tied u t (switches d.3).0 law common [ d.0 ] in
+    let bit = (common d.4 (grind_qf only h)).0 in
+    let charge : start d hold v x u ≡ start d hold v x t = grind_qf only (path,bit) in
+    pick-same room dep enabled tied (feed l u b) (feed l t b) all (body b)
+      d.0 (grind_qf only h) hold v (start d hold v x u) (start d hold v x t) charge in
+  let first = response l hold v x u in let second = response l hold v x t in
+  let eq : first ≡ second = fun_ext (λ b.
+    pair (first b) (second b)
+      (equal b l.0 (grind_qf only ok)) (equal b l.1 (grind_qf only ok))) in
+  ap (λ f. solve f (x l.0.0,x l.1.0)) eq

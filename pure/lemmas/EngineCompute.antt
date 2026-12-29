@@ -1,0 +1,95 @@
+-- Numerical meanings for the word expressions used at operand and
+-- result boundaries. No restriction on digits, flags or addresses.
+from RattleGenerated.Prelude use
+  Bool, true, false, not, cond, eqb, leb, refl, ℕ, ◌^◌, bit_and, bit_or, bit_xor,
+  ◌+◌, ◌*◌, ◌-◌, ◌/◌, ◌%◌, ◌≡◌, ◌<◌, ◌≤◌, ◌&&◌, ◌||◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.engine.specs use Env
+from Rattle.cpu.specs.Ops use bit, b2n
+from Rattle.cpu.specs.Step use word, stack
+from Rattle.coupled.specs.Lemmas.Processor use Pads, pin, port, Cursor
+from Rattle.coupled.specs.Lemmas.FetchCycle use instant
+from Rattle.coupled.specs.Lemmas.Ready use pad-byte
+from Rattle.coupled.specs.Lemmas.EngineSeed use operand
+from Rattle.pure.specs.Lemmas.EngineOperands use fetched, octet
+from Rattle.coupled.specs.Lemmas.EngineOne use n8, n16, b1, xor
+from Rattle.pure.specs.Lemmas.EngineArithmetic use Bits, total, ripple, inv
+from Rattle.pure.specs.Lemmas.EngineWord use clear
+from Rattle.pure.specs.Lemmas.EngineShift use left, right, n8-left, n8-right
+from Rattle.pure.specs.Lemmas.EngineSplit use join, n16-join
+from Rattle.pure.specs.Lemmas.EngineRipple use total8, total16, carry8
+from Rattle.pure.specs.Lemmas.EngineByte use n8-lt256, n8-inv, n8-bit
+from Rattle.pure.specs.Lemmas.EngineLogic use bit-and-n8, bit-or-n8, bit-xor-n8
+
+pub read-bits : (cpu : Pads) (t : ℕ) (old : Env) (z : Cursor) (j : ℕ) →
+  1 ≤ j → j < 15 → z.0 ≡ t + j →
+  n8 (octet (operand cpu t old) j) ≡ (port cpu instant).value z 0
+read-bits cpu t old z j lo hi eq =
+  let s : t + j + 1 ≡ z.0 + instant z.0 + 1 = omega only eq in
+  fetched cpu t old j lo hi ∙ ap (λ k. pad-byte (pin cpu k)) s
+
+pub combine : (a b : Bits) (x y : ℕ) → n8 a ≡ x → n8 b ≡ y → n16 (join a b) ≡ word x y
+combine a b x y p q = n16-join a b ∙ ap (λ i. n8 b * 256 + i) p ∙ ap (λ j. j * 256 + x) q
+
+pub page-zero : (a : Bits) (x : ℕ) → n8 a ≡ x → n16 (join a clear) ≡ x
+page-zero a x p =
+  let z : word x 0 ≡ x = omega in
+  combine a clear x 0 p refl ∙ z
+
+pub plus-byte : (a b : Bits) (x y : ℕ) → n8 a ≡ x → n8 b ≡ y →
+  n8 (total a b false) ≡ (x + y) % 256
+plus-byte a b x y p q =
+  let n : (x + y + 0) % 256 ≡ (x + y) % 256 = omega in
+  total8 a b false ∙ ap (λ k. (k + n8 b + 0) % 256) p ∙ ap (λ k. (x + k + 0) % 256) q ∙ n
+
+pub plus-word : (a b : Bits) (x y : ℕ) → n16 a ≡ x → n16 b ≡ y →
+  n16 (total a b false) ≡ (x + y) % 65536
+plus-word a b x y p q =
+  let n : (x + y + 0) % 65536 ≡ (x + y) % 65536 = omega in
+  total16 a b false ∙ ap (λ k. (k + n16 b + 0) % 65536) p ∙ ap (λ k. (x + k + 0) % 65536) q ∙ n
+
+pub and-byte : (a b : Bits) (x y : ℕ) → n8 a ≡ x → n8 b ≡ y →
+  n8 (λ i. a i && b i) ≡ bit_and x y
+and-byte a b x y p q =
+  sym (bit-and-n8 a b) ∙ ap (λ k. bit_and k (n8 b)) p ∙ ap (bit_and x) q
+
+pub or-byte : (a b : Bits) (x y : ℕ) → n8 a ≡ x → n8 b ≡ y →
+  n8 (λ i. a i || b i) ≡ bit_or x y
+or-byte a b x y p q =
+  sym (bit-or-n8 a b) ∙ ap (λ k. bit_or k (n8 b)) p ∙ ap (bit_or x) q
+
+pub xor-byte : (a b : Bits) (x y : ℕ) → n8 a ≡ x → n8 b ≡ y →
+  n8 (λ i. xor (a i) (b i)) ≡ bit_xor x y
+xor-byte a b x y p q =
+  sym (bit-xor-n8 a b) ∙ ap (λ k. bit_xor k (n8 b)) p ∙ ap (bit_xor x) q
+
+pub pick-bit : (a : Bits) (x k : ℕ) → k < 8 → n8 a ≡ x → a k ≡ bit (2 ^ k) x
+pick-bit a x k lt p = sym (n8-bit a k lt) ∙ ap (bit (2 ^ k)) p
+
+pub difference : (a b : Bits) (x y : ℕ) → n8 a ≡ x → n8 b ≡ y →
+  let r = total a (inv b) true in
+  (n8 r ≡ (x + 256 - y) % 256) × (ripple a (inv b) true 8 ≡ leb y x) × (eqb (n8 r) 0 ≡ eqb x y)
+difference a b x y p q =
+  let r = total a (inv b) true in
+  let valid : y < 256 = omega only (n8-lt256 b,q) in
+  let small : x < 256 = omega only (n8-lt256 a,p) in
+  let sum : n8 a + n8 (inv b) + 1 ≡ x + 256 - y = omega only (p,q,valid,n8-inv b) in
+  let lo = total8 a (inv b) true ∙ ap (λ z. z % 256) sum in
+  let high = carry8 a (inv b) true ∙ ap (leb 256) sum in
+  (lo,high ∙ (grind only valid),ap (λ z. eqb z 0) lo ∙ (grind only (valid,small)))
+
+pub shift-up : (a : Bits) (x : ℕ) (c k : Bool) → n8 a ≡ x → c ≡ k →
+  n8 (left a c) ≡ (x * 2 + b2n k) % 256
+shift-up a x c k p q =
+  n8-left a c ∙ ap (λ z. (z * 2 + b1 c) % 256) p ∙ ap (λ z. (x * 2 + b1 z) % 256) q
+
+pub shift-down : (a : Bits) (x : ℕ) (c k : Bool) → n8 a ≡ x → c ≡ k →
+  n8 (right a c) ≡ x / 2 + b2n k * 128
+shift-down a x c k p q =
+  n8-right a c ∙ ap (λ z. z / 2 + b1 c * 128) p ∙ ap (λ z. x / 2 + b1 z * 128) q
+
+pub up : (a : Bits) (x : ℕ) → n8 a ≡ x → n8 (left a false) ≡ x * 2 % 256
+up a x p = shift-up a x false false p refl ∙ omega
+
+pub down : (a : Bits) (x : ℕ) → n8 a ≡ x → n8 (right a false) ≡ x / 2
+down a x p = shift-down a x false false p refl ∙ omega

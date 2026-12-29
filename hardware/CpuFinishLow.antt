@@ -1,0 +1,71 @@
+-- Resolve the carry requests from the selected plates before using
+-- any carry output or accumulator inverter. Close the eight buffers
+-- last. The patch preserves the bus grants and all other keeper rows.
+from RattleGenerated.Prelude use ℕ, true, false, refl, inl, inr, ◌≡◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use Keeps, Chip
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.crate.proofs.KeeperCore use Site
+from Rattle.dragster.crate.proofs.OverflowGate use lookup
+from Rattle.dragster.crate.proofs.CpuPair use On
+from Rattle.dragster.crate.proofs.CpuOutside use Outside
+from Rattle.dragster.crate.proofs.CpuAccumulator use
+  group, apply, patch, direct, ordinary, Direct, feedback, Inputs,
+  loads as preserve, keepers
+from Rattle.dragster.crate.proofs.CpuOverlap use Rest, backup, rows, guaranteed
+from Rattle.dragster.crate.proofs.AluDecode use members, Request, Decoded
+from Rattle.dragster.crate.proofs.AluControl use Group
+from Rattle.dragster.crate.proofs.AluRunning use gate, apply as alu, computed
+from Rattle.dragster.crate.proofs.AluStage use Guard
+from Rattle.dragster.crate.proofs.CpuRequest use controls, Partial
+from Rattle.dragster.crate.proofs.CpuDecimalGate use Valid, permits
+from Rattle.dragster.crate.proofs.CpuPlates use plate, apply as plates
+from Rattle.dragster.crate.proofs.CpuParts use seed, source
+from Rattle.dragster.crate.proofs.CpuLow use Phase
+from Rattle.dragster.crate.proofs.PrechargeLoads use Loads
+
+blank : (v w : Wire) (i : ℕ) → gate i ≡ true → Keeps v w i (switches i).3
+blank v w =
+  lookup (λ i. Keeps v w i (switches i).3) members
+    (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+    (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+    (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+    (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+    (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+    (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+    (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+    (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,refl))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+
+partial : (v w : Wire) → Outside v w → Direct v w → Partial v w
+partial v w h file i outside off =
+  ordinary v w file i off (λ other. (h i (grind_qf only outside) other).0)
+
+others : (v w : Wire) → Outside v w → Group v w →
+  (i : ℕ) → group i ≡ false → Site v w i
+others v w h alu-law i off =
+  elim (either (gate i)) [
+    inl bit ↦ alu-law i bit
+  | inr outer ↦ (h i outer off).0 ]
+
+pub solve : (v x w : Wire) → Phase w → Valid w → (Guard v → Decoded v) →
+  On plate (plates false v (seed x)) w → On group (apply v (backup x)) w →
+  On gate (alu x) w → Outside v w → Loads v w →
+  Chip switches v (patch w) × Loads v (patch w) × Request w × Decoded w
+solve v x w clk ok old saved file operations h charge =
+  let choose = backup x in
+  let inputs = direct v choose w clk.0 file in
+  let op = controls v (source x) w clk.0 clk.1 old saved (partial v w h inputs) in
+  let result = computed x v w operations op.0 in
+  let rest = others v w h result in
+  let all : Rest v w = λ i away _. ordinary v w inputs i away (rest i) in
+  let d : Inputs v w = λ i has. rest i (grind_qf only has) in
+  let passed = guaranteed v x w all (permits v w all ok) file in
+  let feedbacks = feedback v choose w clk.0 file d in
+  ((λ i. rows v choose w clk.0 passed file d i (rest i),
+    λ i. elim (either (group i)) [
+      inl member ↦ feedbacks i (grind_qf only member)
+    | inr outer ↦ keepers v w i (elim (either (gate i)) [
+        inl carry ↦ blank v w i carry
+      | inr other ↦ (h i other outer).1 ]) ]),
+   preserve v w charge,op.0,op.1)

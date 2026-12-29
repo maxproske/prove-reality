@@ -1,0 +1,107 @@
+-- Keep the checked part of an arbitrary proposal. At the first
+-- failure the returning PHI2 clock is already determined by common
+-- past samples. Later transitions use the actual socket history.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  ℕ, List, true, false, refl, not, inl, inr,
+  ◌≡◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.TiaBoard use television
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.ReleaseClock use effective, recognized
+from Rattle.dragster.crate.proofs.Pick use skipped
+from Rattle.dragster.crate.proofs.AluStage use Guard
+from Rattle.dragster.crate.proofs.DataSocket use run as socket
+from Rattle.dragster.crate.proofs.DataOrder use next
+from Rattle.dragster.crate.proofs.CpuBoot use raw as init, Active
+from Rattle.dragster.crate.proofs.CpuRise use near, edge
+from Rattle.dragster.crate.proofs.CpuExtend use Rule, settle
+from Rattle.dragster.crate.proofs.CpuSupply use reset, run, complete, computed, start, Connected
+from Rattle.dragster.crate.proofs.CpuCandidate use trial, join, raw, time, check, same
+from Rattle.dragster.crate.proofs.CpuFrontier use opened, trust, stop, early, before
+from Rattle.dragster.crate.proofs.CpuMounted use After
+from Rattle.dragster.crate.proofs.CpuTrusted use pass, back
+from Rattle.dragster.crate.proofs.CpuAuto use Step, rule, sample
+
+abbrev pub tested : List ℕ → Pads → Pads → ℕ → Wire
+tested rom b x delay =
+  trust (trial b x delay) (time b x delay) (check rom b x delay)
+
+abbrev pub use-step : List ℕ → Pads → Pads → ℕ → Step → Rule
+use-step rom b x delay step =
+  let t = time b x delay in
+  join (trial b x delay) t (check rom b x delay) (rule rom t step)
+
+abbrev pub follow : List ℕ → Pads → Pads → ℕ → Step → Pads
+follow rom b x delay step = run b x delay init (use-step rom b x delay step)
+
+pub network : (rom : List ℕ) (b x : Pads) (delay : ℕ) (step : Step) →
+  let r = reset b x delay in let a = follow rom b x delay step in let c = television b a in
+  let t = time b x delay in
+  (threshold c ≤ r) × Connected c a r × (effective a r ≡ t) ×
+  Active a t (edge r (recognized a r))
+network rom b x delay step =
+  let f = use-step rom b x delay step in let a = follow rom b x delay step in
+  let r = reset b x delay in let h = computed b x delay init f in
+  let eq = h.1 ∙ sym (computed b x delay init raw).1 in
+  (omega only h.0,complete rom b x delay init f,eq,
+   subst (λ t. Active a t (edge r (recognized a r))) eq h.2.1)
+
+pub prefix : (rom : List ℕ) (b x : Pads) (delay : ℕ) (step : Step) (n : ℕ) →
+  let r = reset b x delay in let t = time b x delay in let a = follow rom b x delay step in
+  opened (check rom b x delay) (t + 65) ≡ true → tested rom b x delay n ≡ true →
+  After a (socket rom a (t + 42)) r t n
+prefix rom b x delay step n startup keep =
+  let r = reset b x delay in let t = time b x delay in let p = trial b x delay in
+  let a = follow rom b x delay step in let trial_ = computed b x delay init raw in
+  let h = network rom b x delay step in
+  pass rom (television b p) (television b a) p a r t n
+    (omega only trial_.0) h.0 (complete rom b x delay init raw) h.1 refl h.2 trial_.2.1
+    startup keep (same b x delay t (check rom b x delay) (rule rom t step))
+
+pub cutoff : (rom : List ℕ) (b x : Pads) (delay : ℕ) (step : Step) (n : ℕ) →
+  let t = time b x delay in let q = socket rom (follow rom b x delay step) (t + 42) in
+  let trusted = tested rom b x delay in trusted n ≡ true → trusted (suc n) ≡ false →
+  (t + 48 ≤ n) × (q n 943 ≡ true) × (q (n + 1) 943 ≡ false) ×
+  (Guard (q n) → Guard (q (n - 6)))
+cutoff rom b x delay step n keep fail =
+  let t = time b x delay in let r = reset b x delay in let f = check rom b x delay in
+  let p = trial b x delay in let a = follow rom b x delay step in
+  let b1 = television b p in let b2 = television b a in
+  let h = stop p t f n fail keep in let hp = computed b x delay init raw in
+  let ha = network rom b x delay step in
+  let eq = same b x delay t f (rule rom t step) in
+  let now = eq n keep in let old = eq (n - 2) (before p t f n (n - 2) keep omega) in
+  let left = complete rom b x delay init raw in let right = ha.1 in
+  let bound = (near r (recognized p r)).0 in
+  let clock : p (n + 1) 421 ≡ a (n + 1) 421 =
+    next b1 p n (omega only (h.0,hp.0,bound)) left.2 left.3 ∙
+    ap (λ w. not (w 421)) old ∙
+    sym (next b2 a n (omega only (h.0,ha.0,bound)) right.2 right.3) in
+  let x1 = left.3 (n + 1) in let x2 = right.3 (n + 1) in
+  (h.0,ap (λ w. w 943) (sym now) ∙ h.1.0,
+   x2.1 ∙ sym x2.0 ∙ sym clock ∙ x1.0 ∙ sym x1.1 ∙ h.1.1,
+   back rom p a r t n keep eq h.2)
+
+pub later : (rom : List ℕ) (b x : Pads) (delay : ℕ) (step : Step) (j : ℕ) →
+  let t = time b x delay in let a = follow rom b x delay step in let q = socket rom a (t + 42) in
+  tested rom b x delay j ≡ false →
+  (t + 48 < j) × ((u : Wire) × (u 1171 ≡ a j 943) × (a j ≡ settle u (step (q (j - 1)) u)))
+later rom b x delay step j fail =
+  let p = trial b x delay in let t = time b x delay in let f = check rom b x delay in
+  let a = follow rom b x delay step in let out = use-step rom b x delay step in
+  let cases : (j ≤ t + 48) ⊎ (t + 48 < j) = omega in
+  let ge : t + 48 < j = elim cases [
+    inl le ↦
+      let bad : false ≡ true = sym fail ∙ early p t f j le in
+      absurd (grind_qf only bad)
+  | inr lt ↦ lt ] in
+  let change = (computed b x delay init raw).1 in
+  let branch : (z : Pads) (u : Wire) → out j z u ≡ rule rom (start b x delay init) step j z u =
+    λ z u. skipped (tested rom b x delay j) u (rule rom t step j z u) fail ∙
+      ap (λ m. rule rom m step j z u) change in
+  let pick = sample rom b x delay init out step j (omega only (ge,change)) branch in
+  (ge,(pick.0,pick.1,pick.2 ∙
+   ap (λ m. settle pick.0 (step (socket rom a (m + 42) (j - 1)) pick.0)) (sym change)))

@@ -1,0 +1,129 @@
+-- The early schedule is used only if its own reset latch recognizes
+-- the transition. The ordinary schedule cannot recognize it. Neither
+-- the observed prefix nor the raw choices are constrained by this test.
+from RattleGenerated.Prelude use ℕ, Bool, true, false, eqb, cond, refl, inl, inr, ◌≡◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌,
+  ◌&&◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.BoardCausal use Through
+from Rattle.dragster.crate.proofs.TiaDelay use Earlier
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.crate.proofs.ReleaseLatch use standard
+from Rattle.dragster.crate.proofs.ReleaseClock use recognized, effective, from-samples
+from Rattle.dragster.crate.proofs.CpuPilot use
+  pilot, last, release, range, previous, same-time, prior-level, Prior
+from Rattle.dragster.crate.proofs.CpuBoot use
+  Init, raw, begin, Trial, Active, observed, computed, exact
+from Rattle.dragster.crate.proofs.CpuStream use run
+from Rattle.dragster.crate.proofs.KeeperAcquire use Acquisition
+
+abbrev pub moment : ℕ → Bool → ℕ
+moment r y = cond y (r - 1) r
+
+abbrev pub edge : ℕ → Bool → ℕ → Bool
+edge r y k = y && eqb k (r - 1 + 1)
+
+abbrev pub test : Pads → Pads → ℕ → ℕ → Init → Bool → Pads
+test b x n r init y = run (begin b x n r (moment r y) (edge r y) init)
+
+abbrev pub choice : Pads → Pads → ℕ → ℕ → Init → Bool
+choice b x n r init = recognized x r && recognized (test b x n r init true) r
+
+abbrev pub solve : Pads → Pads → ℕ → ℕ → Init → Pads
+solve b x n r init = test b x n r init (choice b x n r init)
+
+abbrev pub boot : Pads → Pads → ℕ → Init → Pads
+boot b x delay init =
+  let p = pilot b x in solve b x (last b p) (release b p delay) init
+
+pub near : (r : ℕ) (y : Bool) → (r ≤ moment r y + 1) × (moment r y ≤ r)
+near r true = (omega,omega)
+near r false = (omega,omega)
+
+pub ordinary : (b x q : Pads) (n r : ℕ) → 1 < r → Trial b x q n r r (edge r false) →
+  recognized q r ≡ false
+ordinary b x q n r pos h =
+  from-samples q r pos (prior-level b x q r (r - 1) (h.1 (r - 1)) (omega only pos))
+    (h.2 (r - 1) omega).0.0
+    (standard false 16 (q (r - 1)) (q r) refl ((h.2 r omega).1 16 omega omega omega))
+
+pub trial : (b x : Pads) (delay : ℕ) (init : Init) (y : Bool) →
+  let p = pilot b x in let r = release b p delay in let n = last b p in
+  Trial b x (test b x n r init y) n r (moment r y) (edge r y)
+trial b x delay init y =
+  let p = pilot b x in let r = release b p delay in let n = last b p in
+  computed b x n r (moment r y) (edge r y) init
+    (observed b x delay (moment r y) (edge r y) (near r y).0)
+
+agree : (a c : Bool) → (a && c) ≡ true → c ≡ true
+agree a c ok = grind_qf only ok
+
+pub actual : (b x : Pads) (delay : ℕ) (init : Init) →
+  let p = pilot b x in let r = release b p delay in let n = last b p in
+  recognized (boot b x delay init) r ≡ choice b x n r init
+actual b x delay init =
+  let p = pilot b x in let r = release b p delay in let n = last b p in
+  let y = choice b x n r init in let f = test b x n r init in
+  let at = λ (z : Bool). recognized (f z) r in
+  elim (either y) [
+    inl ok ↦ ap at ok ∙ agree (recognized x r) (at true) ok ∙ sym ok
+  | inr off ↦ ap at off ∙
+      ordinary b x (f false) n r (omega only (range b p delay).2) (trial b x delay init false) ∙ sym off ]
+
+abbrev pub Started : Pads → Pads → Pads → ℕ → Type 0
+Started b x q delay =
+  let p = pilot b x in let r = release b p delay in
+  (release b q delay ≡ r) × (last b q ≡ last b p) ×
+  Trial b x q (last b p) r (effective q r) (edge r (recognized q r))
+
+pub total : (b x : Pads) (delay : ℕ) (init : Init) → Started b x (boot b x delay init) delay
+total b x delay init =
+  let p = pilot b x in let r = release b p delay in let n = last b p in
+  let q = boot b x delay init in let y = choice b x n r init in
+  let h = trial b x delay init y in let eq = same-time b p q delay h.0 in
+  (sym eq.0,sym eq.1,subst (λ c. Trial b x q n r (moment r c) (edge r c))
+     (sym (actual b x delay init)) h)
+
+pub stable : (p q : Pads) (r t : ℕ) → r ≤ t + 1 → Earlier p q (t + 36) →
+  recognized p r ≡ recognized q r
+stable p q r t le h =
+  let a = h (r - 1) (omega only le) in let b = h r (omega only le) in
+  grind_qf only (a,b)
+
+pub active : (p : Pads) (r : ℕ) → Acquisition p r →
+  Active p (effective p r) (edge r (recognized p r))
+active p r law =
+  let P = λ (c : Bool). Active p (moment r c) (edge r c) in
+  elim (either (recognized p r)) [
+    inl on ↦ subst P (sym on) (λ k lt.
+      let h = (law.1 on k).0 in (h.0 lt,h.1 lt))
+  | inr off ↦ subst P (sym off) (λ k lt.
+      let h = (law.0 off k).0 in (h.0 lt,h.1 lt)) ]
+
+select : (a c : Bool) → (a ≡ true → c ≡ a) → (a && c) ≡ a
+select a c h = grind_qf only h
+
+pub keep : (b p : Pads) (n r : ℕ) →
+  Through (pilot b p) p n → Prior b p r → Acquisition p r →
+  Earlier (solve b p n r raw) p (effective p r + 36)
+keep b p n r init inputs law =
+  let y = recognized p r in let f = test b p n r raw in let t = effective p r in
+  let prior = exact b p n r t (edge r y) init inputs (active p r law) in
+  let saved = stable (f y) p r t (near r y).0 prior in
+  let eq = select y (recognized (f true) r)
+    (λ hit. ap (λ z. recognized (f z) r) (sym hit) ∙ saved) in
+  λ k lt. ap (λ z. f z k) eq ∙ prior k lt
+
+pub restore : (b p : Pads) (delay : ℕ) →
+  let r = release b p delay in
+  Prior b p r → Acquisition p r →
+  Earlier (boot b p delay raw) p (effective p r + 36)
+restore b p delay inputs law =
+  let r = release b p delay in let t = effective p r in let q = pilot b p in
+  let window = (range b p delay).2 in let le = (near r (recognized p r)).0 in
+  let first = previous b p delay inputs (λ k hi.
+    (active p r law k (omega only (le,hi,window))).0) in
+  let eq = same-time b p q delay (λ j hi. sym (first j hi)) in
+  let a = keep b p (last b p) r first inputs law in
+  λ k lt. ap (λ n. solve b p n (release b q delay) raw k) (sym eq.1) ∙
+    ap (λ s. solve b p (last b p) s raw k) (sym eq.0) ∙ a k lt

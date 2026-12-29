@@ -1,0 +1,127 @@
+-- Low phase partitions. The feedback components use the same rank
+-- order as all ordinary rows, with explicit current-sample inputs.
+from RattleGenerated.Prelude use
+  ℕ, List, true, false, [], not, refl, ◌≡◌, ◌&&◌, ◌||◌, ◌≤◌, ◌∷◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use inside
+from Rattle.dragster.crate.proofs.CpuSchedule use Inputs, Local
+from Rattle.dragster.crate.proofs.CpuPair use
+  union, inputs, join, On, local, first, second, apart, outside
+from Rattle.dragster.crate.proofs.CpuLow use
+  sites as low, depends as clock-inputs, apply as clock, independent as clock-local
+from Rattle.dragster.crate.proofs.CpuPlates use
+  sites as isolated, plate, depends as leads, apply as plates, independent as saved
+from Rattle.dragster.crate.proofs.CpuIndices use sites as xy
+from Rattle.dragster.crate.proofs.CpuAccumulator use sites as ac, group as stores
+from Rattle.dragster.crate.proofs.CpuMask use
+  Checked, deps, index-group, indices, accumulator
+from Rattle.dragster.crate.proofs.CpuOverlap use backup
+from Rattle.dragster.crate.proofs.CpuPout use
+  sites as ports, group as status, depends as flags, apply as read, independent as restricted
+from Rattle.dragster.crate.proofs.AluControl use members, depends as operands
+from Rattle.dragster.crate.proofs.AluRunning use gate, apply as alu, independent as arithmetic
+from Rattle.dragster.crate.proofs.AluFree use fresh
+from Rattle.dragster.crate.proofs.CpuBias use ordinary
+
+abbrev pub source : Wire → Wire
+source x i = inside i [ 1577,805,1505,561,680 ] || x i
+
+abbrev pub seed : Wire → Wire
+seed x = fresh (source x)
+
+abbrev pub direct : Wire
+direct i = inside i low
+
+abbrev holds : Wire
+holds = union direct plate
+
+abbrev registers : Wire
+registers = union index-group stores
+
+abbrev saved-sites : Wire
+saved-sites = union holds registers
+
+abbrev pub extra : List ℕ → Wire
+extra off i = not (inside 1042 off) && status i
+
+abbrev operations : List ℕ → Wire
+operations off = union gate (extra off)
+
+abbrev pub group : List ℕ → Wire
+group off = union saved-sites (operations off)
+
+abbrev left-inputs : List ℕ → Inputs
+left-inputs off = inputs holds (inputs direct clock-inputs leads)
+  (inputs index-group (deps off) (deps off))
+
+abbrev right-inputs : Inputs
+right-inputs = inputs gate operands flags
+
+abbrev pub uses : List ℕ → Inputs
+uses off = inputs saved-sites (left-inputs off) right-inputs
+
+abbrev capture : Wire → Wire → Wire → Wire
+capture v x = join direct (clock true v x) (plates false v (seed x))
+
+abbrev bank : List ℕ → Wire → Wire → Wire → Wire
+bank off v x = join index-group (indices off true v x) (accumulator off v (backup x))
+
+abbrev left : List ℕ → Wire → Wire → Wire → Wire
+left off v x = join holds (capture v x) (bank off v x)
+
+abbrev right : Wire → Wire → Wire
+right x = join gate (alu x) read
+
+abbrev pub driver : List ℕ → Wire → Wire → Wire → Wire
+driver off v x = join saved-sites (left off v x) (right x)
+
+pub limited : (off : List ℕ) (v x : Wire) → Checked off →
+  Local (group off) (uses off) (driver off v x)
+limited off v x h =
+  let clocks = local direct plate clock-inputs leads (clock true v x) (plates false v (seed x))
+    (clock-local true v x) (saved false v (seed x)) in
+  let regs = local index-group stores (deps off) (deps off)
+    (indices off true v x) (accumulator off v (backup x)) (h.0 true v x) (h.1 v (backup x)) in
+  let part = local holds registers (inputs direct clock-inputs leads)
+    (inputs index-group (deps off) (deps off)) (capture v x) (bank off v x) clocks regs in
+  let ops = local gate (extra off) operands flags (alu x) read (arithmetic x)
+    (λ w z i hit. restricted w z i (grind_qf only hit)) in
+  local saved-sites (operations off) (left-inputs off) right-inputs
+    (left off v x) (right x) part ops
+
+pub beyond : (off : List ℕ) (i : ℕ) → 1725 ≤ i → group off i ≡ false
+beyond off i ge =
+  grind_qf only (outside low 1725 refl i ge,outside isolated 1725 refl i ge,
+    outside xy 1725 refl i ge,outside ac 1725 refl i ge,
+    outside members 1725 refl i ge,outside ports 1725 refl i ge)
+
+pub plain : (off : List ℕ) (i : ℕ) →
+  group off i ≡ false → (ordinary i ≡ true) × (extra off i ≡ false)
+plain off i far = (grind_qf only far,grind_qf only far)
+
+pub unlisted : (off : List ℕ) (i : ℕ) →
+  ordinary i ≡ true → status i ≡ false → group off i ≡ false
+unlisted off i outer away = grind_qf only (outer,away)
+
+abbrev pub Parts : List ℕ → Wire → Wire → Wire → Type 0
+Parts off v x w =
+  On direct (clock true v x) w × On plate (plates false v (seed x)) w ×
+  On index-group (indices off true v x) w × On stores (accumulator off v (backup x)) w ×
+  On gate (alu x) w × On (extra off) read w
+
+pub split : (off : List ℕ) (v x w : Wire) → On (group off) (driver off v x) w → Parts off v x w
+split off v x w done =
+  let small = first saved-sites (operations off) (left off v x) (right x) w done in
+  let more = second saved-sites (operations off) (left off v x) (right x) w
+    (λ i hit. grind_qf only (hit,apart saved-sites members refl i,apart saved-sites ports refl i)) done in
+  let a = first holds registers (capture v x) (bank off v x) w small in
+  let b = second holds registers (capture v x) (bank off v x) w
+    (λ i hit. grind_qf only (hit,apart holds xy refl i,apart holds ac refl i)) small in
+  (first direct plate (clock true v x) (plates false v (seed x)) w a,
+   second direct plate (clock true v x) (plates false v (seed x)) w (apart direct isolated refl) a,
+   first index-group stores (indices off true v x) (accumulator off v (backup x)) w b,
+   second index-group stores (indices off true v x) (accumulator off v (backup x)) w
+     (apart index-group ac refl) b,
+   first gate (extra off) (alu x) read w more,
+   second gate (extra off) (alu x) read w
+     (λ i hit. apart gate ports refl i (grind_qf only hit)) more)

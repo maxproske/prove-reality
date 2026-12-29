@@ -1,0 +1,68 @@
+-- The finite finish test may be applied at any sample. Integer
+-- division selects a six-sample CPU slot, so it need not select the
+-- exact edge. The receiver pins down the edge and therefore the owner.
+from RattleGenerated.Prelude use
+  ℕ, true, false, Some, ◌≡◌, ◌+◌, ◌*◌, ◌%◌, ◌<◌, ◌≤◌, ◌&&◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.SocketBus use Ram, memory
+from Rattle.dragster.crate.proofs.StripPins use
+  source-write, source-wait, detected, complete
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.ReceiverEvent use Touches
+from Rattle.dragster.crate.proofs.Acquisition use emitted
+from Rattle.dragster.crate.proofs.Calibration use adapt, display
+from Rattle.dragster.crate.proofs.ColdRun use TimedFinish
+from Rattle.dragster.crate.proofs.RaceResult use
+  qualifies, first-reload, lane, early, accepts, identifies, reject
+from Rattle.dragster.crate.proofs.ScreenIdentity use Owner
+from Rattle.dragster.crate.proofs.ScreenLane use Both, Only
+
+abbrev pub Finish : Stream → Pads → Ram → ℕ → ℕ → ℕ → Type 0
+Finish s p m q t v =
+  let x = lane p m q in let f = car (memory p m t) x in
+  (x < 2) × (f.out ≡ 0) × (0x61 ≤ f.far) × Only p m q t x × TimedFinish v f ×
+  (display s q ≡ Some v)
+
+pub actual : (s : Stream) (p : Pads) (m : Ram) → Both s p m →
+  (q t v : ℕ) → display s q ≡ Some v → qualifies p m q t ≡ true → Finish s p m q t v
+actual s p m h q t v seen valid =
+  let u = source-write p q in let k = source-wait p q in
+  let marker = detected p q (grind_qf only valid) in
+  let left = h.0 u k marker.0 in
+  let j = left.0 in let x = lane p m q in let f = car (memory p m j) x in
+  let at : t ≡ j = identifies p u t j left.1.1 (grind_qf only valid) in
+  let ok = subst (λ r. qualifies p m q r ≡ true) at valid in
+  let clean : f.out ≡ 0 = grind_qf only ok in let over : 0x61 ≤ f.far = grind_qf only ok in
+  let read = emitted (adapt s) q v seen in
+  let begin = 6 * (u + k) + 1 in
+  let touch : Touches begin q =
+    (5,omega,omega,omega only (marker.1,read.1),omega only (marker.1,read.1)) in
+  let hit = (left.3 clean over).2 q v touch seen in
+  subst (λ r. Finish s p m q r v) (sym at) (left.2,clean,over,hit.1,hit.2,seen)
+
+-- Every clean completed lane supplies a selected row, whether the
+-- row is blank or numeric. No readout is needed to find the row.
+pub select : (p : Pads) (m : Ram) (q t x : ℕ) →
+  Owner p m q t x → let f = car (memory p m t) x in
+  f.out ≡ 0 → 0x61 ≤ f.far → (qualifies p m q t ≡ true) × (lane p m q ≡ x)
+select p m q t x h clean over =
+  let found = complete p q h.0 h.1 h.2.0 h.3 in
+  let id : lane p m q ≡ x = ap (λ i. memory p m i 42 % 256) found.1 ∙ h.2.2 in
+  let got = subst (λ u. first-reload p u t ≡ true) (sym found.1) (accepts p h.0 t h.2.1) in
+  (grind_qf only (found.0,got,id,clean,over),id)
+
+abbrev pub Test : Stream → Pads → Ram → Type 0
+Test s p m =
+  ((q t : ℕ) → qualifies p m q t && early (display s q) ≡ false) ×
+  ((q t v : ℕ) → display s q ≡ Some v → qualifies p m q t ≡ true → Finish s p m q t v) ×
+  ((t x : ℕ) → let f = car (memory p m t) x in
+    (q : ℕ) → Owner p m q t x → f.out ≡ 0 → 0x61 ≤ f.far →
+    (qualifies p m q t ≡ true) × (lane p m q ≡ x))
+
+pub test : (s : Stream) (p : Pads) (m : Ram) → Both s p m → Test s p m
+test s p m h =
+  (λ q t. reject (display s q) (qualifies p m q t)
+     (λ v seen valid. (actual s p m h q t v seen valid).4.3),
+   actual s p m h,λ t x q. select p m q t x)

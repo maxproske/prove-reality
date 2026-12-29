@@ -1,0 +1,192 @@
+-- During startup both audio phases may be high. Test a finite sequence
+-- of choices computed by the transistor solver. At most thirteen nodes
+-- can require a choice in any one sample. Every other row follows from
+-- the dependency order. Recovery covers even the overlapping phases.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, [], ◌∷◌, true, false, not, cond, refl, inl, inr,
+  ◌≡◌, ◌≤◌, ◌<◌, ◌-◌, ◌⊎◌, ◌||◌, ◌&&◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.TiaContacts use all, select, member
+from Rattle.dragster.crate.proofs.TiaLevels use recover, static
+from Rattle.dragster.crate.proofs.TiaFormula use value
+from Rattle.dragster.crate.proofs.TiaRows use Old, decode
+from Rattle.dragster.crate.proofs.TiaReduction use row, Reduced, lift
+from Rattle.dragster.crate.proofs.TiaPropagation use Stage
+from Rattle.dragster.crate.proofs.TiaOrder use cut
+from Rattle.dragster.crate.proofs.TiaRanks use rank, limit, sorted
+from Rattle.dragster.crate.proofs.TiaSolve use solve, limited, settle, Feedback
+from Rattle.dragster.crate.proofs.TiaPrior use seed, cold, previous
+from Rattle.dragster.crate.proofs.TiaRealization use run, Accepted, represent
+from Rattle.dragster.crate.proofs.TiaSocket use Pins, pins
+from Rattle.dragster.crate.proofs.TiaAudio use Safe
+
+abbrev choices : List ℕ
+choices = [ 2371,1874,1815,2511,1847,2418,2160,1754,2331,1062,2178,1939,2543 ]
+
+abbrev covers : ℕ → Bool
+covers n = not (cut rank n) || member n choices
+
+table : all covers 0 2660 ≡ true
+table = refl
+
+complete : (n : ℕ) → cut rank n ≡ true → member n choices ≡ true
+complete n hit =
+  let bound : (n < 2660) ⊎ (2660 ≤ n) = omega in
+  elim bound [
+    inl lt ↦ grind_qf only (hit,select covers 0 n 2660 table omega (omega only lt))
+  | inr ge ↦
+      let dim : rank n ≡ 1 = grind only ge in
+      absurd (grind_qf only (dim,hit)) ]
+
+abbrev visit : Wire → List ℕ → Bool
+visit p [] = true
+visit p (n ∷ ns) = p n && visit p ns
+
+entry : (p : Wire) (l : List ℕ) → visit p l ≡ true →
+  (n : ℕ) → member n l ≡ true → p n ≡ true
+entry p [] ok n hit = absurd (grind_qf only hit)
+entry p (m ∷ ms) ok n hit =
+  let cases : (m ≡ n) ⊎ (member n ms ≡ true) = grind_qf only hit in
+  elim cases [
+    inl here ↦ sym (ap p here) ∙ grind_qf only ok
+  | inr there ↦ entry p ms (grind_qf only ok) n there ]
+
+collect : (p : Wire) → ((n : ℕ) → p n ≡ true) → (l : List ℕ) → visit p l ≡ true
+collect p h [] = refl
+collect p h (n ∷ ns) = grind_qf only (h n,collect p h ns)
+
+abbrev valid : Wire → Wire → Stage → Wire
+valid u x s n =
+  let b = value u x s.1 (row n).0 in
+  not (s.2 n) || cond (s.1 n) b (not b)
+
+sound : (u x : Wire) (s : Stage) →
+  ((n : ℕ) → cut rank n ≡ false → s.2 n ≡ false) →
+  visit (valid u x s) choices ≡ true → Feedback u x s
+sound u x s off pass n used =
+  let hit : cut rank n ≡ true = grind_qf only (used,off n) in
+  let ok = entry (valid u x s) choices pass n (complete n hit) in
+  grind_qf only (ok,used)
+
+accept : (u x : Wire) (s : Stage) → Feedback u x s → visit (valid u x s) choices ≡ true
+accept u x s f = collect (valid u x s) (λ n. grind_qf only (f n)) choices
+
+abbrev check : Wire → Wire → Bool
+check u x = visit (valid u x (solve rank limit u x [])) choices
+
+verified : (u x : Wire) → check u x ≡ true → Feedback u x (solve rank limit u x [])
+verified u x = sound u x (solve rank limit u x []) (limited rank limit u x [])
+
+abbrev pub prefix : Pads → Pads
+prefix = run []
+
+join : {a b : Bool} → a ≡ true → b ≡ true → (a && b) ≡ true
+join x y = grind_qf only (x,y)
+
+left : (a b : Bool) → (a && b) ≡ true → a ≡ true
+left a b both = grind_qf only both
+
+right : (a b : Bool) → (a && b) ≡ true → b ≡ true
+right a b both = grind_qf only both
+
+abbrev good : Pads → ℕ → Bool
+good x zero = check (seed (x 0)) (x 0)
+good x (suc t) = good x t && check (prefix x t) (x (suc t))
+
+abbrev ready : Wire → Bool
+ready u = (u 825 || u 1186) && not ((u 1768 || u 2278) && (u 1692 || u 2082))
+
+abbrev pub test : Pads → ℕ → Bool
+test x t = good x t && ready (prefix x t)
+
+pub safe : (x : Pads) (t : ℕ) → test x t ≡ true → Safe (prefix x t)
+safe x t ok = grind_qf only ok
+
+all-good : (x : Pads) → Accepted [] x → (t : ℕ) → good x t ≡ true
+all-good x a zero = accept (seed (x 0)) (x 0) (solve rank limit (seed (x 0)) (x 0) []) a.0
+all-good x a (suc t) =
+  let u = prefix x t in let v = x (suc t) in
+  let ok = accept u v (solve rank limit u v []) (a.1 t) in
+  join (all-good x a t) ok
+
+pub previous-run : (b : Pads) (t : ℕ) → Chip b → Safe (b t) →
+  (test b t ≡ true) × (prefix b ≡ b)
+previous-run b t law last =
+  let q = represent [] b law in
+  let ok : ready (b t) ≡ true = grind_qf only last in
+  let at = ap (λ w. ready (w t)) q.1 ∙ ok in
+  (join (all-good b q.0 t) at,q.1)
+
+checked : (x : Pads) (t : ℕ) → good x t ≡ true →
+  Old (prefix x (t - 1)) (prefix x t) × Pins (x t) (prefix x t)
+checked x zero ok =
+  let u = seed (x 0) in let v = prefix x 0 in
+  let h = settle rank limit sorted u (x 0) [] (verified u (x 0) ok) in
+  (static v (recover u v (decode u (x 0) v (cold (x 0) v h))),pins u (x 0) v h)
+checked x (suc t) ok =
+  let u = prefix x t in let v = prefix x (suc t) in
+  let next = check u (x (suc t)) in
+  let prior = (checked x t (left (good x t) next ok)).0 in
+  let h = settle rank limit sorted u (x (suc t)) []
+    (verified u (x (suc t)) (right (good x t) next ok)) in
+  let at : t ≡ suc t - 1 = omega in
+  (subst (λ i. Old (prefix x i) v) at
+    (decode u (x (suc t)) v (previous (prefix x (t - 1)) u (x (suc t)) v prior h)),
+   pins u (x (suc t)) v h)
+
+earlier : (x : Pads) (t i : ℕ) → good x t ≡ true → i ≤ t → good x i ≡ true
+earlier x zero i ok le =
+  let eq : 0 ≡ i = omega only le in subst (λ j. good x j ≡ true) eq ok
+earlier x (suc t) i ok le =
+  let split : (i ≡ suc t) ⊎ (i ≤ t) = omega only le in
+  elim split [
+    inl last ↦ subst (λ j. good x j ≡ true) (sym last) ok
+  | inr before ↦ earlier x t i (left (good x t) (check (prefix x t) (x (suc t))) ok) before ]
+
+pub verified-at : (x : Pads) (t i : ℕ) → test x t ≡ true → i ≤ t →
+  Old (prefix x (i - 1)) (prefix x i) × Pins (x i) (prefix x i)
+verified-at x t i ok le = checked x i (earlier x t i (grind_qf only ok) le)
+
+-- Keep the drive values in the verified equations. In particular they
+-- are the raw choices on a simultaneously released register.
+pub first-rows : (x : Pads) (t : ℕ) → test x t ≡ true →
+  Reduced (seed (x 0)) (x 0) (prefix x 0)
+first-rows x t ok =
+  let u = seed (x 0) in let v = prefix x 0 in
+  let valid = earlier x t 0 (grind_qf only ok) omega in
+  let h = settle rank limit sorted u (x 0) [] (verified u (x 0) valid) in
+  lift u (x 0) v (cold (x 0) v h)
+
+pub next-rows : (x : Pads) (t i : ℕ) → test x t ≡ true → suc i ≤ t →
+  Reduced (prefix x i) (x (suc i)) (prefix x (suc i))
+next-rows x t i ok le =
+  let u = prefix x i in let w = x (suc i) in let v = prefix x (suc i) in
+  let prior = (verified-at x t i ok (omega only le)).0 in
+  let valid = earlier x t (suc i) (grind_qf only ok) le in
+  let h = settle rank limit sorted u w [] (verified u w (right (good x i) (check u w) valid)) in
+  lift u w v (previous (prefix x (i - 1)) u w v prior h)
+
+-- Neither the startup voltage nor the choice of whether to use
+-- it consults any source later than the indicated sample.
+pub prefix-through : (x y : Pads) (t : ℕ) → ((j : ℕ) → j ≤ t → x j ≡ y j) →
+  prefix x t ≡ prefix y t
+prefix-through x y zero h = ap (λ w. prefix (λ _. w) 0) (h 0 omega)
+prefix-through x y (suc t) h =
+  let prev = prefix-through x y t (λ j le. h j (omega only le)) in
+  λ z. (solve rank limit (prev z) (h (suc t) omega z) []).1
+
+good-through : (x y : Pads) (t : ℕ) → ((j : ℕ) → j ≤ t → x j ≡ y j) →
+  good x t ≡ good y t
+good-through x y zero h = ap (λ w. good (λ _. w) 0) (h 0 omega)
+good-through x y (suc t) h =
+  let seen : (j : ℕ) → j ≤ t → x j ≡ y j = λ j le. h j (omega only le) in
+  let prev = prefix-through x y t seen in
+  λ z. good-through x y t seen z && check (prev z) (h (suc t) omega z)
+
+pub test-through : (x y : Pads) (t : ℕ) → ((j : ℕ) → j ≤ t → x j ≡ y j) →
+  test x t ≡ test y t
+test-through x y t h z = good-through x y t h z && ready (prefix-through x y t h z)

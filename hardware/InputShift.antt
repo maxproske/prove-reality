@@ -1,0 +1,140 @@
+-- Only the sixteen input latches may be released from the former
+-- hold rule at a simultaneous read. Carry all other charge values,
+-- keepers and heavy-line priorities through the two substitutions.
+from RattleGenerated.Prelude use
+  ℕ, true, false, refl, inl, inr, ◌≡◌, ◌⊎◌
+from std.Path use sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  Chip, Settled, Joined, Low, High, live, inside
+from Rattle.unified.specs.Lemmas.EngineUnion use switches, bus
+from Rattle.unified.specs.Lemmas.EngineUnified use Priority
+from Rattle.engine.specs.Law use precharge, terminal
+from Rattle.dragster.crate.proofs.OverflowGate use lookup, Local
+from Rattle.dragster.crate.proofs.InputBank use group, capture
+from Rattle.dragster.crate.proofs.InputPins use pair, edited, decode
+from Rattle.dragster.crate.proofs.InputGate use Gate, pins, fixed, forward, back
+from Rattle.dragster.crate.proofs.InputKeeper use Equal, shut-cell, open-cell, nowhere
+from Rattle.dragster.crate.proofs.InputLinks use connected, apart, hold
+from Rattle.dragster.crate.proofs.InputCone use
+  same, outside, settled, priority, feedback, light, lone, Agrees
+from Rattle.dragster.crate.proofs.InputCell use Open
+from Rattle.dragster.crate.proofs.InputCharge use local, small
+
+abbrev pub Edge : Wire → Wire → Type 0
+Edge v w = (i : ℕ) → pair i ≡ false → Local v w i
+
+abbrev pub Result : Wire → Wire → Wire → Wire → Type 0
+Result v w a b = Chip switches a b ×
+  (Priority switches bus v w → Priority switches bus a b)
+
+pub any : (v w : Wire) → Chip switches v w → Edge v w
+any v w law i _ = (law.0 i,law.1 i)
+
+-- A floating component containing an edited storage node would
+-- have to contain an instruction latch. It cannot be reached from
+-- another component when closed, and is powered when open.
+different : (w : Wire) (i j : ℕ) → (w 943 ≡ true) ⊎ (inside i decode ≡ false) →
+  (High switches w i → ⊥) → Joined switches w i j →
+  (switches j).2 ≡ true → edited j ≡ false
+different w i j safe unpowered path store =
+  let bare : (switches j).1 ≡ false =
+    let cases : ((switches j).1 ≡ true) ⊎ ((switches j).1 ≡ false) = grind_qf in
+    elim cases [
+      inl pull ↦ absurd (unpowered (j,path,pull))
+    | inr net ↦ net ] in
+  let cases : (edited j ≡ true) ⊎ (edited j ≡ false) = grind_qf in
+  elim cases [
+    inl touched ↦
+      let member = lone j store bare touched in
+      let closed : w 943 ≡ false =
+        let phase : (w 943 ≡ true) ⊎ (w 943 ≡ false) = grind_qf in
+        elim phase [
+          inl hi ↦ absurd (unpowered (connected w i j hi member path))
+        | inr lo ↦ lo ] in
+      let outside : inside i decode ≡ false = grind_qf only (closed,safe) in
+      let clash = apart w i j path.0 closed outside path.1 in
+      absurd (grind_qf only (member,clash))
+  | inr away ↦ away ]
+
+level : (v w a b : Wire) (i : ℕ) → Agrees v a → Gate w b → b i ≡ w i →
+  (w 943 ≡ true) ⊎ (inside i decode ≡ false) →
+  Settled switches v w i → Settled switches a b i
+level v w a b i prev now eq safe (inl d) =
+  inl (forward w b i 558 now d.0,eq ∙ d.1)
+level v w a b i prev now eq safe (inr (inl up)) =
+  inr (inl (λ d. up.0 (back w b i 558 now d),
+    (up.1.0,forward w b i up.1.0 now up.1.1,up.1.2),eq ∙ up.2))
+level v w a b i prev now eq safe (inr (inr rest)) =
+  inr (inr (λ d. rest.0 (back w b i 558 now d),
+    λ hi. rest.1 (hi.0,back w b i hi.0 now hi.1,hi.2),
+    λ h all. eq ∙ rest.2 h (λ j path.
+      let value = all j (forward w b i j now path) in
+      (value.0,sym (prev j (different w i j safe rest.1 path value.0)) ∙ value.1))))
+
+strong : (v w a b : Wire) (i : ℕ) → Agrees v a → Gate w b → b i ≡ w i →
+  Priority switches bus v w → live (switches i).0 ≡ true →
+  (Low switches b i → ⊥) → (High switches b i → ⊥) →
+  (m : ℕ) → Joined switches b i m → bus m ≡ true → precharge m ≡ true →
+  ((j : ℕ) → Joined switches b i j → terminal j ≡ true) →
+  ((j : ℕ) → Joined switches b i j → bus j ≡ true → ((switches j).2 ≡ true) × (a j ≡ true)) →
+  b i ≡ true
+strong v w a b i prev now eq rule present lo hi m path heavy trigger only-terminals all =
+  eq ∙ rule i present (λ d. lo (forward w b i 558 now d))
+    (λ t. hi (t.0,forward w b i t.0 now t.1,t.2))
+    m (back w b i m now path) heavy trigger
+    (λ j p. only-terminals j (forward w b i j now p)) (λ j p big.
+      let value = all j (forward w b i j now p) big in
+      (value.0,sym (prev j (light j big)) ∙ value.1))
+
+pub close : (v w a b : Wire) → Agrees v a → Gate w b → w 943 ≡ false →
+  Edge v w → Equal a b → Result v w a b
+close v w a b prev now low law same-bit =
+  let eq = pins w b now in
+  let off = eq 943 refl ∙ low in
+  let part : (i : ℕ) → Local a b i = λ i.
+    let cases : (pair i ≡ false) ⊎ (pair i ≡ true) = grind_qf in
+    elim cases [
+      inl out ↦
+        let away : inside i decode ≡ false = grind_qf only out in
+        (λ live. level v w a b i prev now (eq i away) (inr away) ((law i out).0 live),
+          hold v w a b i prev (fixed w b eq) out (law i out).1)
+    | inr hit ↦ shut-cell a b i hit off (same-bit i hit) ] in
+  ((λ i. (part i).0,λ i. (part i).1),
+   λ rule i present lo hi m path heavy trigger only-terminals all.
+     let split : (inside i decode ≡ false) ⊎ (inside i decode ≡ true) = grind_qf in
+     elim split [
+       inl out ↦ strong v w a b i prev now (eq i out) rule present lo hi m path heavy trigger only-terminals all
+     | inr hit ↦
+       let lonely = nowhere b i m off hit path in
+       let easy = light m heavy in absurd (grind_qf only (lonely,easy)) ])
+
+pub reopen : (v w a : Wire) → Agrees v a → w 943 ≡ true → Chip switches v w →
+  Result v w a w
+reopen v w a prev high law =
+  ((λ i present. level v w a w i prev (inl refl) refl (inl high) (law.0 i present),
+    λ i. let cases : (pair i ≡ false) ⊎ (pair i ≡ true) = grind_qf in
+      elim cases [
+        inl out ↦ hold v w a w i prev (λ _ _. refl) out (law.1 i)
+      | inr hit ↦ open-cell a w i hit high ]),
+   λ rule i. strong v w a w i prev (inl refl) refl rule)
+
+-- Shift every late input to the end of the preceding high phase.
+pub before : (u v : Wire) (bit : Wire) → Chip switches u v → Open v →
+  Chip switches u (capture v bit) ×
+  (Priority switches bus u v → Priority switches bus u (capture v bit))
+before u v bit law ctrl =
+  let a = capture v bit in
+  let item : (i : ℕ) → Local u a i = λ i.
+    let split : (inside i group ≡ true) ⊎ (inside i group ≡ false) = grind_qf in
+    elim split [
+      inl here ↦ lookup (Local u a) group (local u v bit law ctrl) i here
+    | inr away ↦
+       (λ present. settled u v bit i ctrl.1 away (law.0 i present),
+        feedback u v u a i (λ _ _. refl) (same v bit) (outside i away) (law.1 i)) ] in
+  ((λ i. (item i).0,λ i. (item i).1),
+   λ rule i present lo hi m path heavy trigger only-terminals all.
+     let split : (inside i group ≡ true) ⊎ (inside i group ≡ false) = grind_qf in
+     elim split [
+       inl here ↦ let zero = small a i m ctrl.1 here path in absurd (grind_qf only (zero,heavy))
+     | inr away ↦ priority u v bit i ctrl.1 away rule present lo hi m path heavy trigger only-terminals all ])

@@ -1,0 +1,116 @@
+-- The cut comparison as a checker's contract. tool/cut.rt compares the
+-- cover at the cut with the templates of the opcodes that may have been
+-- fetched. Here are the facts that its loops keep, each from the
+-- contracts of engine.both and engine.either alone, and the theorem
+-- that turns the checker's answer into every Slot of EngineRebase.
+--
+-- No Cpu, no trail, no opcode, and nothing of a conclusion among the
+-- premises: Checked is what the checker returns true for.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, true, false, cond, eqb, ltb, not, refl, ℕ,
+  ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌, ◌&&◌, ◌||◌, inl, inr
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.engine.types use Node, settle-Pair
+from Rattle.engine.specs use Env, den, In, Ext, neg, Table, Both, Either
+from Rattle.engine.specs.Settle use pair
+from Rattle.engine.specs.Cut use value, Compared
+from native.List use get_or
+from Rattle.coupled.specs.Lemmas.BddTable use ext-trans
+from Rattle.coupled.specs.Lemmas.EngineRebase use
+  Narrow, agree-sound, narrow-ext, Under, Slot, slot-of, lit, tpair, rebind
+from Rattle.coupled.specs.Lemmas.EngineRegisters use rv, idx, regs-twin
+
+-- ---- The guard
+
+-- Where a holds, b holds.
+abbrev pub Leads : List Node → ℕ → ℕ → Type 0
+Leads u a b = (env : Env) → den env u a ≡ true → den env u b ≡ true
+
+pub leads-ext : (t u : List Node) (a b : ℕ) → Ext t u → In t a → In t b →
+  Leads t a b → Leads u a b
+leads-ext t u a b ext ia ib l env on =
+  ext.1 b ib env ∙ l env (sym (ext.1 a ia env) ∙ on)
+
+-- who = either(who0, is): the code that was joined leads to who, and so
+-- does every code that led to who0.
+pub leads-new : (u : List Node) (who who0 is : ℕ) → Either u who who0 is → Leads u is who
+leads-new u who who0 is e env on = grind only (e env,on)
+
+pub leads-old : (u : List Node) (who who0 is a : ℕ) → Either u who who0 is →
+  Leads u a who0 → Leads u a who
+leads-old u who who0 is a e l env on = grind only (e env,l env on)
+
+-- guard = both(care, who).
+pub under-leads : (u : List Node) (care is who g : ℕ) → Both u g care who →
+  Leads u is who → Under u care is g
+under-leads u care is who g b l env on at = grind only (b env,on,l env at)
+
+pub under-grow : (t u : List Node) (care is g : ℕ) → Ext t u → In t care → In t is → In t g →
+  Under t care is g → Under u care is g
+under-grow t u care is g ext ic ii ig und env on at =
+  ext.1 g ig env ∙ und env (sym (ext.1 care ic env) ∙ on) (sym (ext.1 is ii env) ∙ at)
+
+-- ---- agree, read in the table that its last call leaves
+
+pub agree-last : (t t1 t2 t3 t4 : List Node) (g to a b : ℕ) (p : settle-Pair) → Table t →
+  In t g → In t to → In t p.zero → In t p.one →
+  Ext t t1 → In t1 a → Both t1 a to p.zero →
+  Ext t1 t2 → In t2 b → Both t2 b (neg to) p.one →
+  Ext t2 t3 → Both t3 0 g a →
+  Ext t3 t4 → Both t4 0 g b →
+  Narrow t4 g p to
+agree-last t t1 t2 t3 t4 g to a b p tab ig ito iz io e1 ia ba e2 ib bb e3 bx e4 by =
+  let e04 = ext-trans t t3 t4 (ext-trans t t2 t3 (ext-trans t t1 t2 e1 e2) e3) e4 in
+  narrow-ext t t4 g to p e04 ig ito iz io
+    (agree-sound t t1 t2 t3 t4 g to a b p tab ig ito iz io e1 ia ba e2 ib bb e3 bx e4 by)
+
+-- ---- What the checker says of one opcode
+
+-- Node n has template value x n. A value is one the checker can read,
+-- and where it claims a level the checker found a guard g that care and
+-- the opcode put on, and under which the cover allows no other level.
+abbrev pub Mark : List Node → List settle-Pair → (ℕ → ℕ) → ℕ → ℕ → ℕ → ℕ → Type 0
+Mark u w after care is x n =
+  (x < 111) × ((x ≡ 0) ⊎ ((g : ℕ) × Narrow u g (pair w n) (lit after x) × Under u care is g))
+
+abbrev pub Checked : List Node → List settle-Pair → (ℕ → ℕ) → ℕ → ℕ → (ℕ → ℕ) → Type 0
+Checked u w after care is x = (n : ℕ) → Mark u w after care is (x n) n
+
+-- A mark keeps when the table grows, given where its references live.
+pub mark-none : (u : List Node) (w : List settle-Pair) (after : ℕ → ℕ) (care is x n : ℕ) →
+  x ≡ 0 → Mark u w after care is x n
+mark-none u w after care is x n z = (omega only z,inl z)
+
+pub mark-some : (u : List Node) (w : List settle-Pair) (after : ℕ → ℕ) (care is x n g : ℕ) →
+  x < 111 → Narrow u g (pair w n) (lit after x) → Under u care is g → Mark u w after care is x n
+mark-some u w after care is x n g small nar und = (small,inr (g,nar,und))
+
+-- ---- The theorem: the checker's answer is every Slot of the stop
+
+-- t is the table at the cut, u the table that the comparison grew from
+-- it, v the template's table with registers r, and h the template.
+pub checked-slots : (t u v : List Node) (w h : List settle-Pair) (care is : ℕ)
+  (after r x : ℕ → ℕ) → Table t → Table v →
+  ((k : ℕ) → k < 54 → In t (after k)) →
+  ((k : ℕ) → k < 54 → (env : Env) → den env v (r k) ≡ env (rv k)) →
+  ((n : ℕ) → pair h n ≡ tpair r (x n)) →
+  Checked u w after care is x →
+  (n : ℕ) → Slot t u v (rebind t after idx) w h care is n
+checked-slots t u v w h care is after r x tt tv ins lits same checked n =
+  let c = checked n in
+  elim c.1 [
+    inl z ↦ slot-of t u v (rebind t after idx) w h care is n after r 54 (x n) 0 tt tv
+      (λ k lt. (ins k lt,regs-twin t v after r lits k lt)) (omega only c.0) (same n)
+      (λ one. absurd (omega only (z,one)))
+  | inr s ↦ slot-of t u v (rebind t after idx) w h care is n after r 54 (x n) s.0 tt tv
+      (λ k lt. (ins k lt,regs-twin t v after r lits k lt)) (omega only c.0) (same n)
+      (λ one. (s.1,s.2)) ]
+
+-- ---- The contract of tool/cut.rt is Checked, opcode by opcode
+
+pub compared-checked : (u : List Node) (w : List settle-Pair) (after templates : List ℕ) (n : ℕ)
+  (code is : List ℕ) (care m c : ℕ) →
+  Compared u w after templates n code is care m → c < m →
+  Checked u w (λ i. get_or after i 0) care (get_or is c 0) (λ k. value templates n (get_or code c 0) k)
+compared-checked u w after templates n code is care m c h lt k = h c lt k

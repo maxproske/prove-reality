@@ -1,0 +1,152 @@
+-- The only external use of the SO taps is a pair of parallel
+-- pulldowns at 1069. The third inverter is sampled on PHI1.
+from RattleGenerated.Prelude use
+  Bool, List, true, false, not, eqb, [], refl, ℕ, inl, inr,
+  ◌≡◌, ◌⊎◌, ◌∷◌, ◌||◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  Chip, Settled, Walk, Joined, Keeps, Keeper, live, escape, leak, inside,
+  low, high, shut, isolated, singleton, enclosed
+from Rattle.unified.specs.Lemmas.EngineUnion use switches, bus
+from Rattle.dragster.crate.proofs.OverflowPins use cleared
+from Rattle.dragster.crate.proofs.OverflowNet use special, Interface
+
+second : (v w : Wire) → Chip switches v w → w 1024 ≡ not (w 94)
+second v w h =
+  let zero : w 94 ≡ true → w 1024 ≡ false = λ a.
+    low switches v w 1024 [ 558 ] h refl (a,refl) in
+  let one : w 94 ≡ false → w 1024 ≡ true = λ a.
+    high switches v w 1024 1024 [] [ 1024,1699 ] h refl refl refl refl refl
+      (shut (shut a refl) refl) in
+  grind_qf only (zero,one)
+
+pub taps : (v w : Wire) → Chip switches v w → Interface w
+taps v w h =
+  let zero : (w 1024 || w 1274) ≡ true → w 1069 ≡ false = λ a.
+    low switches v w 1069 [ 558 ] h refl (a,refl) in
+  let one : (w 1024 || w 1274) ≡ false → w 1069 ≡ true = λ a.
+    high switches v w 1069 1069 [] [ 1069,1177 ] h refl refl refl refl refl
+      (shut (shut refl (shut (grind_qf only a) (shut (grind_qf only a) refl))) refl) in
+  let result : w 1069 ≡ not (w 1024 || w 1274) = grind_qf only (zero,one) in
+  result
+
+quiet : (v w : Wire) → Chip switches v w → w 710 ≡ true → w 1672 ≡ true → w 1069 ≡ false
+quiet v w h open_ pad =
+  let first = low switches v w 94 [ 1650,558 ] h refl (open_,(pad,refl)) in
+  let hit : w 1024 ≡ true = second v w h ∙ ap not first in
+  let out : w 1069 ≡ not (w 1024 || w 1274) = taps v w h in
+  grind_qf only (hit,out)
+
+-- At the closed phase neither 94 nor 1274 has any conducting
+-- channel. Thus 1069 is preserved, even if its previous value came
+-- from an arbitrary power-on state.
+steady : (p v w : Wire) → Chip switches p v → Chip switches v w →
+  w 710 ≡ false → w 1069 ≡ v 1069
+steady p v w previous now off =
+  let first = isolated switches v w 94 now refl refl refl refl (shut off refl) in
+  let third = isolated switches v w 1274 now refl refl refl refl (shut off refl) in
+  let mid = second v w now ∙ ap not first ∙ sym (second p v previous) in
+  let old : v 1069 ≡ not (v 1024 || v 1274) = taps p v previous in
+  let new : w 1069 ≡ not (w 1024 || w 1274) = taps v w now in
+  new ∙ ap (λ x. not (x || w 1274)) mid ∙ ap (λ x. not (v 1024 || x)) third ∙ sym old
+
+-- Witness the settled switch law on the internal nodes explicitly.
+pub raised : (v w : Wire) (i m : ℕ) (xs s : List ℕ) →
+  (switches m).1 ≡ true → Walk switches w i m xs →
+  inside i s ≡ true → inside 558 s ≡ false → leak switches w s s ≡ false →
+  w i ≡ true → Settled switches v w i
+raised v w i m xs s pull route here away closed level =
+  inr (inl (λ d.
+    let conflict = enclosed switches w s i 558 d.0 closed here d.1 in
+    absurd (grind_qf only (away,conflict)),
+    (m,(xs,route),pull),level))
+
+pub floating : (v w : Wire) (i : ℕ) →
+  (switches i).1 ≡ false → eqb 558 i ≡ false → escape w [] (switches i).0 ≡ false →
+  w i ≡ v i → Settled switches v w i
+floating v w i bare internal closed holds =
+  let only : (j : ℕ) → Joined switches w i j → i ≡ j = λ j e.
+    singleton switches w i j e.0 closed e.1 in
+  inr (inr (λ d. absurd (grind only (only 558 d,internal)),
+     λ h. let conflict = ap (λ n. (switches n).1) (only h.0 h.1) ∙ h.2 in
+          absurd (grind_qf only (conflict,bare)),
+     λ b all. holds ∙ (all i ([],refl)).1))
+
+first : (v w : Wire) → Settled switches (cleared v) (cleared w) 94
+first v w =
+  let p : (w 710 ≡ true) ⊎ (w 710 ≡ false) = grind_qf in
+  elim p [
+    inl on ↦ raised (cleared v) (cleared w) 94 1650 [ 1650 ] [ 1650,94 ]
+      refl (on,refl) refl refl refl refl
+  | inr off ↦ floating (cleared v) (cleared w) 94 refl refl (shut off refl) refl ]
+
+middle : (v w : Wire) → Settled switches (cleared v) (cleared w) 1699
+middle v w =
+  let p : (w 943 ≡ true) ⊎ (w 943 ≡ false) = grind_qf in
+  elim p [
+    inl on ↦ inl (([ 1024,558 ],(on,(refl,refl))),refl)
+  | inr off ↦ floating (cleared v) (cleared w) 1699 refl refl (shut off refl) refl ]
+
+last : (p v w : Wire) → Chip switches p v → Chip switches v w →
+  (w 710 ≡ true → w 1672 ≡ true) → Settled switches (cleared v) (cleared w) 1274
+last p v w previous now h =
+  let phase : (w 710 ≡ true) ⊎ (w 710 ≡ false) = grind_qf in
+  elim phase [
+    inl on ↦ raised (cleared v) (cleared w) 1274 913 [ 913 ] [ 913,1274 ]
+      refl (on,refl) refl refl refl (ap not (quiet v w now on (h on)))
+  | inr off ↦ floating (cleared v) (cleared w) 1274 refl refl
+      (shut off refl) (ap not (steady p v w previous now off)) ]
+
+fixed : (v w : Wire) (i : ℕ) (ks : List Keeper) →
+  w i ≡ v i → Keeps v w i ks
+fixed v w i [] level = refl
+fixed v w i (k ∷ ks) level = (λ pre _ _. level ∙ pre,fixed v w i ks level)
+
+abbrev pub Every : (ℕ → Type 0) → List ℕ → Type 0
+Every P [] = true ≡ true
+Every P (j ∷ xs) = P j × Every P xs
+
+pub lookup : (P : ℕ → Type 0) (xs : List ℕ) → Every P xs → (i : ℕ) → inside i xs ≡ true → P i
+lookup P [] ok i hit = absurd (grind_qf only hit)
+lookup P (j ∷ xs) ok i hit =
+  let bit : (eqb i j || inside i xs) ≡ true = hit in
+  let either : (eqb i j ≡ true) ⊎ (inside i xs ≡ true) = grind_qf only bit in
+  elim either [
+    inl here ↦ let eq : j ≡ i = grind only here in subst P eq ok.0
+  | inr later ↦ lookup P xs ok.1 i later ]
+
+abbrev pub Local : Wire → Wire → ℕ → Type 0
+Local v w i = (live (switches i).0 ≡ true → Settled switches v w i) ×
+  Keeps v w i (switches i).3
+
+abbrev group : List ℕ
+group = [ 94,913,1650,1024,1672,1699,1274 ]
+
+pub internal : (p v w : Wire) → Chip switches p v → Chip switches v w →
+  (w 710 ≡ true → w 1672 ≡ true) → (i : ℕ) → special i ≡ true →
+  Local (cleared v) (cleared w) i
+internal p v w previous now pin =
+  let a = cleared v in let b = cleared w in
+  let parts : Every (Local a b) group =
+    ((λ _. first v w,refl),
+    ((λ _. raised a b 913 913 [] [ 913,1274 ] refl refl refl refl refl refl,refl),
+    ((λ _. raised a b 1650 1650 [] [ 1650,94 ] refl refl refl refl refl refl,refl),
+    ((λ _. inl (([ 558 ],(refl,refl)),refl),refl),
+    ((λ bad. absurd (grind_qf only bad),refl),
+    ((λ _. middle v w,fixed a b 1699 (switches 1699).3 refl),
+    ((λ _. last p v w previous now pin,refl),refl))))))) in
+  lookup (Local a b) group parts
+
+-- A switch walk from a modified node can only reach this cluster
+-- and ground. No heavy bus node is available to the priority clause.
+pub light : (w : Wire) (i j : ℕ) → special i ≡ true → Joined switches w i j → bus j ≡ false
+light w i j here path =
+  let cluster = [ 94,913,1650,1024,1672,1699,1274,558 ] in
+  let enter : Every (λ k. inside k cluster ≡ true) group =
+    (refl,(refl,(refl,(refl,(refl,(refl,(refl,refl))))))) in
+  let leave : Every (λ k. bus k ≡ false) cluster =
+    (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,refl)))))))) in
+  let start = lookup (λ k. inside k cluster ≡ true) group enter i here in
+  let reached = enclosed switches w cluster i j path.0 refl start path.1 in
+  lookup (λ k. bus k ≡ false) cluster leave j reached

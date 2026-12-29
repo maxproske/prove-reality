@@ -1,0 +1,56 @@
+-- Generic numeric composition of nibbles: joining two nibbles into a
+-- byte, choosing between bit functions, and inverting the high nibble.
+from Prim.Native.Nat use zero
+from RattleGenerated.Prelude use
+  Bool, true, false, not, cond, ltb, refl, ℕ,
+  ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌≡◌, ◌<◌
+from std.Path use ap
+from Rattle.coupled.specs.Lemmas.EngineOne use b1, val, n8, val-lt
+from Rattle.pure.specs.Lemmas.EngineArithmetic use Bits
+from Rattle.pure.specs.Lemmas.EngineSplit use n8-val, val-split4, val-same, n8-div16
+
+abbrev pub join4 : Bits → Bits → Bits
+join4 a b i = cond (ltb i 4) (a i) (b (i - 4))
+
+pub ltb4-low : (i : ℕ) → i < 4 → ltb i 4 ≡ true
+ltb4-low i lt = grind only lt
+
+pub ltb4-high : (i : ℕ) → ltb (4 + i) 4 ≡ false
+ltb4-high i = grind
+
+pub join4-low : (a b : Bits) (i : ℕ) → i < 4 → join4 a b i ≡ a i
+join4-low a b i lt = pick (ltb i 4) (a i) (b (i - 4)) (ltb4-low i lt)
+  where
+    pick : (c : Bool) (x y : Bool) → c ≡ true → cond c x y ≡ x
+    pick true x y h = refl
+    pick false x y h = absurd (grind only h)
+
+pub join4-high : (a b : Bits) (i : ℕ) → join4 a b (4 + i) ≡ b i
+join4-high a b i = pick (ltb (4 + i) 4) (a (4 + i)) (b (4 + i - 4)) (ltb4-high i) (ap b omega)
+  where
+    pick : (c : Bool) (x y : Bool) → c ≡ false → y ≡ b i → cond c x y ≡ b i
+    pick true x y h e = absurd (grind only h)
+    pick false x y h e = e
+
+pub n8-join4 : (a b : Bits) → n8 (join4 a b) ≡ val b 4 * 16 + val a 4
+n8-join4 a b = omega (n8-val (join4 a b),val-split4 (join4 a b),
+  val-same (join4 a b) a 4 (λ i lt. join4-low a b i lt),
+  val-same (λ i. join4 a b (4 + i)) b 4 (λ i lt. join4-high a b i))
+
+pub n8-choose : (d : Bool) (a b : Bits) → n8 (λ i. cond d (a i) (b i)) ≡ cond d (n8 a) (n8 b)
+n8-choose true a b = refl
+n8-choose false a b = refl
+
+pub val-choose : (d : Bool) (a b : Bits) → val (λ i. cond d (a i) (b i)) 4 ≡ cond d (val a 4) (val b 4)
+val-choose true a b = refl
+val-choose false a b = refl
+
+wt-not-val : (b : Bool) (k : ℕ) → b1 (not b) * k ≡ k - b1 b * k
+wt-not-val true k = omega
+wt-not-val false k = omega
+
+pub val-not4 : (g : Bits) → val (λ i. not (g i)) 4 ≡ 15 - val g 4
+val-not4 g = grind (wt-not-val (g 0) 1,wt-not-val (g 1) 2,wt-not-val (g 2) 4,wt-not-val (g 3) 8,val-lt g 4)
+
+pub val-inv-high : (a : Bits) → val (λ i. not (a (4 + i))) 4 ≡ 15 - n8 a / 16
+val-inv-high a = omega (val-not4 (λ i. a (4 + i)),n8-div16 a,val-lt (λ i. a (4 + i)) 4)

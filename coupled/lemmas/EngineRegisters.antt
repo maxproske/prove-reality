@@ -1,0 +1,77 @@
+-- The driver's 54 register references as variables, in the order of
+-- Arch::pack in allwr/bdd.hpp: A, X, Y, S low bit first, then C Z I D V
+-- N, then the sixteen bits of PC. Bit h of symword k is variable
+-- 16 + 20 * h + k, and the flags are variables 0 to 5.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, true, false, cond, eqb, ltb, not, refl, ℕ,
+  ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌≡◌, ◌≤◌, ◌<◌, ◌&&◌
+from Rattle.engine.types use Node, settle-Pair
+from Rattle.engine.specs use Env, den, In, Table
+from Rattle.engine.specs.Settle use pair
+from Rattle.coupled.specs.Lemmas.EngineWays use Scheme
+from Rattle.coupled.specs.Lemmas.EngineNumbers use fresh, slot, line, w, numbered
+from Rattle.coupled.specs.Lemmas.EngineRebase use
+  Twin, rebind, twin-reg, Narrow, Under, Slot, slot-of, lit, tpair
+
+abbrev pub rv : ℕ → ℕ
+rv k = cond (ltb k 32) (16 + 20 * (k % 8) + k / 8)
+  (cond (ltb k 38) (k - 32) (16 + 20 * (k - 38) + 4))
+
+abbrev pub idx : ℕ → ℕ
+idx x = cond (ltb x 6) (32 + x)
+  (cond (eqb ((x - 16) % 20) 4) (38 + (x - 16) / 20) (8 * ((x - 16) % 20) + (x - 16) / 20))
+
+-- No two registers share a variable: idx finds the register again.
+pub found : (k : ℕ) → k < 54 → idx (rv k) ≡ k
+found k lt = grind only lt
+
+-- A table whose register references are the variables themselves, as
+-- a template's table is, has every register a Twin of its value after
+-- the path. u, after and the table are free.
+pub regs-twin : (u v : List Node) (after r : ℕ → ℕ) →
+  ((k : ℕ) → k < 54 → (env : Env) → den env v (r k) ≡ env (rv k)) →
+  (k : ℕ) → k < 54 → Twin u v (rebind u after idx) (after k) (r k)
+regs-twin u v after r lits k lt = twin-reg u v after idx rv r k (lits k lt) (found k lt)
+
+-- The driver's comparison for one next opcode, all nodes: x n is the
+-- template value at node n, g n the guard it was checked under. With
+-- 54 registers a value is below 111. This is every Slot of a stop.
+pub template-slots : (t u v : List Node) (w h : List settle-Pair) (care is : ℕ)
+  (after r x g : ℕ → ℕ) → Table t → Table v →
+  ((k : ℕ) → k < 54 → In t (after k)) →
+  ((k : ℕ) → k < 54 → (env : Env) → den env v (r k) ≡ env (rv k)) →
+  ((n : ℕ) → (x n < 111) × (pair h n ≡ tpair r (x n)) ×
+    (1 ≤ x n → Narrow u (g n) (pair w n) (lit after (x n)) × Under u care is (g n))) →
+  (n : ℕ) → Slot t u v (rebind t after idx) w h care is n
+template-slots t u v w h care is after r x g tt tv ins lits each n =
+  let c = each n in
+  slot-of t u v (rebind t after idx) w h care is n after r 54 (x n) (g n) tt tv
+    (λ k lt. (ins k lt,regs-twin t v after r lits k lt)) (omega only c.0) c.1 c.2
+
+-- No register variable is one that EngineNumbers feeds from the pads,
+-- so a template's table can be Apart from the fresh variables.
+pub regs-apart : (k : ℕ) → k < 54 → fresh (rv k) ≡ false
+regs-apart k lt = grind only lt
+
+-- EngineNumbers.fresh in the two parts that EngineCut feeds apart: the
+-- opcode's byte, variables 6 to 13, and the bytes of the later reads.
+abbrev pub late : ℕ → Bool
+late x = ltb x 16 && fresh x
+
+abbrev pub rest : ℕ → Bool
+rest x = not (ltb x 16) && fresh x
+
+pub late-numbered : Scheme late slot line (w 0) 0
+late-numbered b lt =
+  let n = numbered 0 omega b lt in
+  (grind only (lt,n.0),n.1,n.2)
+
+pub rest-numbered : (j : ℕ) → 1 ≤ j → j < 15 → Scheme rest slot line (w j) j
+rest-numbered zero one small b lt = absurd (omega only one)
+rest-numbered (suc j) one small b lt =
+  let n = numbered (suc j) small b lt in
+  (grind only (lt,n.0),n.1,n.2)
+
+pub regs-apart-rest : (k : ℕ) → k < 54 → rest (rv k) ≡ false
+regs-apart-rest k lt = grind only lt

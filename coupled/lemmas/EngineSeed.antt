@@ -1,0 +1,74 @@
+-- A register template has at least one concrete level for every node,
+-- for every environment. Feeding operand slots preserves its whole cover.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, [], ◌∷◌, true, false, cond, eqb, ltb, ℕ, ◌+◌, ◌-◌, ◌%◌, ◌≡◌, ◌<◌, ◌&&◌, ◌||◌
+from std.Path use ap, sym, subst, fun_ext, ◌∙◌
+from native.List use get_or
+from Rattle.engine.types use Node, settle-Pair
+from Rattle.engine.specs use Env, den, Table
+from Rattle.engine.specs.Law use Wire
+from Rattle.engine.specs.Settle use Covers
+from Rattle.engine.specs.Path use Live
+from Rattle.coupled.specs.Lemmas.BddTable use zero-den, neg-den
+from Rattle.coupled.specs.Lemmas.BddPath use live-covers
+from Rattle.coupled.specs.Lemmas.Processor use Pads, pin
+from Rattle.coupled.specs.Lemmas.EngineWays use feed
+from Rattle.coupled.specs.Lemmas.EngineNumbers use slot, line
+from Rattle.coupled.specs.Lemmas.EngineRegisters use rv, rest, regs-apart-rest
+from Rattle.coupled.specs.Lemmas.EngineRebase use tpair, lit, Twin, twin-one, twin-lit, twin-neg
+from Rattle.coupled.specs.Lemmas.EngineLift use template, templated
+
+abbrev pub bounded : List ℕ → Bool
+bounded [] = true
+bounded (x ∷ xs) = ltb x 111 && bounded xs
+
+small : (xs : List ℕ) → bounded xs ≡ true → (n : ℕ) → get_or xs n 0 < 111
+small [] bound n = omega
+small (x ∷ xs) bound zero = grind only bound
+small (x ∷ xs) bound (suc n) = small xs (grind_qf only bound) n
+
+pub template-live : (t : List Node) (r : ℕ → ℕ) (xs : List ℕ) → Table t →
+  Live t 1 (template r xs)
+template-live t r xs tab env n on =
+  let P = λ (p : settle-Pair). den env t p.zero || den env t p.one ≡ true in
+  subst P (sym (templated r xs n)) (either (get_or xs n 0))
+  where
+    either : (x : ℕ) → den env t (tpair r x).zero || den env t (tpair r x).one ≡ true
+    either zero = grind_qf only on
+    either (suc k) = grind_qf only (neg-den env t (lit r (suc k)))
+
+pub witness : (t : List Node) (r : ℕ → ℕ) (xs : List ℕ) → Table t →
+  (env : Env) → (y : Wire) × Covers env t (template r xs) y
+witness t r xs tab env =
+  live-covers env t 1 (template r xs) (template-live t r xs tab) (zero-den env t tab).1
+
+abbrev pub operand : Pads → ℕ → Env → Env
+operand cpu u = feed rest slot line cpu u
+
+-- Either side of each pair is a literal of an old register, its
+-- complement, or a constant. Neither changes with late data.
+pub keep : (cpu : Pads) (u : ℕ) (t : List Node) (r : ℕ → ℕ) (xs : List ℕ) →
+  Table t → bounded xs ≡ true →
+  ((k : ℕ) → k < 54 → (e : Env) → den e t (r k) ≡ e (rv k)) →
+  (old : Env) (y : Wire) → Covers old t (template r xs) y →
+  Covers (operand cpu u old) t (template r xs) y
+keep cpu u t r xs tab bound lits old y cover n =
+  let f = operand cpu u in
+  let P = λ (p : settle-Pair). Twin t t f (cond (y n) p.one p.zero) (cond (y n) p.one p.zero) in
+  let h = subst P (sym (templated r xs n)) (pick (get_or xs n 0) (small xs bound n) (y n)) in
+  h old ∙ cover n
+  where
+    same : (k : ℕ) → k < 54 → Twin t t (operand cpu u) (r k) (r k)
+    same k lt env = lits k lt (operand cpu u env) ∙
+      ap (λ b. cond b (pin cpu (u + slot (rv k) + 1) (line (rv k))) (env (rv k)))
+        (regs-apart-rest k lt) ∙ sym (lits k lt env)
+    pick : (x : ℕ) → x < 111 → (b : Bool) →
+      let a = cond b (tpair r x).one (tpair r x).zero in Twin t t (operand cpu u) a a
+    pick zero less true = twin-one t t (operand cpu u) tab tab
+    pick zero less false = twin-one t t (operand cpu u) tab tab
+    pick (suc k) less true =
+      twin-lit t t (operand cpu u) r r 54 (suc k) tab tab same omega (omega only less)
+    pick (suc k) less false =
+      twin-neg t t (operand cpu u) (lit r (suc k)) (lit r (suc k))
+        (twin-lit t t (operand cpu u) r r 54 (suc k) tab tab same omega (omega only less))

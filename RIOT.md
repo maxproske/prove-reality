@@ -168,13 +168,14 @@ ENABL writes. For a numeric finish they are 0, 0, 0, 0, 2, 2, 2, 2 in
 execution order. For a blank clock only the last write is 2. Each comes
 after the digits on that row. With the ball initially off and correctly
 placed, that gives a dot on the last three numeric rows and none on a
-blank clock. The enable sequence is proved. Ball placement and initial
-state are assumptions.
+blank clock. This register-level argument proves the enable sequence
+and assumes the ball's placement and initial state.
 
-The interpretation still assumes delayed, unreflected player copies at
+This argument also assumes delayed, unreflected player copies at
 offsets 0, 8, 24 and 32, the first starting 81–84 colour clocks into
-the line, and a transfer delay of 0–2 clocks. Deriving that geometry
-and configuration throughout the strip, resolving priority, contrast,
-sync and physical video, and excluding other visible artifacts remain
-open. The register model follows the [TIA schematics](https://www.atariage.com/2600/archives/schematics_tia/)
+the line, and a transfer delay of 0–2 clocks. The separate
+[switch-level proof](PROOF.md#from-the-cartridge-to-the-screen)
+derives the score strip and decimal point from reset in the sampled
+model. [Physical video and receiver behaviour](hardware/NEXT.md)
+remain open. The register model follows the [TIA schematics](https://www.atariage.com/2600/archives/schematics_tia/)
 and [Stella's graphics writes](https://github.com/stella-emu/stella/blob/a1f17ecb22f23cf973169839adb21d852655d58a/src/emucore/tia/TIA.cxx#L938).

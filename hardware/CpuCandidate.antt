@@ -1,0 +1,109 @@
+-- The proposed history and the continuation share one physical
+-- startup. Before a cutoff even their finite buffers coincide.
+-- Once a proposed transition fails, a separate rule takes over.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, List, true, cond, ltb, refl, ◌≡◌, ◌+◌, ◌<◌
+from std.Path use ap, sym, subst, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.TiaBoard use television
+from Rattle.dragster.crate.proofs.BoardSocket use Board
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.ReleaseClock use effective
+from Rattle.dragster.crate.proofs.KeeperCore use Dc
+from Rattle.dragster.crate.proofs.KeeperOld use reset as static
+from Rattle.dragster.crate.proofs.KeeperAcquire use Acquisition
+from Rattle.dragster.crate.proofs.CpuStatic use history
+from Rattle.dragster.crate.proofs.Pick use taken
+from Rattle.dragster.crate.proofs.CpuBoot use raw as init
+from Rattle.dragster.crate.proofs.CpuRise use boot
+from Rattle.dragster.crate.proofs.CpuStream use Advance, buffer
+from Rattle.dragster.crate.proofs.CpuExtend use Rule, Keeps, advance
+from Rattle.dragster.crate.proofs.CpuSupply use run, reset, start
+from Rattle.dragster.crate.proofs.CpuAfter use Late, die, restore as prior
+from Rattle.dragster.crate.proofs.CpuFrontier use opened, accept, trust, all, before
+from Rattle.dragster.crate.proofs.CpuLatePrefix use Same
+from Rattle.dragster.crate.proofs.CpuTrialPrefix use ok, previous
+
+abbrev pub raw : Rule
+raw k a u = u
+
+abbrev pub trial : Pads → Pads → ℕ → Pads
+trial b x delay = run b x delay init raw
+
+abbrev pub join : Pads → ℕ → Wire → Rule → Rule
+join p t check f k a u = cond (trust p t check k) u (f k a u)
+
+buffers : (f g : Advance) (n : ℕ) → ((k : ℕ) → k < n → f k ≡ g k) →
+  buffer f n ≡ buffer g n
+buffers f g zero eq = refl
+buffers f g (suc n) eq =
+  let earlier = buffers f g n (λ k lt. eq k (omega only lt)) in
+  let now = ap (f n) earlier ∙ ap (λ step. step (buffer g n)) (eq n omega) in
+  fun_ext (λ j t. cond (ltb j n) (earlier t j) (now t))
+
+pub same : (b x : Pads) (delay t : ℕ) (check : Wire) (f : Rule) →
+  let p = trial b x delay in Same p (run b x delay init (join p t check f)) t check
+same b x delay t check f k h =
+  let p = trial b x delay in let c = boot b x delay init in
+  let r = reset b x delay in let m = start b x delay init + 36 in
+  let a = advance b x c r m raw in let z = advance b x c r m (join p t check f) in
+  let common : (i : ℕ) → trust p t check i ≡ true → a i ≡ z i =
+    λ i pass.
+      let eq : raw i ≡ join p t check f i =
+        fun_ext (λ q. fun_ext (λ u. sym (taken (trust p t check i) u (f i q u) pass))) in
+      ap (λ g. advance b x c r m (λ _. g) i) eq in
+  let prev = buffers a z k (λ i lt. common i (before p t check k i h (omega only lt))) in
+  ap (a k) prev ∙ ap (λ g. g (buffer z k)) (common k h)
+
+pub keeps : (p : Pads) (m : ℕ) → Keeps p m raw
+keeps p m k ge a earlier = refl
+
+pub restore : (rom : List ℕ) (b x : Pads) (delay : ℕ) →
+  let r = threshold b + delay in let p = trial b x delay in
+  Board rom b x r → Chip b → Acquisition x r →
+  (p ≡ x) × (television b p ≡ b) × (die rom b x delay init raw ≡ x) ×
+  (reset b x delay ≡ r) × Late rom p (reset b x delay)
+restore rom b x delay board law chip =
+  let r = threshold b + delay in
+  prior rom b x delay raw board law chip (keeps x (effective x r + 36))
+
+abbrev pub time : Pads → Pads → ℕ → ℕ
+time b x delay = effective (trial b x delay) (reset b x delay)
+
+abbrev pub check : List ℕ → Pads → Pads → ℕ → Wire
+check rom b x delay = ok rom (trial b x delay) (reset b x delay) (time b x delay)
+
+pub all-ok : (rom : List ℕ) (b x : Pads) (delay : ℕ) →
+  let r = threshold b + delay in Board rom b x r → Chip b → Acquisition x r →
+  (k : ℕ) → check rom b x delay k ≡ true
+all-ok rom b x delay board law chip =
+  let p = trial b x delay in let r = reset b x delay in let t = time b x delay in
+  let q = die rom b x delay init raw in let h = restore rom b x delay board law chip in
+  let settled : (j : ℕ) → Dc (q j) (q j) =
+    λ j. subst (λ w. Dc w w) (ap (λ a. a j) (sym h.2))
+      (static (x j) (history x (threshold b + delay) chip j)) in
+  previous rom p r t h.4 (λ j _. settled j)
+
+pub retained : (rom : List ℕ) (b x : Pads) (delay : ℕ) →
+  let r = threshold b + delay in let p = trial b x delay in
+  let t = time b x delay in let test = check rom b x delay in
+  Board rom b x r → Chip b → Acquisition x r →
+  (opened test (t + 65) ≡ true) × ((n : ℕ) → trust p t test n ≡ true)
+retained rom b x delay board law chip =
+  let p = trial b x delay in let t = time b x delay in let test = check rom b x delay in
+  let valid = all-ok rom b x delay board law chip in
+  (accept test (t + 65) (λ i _. valid i),all p t test valid)
+
+pub identity : (rom : List ℕ) (b x : Pads) (delay : ℕ) (f : Rule) →
+  let r = threshold b + delay in let p = trial b x delay in
+  let t = time b x delay in let test = check rom b x delay in
+  Board rom b x r → Chip b → Acquisition x r →
+  run b x delay init (join p t test f) ≡ x
+identity rom b x delay f board law chip =
+  let t = time b x delay in let test = check rom b x delay in
+  let passed = retained rom b x delay board law chip in
+  sym (fun_ext (λ k. same b x delay t test f k (passed.1 k))) ∙
+    (restore rom b x delay board law chip).0

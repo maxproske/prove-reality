@@ -1,0 +1,292 @@
+-- Ordinary rows at low clock. A firing keeper closes every channel.
+-- At 16 address and six accumulator sites, storage already preserves
+-- the old bit. The eight IR and eight ALUB inputs have no storage
+-- tag, so on a keeper hit they take their previous bit as the bias.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, false, not, eqb, cond, [], refl, inl, inr,
+  ◌≡◌, ◌⊎◌, ◌∷◌, ◌++◌, ◌&&◌, ◌||◌, ◌<◌, ◌≤◌
+from std.Path use ap, fun_ext, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  Edges, Row, Levels, Keeper, Keeps, Settled, inside, live, escape
+from Rattle.unified.specs.Lemmas.EngineUnion use switches, extra
+from Rattle.engine.specs.Law use terminal, precharge
+from Rattle.dragster.crate.proofs.OverflowGate use lookup
+from Rattle.dragster.crate.proofs.OverflowNet use all, select, empty, no-extra
+from Rattle.dragster.crate.proofs.CpuSheet use bounded
+from Rattle.dragster.crate.proofs.CpuUnmask use choose-eq, clock
+from Rattle.dragster.crate.proofs.CpuLow use sites as low
+from Rattle.dragster.crate.proofs.CpuIndices use sites as registers
+from Rattle.dragster.crate.proofs.CpuAccumulator use group
+from Rattle.dragster.crate.proofs.CpuPlates use plate
+from Rattle.dragster.crate.proofs.AluControl use members
+from Rattle.dragster.crate.proofs.CpuRank use Order, safe, Ground, Agree
+from Rattle.dragster.crate.proofs.CpuSlice use filter, view, Dark
+from Rattle.dragster.crate.proofs.CpuResolve use choose, sound, retract
+from Rattle.dragster.crate.proofs.CpuMonotone use saved
+from Rattle.dragster.crate.proofs.CpuLane use Dark as Bare
+from Rattle.dragster.crate.proofs.CpuGrant use
+  grant, net, no-charge, back, force, sharing, open-grant, floating, off as mask
+from Rattle.dragster.crate.proofs.CpuHints use matches
+from Rattle.dragster.crate.proofs.CpuKeeperTest use keep, held, valid, supports, independent as stable
+from Rattle.dragster.crate.proofs.KeeperCore use Dc, isolated
+from Rattle.dragster.crate.proofs.PrechargeLoads use Loads, reduce
+from Rattle.dragster.crate.proofs.Pick use either
+
+abbrev pub ordinary : Wire
+ordinary i =
+  not (inside i low || inside i registers || group i || inside i members || plate i)
+
+abbrev inputs : List ℕ
+inputs = [ 119,310,541,927,1300,1609,1620,1675,977,1432,704,96,1645,1678,235,1535 ]
+
+abbrev raise : Wire → Wire
+raise w i = eqb i 710 || w i
+
+abbrev pub bias : Wire → Wire → Wire → Wire
+bias v x w i = cond (inside i inputs && keep v (raise w) i (switches i).3) (v i) (x i)
+
+abbrev pub erase : Wire → Wire → Wire
+erase mask w i = not (mask i) && w i
+
+pub same : (mask w : Wire) → Dark mask w → erase mask w ≡ w
+same mask w h = fun_ext (λ i. grind_qf only (h i))
+
+raised : (w : Wire) → w 710 ≡ true → raise w ≡ w
+raised w clk = fun_ext (λ i.
+  let hit : i ≡ 710 → w i ≡ true = λ eq. ap w eq ∙ clk in
+  grind_qf only hit)
+
+abbrev gates : Edges → List ℕ
+gates [] = []
+gates (e ∷ es) = e.0 ∷ gates es
+
+-- Only physically incident gates and the already known 710 level
+-- can be inspected when computing the bias at a free input.
+support : (i : ℕ) → inside i inputs ≡ true →
+  supports (710 ∷ gates (switches i).0) (switches i).3 ≡ true
+support = lookup (λ j. supports (710 ∷ gates (switches j).0) (switches j).3 ≡ true)
+  inputs (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+         (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,refl))))))))))))))))
+
+signals : (mask : Wire) (r d : Order) (k : ℕ) (w z : Wire) (es : Edges) →
+  safe r d k (filter mask es) ≡ true → Agree r k w z →
+  (j : ℕ) → inside j (gates es) ≡ true → erase mask w j ≡ erase mask z j
+signals mask r d k w z [] law eq j has = grind_qf only has
+signals mask r d k w z (e ∷ es) law eq j has =
+  let tail = filter mask es in
+  let ok = λ (b : Bool). safe r d k (cond b tail (e ∷ tail)) ≡ true in
+  let rest : safe r d k tail ≡ true =
+    elim (either (mask e.0)) [
+      inl hit ↦ subst ok hit law
+    | inr away ↦ grind_qf only (subst ok away law) ] in
+  let here : erase mask w e.0 ≡ erase mask z e.0 =
+    elim (either (mask e.0)) [
+      inl hit ↦ grind_qf only hit
+    | inr away ↦ grind_qf only (eq e.0 (grind_qf only (subst ok away law))) ] in
+  let next = signals mask r d k w z es rest eq j in
+  grind_qf only (has,here,next)
+
+pub independent : (mask : Wire) (r d : Order) (k : ℕ) (v x w z : Wire) (i : ℕ) →
+  Ground (view switches mask) r d → Agree r k w z → d i ≤ k →
+  bias v x (erase mask w) i ≡ bias v x (erase mask z) i
+independent mask r d k v x w z i ground agree le =
+  elim (either (inside i inputs)) [
+    inl here ↦
+      let row = signals mask r d (d i) w z (switches i).0 (ground i)
+        (λ j lt. agree j (omega only (le,lt))) in
+      let u = raise (erase mask w) in let t = raise (erase mask z) in
+      let marks = stable (710 ∷ gates (switches i).0) v u t i (switches i).3 (support i here)
+        (λ j has. grind_qf only (has,row j)) in
+      grind_qf only marks
+  | inr away ↦ grind_qf only away ]
+
+-- Every live ordinary keeper either requests the opposite clock
+-- phase or cuts all incident gates except the already low 943.
+abbrev disabled : ℕ → Levels → Bool
+disabled j [] = false
+disabled j (g ∷ gs) = (eqb j g.0 && not g.1) || disabled j gs
+
+abbrev blocked : Levels → Edges → Bool
+blocked xs [] = true
+blocked xs (e ∷ es) =
+  (eqb e.0 943 || disabled e.0 xs) && blocked xs es
+
+abbrev guards : Edges → List Keeper → Bool
+guards es [] = true
+guards es (k ∷ ks) =
+  (disabled 710 k.2 || blocked k.2 es) && guards es ks
+
+abbrev unused : List Keeper → Bool
+unused [] = true
+unused (_ ∷ _) = false
+
+abbrev row-ok : ℕ → Bool
+row-ok i =
+  let s = switches i in
+  live s.0 && not (eqb 558 i || s.1 || precharge i) &&
+    (s.2 || inside i inputs) && guards s.0 s.3
+
+abbrev test : ℕ → Bool
+test i = unused (switches i).3 || not (ordinary i) || row-ok i
+
+checked : all test 0 1725 ≡ true
+checked = refl
+
+empty-rows : (i : ℕ) → 1725 ≤ i → unused (switches i).3 ≡ true
+empty-rows i large =
+  ap (λ (s : Row). unused (s.3 ++ (extra i).2)) (empty i large) ∙
+  ap (λ d. unused d.2) (no-extra i large)
+
+used : (v w : Wire) (i : ℕ) (ks : List Keeper) →
+  keep v w i ks ≡ true → unused ks ≡ false
+used v w i [] active = absurd (grind_qf only active)
+used v w i (k ∷ ks) active = refl
+
+facts : (v w : Wire) (i : ℕ) → ordinary i ≡ true →
+  keep v w i (switches i).3 ≡ true → row-ok i ≡ true
+facts v w i outside active =
+  let hit = used v w i (switches i).3 active in
+  let split : (i < 1725) ⊎ (1725 ≤ i) = omega in
+  elim split [
+    inl small ↦
+      let row = select test 0 i 1725 checked omega (omega only small) in
+      grind_qf only (row,outside,hit)
+  | inr large ↦ absurd (grind_qf only (hit,empty-rows i large)) ]
+
+off : (w : Wire) (j : ℕ) (xs : Levels) →
+  disabled j xs ≡ true → matches w xs ≡ true → w j ≡ false
+off w j [] flag hit = grind_qf only flag
+off w j (g ∷ gs) flag hit =
+  let equal : j ≡ g.0 → w j ≡ w g.0 = ap w in
+  let tail = off w j gs in
+  grind_qf only (flag,hit,equal,tail)
+
+shut : (w : Wire) (xs : Levels) (es : Edges) → w 943 ≡ false →
+  matches w xs ≡ true → blocked xs es ≡ true → escape w [] es ≡ false
+shut w xs [] lo hit ok = refl
+shut w xs (e ∷ es) lo hit ok =
+  let equal : e.0 ≡ 943 → w e.0 ≡ false = λ eq. ap w eq ∙ lo in
+  let tail = shut w xs es lo hit (grind_qf only ok) in
+  grind_qf only (ok,equal,off w e.0 xs,hit,tail)
+
+isolating : (v w : Wire) (i : ℕ) (es : Edges) (ks : List Keeper) →
+  w 943 ≡ false → w 710 ≡ true →
+  guards es ks ≡ true → keep v w i ks ≡ true → escape w [] es ≡ false
+isolating v w i es [] lo hi safe_ active = absurd (grind_qf only active)
+isolating v w i es (k ∷ ks) lo hi safe_ active =
+  let exclude = off w 710 k.2 in
+  let head = shut w k.2 es lo in
+  let tail = isolating v w i es ks lo hi (grind_qf only safe_) in
+  grind_qf only (safe_,active,exclude,hi,head,tail)
+
+abbrev pub level : Bool → Wire → Wire → Wire → Wire
+level priority v x w i = cond (grant net v w i && priority) true (bias v x w i)
+
+abbrev pub Rule : Bool → Wire → Wire → Wire → ℕ → Type 0
+Rule priority v x w i = w i ≡ choose switches 1725 true v w i (level priority v x w i)
+
+active : (v x w : Wire) (i : ℕ) → w 710 ≡ true → inside i inputs ≡ true →
+  keep v w i (switches i).3 ≡ true → bias v x w i ≡ v i
+active v x w i hi free hit =
+  let guard = ap (λ a. keep v a i (switches i).3) (raised w hi) ∙ hit in
+  grind_qf only (free,guard)
+
+one : (i : ℕ) → inside i [ i ] ≡ true
+one i = grind_qf
+
+closed : (w : Wire) (i : ℕ) (es : Edges) → escape w [] es ≡ false →
+  escape w [ i ] es ≡ false
+closed w i [] shut = refl
+closed w i (e ∷ es) shut =
+  let tail = closed w i es (grind_qf only shut) in
+  grind_qf only (shut,tail)
+
+pub accept : (priority : Bool) (v x w : Wire) (i : ℕ) →
+  w 943 ≡ false → w 710 ≡ true → ordinary i ≡ true →
+  (live (switches i).0 ≡ true → Rule priority v x w i) →
+  Keeps v w i (switches i).3
+accept priority v x w i lo hi normal rule =
+  let start = level priority v x w i in
+  valid v w i (switches i).3 (λ hit.
+    let ok = facts v w i normal hit in
+    let eq = rule (grind_qf only ok) in
+    let row = sound switches 1725 true v w i start bounded eq in
+    let sealed = isolating v w i (switches i).0 (switches i).3 lo hi (grind_qf only ok) hit in
+    elim (either (switches i).2) [
+      inl stored ↦ isolated v w i (λ _. row) (grind_qf only ok) stored
+        (grind_qf only ok) (grind_qf only ok) sealed
+    | inr free ↦
+        let blocked = no-charge v w i lo sealed (grind_qf only ok) in
+        let first : start ≡ v i =
+          ap (λ b. cond (b && priority) true (bias v x w i)) blocked ∙
+          active v x w i hi (grind_qf only (ok,free)) hit in
+        let bare : Bare i = grind_qf only ok in
+        let quiet = saved [ i ] v w i (one i) (grind_qf only (closed w i (switches i).0 sealed))
+          (lookup Bare [ i ] (bare,refl)) in
+        eq ∙ ap (choose switches 1725 true v w i) first ∙ quiet ])
+
+pub restore : (v w : Wire) (i : ℕ) → w 710 ≡ true → Keeps v w i (switches i).3 →
+  bias v w w i ≡ w i
+restore v w i hi law =
+  let keep-old : keep v (raise w) i (switches i).3 ≡ true → w i ≡ v i =
+    λ ok. held v w i (switches i).3 law (sym (ap (λ a. keep v a i (switches i).3)
+      (raised w hi)) ∙ ok) in
+  grind_qf only keep-old
+
+merge : (a b c d : Bool) →
+  (b ≡ true → a ≡ true → d ≡ true) → c ≡ d → cond (a && b) true c ≡ d
+merge a b c d law eq = grind_qf only (law,eq)
+
+pub charge : (priority : Bool) (v w : Wire) (i : ℕ) →
+  w 943 ≡ false → w 710 ≡ true → Dc v w → (priority ≡ true → Loads v w) →
+  Keeps v w i (switches i).3 → level priority v w w i ≡ w i
+charge priority v w i lo hi dc loads h =
+  merge (grant net v w i) priority (bias v w w i) (w i)
+    (λ enabled. back v w i lo dc (loads enabled)) (restore v w i hi h)
+
+pub fixed : (priority : Bool) (v w : Wire) (i : ℕ) →
+  w 943 ≡ false → w 710 ≡ true → Dc v w → (priority ≡ true → Loads v w) →
+  Settled switches v w i → Keeps v w i (switches i).3 → Rule priority v w w i
+fixed priority v w i lo hi dc loads h keepers =
+  retract switches 1725 true v w i bounded h ∙
+  ap (choose switches 1725 true v w i) (sym (charge priority v w i lo hi dc loads keepers))
+
+-- The priority detector and the ordinary-row computation differ
+-- only in their treatment of channels whose gate is the low clock.
+pub drive : (v w : Wire) (i : ℕ) (b : Bool) → w 943 ≡ false →
+  choose switches 1725 true v w i b ≡ choose net 1725 true v w i b
+drive v w i b lo = sym (choose-eq mask v w i b (clock w lo))
+
+or : (a b : Bool) → cond (a && true) true b ≡ (a || b)
+or a b = grind_qf
+
+pub granted : (v x w : Wire) (i : ℕ) → w 943 ≡ false → Rule true v x w i →
+  grant net v w i ≡ true → w i ≡ true
+granted v x w i lo law =
+  let charge = bias v x w i in
+  force v w i charge lo (law ∙ drive v w i (level true v x w i) lo ∙
+    ap (choose net 1725 true v w i) (or (grant net v w i) charge))
+
+abbrev terminals : List ℕ
+terminals = [ 54,1150,1287,1188,1405,166,1336,1001,1108,991,1473,1302,892,1503,833,493,
+              1167,1248,1332,1680,1142,530,1627,1522,977,1432,704,96,1645,1678,235,1535 ]
+
+pub terminal-row : (i : ℕ) → terminal i ≡ true → ordinary i ≡ true
+terminal-row i here =
+  lookup (λ j. ordinary j ≡ true) terminals
+    (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+    (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+    (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+    (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,refl))))))))))))))))))))))))))))))))
+    i (grind_qf only here)
+
+pub loads-on : (v x w : Wire) → ((i : ℕ) → terminal i ≡ true →
+  live (switches i).0 ≡ true → Rule true v x w i) → Loads v w
+loads-on v x w law =
+  reduce v w (sharing v w (λ i lo h.
+    let on = open-grant v w i lo h in
+    granted v x w i lo (law i (on.1 i ([],refl)) (floating v w i on).0) h))
+
+pub loads : (v x w : Wire) → ((i : ℕ) → ordinary i ≡ true → Rule true v x w i) → Loads v w
+loads v x w law = loads-on v x w (λ i here _. law i (terminal-row i here))

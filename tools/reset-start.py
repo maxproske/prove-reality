@@ -234,13 +234,22 @@ assert (names["vss"], names["clk0"], names["clearIR"], names["t5"]) == (
     909,
 )
 for i in range(24):
-    # 2 and 3 bracket the external pin transition at CLK0 high.
+    # 0 and 3 are consecutive closing PH0 highs. RES may rise
+    # anywhere between them, including at sample 3.
     high = (i % 2 == 0) if i <= 2 or i >= 20 else (i % 2 == 1)
     core = declare(i, f"Core w{i}")
     gnd = declare(i, f"w{i} 558 ≡ false")
     clk = declare(i, f"w{i} 1171 ≡ {literal(high)}")
     know(i, 943, high, f"(clocks w{i} {core} {gnd}).1 ∙ {clk}")
     know(i, 710, not high, f"(clocks w{i} {core} {gnd}).0 ∙ ap not {clk}")
+    # At sample 2, CLK0 is high but the board has not sampled RDY.
+    # Retain the contact equations without assigning the data level.
+    # The next observed high (3) replaces this charge before any use.
+    if i == 2:
+        for n in (958, 1449, 944):
+            declare(i, gate(f"w{i}", n)[0])
+        declare(i, passgate(f"w{i}", 197, 943))
+        continue
     # Pull RDY high at each sampling edge. The next low phase
     # preserves the sampled charge on 197 with 943 disabled.
     if i < 20 and high:
@@ -262,7 +271,7 @@ for i in range(24):
 
 checkpoint()
 # Cross-coupled pin latch. The disabled half retains its feedback
-# across the falling edge, while the input stays unchanged.
+# across the falling edge, independently of an intervening RES rise.
 for i, release in [(20, False), (22, False), (0, False), (3, True)]:
     input(i, 159, release)
     nor(i, 312, not release, [159])
@@ -275,8 +284,9 @@ for i, release in [(20, False), (22, False), (0, False), (3, True)]:
         [886 if release else 742],
     )
     p = i + 1
-    input(p, 159, release)
-    nor(p, 312, not release, [159])
+    if p != 1:
+        input(p, 159, release)
+        nor(p, 312, not release, [159])
     retain(p, 975 if release else 854, 943)
     if release:
         nor(p, 854, True, [975, 312], [742])
@@ -292,7 +302,6 @@ for i, release in [(20, False), (22, False), (0, False), (3, True)]:
         transfer(k, 1036, 943)
         transfer(k, 449, 943)
 
-input(2, 159, False)
 input(17, 159, True)
 retain(3, 1395, 710)
 nor(3, 67, True, [1395])
@@ -497,6 +506,13 @@ def emit_reads():
         for key in roots:
             exports[key] = None
 
+    # These three levels are already upstream of the last two direction
+    # proofs. Export them before either vector read needs RDY.
+    early = [name(15, 1132), name(15, 1452), name(17, 1131)]
+    assert all(key in owner for key in early)
+    for key in early:
+        exports[key] = None
+
     imports = []
     for j, chunk in enumerate(parts):
         before = {d for key in chunk for d in deps(key) if owner[d] < j}
@@ -551,6 +567,15 @@ def emit_reads():
   let drive : v 402 ≡ not (v 710 && ((v 1131 || v 248) || v 926)) = gate {on} in
   grind_qf only (drive,{on},{control})""")
 
+    inputs = sorted({j for i, _, pins, _ in reads for j in pins})
+    assert all(ready_samples[j] <= 15 for j in inputs)
+    header("pub vector-read")
+    params(inputs)
+    print("  " + " × ".join(map(result, early)))
+    print(f"vector-read prior cpu h{args(inputs)} =")
+    print("\n".join(calls))
+    print("  (" + ", ".join(exports[k] for k in early) + ")")
+
 
 def finish(target):
     print("\nabbrev pub Networks : (ℕ → Wire) → (ℕ → Wire) → Type 0\nNetworks prior cpu =")
@@ -586,7 +611,15 @@ Start prior cpu = Switches prior cpu × Phases prior cpu × Released cpu""")
     )
     checkpoint()
     emit_reads()
-    for row in [(15, 943), *target]:
+    # Precharge and interrupt gates already derived by the reset
+    # pipeline. No additional Network equation is introduced here.
+    marks = [(i, n) for i, nodes in [
+        (15, [644, 666, 671, 698, 792, 964, 1360, 1395, 1528, 1606]),
+        (16, [854]),
+        (17, [328, 337, 964, 1112, 1328, 1329, 1384, 1576, 1626]),
+        (19, [1329, 1626]),
+    ] for n in nodes]
+    for row in [(15, 943), *target, *marks]:
         use(*row)
     proof.append(
         "  let cleared : ir w15 ≡ 0 = grind_qf only ("
@@ -635,21 +668,24 @@ Start prior cpu = Switches prior cpu × Phases prior cpu × Released cpu""")
         print("\n".join(batch))
         print("  (" + ", ".join(name(*row) for row in shared) + ")")
         calls.append(f"  let stage{j} = phase{j} prior cpu h{args} in")
-    print(
-        "\npub cold : (prior cpu : ℕ → Wire) → Start prior cpu → T5 cpu\ncold prior cpu h ="
-    )
+    print("\nabbrev pub VectorMarks : (ℕ → Wire) → Type 0\nVectorMarks cpu =")
+    print("  " + " ×\n  ".join(map(result, marks)))
+    print("\npub vector-seeds : (prior cpu : ℕ → Wire) → Start prior cpu → T5 cpu × VectorMarks cpu")
+    print("vector-seeds prior cpu h =")
     bindings()
     print("\n".join(calls))
     imports(len(batches))
     print("\n".join(proof))
     print(
-        "  (e15x943, cleared, "
+        "  ((e15x943, cleared, "
         + ", ".join(
             f"{use(i, n)} ∙ sym {use(i - 1, n)}" if n == 1132 and i > 15 else use(i, n)
             for i, n in target
         )
-        + ")"
+        + "),\n   (" + ", ".join(use(*row) for row in marks) + "))"
     )
+    print("\npub cold : (prior cpu : ℕ → Wire) → Start prior cpu → T5 cpu")
+    print("cold prior cpu h = (vector-seeds prior cpu h).0")
 
 
 # Launch T2 from SYNC. Each following pair transfers the preceding
@@ -1461,7 +1497,7 @@ def residual(title, ws, drop):
     for term in laws:
         for n in re.findall(r"\bd(\d+)", term):
             devices(int(n))
-    print(f"\nabbrev Remaining{title} : " + "Wire → " * len(ws) + "Type 0")
+    print(f"\nabbrev pub Remaining{title} : " + "Wire → " * len(ws) + "Type 0")
     print(f"Remaining{title} {args} =\n  (" + ") ×\n  (".join(laws) + ")")
     return (
         "("
@@ -1508,7 +1544,7 @@ sel += [
 ]
 sel += [gate("p", n)[0] for n in [43, 1247, 818, 1043, 21, 228, 414, 48]]
 print(
-    "\nabbrev RemainingSelect : Wire → Wire → Type 0\nRemainingSelect s p =\n  ("
+    "\nabbrev pub RemainingSelect : Wire → Wire → Type 0\nRemainingSelect s p =\n  ("
     + ") ×\n  (".join(sel)
     + ")"
 )
@@ -1716,11 +1752,16 @@ for i in range(17, 23):
 for i in range(17, 23):
     print("  ((" + ") ×\n   (".join(extra[i]) + "))" + (" ×" if i < 22 else ""))
 print("""
+-- Common interface for the original phase contacts and the adjacent
+-- switch derivation. Only these levels enter the first read and flag.
+abbrev pub Access : (ℕ → Wire) → Type 0
+Access cpu =""")
+print("  " + " ×\n  ".join(
+    f"(cpu {i - 15} {n} ≡ {literal(post[i, n])})" for i, n in targets
+))
+print("""
 entry : (cpu : ℕ → Wire) → T5 cpu → Cycle (cpu 20) (cpu 21) →
-  FallingClock (cpu 22) → cpu 21 89 ≡ true → Entry (suffix cpu) →""")
-print(
-    "  " + " ×\n  ".join(f"(cpu {i} {n} ≡ {literal(post[i, n])})" for i, n in targets)
-)
+  FallingClock (cpu 22) → cpu 21 89 ≡ true → Entry (suffix cpu) → Access (suffix cpu)""")
 print("entry cpu a cycle next rdy h =")
 for i in range(17, 23):
     print(f"  let w{i} = cpu {i} in")
@@ -3437,18 +3478,31 @@ First rom cpu =
   Entry cpu × Latch s t u × Buffers u × Load u w ×
   (u 1237 ≡ true → DataPins u (get_or rom (offset u) 0))
 
-pub fetch : (rom : List ℕ) (prior cpu : ℕ → Wire) → Start prior cpu →
+abbrev pub FirstCycle : List ℕ → (ℕ → Wire) → Type 0
+FirstCycle rom cpu =
+  let s = cpu 4 in let t = cpu 5 in let u = cpu 6 in let w = cpu 7 in
+  Access cpu × Latch s t u × Buffers u × Load u w ×
+  (u 1237 ≡ true → DataPins u (get_or rom (offset u) 0))
+
+pub first-cycle : (rom : List ℕ) (prior cpu : ℕ → Wire) → Start prior cpu →
   Rest rom (suffix cpu) → FallingClock (cpu 22) → cpu 21 89 ≡ true → First rom (suffix cpu) →
-  (pads (cpu 21) ≡ vector rom % 8192) × (cpu 21 1156 ≡ true) ×
+  FirstCycle rom (suffix cpu)
+first-cycle rom prior cpu start rest next rdy f =
+  (entry cpu (cold prior cpu start) rest.2 next rdy f.0,f.1,f.2,f.3,f.4)
+""")
+fetch_result = """  (pads (cpu 21) ≡ vector rom % 8192) × (cpu 21 1156 ≡ true) ×
   (cpu 21 539 ≡ true) × (cpu 22 879 ≡ true) × (ir (cpu 22) ≡ pad-byte (cpu 21)) ×
   (4096 ≤ vector rom % 8192 → ir (cpu 22) ≡ get_or rom (vector rom % 2048) 0 % 256) ×
-  ((s p : Wire) → Flag (cpu 18) (cpu 19) (cpu 20) (cpu 21) (cpu 22) s p)
-fetch rom prior cpu start rest next rdy f =
+  ((s p : Wire) → Flag (cpu 18) (cpu 19) (cpu 20) (cpu 21) (cpu 22) s p)"""
+print("""pub fetch-cycle : (rom : List ℕ) (prior cpu : ℕ → Wire) → Start prior cpu →
+  Rest rom (suffix cpu) → FirstCycle rom (suffix cpu) →
+""" + fetch_result + """
+fetch-cycle rom prior cpu start rest f =
   let r = cpu 15 in let p = cpu 16 in let v = cpu 17 in let q = cpu 18 in
   let s = cpu 19 in let t = cpu 20 in let u = cpu 21 in let w = cpu 22 in
   let h = ready rom prior cpu start rest in
   let a = cold prior cpu start in
-  let e = entry cpu a rest.2 next rdy f.0 in
+  let e = f.0 in
   let low : p 710 ≡ true = grind_qf only ((clocks p h.0.0 h.0.4).0,h.0.6) in
   let hi = (clocks v h.0.1 h.0.5).1 ∙ h.0.7 in
   let d = decode r p v q h.4 h.3 low hi in
@@ -3464,6 +3518,12 @@ fetch rom prior cpu start rest next rdy f =
   (addr,read,e.7,e.10,loaded,(λ selected. loaded ∙ cartridge rom u f.4 (omega only (selected,addr)) ∙
     ap (λ i. get_or rom i 0 % 256) (omega only addr)),
    λ v x. flag q s t u w v x f.3 e.10 (""" + ",".join(f"e.{targets.index(k)}" for k in seed) + """))
+
+pub fetch : (rom : List ℕ) (prior cpu : ℕ → Wire) → Start prior cpu →
+  Rest rom (suffix cpu) → FallingClock (cpu 22) → cpu 21 89 ≡ true → First rom (suffix cpu) →
+""" + fetch_result + """
+fetch rom prior cpu start rest next rdy f =
+  fetch-cycle rom prior cpu start rest (first-cycle rom prior cpu start rest next rdy f)
 """)
 
 # Two complete CPU periods with RES asserted. The first loads the

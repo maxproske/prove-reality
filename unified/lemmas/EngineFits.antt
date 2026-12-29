@@ -1,0 +1,143 @@
+-- Separate the pure CPU equations from support and field-selector
+-- obligations. Nothing about the final grown cover or its table must be
+-- predicted by the CPU. All values below are read in the case's input table.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, [], true, false, not, cond, length, refl, inl, inr,
+  ℕ, ◌+◌, ◌-◌, ◌%◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or
+from Rattle.engine.types use net-Net, Node
+from Rattle.engine.specs use Env, den, In, Ext
+from Rattle.coupled.specs.Lemmas.BddTable use ext-refl, ext-trans
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use step
+from Rattle.bridge.types use Cut
+from Rattle.coupled.specs.Lemmas.Processor use Pads, port, Cursor
+from Rattle.coupled.specs.Lemmas.FetchCycle use instant
+from Rattle.coupled.specs.Lemmas.Bound use Fine
+from Rattle.coupled.specs.Lemmas.EngineOne use n13, n13-same, n16, run, xor, low13, dec13
+from Rattle.coupled.specs.Lemmas.EnginePrior use prior, back, back-dec
+from Rattle.coupled.specs.Lemmas.EngineState use state, state-same
+from Rattle.coupled.specs.Lemmas.EngineCycle use adr, byt
+from Rattle.coupled.specs.Lemmas.EngineRegisters use rv, regs-apart-rest
+from Rattle.coupled.specs.Lemmas.EngineSeed use operand
+from Rattle.coupled.specs.Lemmas.EngineLift use regs
+from Rattle.coupled.specs.Lemmas.EngineRoute use codes
+from Rattle.universal.specs.Lemmas.EngineResume use Together, Layout, Fits
+from Rattle.coupled.specs.Lemmas.EngineTrail use trace
+from Rattle.universal.specs.Lemmas.EngineUniversal use
+  Case, path, Checked, CheckedAll, Model, Select, tail
+
+abbrev pub Assigned : ℕ → Cut → List Node → Env → Cpu → Type 0
+Assigned q x v e c =
+  (den e v q ≡ true) × (adr e v x.addr ≡ c.pc % 8192) ×
+  (state (λ k. den e v (regs x.after k)) ≡ c)
+
+-- Conditions on the BDD file alone, common to every instruction.
+abbrev pub Stable : List Node → ℕ → Type 0
+Stable v n = In v n × ((e f : Env) → Together e f → den f v n ≡ den e v n)
+
+abbrev pub Static : ℕ → Cut → List Node → Type 0
+Static q x v =
+  Layout q x v × Stable v q ×
+  ((k : ℕ) → k < 13 → Stable v (regs x.addr k)) ×
+  ((k : ℕ) → k < 54 → Stable v (regs x.after k)) ×
+  ((k : ℕ) → k < 8 → In v (regs x.data k)) ×
+  ((f : Env) → den f v q ≡ true → (i : ℕ) → i < length codes →
+    get_or codes i 0 ≡ byt f v x.data →
+    (den f v x.care ≡ true) × (den f v (regs x.guards i) ≡ true))
+
+pub byte-ext : (v u : List Node) (d : List ℕ) (e : Env) → Ext v u →
+  ((k : ℕ) → k < 8 → In v (regs d k)) → byt e u d ≡ byt e v d
+byte-ext v u d e grow inside =
+  let same = λ (k : ℕ) (lt : k < 8). grow.1 (get_or d k 0) (inside k lt) e in
+  grind_qf only (same 0 omega,same 1 omega,same 2 omega,same 3 omega,
+    same 4 omega,same 5 omega,same 6 omega,same 7 omega)
+
+pub adr-ext : (v u : List Node) (a : List ℕ) (e : Env) → Ext v u →
+  ((k : ℕ) → k < 13 → In v (regs a k)) → adr e u a ≡ adr e v a
+adr-ext v u a e grow inside =
+  n13-same (λ k. den e u (regs a k)) (λ k. den e v (regs a k))
+    (λ k lt. grow.1 (regs a k) (inside k lt) e)
+
+pub fits : (q : ℕ) (x : Cut) (v base : List Node) (e : Env) (c : Cpu) →
+  Static q x v → Ext v base → Assigned q x v e c → Fits q x base e c
+fits q x v base e c facts ext ok u more =
+  let grow = ext-trans v base u ext more in let layout = facts.0 in
+  let lift = λ (n : ℕ) (at : In v n). let above : In u n = omega only (at,grow.0) in above in
+  ((λ k lt f. grow.1 (regs x.data k) (facts.4 k lt) f ∙ layout.0 k lt f,
+    lift x.care layout.1,λ k lt. lift (regs x.after k) (layout.2 k lt),
+    λ i lt. lift (regs x.guards i) (layout.3 i lt)),
+   λ f agree.
+     let on = facts.1.1 e f agree ∙ ok.0 in
+     let den-same = λ (n : ℕ) (h : Stable v n). grow.1 n h.0 f ∙ h.1 e f agree in
+     (grow.1 q facts.1.0 f ∙ on,
+      n13-same (λ k. den f u (regs x.addr k)) (λ k. den e v (regs x.addr k))
+        (λ k lt. den-same (regs x.addr k) (facts.2 k lt)) ∙ ok.1,
+      state-same (λ k. den f u (regs x.after k)) (λ k. den e v (regs x.after k))
+        (λ k lt. den-same (regs x.after k) (facts.3 k lt)) ∙ ok.2,
+      λ i lt code.
+        let h = facts.5 f on i lt (code ∙ byte-ext v u x.data f grow facts.4) in
+        (grow.1 x.care layout.1 f ∙ h.0,grow.1 (regs x.guards i) (layout.3 i lt) f ∙ h.1)))
+
+pub address-zero : (cpu : Pads) (t : ℕ) (old : Env) (c : Cpu) →
+  state (λ k. old (rv k)) ≡ c → adr (operand cpu t old) prior back ≡ c.pc % 8192
+address-zero cpu t old c start =
+  let e = operand cpu t old in let f : ℕ → Bool = λ k. e (rv (38 + k)) in
+  let same : state (λ k. e (rv k)) ≡ c =
+    state-same (λ k. e (rv k)) (λ k. old (rv k))
+      (λ k lt. grind_qf only (regs-apart-rest k lt)) ∙ start in
+  let pc : (n16 f + 65535) % 65536 ≡ c.pc = ap (λ (d : Cpu). d.pc) same in
+  let minus : (n13 f + 8191) % 8192 ≡ c.pc % 8192 = omega only (low13 f,pc) in
+  n13-same (λ k. den e prior (get_or back k 0)) (λ k. xor (f k) (run (λ j. not (f j)) 0 k))
+    (λ k lt. (back-dec k lt).1 e) ∙
+    dec13 f (λ k. xor (f k) (run (λ j. not (f j)) 0 k)) (λ k lt. refl) ∙ minus
+
+growth : (net : net-Net) (ts : List ℕ) (l : Case) → Checked net ts l →
+  (n : ℕ) → 1 ≤ n → n ≤ l.n → Ext (l.tab 1) (l.tab n)
+growth net ts l ok zero lo hi = absurd (omega only lo)
+growth net ts l ok (suc zero) lo hi = ext-refl (l.tab 1)
+growth net ts l ok (suc (suc n)) lo hi =
+  let j = suc n in
+  let prev = growth net ts l ok (suc n) omega (omega only hi) in
+  let last = ((tail net ts l ok).4 j omega (omega only hi)).1 in
+  ext-trans (l.tab 1) (l.tab j) (l.tab (suc (suc n))) prev
+    (subst (λ i. Ext (l.tab j) (l.tab i)) omega last)
+
+pub assignment : (net : net-Net) (ts : List ℕ) (l : Case) (e : Env) (c : Cpu) →
+  Checked net ts l → Static l.q l.exit (l.tab 1) → Assigned l.q l.exit (l.tab 1) e c →
+  Fits l.q l.exit (l.tab l.n) e c
+assignment net ts l e c ok h =
+  fits l.q l.exit (l.tab 1) (l.tab l.n) e c h (growth net ts l ok l.n (omega only ok.2) omega)
+
+abbrev pub Equations : Case → Pads → Cpu → ℕ → Env → Type 0
+Equations l cpu c t old =
+  let e = operand cpu t old in let next = step Cursor (port cpu instant) c (t,[]) in
+  (den e (l.tab 1) l.q ≡ true) ×
+  (next.1.1 ≡ trace e (path l) t l.n) × (next.1.0 ≡ t + l.n) ×
+  (Fine next.2 →
+    (adr e (l.tab 1) l.exit.addr ≡ next.0.pc % 8192) ×
+    (state (λ k. den e (l.tab 1) (regs l.exit.after k)) ≡ next.0))
+
+abbrev pub Pure : (ℕ → Case) → Type 0
+Pure cases = (i : ℕ) → i < length codes →
+  (cpu : Pads) (c : Cpu) (t : ℕ) (old : Env) →
+  state (λ k. old (rv k)) ≡ c →
+  get_or codes i 0 ≡ (port cpu instant).value (t,[]) c.pc →
+  (j : ℕ) × (j < 190) × ((cases j).byte ≡ get_or codes i 0) × Equations (cases j) cpu c t old
+
+abbrev pub Files : (ℕ → Case) → Type 0
+Files cases = (j : ℕ) → j < 190 → let l = cases j in
+  (l.tab 0 ≡ prior) × (l.a 0 ≡ back) × Static l.q l.exit (l.tab 1)
+
+pub select : (net : net-Net) (ts : List ℕ) (cases : ℕ → Case) →
+  CheckedAll net ts cases → Files cases → Pure cases → Select cases
+select net ts cases checked file pure i lt cpu c t old start byte =
+  let chosen = pure i lt cpu c t old start byte in
+  let j = chosen.0 in let l = cases j in let h = chosen.3 in let f = file j chosen.1 in
+  let next = step Cursor (port cpu instant) c (t,[]) in let e = operand cpu t old in
+  let addr = ap (λ u. adr e u (l.a 0)) f.0 ∙ ap (adr e prior) f.1 ∙ address-zero cpu t old c start in
+  (j,chosen.1,chosen.2,(h.0,addr,h.1,h.2,
+    λ fine. let out = h.3 fine in
+      assignment net ts l e next.0 (checked j chosen.1) f.2 (h.0,out.0,out.1)))

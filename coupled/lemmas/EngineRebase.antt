@@ -1,0 +1,254 @@
+-- Rebasing a cover onto a fresh table. The driver ends a path with a
+-- cover in the path's own table and compares it with the template of
+-- the next opcode, whose table knows only the register variables. Here
+-- that comparison is turned into a cover under a new environment.
+--
+-- Nothing here is a Cpu, a trail or an opcode. The Boolean facts are
+-- the contracts of engine.both and engine.either on the calls that the
+-- driver makes, and no implication between references is assumed.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, true, false, cond, eqb, ltb, not, refl, ℕ,
+  ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌, ◌&&◌, ◌||◌, inl, inr
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.engine.types use Node, settle-Pair
+from Rattle.engine.specs use Env, den, In, Ext, neg, Table, Both, Either
+from Rattle.engine.specs.Settle use any, pair, Covers, Pairs
+from Rattle.coupled.specs.Lemmas.BddTable use zero-den, neg-den, neg-half, ext-trans
+from Rattle.coupled.specs.Lemmas.BddMeet use covers-ext
+
+-- ---- The driver's agree, from the contracts of its four calls
+
+-- Under g, the pair p allows no level but that of to.
+abbrev pub Narrow : List Node → ℕ → settle-Pair → ℕ → Type 0
+Narrow t g p to = (env : Env) → den env t g ≡ true →
+  (den env t p.zero ≡ true → den env t to ≡ false) ×
+  (den env t p.one ≡ true → den env t to ≡ true)
+
+-- agree(m, g, p, to): a = both(to, p.zero), b = both(negate(to), p.one),
+-- both(g, a) == 0 and both(g, b) == 0. Each call has its own table.
+pub agree-sound : (t t1 t2 t3 t4 : List Node) (g to a b : ℕ) (p : settle-Pair) → Table t →
+  In t g → In t to → In t p.zero → In t p.one →
+  Ext t t1 → In t1 a → Both t1 a to p.zero →
+  Ext t1 t2 → In t2 b → Both t2 b (neg to) p.one →
+  Ext t2 t3 → Both t3 0 g a →
+  Ext t3 t4 → Both t4 0 g b →
+  Narrow t g p to
+agree-sound t t1 t2 t3 t4 g to a b p tab ig ito iz io e1 ia ba e2 ib bb e3 bx e4 by env on =
+  let z = zero-den env t tab in
+  let in0 : In t 0 = omega only z.2 in
+  let e02 = ext-trans t t1 t2 e1 e2 in
+  let e03 = ext-trans t t2 t3 e02 e3 in
+  let e04 = ext-trans t t3 t4 e03 e4 in
+  let e13 = ext-trans t1 t2 t3 e2 e3 in
+  let e24 = ext-trans t2 t3 t4 e3 e4 in
+  let x0 : den env t3 0 ≡ false = e03.1 0 in0 env ∙ z.0 in
+  let xg : den env t3 g ≡ true = e03.1 g ig env ∙ on in
+  let xa : den env t3 a ≡ den env t1 to && den env t1 p.zero = e13.1 a ia env ∙ ba env in
+  let y0 : den env t4 0 ≡ false = e04.1 0 in0 env ∙ z.0 in
+  let yg : den env t4 g ≡ true = e04.1 g ig env ∙ on in
+  let yb : den env t4 b ≡ den env t2 (neg to) && den env t2 p.one = e24.1 b ib env ∙ bb env in
+  (λ low. grind only (x0,xg,xa,bx env,e1.1 to ito env,e1.1 p.zero iz env,low),
+   λ high. grind only (y0,yg,yb,by env,neg-den env t2 to,e02.1 to ito env,e02.1 p.one io env,high))
+
+-- ---- The guard: care and the next opcode put the driver's guard on
+
+abbrev pub Under : List Node → ℕ → ℕ → ℕ → Type 0
+Under u care is g = (env : Env) → den env u care ≡ true → den env u is ≡ true → den env u g ≡ true
+
+abbrev pub Chain : List Node → (ℕ → ℕ) → (ℕ → ℕ) → ℕ → Type 0
+Chain u q acc n = (k : ℕ) → k < n → Either u (acc (k + 1)) (acc k) (q k)
+
+climb : (u : List Node) (q acc : ℕ → ℕ) (env : Env) (n : ℕ) → Chain u q acc n →
+  (a d : ℕ) → a + d ≤ n → den env u (acc a) ≡ true → den env u (acc (a + d)) ≡ true
+climb u q acc env n joins a zero le on = subst (λ i. den env u (acc i) ≡ true) omega on
+climb u q acc env n joins a (suc d) le on =
+  let up : den env u (acc (a + 1)) ≡ true = grind only (joins a (omega only le) env,on) in
+  subst (λ i. den env u (acc i) ≡ true) omega
+    (climb u q acc env n joins (a + 1) d (omega only le) up)
+
+-- A condition that was joined in is under the join.
+pub join-up : (u : List Node) (q acc : ℕ → ℕ) (env : Env) (n : ℕ) → Chain u q acc n →
+  (k : ℕ) → k < n → den env u (q k) ≡ true → den env u (acc n) ≡ true
+join-up u q acc env n joins k lt on =
+  let first : den env u (acc (k + 1)) ≡ true = grind only (joins k lt env,on) in
+  subst (λ i. den env u (acc i) ≡ true) (omega only lt)
+    (climb u q acc env n joins (k + 1) (n - (k + 1)) (omega only lt) first)
+
+-- who is either over the codes that share a template value, and the
+-- guard is both(care, who). Code k of the chain is the next opcode.
+pub under-of : (u : List Node) (q acc : ℕ → ℕ) (n k care is g : ℕ) →
+  Both u g care (acc n) → Chain u q acc n → k < n → q k ≡ is → Under u care is g
+under-of u q acc n k care is g both joins lt same env on at =
+  let w = join-up u q acc env n joins k lt (ap (den env u) same ∙ at) in
+  grind only (both env,on,w)
+
+-- ---- Two references, one value: the old table and the new
+
+-- f sends an environment of the path to one of the next stop.
+abbrev pub Twin : List Node → List Node → (Env → Env) → ℕ → ℕ → Type 0
+Twin u v f to to2 = (env : Env) → den (f env) v to2 ≡ den env u to
+
+pub twin-zero : (u v : List Node) (f : Env → Env) → Table u → Table v → Twin u v f 0 0
+twin-zero u v f tu tv env = (zero-den (f env) v tv).0 ∙ sym (zero-den env u tu).0
+
+pub twin-one : (u v : List Node) (f : Env → Env) → Table u → Table v → Twin u v f 1 1
+twin-one u v f tu tv env = (zero-den (f env) v tv).1 ∙ sym (zero-den env u tu).1
+
+pub twin-neg : (u v : List Node) (f : Env → Env) (to to2 : ℕ) → Twin u v f to to2 →
+  Twin u v f (neg to) (neg to2)
+twin-neg u v f to to2 tw env =
+  neg-den (f env) v to2 ∙ ap not (tw env) ∙ sym (neg-den env u to)
+
+-- The new environment: variable x is register idx x, and it takes the
+-- value that the path's table gives that register after the instruction.
+abbrev pub rebind : List Node → (ℕ → ℕ) → (ℕ → ℕ) → Env → Env
+rebind u after idx env x = den env u (after (idx x))
+
+-- Register k of the new table is the variable rv k itself.
+pub twin-reg : (u v : List Node) (after idx rv r : ℕ → ℕ) (k : ℕ) →
+  ((env : Env) → den env v (r k) ≡ env (rv k)) → idx (rv k) ≡ k →
+  Twin u v (rebind u after idx) (after k) (r k)
+twin-reg u v after idx rv r k lit inv env =
+  lit (rebind u after idx env) ∙ ap (λ i. den env u (after i)) inv
+
+-- ---- The theorem
+
+-- Node n of the template h: no claim, or the level of to2, which is
+-- to in the path's table t, and the driver's agree under its guard g.
+-- The agree and the guard are read in u, a table that the comparison
+-- has grown from t. The new environment is made from t alone.
+abbrev pub Slot : List Node → List Node → List Node → (Env → Env) → List settle-Pair →
+  List settle-Pair → ℕ → ℕ → ℕ → Type 0
+Slot t u v f w h care is n =
+  (((pair h n).zero ≡ 1) × ((pair h n).one ≡ 1)) ⊎
+  ((to : ℕ) × (to2 : ℕ) × (g : ℕ) × ((pair h n).zero ≡ neg to2) × ((pair h n).one ≡ to2) ×
+    In t to × Twin t v f to to2 × Narrow u g (pair w n) to × Under u care is g)
+
+slot-any : (env : Env) (v : List Node) (p : settle-Pair) (b : Bool) → Table v →
+  p.zero ≡ 1 → p.one ≡ 1 → den env v (cond b p.one p.zero) ≡ true
+slot-any env v p true tab z o = ap (den env v) o ∙ (zero-den env v tab).1
+slot-any env v p false tab z o = ap (den env v) z ∙ (zero-den env v tab).1
+
+slot-to : (env other : Env) (u v : List Node) (p q : settle-Pair) (to to2 : ℕ) (b : Bool) →
+  q.zero ≡ neg to2 → q.one ≡ to2 → den other v to2 ≡ den env u to →
+  (den env u p.zero ≡ true → den env u to ≡ false) →
+  (den env u p.one ≡ true → den env u to ≡ true) →
+  den env u (cond b p.one p.zero) ≡ true → den other v (cond b q.one q.zero) ≡ true
+slot-to env other u v p q to to2 true z o tw lo hi c = ap (den other v) o ∙ tw ∙ hi c
+slot-to env other u v p q to to2 false z o tw lo hi c =
+  ap (den other v) z ∙ neg-den other v to2 ∙ ap not (tw ∙ lo c)
+
+-- A sample that the path's cover allows is allowed by the template,
+-- under the rebased environment, when the path and the next opcode hold.
+pub rebase : (t u v : List Node) (f : Env → Env) (w h : List settle-Pair) (care is : ℕ) →
+  Table v → Ext t u → ((n : ℕ) → Slot t u v f w h care is n) →
+  (env : Env) (y : ℕ → Bool) → den env u care ≡ true → den env u is ≡ true →
+  Covers env u w y → Covers (f env) v h y
+rebase t u v f w h care is tab ext slots env y on at c n = elim (slots n) [
+    inl a ↦ slot-any (f env) v (pair h n) (y n) tab a.0 a.1
+  | inr s ↦
+      let k = s.7 env (s.8 env on at) in
+      let tw : den (f env) v s.1 ≡ den env u s.0 = s.6 env ∙ sym (ext.1 s.0 s.5 env) in
+      slot-to env (f env) u v (pair w n) (pair h n) s.0 s.1 (y n) s.3 s.4 tw k.0 k.1 (c n) ]
+
+-- The same from the table at the end of the path, before the tables
+-- that the comparison itself adds.
+pub rebase-from : (t u v : List Node) (f : Env → Env) (w h : List settle-Pair) (care is : ℕ) →
+  Table v → Ext t u → Pairs t w → In t care → In t is →
+  ((n : ℕ) → Slot t u v f w h care is n) →
+  (env : Env) (y : ℕ → Bool) → den env t care ≡ true → den env t is ≡ true →
+  Covers env t w y → Covers (f env) v h y
+rebase-from t u v f w h care is tab ext pairs ic ii slots env y on at c =
+  rebase t u v f w h care is tab ext slots env y (ext.1 care ic env ∙ on) (ext.1 is ii env ∙ at)
+    (covers-ext env t u w y ext pairs c)
+
+-- ---- The driver's template values
+
+-- Value t of a template: 0 is no claim, 1 and 2 are low and high, and
+-- 3 + 2 * k and 4 + 2 * k are register k and its negation. This is the
+-- reference that the driver calls to, over the registers r.
+abbrev pub lit : (ℕ → ℕ) → ℕ → ℕ
+lit r t = cond (ltb t 3) (t - 1)
+  (cond (eqb ((t - 3) % 2) 1) (neg (r ((t - 3) / 2))) (r ((t - 3) / 2)))
+
+abbrev pub tpair : (ℕ → ℕ) → ℕ → settle-Pair
+tpair r zero = any
+tpair r (suc t) = record { zero = neg (lit r (suc t)); one = lit r (suc t) }
+
+twin-const : (u v : List Node) (f : Env → Env) (c : ℕ) → Table u → Table v → c < 2 → Twin u v f c c
+twin-const u v f zero tu tv lt = twin-zero u v f tu tv
+twin-const u v f (suc zero) tu tv lt = twin-one u v f tu tv
+twin-const u v f (suc (suc c)) tu tv lt = absurd (omega only lt)
+
+twin-cond : (u v : List Node) (f : Env → Env) (b : Bool) (a a2 c c2 : ℕ) →
+  (b ≡ true → Twin u v f a a2) → (b ≡ false → Twin u v f c c2) →
+  Twin u v f (cond b a c) (cond b a2 c2)
+twin-cond u v f true a a2 c c2 ta tc = ta refl
+twin-cond u v f false a a2 c c2 ta tc = tc refl
+
+-- A template value means the same over the registers of either table.
+pub twin-lit : (u v : List Node) (f : Env → Env) (after r : ℕ → ℕ) (nr t : ℕ) → Table u → Table v →
+  ((k : ℕ) → k < nr → Twin u v f (after k) (r k)) → 1 ≤ t → t < 3 + 2 * nr →
+  Twin u v f (lit after t) (lit r t)
+twin-lit u v f after r nr t tu tv regs one small =
+  let k = (t - 3) / 2 in
+  twin-cond u v f (ltb t 3) (t - 1) (t - 1)
+    (cond (eqb ((t - 3) % 2) 1) (neg (after k)) (after k))
+    (cond (eqb ((t - 3) % 2) 1) (neg (r k)) (r k))
+    (λ low. twin-const u v f (t - 1) tu tv (grind only (low,one)))
+    (λ high.
+      let reg : Twin u v f (after k) (r k) = regs k (grind only (small,high)) in
+      twin-cond u v f (eqb ((t - 3) % 2) 1) (neg (after k)) (neg (r k)) (after k) (r k)
+        (λ odd. twin-neg u v f (after k) (r k) reg) (λ even. reg))
+
+-- A node of a template, from the value that the driver read there and
+-- from its agree on that value over the registers after the path.
+in-cond : (t : List Node) (b : Bool) (a c : ℕ) → (b ≡ true → In t a) → (b ≡ false → In t c) →
+  In t (cond b a c)
+in-cond t true a c ia ic = ia refl
+in-cond t false a c ia ic = ic refl
+
+-- A template value over registers of a table is a reference of it.
+pub lit-in : (t : List Node) (after : ℕ → ℕ) (nr x : ℕ) → Table t →
+  ((k : ℕ) → k < nr → In t (after k)) → 1 ≤ x → x < 3 + 2 * nr → In t (lit after x)
+lit-in t after nr x tab ins one small =
+  let k = (x - 3) / 2 in
+  let some = (zero-den (λ i. false) t tab).2 in
+  in-cond t (ltb x 3) (x - 1) (cond (eqb ((x - 3) % 2) 1) (neg (after k)) (after k))
+    (λ low. grind only (low,one,some))
+    (λ high.
+      let i : In t (after k) = ins k (grind only (small,high)) in
+      in-cond t (eqb ((x - 3) % 2) 1) (neg (after k)) (after k)
+        (λ odd. omega only (neg-half (after k),i)) (λ even. i))
+
+-- A node of a template, from the value x that the driver read there
+-- and from its agree on that value over the registers after the path.
+pub slot-of : (t u v : List Node) (f : Env → Env) (w h : List settle-Pair) (care is n : ℕ)
+  (after r : ℕ → ℕ) (nr x g : ℕ) → Table t → Table v →
+  ((k : ℕ) → k < nr → In t (after k) × Twin t v f (after k) (r k)) → x < 3 + 2 * nr →
+  pair h n ≡ tpair r x →
+  (1 ≤ x → Narrow u g (pair w n) (lit after x) × Under u care is g) →
+  Slot t u v f w h care is n
+slot-of t u v f w h care is n after r nr zero g tt tv regs small same checked =
+  inl (ap (λ (p : settle-Pair). p.zero) same,ap (λ (p : settle-Pair). p.one) same)
+slot-of t u v f w h care is n after r nr (suc x) g tt tv regs small same checked =
+  let c = checked omega in
+  inr (lit after (suc x),lit r (suc x),g,
+    ap (λ (p : settle-Pair). p.zero) same,ap (λ (p : settle-Pair). p.one) same,
+    lit-in t after nr (suc x) tt (λ k lt. (regs k lt).0) omega small,
+    twin-lit t v f after r nr (suc x) tt tv (λ k lt. (regs k lt).1) omega small,c.0,c.1)
+
+-- ---- Growing the table: what a loop over the nodes keeps
+
+pub narrow-ext : (t u : List Node) (g to : ℕ) (p : settle-Pair) → Ext t u →
+  In t g → In t to → In t p.zero → In t p.one → Narrow t g p to → Narrow u g p to
+narrow-ext t u g to p ext ig ito iz io nar env on =
+  let k = nar env (sym (ext.1 g ig env) ∙ on) in
+  (λ low. ext.1 to ito env ∙ k.0 (sym (ext.1 p.zero iz env) ∙ low),
+   λ high. ext.1 to ito env ∙ k.1 (sym (ext.1 p.one io env) ∙ high))
+
+pub under-ext : (t u : List Node) (care is g : ℕ) → Ext t u → In t care → In t is → In t g →
+  Under t care is g → Under u care is g
+under-ext t u care is g ext ic ii ig und env on at =
+  ext.1 g ig env ∙ und env (sym (ext.1 care ic env) ∙ on) (sym (ext.1 is ii env) ∙ at)

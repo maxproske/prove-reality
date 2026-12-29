@@ -1,0 +1,51 @@
+-- The release inverter stays deasserted throughout any settled
+-- prefix. Input-latch substitutions leave both reset sites untouched.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, false, not, refl, inl, inr, ◌≡◌, ◌⊎◌, ◌+◌, ◌-◌, ◌≤◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.KeeperCore use isolated
+from Rattle.dragster.crate.proofs.CpuKeeperTest use held
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.ReleaseClock use effective, recognized
+from Rattle.dragster.crate.proofs.CpuSupply use Connected
+from Rattle.dragster.crate.proofs.CpuBoot use Active
+from Rattle.dragster.crate.proofs.CpuRise use edge, near
+from Rattle.dragster.crate.proofs.CpuResetLine use Clear, Row, start, carry
+from Rattle.dragster.crate.proofs.CpuPoutRun use Edges, Prefix, extract
+
+pub all : (p : Pads) (k t : ℕ) → Clear (p (t + 35)) →
+  ((j : ℕ) → t + 36 ≤ j → j ≤ k → Row (p (j - 1)) (p j)) →
+  t + 35 ≤ k → Clear (p k)
+all p zero t first rows le = absurd (omega only le)
+all p (suc k) t first rows le =
+  let split : (suc k ≡ t + 35) ⊎ (t + 35 ≤ k) = omega only le in
+  elim split [
+    inl eq ↦ subst Clear (ap p (sym eq)) first
+  | inr next ↦
+      let prev = all p k t first (λ j lo hi. rows j lo (omega only hi)) next in
+      let h = rows (suc k) (omega only next) omega in
+      carry (p k) (p (suc k))
+        (subst (λ v. Row v (p (suc k))) (ap p omega) h) prev ]
+
+pub clear : (b p : Pads) (r k : ℕ) →
+  let t = effective p r in threshold b ≤ r → Connected b p r →
+  Active p t (edge r (recognized p r)) → Edges p t k → t + 35 ≤ k → Clear (p k)
+clear b p r k le mounted h edges ge =
+  let t = effective p r in let bound = (near r (recognized p r)).0 in
+  let line = mounted.0.3 in
+  let initial = start b p r t (recognized p r) le bound mounted.2 mounted.3 line h in
+  all p k t initial (λ j lo hi.
+    let v = p (j - 1) in let w = p j in let a = edges j lo hi in let pins = mounted.3 j in
+    ((mounted.1 j).0,line j (omega only lo) ∙ (grind only (lo,bound)),
+     pins.2 ∙ ap not (sym pins.1),
+     (λ shut. isolated v w 1395 (a 1395 refl).0 refl refl refl refl (grind_qf only shut),
+      λ arm off. held v w 854 (switches 854).3 (a 854 refl).1 (grind_qf only (arm,off)) ∙ arm.0))) ge
+
+pub off : (b p : Pads) (r k : ℕ) →
+  let t = effective p r in threshold b ≤ r → Connected b p r →
+  Active p t (edge r (recognized p r)) → Prefix p r k → t + 35 ≤ k → p k 67 ≡ false
+off b p r k le mounted h prefix ge =
+  (clear b p r k le mounted h (extract b p r k mounted prefix).0 ge).2

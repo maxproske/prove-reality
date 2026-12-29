@@ -1,0 +1,58 @@
+-- Removing a nonconducting channel leaves every reachable predicate
+-- unchanged. This covers charge disagreement, both rails, heavy-line
+-- requests and their vetoes with one path argument.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, eqb, cond, not, ◌≡◌, ◌&&◌, ◌||◌
+from std.Path use sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.unified.specs.Lemmas.EngineUnion use switches, bus
+from Rattle.engine.specs.Law use terminal, precharge
+from Rattle.dragster.crate.proofs.CpuSlice use view, Dark, channel, walk
+from Rattle.dragster.crate.proofs.CpuSheet use bounded, closed
+from Rattle.dragster.crate.proofs.CpuFlood use hit, witness, reaches
+from Rattle.dragster.crate.proofs.CpuResolve use choose, unequal
+from Rattle.dragster.crate.proofs.CpuGrant use net, grant, off
+
+equal : (a b : Bool) → (a ≡ true → b ≡ true) → (b ≡ true → a ≡ true) → a ≡ b
+equal a b left right = grind_qf only (left,right)
+
+pub hit-eq : (mask w : Wire) (i : ℕ) → Dark mask w → (f : Wire) →
+  hit (view switches mask) w f 1725 i ≡ hit switches w f 1725 i
+hit-eq mask w i dark f =
+  let b = view switches mask in
+  let same = λ (a j : ℕ). channel w mask j (switches a).0 false dark in
+  equal (hit b w f 1725 i) (hit switches w f 1725 i)
+    (λ h.
+      let t = witness b w f 1725 i h in
+      let path = walk b switches w i t.0 t.1.0 same t.1.1 in
+      reaches switches w f 1725 i bounded (t.0,(t.1.0,path),t.2))
+    (λ h.
+      let t = witness switches w f 1725 i h in
+      let path = walk switches b w i t.0 t.1.0 (λ a j. sym (same a j)) t.1.1 in
+      reaches b w f 1725 i (closed mask) (t.0,(t.1.0,path),t.2))
+
+pub choose-eq : (mask v w : Wire) (i : ℕ) (a : Bool) → Dark mask w →
+  choose (view switches mask) 1725 true v w i a ≡ choose switches 1725 true v w i a
+choose-eq mask v w i a dark k =
+  let rule = hit-eq mask w i dark in
+  cond (rule (eqb 558) k) false (cond (rule (λ j. (switches j).1) k) true
+    (cond (rule (unequal switches v true) k)
+      (cond (rule (unequal switches v false) k) a false) true))
+
+pub full : (mask v w : Wire) (i : ℕ) → Dark mask w →
+  grant (view switches mask) v w i ≡ grant switches v w i
+full mask v w i dark k =
+  let rule = hit-eq mask w i dark in
+  rule (λ j. bus j && precharge j) k &&
+    not (rule (λ j. not (terminal j) || (bus j && not ((switches j).2 && v j))) k)
+
+pub clock : (w : Wire) → w 943 ≡ false → Dark off w
+clock w lo i here = grind only (lo,here)
+
+pub grant-eq : (mask v w : Wire) (i : ℕ) → Dark mask w → w 943 ≡ false →
+  grant (view switches mask) v w i ≡ grant net v w i
+grant-eq mask v w i dark lo = full mask v w i dark ∙ sym (full off v w i (clock w lo))
+
+pub grant-low : (mask v w : Wire) (i : ℕ) → mask 943 ≡ true → Dark mask w →
+  grant (view switches mask) v w i ≡ grant net v w i
+grant-low mask v w i cut dark = grant-eq mask v w i dark (dark 943 cut)

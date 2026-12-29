@@ -1,0 +1,109 @@
+-- The aperture proof is used only through the last unconstrained
+-- sample. Neither reset ordering needs a future CPU transition here.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, not, eqb, refl, inl, inr,
+  ◌≡◌, ◌⊎◌, ◌-◌, ◌+◌, ◌≤◌, ◌<◌, ◌&&◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.FirstPower use Before, First
+from Rattle.dragster.crate.proofs.ResetSteps use Step, project
+from Rattle.dragster.crate.proofs.CpuConduction use Chip
+from Rattle.dragster.crate.proofs.CpuSilicon use switches
+from Rattle.dragster.crate.proofs.BoardNet use cut
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.ReleaseClock use
+  recognized, effective, moved, other, shifted, replace, Drive
+from Rattle.dragster.crate.proofs.ReleaseBoard use connected
+from Rattle.dragster.crate.proofs.ReleaseLatch use standard, prior, next, earlier, later
+from Rattle.dragster.crate.proofs.CpuRise use moment, edge
+from Rattle.dragster.crate.proofs.CpuSupply use Connected
+from Rattle.dragster.crate.proofs.CpuBoot use Active
+from Rattle.dragster.crate.proofs.CpuPoutOrigin use Origin, locate
+from Rattle.dragster.crate.proofs.CpuReset use Aligned, Through
+from Rattle.dragster.crate.proofs.Pick use either
+
+abbrev pub Early : Pads → ℕ → Type 0
+Early p t = (k : ℕ) → k < t + 36 → (j : ℕ) → 3 ≤ j → t + j ≤ k + 21 →
+  k + 16 ≤ t + j → Step j (p (k - 1)) (p k)
+
+abbrev pub Begun : Pads → ℕ → Type 0
+Begun p t = (o : ℕ) × (o + 16 ≤ t) × (t ≤ o + 21) × (c : Pads) × Aligned c ×
+  Through (t + 35 - o) c × ((i : ℕ) → 22 ≤ i → c i ≡ p (o + i))
+
+pub prefix : (p : Pads) (t o : ℕ) → o + 16 ≤ t → t ≤ o + 21 →
+  Early p t → Through (t + 35 - o) (cut p o)
+prefix p t o left right h i bounds =
+  let k = o + (i + 1) in
+  let low : 2 ≤ i = grind only bounds in
+  let high : i < t + 35 - o = grind only bounds in
+  let s = h k (omega only high) (i + 1) (omega only low)
+    (omega only right) (omega only left) in
+  subst (λ v. Step (i + 1) v (p k)) (ap p omega) s
+
+assemble : (p q : Pads) (t : ℕ) → Origin q t → Early q t →
+  ((i : ℕ) → t < i → q i ≡ p i) → Begun p t
+assemble p q t h law same =
+  let o = h.0 in
+  (o,h.1,h.2,cut q o,h.3,prefix q t o h.1 h.2 law,
+   λ i lo. same (o + i) (omega only (h.2,lo)))
+
+-- Moving the reset edge changes a single sample. Outside its two
+-- incident transitions the transport is the identity.
+pub transfer : (p : Pads) (t : ℕ) → 0 < t → recognized p (t + 1) ≡ true →
+  First p → Active p t (λ k. eqb k (t + 1)) → First (moved p t) × Early (moved p t) t
+transfer p t positive signal dc law =
+  let gate : (p t 943 && not (p t 710) && not (p (t + 1) 943) && p (t + 1) 854) ≡ true =
+    ap (λ u. p u 943 && not (p u 710) && not (p (t + 1) 943) && p (t + 1) 854) omega ∙ signal in
+  let on : (k : ℕ) → k ≡ t → p k 943 ≡ true = λ k eq. ap (λ i. p i 943) eq ∙ grind_qf only gate in
+  let off : (k : ℕ) → k ≡ t → p k 710 ≡ false = λ k eq. ap (λ i. p i 710) eq ∙ grind_qf only gate in
+  let sample : (k : ℕ) → k ≡ t + 1 → p k 854 ≡ true =
+    λ k eq. ap (λ i. p i 854) eq ∙ grind_qf only gate in
+  (λ k. let v = p (k - 1) in let w = p k in let h = dc k in
+    replace (Before k) p t k positive
+      (λ eq. prior k v w h (on k eq) (off k eq)) (λ eq. next k v w h (sample k eq)) (λ _. h),
+   λ k early j lo a b.
+     let v = p (k - 1) in let w = p k in
+     let bit = eqb k (t + 1) in let h = (law k early).1 j lo a b in
+     let full = λ (quiet : bit ≡ false). standard bit j v w quiet h in
+     replace (Step j) p t k positive
+       (λ eq. earlier j v w (full (grind only eq)) (on k eq) (off k eq))
+       (λ eq. later bit j v w (omega only (a,eq)) h (sample k eq)) full)
+
+pub start : (b p : Pads) (r : ℕ) → threshold b ≤ r → Connected b p r →
+  Active p (effective p r) (edge r (recognized p r)) → Begun p (effective p r)
+start b p r le mounted h =
+  let t = r - 1 in let pos : 2 < r = omega only le in
+  let net = mounted.0 in
+  let P = λ (y : Bool). Active p (moment r y) (edge r y) in
+  let Q = λ (y : Bool). Begun p (moment r y) in
+  elim (either (recognized p r)) [
+    inl on ↦
+      let pulse = subst (Drive p) (omega only pos) net.3 in
+      let signal = ap (recognized p) (omega only pos) ∙ on in
+      let wiring = connected b p t (omega only pos) pulse signal net.2 in
+      let s = transfer p t (omega only pos) signal mounted.1 (subst P on h) in
+      let at = locate b (moved p t) t (omega only le) net.0 net.1 wiring
+        (shifted p t pulse) s.0 in
+      subst Q (sym on) (assemble p (moved p t) t at s.1 (λ i gt. other p t i (grind only gt)))
+  | inr off ↦
+      let at = locate b p r (omega only le) net.0 net.1 net.2 net.3 mounted.1 in
+      let law = subst P off h in
+      subst Q (sym off) (assemble p p r at (λ k small j lo a b.
+        standard false j (p (k - 1)) (p k) refl ((law k small).1 j lo a b)) (λ _ _. refl)) ]
+
+pub longer : (p c : Pads) (t o : ℕ) → o + 16 ≤ t → t ≤ o + 21 →
+  Through (t + 35 - o) c → ((i : ℕ) → 22 ≤ i → c i ≡ p (o + i)) →
+  ((k : ℕ) → t + 36 ≤ k → k ≤ o + 57 → Chip switches (p (k - 1)) (p k)) → Through 57 c
+longer p c t o left right h same steps i bounds =
+  let k = o + (i + 1) in
+  let hi : i < 57 = grind only bounds in
+  let split : (i < t + 35 - o) ⊎ (t + 36 ≤ k) = omega in
+  elim split [
+    inl early ↦ h i (grind only (bounds,early))
+  | inr next ↦
+      let lo : 22 ≤ i = omega only (left,next) in
+      let a : p (k - 1) ≡ c i = ap p omega ∙ sym (same i lo) in
+      let b : p k ≡ c (i + 1) = sym (same (i + 1) (omega only lo)) in
+      subst (Step (i + 1) (c i)) b
+        (subst (λ v. Step (i + 1) v (p k)) a
+          (project (i + 1) (p (k - 1)) (p k) (steps k next (omega only hi)))) ]

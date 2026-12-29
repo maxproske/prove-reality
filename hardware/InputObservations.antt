@@ -1,0 +1,129 @@
+-- What the detector sees at a CPU slot. All input read voltages
+-- can differ while the direction, address, readiness and written
+-- byte stay fixed. RAM is compared at each time, including stalls.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, true, false, cond, not, refl, inl, inr,
+  ◌≡◌, ◌+◌, ◌*◌, ◌-◌, ◌%◌, ◌&&◌, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.specs.Atari use written, in_ram
+from Rattle.dragster.crate.proofs.Processor use Pads, pin, Read
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Ready use pads, pad-byte
+from Rattle.dragster.crate.proofs.IoSelect use cell, ram, chips, address as split-address
+from Rattle.dragster.crate.proofs.SocketBus use Ram, memory
+from Rattle.dragster.crate.proofs.TimerWrites use reload, FirstAfter
+from Rattle.dragster.crate.proofs.Coupling use strobe
+from Rattle.dragster.crate.proofs.StripPins use
+  Marker, last-resp, setup-at, previous, source-slot, source-write, source-wait, detector
+from Rattle.dragster.crate.proofs.ColdRun use running
+from Rattle.dragster.crate.proofs.ReleaseHistory use vector-at
+from Rattle.dragster.crate.proofs.ColdOrigin use begin
+from Rattle.dragster.crate.proofs.FreeClock use origin
+from Rattle.dragster.crate.proofs.BoardNet use cut
+from Rattle.dragster.crate.proofs.InputPins use Same
+from Rattle.dragster.crate.proofs.InputBoard use address, value
+
+abbrev pub Visible : Pads → Pads → Type 0
+Visible p q = (i : ℕ) → let v = pin p i in let w = pin q i in
+  (v 1156 ≡ w 1156) × (v 89 ≡ w 89) × (pads v ≡ pads w) × (v 1156 ≡ false → pad-byte v ≡ pad-byte w)
+
+pub reverse : (p q : Pads) → Visible p q → Visible q p
+reverse p q h i =
+  let x = h i in (sym x.0,sym x.1,sym x.2,λ wr. sym (x.3 (x.0 ∙ wr)))
+
+pub visible : (p q : Pads) → Same p q → Visible p q
+visible p q h i =
+  let k = 6 * i + 3 in
+  (sym (h.0 k 1156 refl),sym (h.0 k 89 refl),sym (address p q h k),λ wr. sym (value p q h k (inl wr)))
+
+pub aligned : (tv p q : Pads) (n : ℕ) → Same p q →
+  Same (running (vector-at tv p n)) (running (vector-at tv q n))
+aligned tv p q n h =
+  let b = begin tv in let s = origin (cut tv b) in
+  let k = λ (i : ℕ). b + (s + (3 + (6 * n + (54 + (i + 9))))) in
+  (λ i. h.0 (k i),λ i. h.1 (k i))
+
+pub observed : (tv p q : Pads) (n : ℕ) → Same p q →
+  Visible (running (vector-at tv p n)) (running (vector-at tv q n))
+observed tv p q n h =
+  visible (running (vector-at tv p n)) (running (vector-at tv q n)) (aligned tv p q n h)
+
+reads : (p q : Pads) → Visible p q → (u k a : ℕ) → Read p u k a → Read q u k a
+reads p q h u k a hit =
+  let x = h (u + k + 1) in
+  (λ j lo. let v = h (u + j + 1) in
+     (sym v.0 ∙ (hit.0 j lo).0,sym v.1 ∙ (hit.0 j lo).1),
+   sym x.0 ∙ hit.1,sym x.1 ∙ hit.2,sym x.2 ∙ hit.3)
+
+pub marker : (p q : Pads) → Visible p q → (u k : ℕ) → Marker p u k → Marker q u k
+marker p q h u k hit =
+  let z = h u in let write = z.3 hit.0 in
+  (sym z.0 ∙ hit.0,sym z.2 ∙ hit.1,grind_qf only (write,hit.2),reads p q h u k 0x11DE hit.3)
+
+pub load : (p q : Pads) → Visible p q → (t : ℕ) → reload (pin p t) ≡ reload (pin q t)
+load p q h t =
+  let split : (pin p t 1156 ≡ true) ⊎ (pin p t 1156 ≡ false) = grind_qf in
+  elim split [
+    inl rd ↦ grind_qf only (rd,(h t).0)
+  | inr wr ↦ grind_qf only ((h t).0,(h t).2,(h t).3 wr) ]
+
+pub timer : (p q : Pads) → Visible p q → (k t : ℕ) → FirstAfter p k t → FirstAfter q k t
+timer p q h k t hit =
+  (hit.0,sym (load p q h t) ∙ hit.1,λ u lo high. hit.2 u lo (load p q h u ∙ high))
+
+pub ram-at : (p q : Pads) → Visible p q → (m : Ram) (t : ℕ) → memory p m t ≡ memory q m t
+ram-at p q h m zero = refl
+ram-at p q h m (suc t) =
+  let prior = ram-at p q h m t in
+  let x = h (t + 1) in let a = pin p (t + 1) in let b = pin q (t + 1) in
+  let next = λ (v : Wire) (ram0 : Ram). cond (not (v 1156) && ram v)
+    (written ram0 (cell v) (pad-byte v)) ram0 in
+  let split : (a 1156 ≡ true) ⊎ (a 1156 ≡ false) = grind_qf in
+  elim split [
+    inl rd ↦
+      let quiet : (v : Wire) (z : Ram) → v 1156 ≡ true → next v z ≡ z = λ v z on.
+        ap (λ d. cond d (written z (cell v) (pad-byte v)) z)
+          (let off : not (v 1156) && ram v ≡ false = grind_qf only on in off) in
+      quiet a (memory p m t) rd ∙ prior ∙ sym (quiet b (memory q m t) (sym x.0 ∙ rd))
+  | inr wr ↦
+      let select = sym (chips a).2 ∙ ap in_ram x.2 ∙ (chips b).2 in
+      let row = sym (split-address a).1 ∙ ap (λ z. z % 128) x.2 ∙ (split-address b).1 in
+      let update : next a (memory p m t) ≡ next b (memory p m t) =
+        grind_qf only (select,row,x.0,x.3 wr) in
+      update ∙ ap (next b) prior ]
+
+resp : (p q : Pads) → Visible p q → (n : ℕ) → last-resp p n ≡ last-resp q n
+unfolding last-resp
+resp p q h zero = refl
+resp p q h (suc n) =
+  let x = h (suc n) in
+  let same : strobe 16 (pin p (suc n)) ≡ strobe 16 (pin q (suc n)) = grind_qf only (x.0,x.2) in
+  ap (λ b. cond b (suc n) (last-resp p n)) same ∙
+    ap (λ j. cond (strobe 16 (pin q (suc n))) (suc n) j) (resp p q h n)
+
+pub setup : (p q : Pads) → Visible p q → (o : ℕ) → setup-at p o ≡ setup-at q o
+setup p q h o = ap (λ i. i - 28) (resp p q h o)
+
+prior : (p q : Pads) → Visible p q → (n : ℕ) → previous p n ≡ previous q n
+unfolding previous
+prior p q h zero = refl
+prior p q h (suc n) =
+  let x = h (suc n) in
+  let retry = λ (v : Wire). v 1156 && not (v 89) in
+  let same : retry (pin p (suc n)) ≡ retry (pin q (suc n)) = grind_qf only (x.0,x.1) in
+  ap (λ b. cond b (previous p n) (suc n)) same ∙
+    ap (λ j. cond (retry (pin q (suc n))) j (suc n)) (prior p q h n)
+
+pub source : (p q : Pads) → Visible p q → (n : ℕ) →
+  (source-write p n ≡ source-write q n) × (source-wait p n ≡ source-wait q n) ×
+  (detector p n ≡ detector q n)
+source p q h n =
+  let i = source-slot n in let u = source-write p n in
+  let eq = prior p q h i in
+  let x = h u in let v = h (i + 1) in
+  let same : pin q u ≡ pin q (source-write q n) = ap (pin q) eq in
+  let split : (pin p u 1156 ≡ true) ⊎ (pin p u 1156 ≡ false) = grind_qf in
+  (eq,ap (λ j. i - j) eq,elim split [
+     inl rd ↦ grind_qf only (rd,x.0,same)
+   | inr wr ↦ grind_qf only (x.0,x.2,x.3 wr,same,v.0,v.1,v.2) ])

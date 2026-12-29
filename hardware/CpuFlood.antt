@@ -1,0 +1,97 @@
+-- Propagate one predicate backwards over the conducting channels.
+-- A path in the specification can be arbitrarily long.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, true, false, cond, eqb, [], refl, ℕ, inl, inr,
+  ◌≡◌, ◌⊎◌, ◌≤◌, ◌∷◌, ◌&&◌, ◌||◌
+from std.Path use ap, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use Net, Edges, on, Walk, Joined
+from Rattle.dragster.crate.proofs.CpuClosure use Adds, Local, turn, stable
+
+abbrev some : Wire → Wire → Edges → Bool
+some w x [] = false
+some w x (e ∷ es) = (w e.0 && x e.1) || some w x es
+
+abbrev push : Net → Wire → Wire → Wire
+push b w x i = x i || some w x (b i).0
+
+abbrev pub Bounded : Net → ℕ → Type 0
+Bounded b n = (i : ℕ) → n ≤ i → (b i).0 ≡ []
+
+adds : (b : Net) (w x : Wire) → Adds x (push b w x)
+adds b w x i lit = grind_qf only lit
+
+local : (b : Net) (w : Wire) (n : ℕ) → Bounded b n → Local (push b w) n
+local b w n finite x = (adds b w x,λ i hi.
+  let dark : some w x (b i).0 ≡ false = ap (some w x) (finite i hi) in
+  grind_qf only dark)
+
+retain : (w : Wire) (j : ℕ) (es : Edges) (a : Bool) →
+  a ≡ true → on w j es a ≡ true
+retain w j [] a lit = lit
+retain w j (e ∷ es) a lit =
+  retain w j es (cond (eqb j e.1) (a || w e.0) a) (grind_qf only lit)
+
+yes : (w x : Wire) (es : Edges) → some w x es ≡ true →
+  (j : ℕ) × ((a : Bool) → on w j es a ≡ true) × (x j ≡ true)
+yes w x [] lit = absurd (grind_qf only lit)
+yes w x (e ∷ es) lit =
+  let cases : ((w e.0 ≡ true) × (x e.1 ≡ true)) ⊎ (some w x es ≡ true) =
+    grind_qf only lit in
+  elim cases [
+    inl here ↦ (e.1,λ a. retain w e.1 es (cond (eqb e.1 e.1) (a || w e.0) a)
+      (grind_qf only here.0),here.1)
+  | inr tail ↦ let y = yes w x es tail in
+      (y.0,λ a. y.1 (cond (eqb y.0 e.1) (a || w e.0) a),y.2) ]
+
+back : (w x : Wire) (j : ℕ) (es : Edges) (a : Bool) →
+  on w j es a ≡ true → x j ≡ true → (a ≡ true) ⊎ (some w x es ≡ true)
+back w x j [] a lit next = inl lit
+back w x j (e ∷ es) a lit next =
+  let step = back w x j es (cond (eqb j e.1) (a || w e.0) a) lit next in
+  grind_qf only (step,next)
+
+abbrev pub Target : Net → Wire → Wire → ℕ → Type 0
+Target b w f i = (j : ℕ) × Joined b w i j × (f j ≡ true)
+
+follows : (b : Net) (w f : Wire) (k i : ℕ) →
+  turn (push b w) f k i ≡ true → Target b w f i
+follows b w f zero i lit = (i,([],refl),lit)
+follows b w f (suc k) i lit =
+  let x = turn (push b w) f k in
+  let split : (x i ≡ true) ⊎ (some w x (b i).0 ≡ true) = grind_qf only lit in
+  elim split [
+    inl hit ↦ follows b w f k i hit
+  | inr away ↦
+      let e = yes w x (b i).0 away in
+      let tail = follows b w f k e.0 e.2 in
+      (tail.0,(e.0 ∷ tail.1.0,(e.1 false,tail.1.1)),tail.2) ]
+
+initial : (b : Net) (w f : Wire) (k j : ℕ) →
+  f j ≡ true → turn (push b w) f k j ≡ true
+initial b w f zero j lit = lit
+initial b w f (suc k) j lit =
+  adds b w (turn (push b w) f k) j (initial b w f k j lit)
+
+abbrev pub hit : Net → Wire → Wire → ℕ → Wire
+hit b w f n = turn (push b w) f (suc n)
+
+pub witness : (b : Net) (w f : Wire) (n i : ℕ) →
+  hit b w f n i ≡ true → Target b w f i
+witness b w f n i = follows b w f (suc n) i
+
+propagate : (b : Net) (w x : Wire) (i j : ℕ) (xs : List ℕ) →
+  x ≡ push b w x → Walk b w i j xs → x j ≡ true → x i ≡ true
+propagate b w x i j [] same path lit = ap x path ∙ lit
+propagate b w x i j (m ∷ ms) same path lit =
+  let tail = propagate b w x m j ms same path.1 lit in
+  let step = back w x m (b i).0 false path.0 tail in
+  let found : push b w x i ≡ true = grind_qf only step in
+  ap (λ z. z i) same ∙ found
+
+pub reaches : (b : Net) (w f : Wire) (n i : ℕ) →
+  Bounded b n → Target b w f i → hit b w f n i ≡ true
+reaches b w f n i bounds t =
+  propagate b w (hit b w f n) i t.0 t.1.0
+    (stable (push b w) f n (local b w n bounds)) t.1.1 (initial b w f (suc n) t.0 t.2)

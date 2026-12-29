@@ -1,0 +1,136 @@
+-- A0 and A4 connect directly to the SB buses during decimal correction.
+-- Their extra keeper can require the old voltage even on a two-node
+-- floating component. Check both SB components against the switch rows.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, false, cond, [], refl, inl, inr,
+  ◌≡◌, ◌∷◌, ◌&&◌, ◌⊎◌
+from std.Path use ap, sym, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use inside, leak
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.CpuHints use Site
+from Rattle.dragster.crate.proofs.CpuMonotone use Adds, safe, pick, decrease, saved
+from Rattle.dragster.crate.proofs.CpuSheet use bounded
+from Rattle.dragster.crate.proofs.CpuResolve use sound, retract
+from Rattle.dragster.crate.proofs.CpuKeeperTest use
+  keep, held, valid, Agree, supports, independent as stable
+from Rattle.dragster.crate.proofs.CpuLane use Dark
+from Rattle.dragster.crate.proofs.OverflowGate use Every, lookup
+
+abbrev controls : List ℕ → Wire → Wire
+controls gs w i = inside i gs && w i
+
+abbrev bit : ℕ → Wire → Wire → Wire → Bool
+bit i v x w = cond (keep v w i (switches i).3) (v i) (x i)
+
+abbrev pub choose : ℕ → List ℕ → Wire → Wire → Wire → Bool
+choose i gs v x w =
+  let u = controls gs w in pick true v u i (bit i v x u)
+
+pub independent : (i : ℕ) (gs : List ℕ) (v x w z : Wire) → Agree gs w z →
+  choose i gs v x w ≡ choose i gs v x z
+independent i gs v x w z h =
+  let eq : controls gs w ≡ controls gs z = fun_ext (λ j. grind_qf only (h j)) in
+  ap (λ a. pick true v a i (bit i v x a)) eq
+
+abbrev pub Direct : ℕ → ℕ → List ℕ → List ℕ → Type 0
+Direct i sb ns gs =
+  (inside i ns ≡ true) × (supports gs (switches i).3 ≡ true) × Every Dark [ i,sb ] ×
+  ((w : Wire) → w 943 ≡ false →
+    Adds ns w (controls gs w) × Adds ns (controls gs w) w) ×
+  ((v w : Wire) → w 943 ≡ false → keep v w i (switches i).3 ≡ true →
+    (leak switches w [ i ] [ i ] ≡ false) ⊎
+    (leak switches w [ i,sb ] [ i,sb ] ≡ false))
+
+agree : (gs : List ℕ) (w : Wire) → Agree gs (controls gs w) w
+agree gs w j has = grind_qf only has
+
+same : (a b : Bool) → (a ≡ true → b ≡ true) → (b ≡ true → a ≡ true) → a ≡ b
+same a b high low = grind_qf only (high,low)
+
+actual : (i sb : ℕ) (ns gs : List ℕ) → Direct i sb ns gs →
+  (v x w : Wire) → w 943 ≡ false →
+  choose i gs v x w ≡ pick true v w i (bit i v x w)
+actual i sb ns gs h v x w low =
+  let u = controls gs w in let old = bit i v x w in
+  let active = stable gs v u w i (switches i).3 h.1 (agree gs w) in
+  let charge : bit i v x u ≡ old = grind_qf only active in
+  let eq = h.3 w low in
+  ap (pick true v u i) charge ∙
+    same (pick true v u i old) (pick true v w i old)
+      (decrease ns w u i eq.0 h.0 true v old)
+      (decrease ns u w i eq.1 h.0 true v old)
+
+here : (i : ℕ) (tail : List ℕ) → inside i (i ∷ tail) ≡ true
+here i tail = grind_qf
+
+pub accept : (i sb : ℕ) (ns gs : List ℕ) → Direct i sb ns gs →
+  (v x w : Wire) → w 943 ≡ false → choose i gs v x w ≡ w i → Site v w i
+accept i sb ns gs h v x w low fixed =
+  let eq = sym fixed ∙ actual i sb ns gs h v x w low in
+  let saved-value : keep v w i (switches i).3 ≡ true → w i ≡ v i = λ hit.
+    let level : bit i v x w ≡ v i = grind_qf only hit in
+    let at : pick true v w i (v i) ≡ v i =
+      elim (h.4 v w low hit) [
+        inl one ↦ saved [ i ] v w i (here i []) one (lookup Dark [ i ] (h.2.0,refl))
+      | inr two ↦ saved [ i,sb ] v w i (here i [ sb ]) two (lookup Dark [ i,sb ] h.2) ] in
+    eq ∙ ap (pick true v w i) level ∙ at in
+  (sound switches 1725 true v w i (bit i v x w) bounded eq,
+   valid v w i (switches i).3 saved-value)
+
+pub fixed : (i sb : ℕ) (ns gs : List ℕ) → Direct i sb ns gs →
+  (v w : Wire) → w 943 ≡ false → Site v w i → choose i gs v w w ≡ w i
+fixed i sb ns gs h v w low old =
+  let init : bit i v w w ≡ w i = grind_qf only (held v w i (switches i).3 old.1) in
+  actual i sb ns gs h v w w low ∙ ap (pick true v w i) init ∙
+    sym (retract switches 1725 true v w i bounded old.0)
+
+abbrev pub deps0 : List ℕ
+deps0 = [ 5,31,41,48,116,129,140,217,229,247,283,325,394,414,418,437,438,534,549,654,710,741,780,801,859,863,874,898,943,984,987,1015,1025,1042,1060,1068,1108,1186,1227,1235,1263,1331,1468,1564,1698,1700 ]
+
+abbrev pub room0 : List ℕ
+room0 = [ 54,64,146,332,401,407,413,488,558,564,624,657,687,719,737,977,1108,1139,1167,1169,1216,1403,1597,1670,1722 ]
+
+pub direct0 : Direct 737 54 room0 deps0
+direct0 =
+  (refl,refl,((refl,refl),((refl,refl),refl)),
+   (λ w low.
+     let u = controls deps0 w in
+     (lookup (λ j. safe room0 w u (switches j).0 ≡ true) room0
+       (grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,
+         (grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,
+         (grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,
+         (grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,
+         (grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,refl))))))))))))))))))))))))),
+      lookup (λ j. safe room0 u w (switches j).0 ≡ true) room0
+       (grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,
+         (grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,
+         (grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,
+         (grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,
+         (grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,refl))))))))))))))))))))))))))),
+   λ v w low active. grind_qf only (low,active))
+
+abbrev pub deps4 : List ℕ
+deps4 = [ 39,41,48,129,140,203,247,283,325,414,437,438,485,534,549,556,565,654,710,741,801,820,859,863,874,892,898,943,984,1015,1042,1060,1068,1186,1235,1263,1331,1468,1471,1490,1516,1564,1603,1698,1700 ]
+
+abbrev pub room4 : List ℕ
+room4 = [ 3,27,85,208,436,478,558,606,657,658,727,892,900,948,989,1095,1119,1142,1160,1306,1344,1405,1437,1645,1702 ]
+
+pub direct4 : Direct 727 1405 room4 deps4
+direct4 =
+  (refl,refl,((refl,refl),((refl,refl),refl)),
+   (λ w low.
+     let u = controls deps4 w in
+     (lookup (λ j. safe room4 w u (switches j).0 ≡ true) room4
+       (grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,
+         (grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,
+         (grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,
+         (grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,
+         (grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,refl))))))))))))))))))))))))),
+      lookup (λ j. safe room4 u w (switches j).0 ≡ true) room4
+       (grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,
+         (grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,
+         (grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,
+         (grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,
+         (grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,(grind_qf only low,refl))))))))))))))))))))))))))),
+   λ v w low active. grind_qf only (low,active))

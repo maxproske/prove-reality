@@ -1,0 +1,211 @@
+-- Locate the boundary of an actual picture in an arbitrary prefix of
+-- the continuous console run. No progress assumption on the timer.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  List, cond, true, inl, inr, refl, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from native.List use get_or-replicate, length-replicate
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.types use frame-Input as Input, Kept, Lost
+from Rattle.dragster.specs.Abstract use Agrees
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Bound use TOP, DRAWN, Bound, Lift, Draws, Wired, vector, machine, ran
+from Rattle.dragster.specs.BeamTime use retrace, passage
+from Rattle.dragster.specs.Position use Initialized
+from Rattle.dragster.specs.Scope use RasterSafe
+from Rattle.dragster.specs.Frame use frame, power_on, view
+from Rattle.dragster.specs.Rules use Fastest
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus, device, wiring
+from Rattle.dragster.crate.proofs.Bound use join, power, slow
+from Rattle.dragster.crate.proofs.Kept use kept-tidy
+from Rattle.dragster.crate.proofs.Console use replay-all
+from Rattle.dragster.crate.proofs.Position use after-reset
+from Rattle.dragster.crate.proofs.Provenance use last
+from Rattle.dragster.crate.proofs.VerticalFlow use path
+
+-- Between two visits to TOP there is a completed draw with the same
+-- game state. If the visits are consecutive their game states differ
+-- by precisely a frame with a single input for both cars.
+pub section : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Fastest 167 → Lift rom → Draws rom → c.pc ≡ vector rom → Wired c →
+  (j k : ℕ) →
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  let pc = λ (i : ℕ). (r i).0.pc in
+  let g = λ (i : ℕ). view (r i).1.ram in
+  j < k → pc j ≡ TOP → pc k ≡ TOP →
+  (m : ℕ) × (j < m) × (m < k) × (pc m ≡ DRAWN) × (g m ≡ g j)
+    × (((i : ℕ) → j < i → i < k → pc i ≢ TOP) →
+       (input : Input) × (g k ≡ frame (g j) input))
+section rom keys c d fastest lift draws reset wired j k lt start end =
+  let along = replay-all Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) k c d in
+  let world = along.0 in
+  let b : Atari = record { ram = d.ram; heard = 0 } in
+  let r = λ (i : ℕ). ran rom world i c b in
+  let a = r j in
+  let here = power (slow fastest) rom lift world d.ram c reset wired j in
+  let first = along.1 j (omega only lt) in
+  let at = here.2 (ap (λ z. z.pc) first.0 ∙ start) in
+  let split = join Atari (machine rom world) j (k - j) k c b (omega only lt) here.0 in
+  let last-top : (r k).0.pc ≡ TOP = ap (λ z. z.pc) (along.1 k omega).0 ∙ end in
+  let final = sym (ap (λ z. z.pc) split.0) ∙ last-top in
+  elim (draws world a.0 a.1 at.0 (k - j)) [
+    inl empty ↦ absurd (omega only (empty,lt))
+  | inr (inl middle) ↦ absurd (middle.0.2 final)
+  | inr (inr found) ↦
+      let m = j + found.0 in
+      let sum = join Atari (machine rom world) j found.0 m c b refl here.0 in
+      let hit : (r m).0.pc ≡ DRAWN = ap (λ z. z.pc) sum.0 ∙ found.5.0.0 in
+      let short : m < k = grind only (lt,found.2,hit,last-top) in
+      let same = along.1 m (omega only short) in
+      (m, omega only found.1, short, sym (ap (λ z. z.pc) same.0) ∙ hit,
+       sym (ap view same.1) ∙ ap (λ z. view z.ram) sum.1 ∙ found.5.1 ∙ ap view first.1,
+       λ adjacent.
+       elim (lift.1 world a.0 a.1 at.0 (kept-tidy (view a.1.ram) at.2) (k - j)) [
+         inl empty ↦ absurd (omega only (empty,lt))
+       | inr (inl middle) ↦ absurd (middle.2 final)
+       | inr (inr next) ↦
+           let i = j + next.0 in
+           let before : i ≤ k = omega only (lt,next.2) in
+           let pair = join Atari (machine rom world) j next.0 i c b refl here.0 in
+           let top = sym (ap (λ z. z.pc) (along.1 i before).0)
+             ∙ ap (λ z. z.pc) pair.0 ∙ next.5.0.0 in
+           let same : k ≡ i = grind only (before,top,adjacent i (omega only next.1)) in
+           let input = next.5.1.0 in
+           (input, sym (ap view (along.1 k omega).1) ∙ ap (λ u. view (r u).1.ram) same
+            ∙ ap (λ z. view z.ram) pair.1 ∙ next.5.1.1
+            ∙ ap (λ ram. frame (view ram) input) first.1)
+       ])
+  ]
+
+-- A final draw can be followed by an infinite poll. Its game state
+-- still agrees with the previous TOP, without a future TOP witness.
+pub preserved : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Fastest 167 → Lift rom → Draws rom → c.pc ≡ vector rom → Wired c →
+  (j m : ℕ) →
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  let pc = λ (i : ℕ). (r i).0.pc in
+  j ≤ m → pc j ≡ TOP → pc m ≡ DRAWN →
+  ((i : ℕ) → j ≤ i → pc i ≡ DRAWN → m ≤ i) →
+  view (r m).1.ram ≡ view (r j).1.ram
+preserved rom keys c d fastest lift draws reset wired j m le top end first =
+  let along = replay-all Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) m c d in
+  let world = along.0 in
+  let b : Atari = record { ram = d.ram; heard = 0 } in
+  let r = λ (i : ℕ). ran rom world i c b in
+  let a = r j in
+  let here = power (slow fastest) rom lift world d.ram c reset wired j in
+  let start = along.1 j le in
+  let at = here.2 (ap (λ z. z.pc) start.0 ∙ top) in
+  let split = join Atari (machine rom world) j (m - j) m c b (omega only le) here.0 in
+  let done = along.1 m omega in
+  let actual = sym (ap (λ z. z.pc) split.0) ∙ ap (λ z. z.pc) done.0 ∙ end in
+  elim (draws world a.0 a.1 at.0 (m - j)) [
+    inl empty ↦ absurd (grind only (le,empty,top,end))
+  | inr (inl middle) ↦ absurd (middle.1 actual)
+  | inr (inr found) ↦
+      let i = j + found.0 in
+      let sum = join Atari (machine rom world) j found.0 i c b refl here.0 in
+      let before : i ≤ m = omega only (le,found.2) in
+      let hit = sym (ap (λ z. z.pc) (along.1 i before).0)
+        ∙ ap (λ z. z.pc) sum.0 ∙ found.5.0.0 in
+      let same : m ≡ i = omega only (first i omega hit,before) in
+      sym (ap view done.1) ∙ ap (λ u. view (r u).1.ram) same
+        ∙ ap (λ z. view z.ram) sum.1 ∙ found.5.1 ∙ ap view start.1
+  ]
+
+-- A bounded check on the ROM boot path, independent of the controller
+-- or the power-on RAM. The first picture is reached unconditionally.
+pub opening : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Fastest 167 → Lift rom → Draws rom → Initialized rom → c.pc ≡ vector rom → Wired c →
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  let pc = λ (i : ℕ). (r i).0.pc in
+  (pc 1183 ≡ TOP) × (view (r 1183).1.ram ≡ power_on)
+    × ((i : ℕ) → pc i ≡ TOP → 1183 ≤ i)
+    × ((i : ℕ) → pc i ≡ DRAWN → 1183 < i)
+opening rom keys c d fastest lift draws init reset wired =
+  let along = replay-all Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys) 1183 c d in
+  let b : Atari = record { ram = d.ram; heard = 0 } in
+  let ok = init.1 along.0 c b
+    (reset, tt, tt, tt, tt, tt, tt, tt, tt, tt, wired.0, wired.1, wired.2, wired.3)
+    (length-replicate 128 Kept, λ j small. subst (λ cell. Agrees cell (b.ram j) (b.ram j))
+      (sym (get_or-replicate Kept Lost 128 small)) refl) in
+  let pc = λ (i : ℕ). (run Machine (bus rom keys) i c d).0.pc in
+  let came = ok.1.0 ∙ init.2.0 refl in
+  let top : pc 1183 ≡ TOP = sym (ap (λ z. z.pc) (along.1 1183 omega).0) ∙ came in
+  let later : (i : ℕ) → pc i ≡ DRAWN → 1183 < i =
+    λ i hit.
+      let cases : (1183 < i) ⊎ (i ≤ 1183) = omega in
+      elim cases [
+        inl after ↦ after
+      | inr earlier ↦
+          let bound = ok.3 i (ap (λ z. z.pc) (along.1 i earlier).0 ∙ hit) in
+          let eq : 1183 ≡ i = omega only (bound,earlier) in
+          absurd (omega only (sym top ∙ ap pc eq ∙ hit))
+      ] in
+  let first : (i : ℕ) → pc i ≡ TOP → 1183 ≤ i =
+    λ i at.
+      let cases : (1183 ≤ i) ⊎ (i < 1183) = omega in
+      elim cases [
+        inl after ↦ after
+      | inr earlier ↦
+          let mid = section rom keys c d fastest lift draws reset wired i 1183 earlier at top in
+          absurd (omega only (mid.2,later mid.0 mid.3))
+      ] in
+  elim (lift.0 along.0 d.ram c reset wired 1183) [
+    inl between ↦ absurd (between.2 came)
+  | inr reached ↦
+      let now = along.1 reached.0 reached.2 in
+      let at = sym (ap (λ z. z.pc) now.0) ∙ reached.5.0.0 in
+      let eq : 1183 ≡ reached.0 = omega only (reached.2,first reached.0 at) in
+      (top,ap (λ i. view (run Machine (bus rom keys) i c d).1.ram) eq
+        ∙ sym (ap view now.1) ∙ reached.5.1,first,later)
+  ]
+
+-- At any point inside vertical retrace, work backwards to the entry
+-- edge. The last point outside the region exists even during a poll
+-- that has no exit. The edge check fixes the first instruction.
+entry : (pc : ℕ → ℕ) → pc 273 ≡ 0xF008 →
+  ((i : ℕ) → 273 ≤ i → passage (pc i) (pc (suc i)) ≡ true) →
+  (i : ℕ) → 273 ≤ i → retrace (pc i) ≡ true →
+  (n : ℕ) × (273 < n) × (n ≤ i) × (pc n ≡ DRAWN) ×
+    ((k : ℕ) → n ≤ k → k ≤ i → retrace (pc k) ≡ true)
+entry pc start edges i late inside =
+  let flag = λ (k : ℕ). cond (retrace (pc k)) 1 0 in
+  let outside : flag 273 ≡ 0 = grind only start in
+  let q = last flag 0 273 i late outside in
+  let past = q.3 273 late outside in
+  let small : q.0 < i = grind only (q.1,q.2,inside) in
+  let all : (k : ℕ) → suc q.0 ≤ k → k ≤ i → retrace (pc k) ≡ true =
+    λ k lo hi. grind only (lo,q.3 k hi) in
+  let hit : pc (suc q.0) ≡ DRAWN =
+    grind only (q.2,all (suc q.0) omega (omega only small),edges q.0 past) in
+  (suc q.0,omega only past,omega only small,hit,all)
+
+-- This interval extends up to the observed retrace instruction.
+-- In particular its TOP is the latest TOP through the observation,
+-- not just the latest TOP through a supplied drawing endpoint.
+abbrev pub Interval : (ℕ → ℕ) → ℕ → Type 0
+Interval pc i =
+  (j : ℕ) × (n : ℕ) × (1183 ≤ j) × (j < n) × (n ≤ i)
+    × (pc j ≡ TOP) × (pc n ≡ DRAWN)
+    × ((k : ℕ) → k ≤ i → pc k ≡ TOP → k ≤ j)
+    × ((k : ℕ) → n ≤ k → k ≤ i → retrace (pc k) ≡ true)
+
+pub retracing : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) →
+  Bound rom → Fastest 167 → Lift rom → Draws rom → Initialized rom →
+  RasterSafe rom → c.pc ≡ vector rom → Wired c →
+  (i : ℕ) → let pc = λ (k : ℕ). (run Machine (bus rom keys) k c d).0.pc in
+  273 ≤ i → retrace (pc i) ≡ true → Interval pc i
+retracing rom keys c d bound fastest lift draws init graph reset wired i late inside =
+  let pc = λ (k : ℕ). (run Machine (bus rom keys) k c d).0.pc in
+  let valid = path rom keys c d bound reset wired init graph in
+  let start = after-reset Machine rom (device rom keys) (λ z. z.ram) (wiring rom keys)
+    init bound d c reset wired in
+  let on = entry pc start.0 (λ k lo. (valid k lo).1) i late inside in
+  let begin = opening rom keys c d fastest lift draws init reset wired in
+  let lo : 1183 ≤ on.0 = omega only (begin.3 on.0 on.3) in
+  let top = last pc TOP 1183 on.0 lo begin.0 in
+  let lt : top.0 < on.0 = grind only (top.1,top.2,on.3) in
+  (top.0,on.0,top.3 1183 lo begin.0,lt,on.2,top.2,on.3,
+   λ k hi at. top.3 k (grind only (on.4 k,at,hi)) at,on.4)

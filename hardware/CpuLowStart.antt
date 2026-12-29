@@ -1,0 +1,221 @@
+-- The indicated early storage nodes all have an active channel at
+-- 710 high. Only the requested keeper clauses and the asserted-reset
+-- memory at 1036 remain. Use the original silicon keeper list.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, false, not, eqb, ltb, cond, [], refl, inl, inr,
+  ◌≡◌, ◌∷◌, ◌&&◌, ◌||◌, ◌⊎◌, ◌<◌, ◌≤◌, ◌+◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  Chip, Row, inside, Keeps, live, escape
+from Rattle.physical.specs.Lemmas.CpuSilicon use switches as raw
+from Rattle.dragster.crate.proofs.OverflowNet use empty
+from Rattle.dragster.crate.proofs.OverflowGate use Every, lookup
+from Rattle.dragster.crate.proofs.CpuAperture use keepers
+from Rattle.dragster.crate.proofs.CpuKeeperTest use keep, held, valid
+from Rattle.dragster.crate.proofs.CpuHighWindow use
+  guards, cells, cover, elapsed, want, ask, sample
+from Rattle.dragster.crate.proofs.CpuHighStart use Start
+from Rattle.dragster.crate.proofs.CpuLowPlain use Isolated, Record
+from Rattle.dragster.crate.proofs.CpuLow use Phase
+
+abbrev reset : ℕ → Wire → Bool
+reset k w = ltb 1 k && not (w 159)
+
+abbrev need : Bool → ℕ → ℕ → Wire → Wire
+need rise t k w i =
+  (want keepers (elapsed t k) i && not (rise && eqb i 854)) ||
+    (eqb i 854 && reset k w)
+
+abbrev same : Bool → Bool → Bool
+same a b = cond a b (not b)
+
+abbrev check : Wire → Wire → Wire → List ℕ → Bool
+check request v w [] = true
+check request v w (i ∷ xs) =
+  (not (request i && keep v w i (raw i).3) || same (w i) (v i)) && check request v w xs
+
+abbrev pub test : Bool → ℕ → ℕ → Wire → Wire → Bool
+test rise t k v w = (not (reset k w) || same (w 1036) (v 1036)) &&
+  check (need rise t k w) v w guards
+
+abbrev Preserved : Wire → Wire → Wire → ℕ → Type 0
+Preserved request v w i = request i ≡ true → Keeps v w i (raw i).3
+
+abbrev pub Safe : Bool → ℕ → ℕ → Wire → Wire → Type 0
+Safe rise t k v w =
+  (reset k w ≡ true → w 1036 ≡ v 1036) ×
+  ((i : ℕ) → inside i guards ≡ true → Preserved (need rise t k w) v w i)
+
+verify : (request v w : Wire) (xs : List ℕ) →
+  check request v w xs ≡ true → Every (Preserved request v w) xs
+verify request v w [] ok = refl
+verify request v w (i ∷ xs) ok =
+  ((λ asked. valid v w i (raw i).3 (λ hit. grind_qf only (ok,asked,hit))),
+   verify request v w xs (grind_qf only ok))
+
+certify : (request v w : Wire) (xs : List ℕ) →
+  ((i : ℕ) → inside i xs ≡ true → Preserved request v w i) → check request v w xs ≡ true
+certify request v w [] h = refl
+certify request v w (i ∷ xs) h =
+  let head : request i ≡ true → keep v w i (raw i).3 ≡ true → w i ≡ v i = λ asked.
+    held v w i (raw i).3 (h i (grind_qf) asked) in
+  let tail = certify request v w xs (λ j has. h j (grind_qf only has)) in
+  grind_qf only (head,tail)
+
+pair : (a b c d : Bool) → (not a || same b c) && d ≡ true →
+  (a ≡ true → b ≡ c) × (d ≡ true)
+pair a b c d h = grind_qf only h
+
+join : (a b c d : Bool) → (a ≡ true → b ≡ c) → d ≡ true → (not a || same b c) && d ≡ true
+join a b c d law ok = grind_qf only (law,ok)
+
+pub verified : (rise : Bool) (t k : ℕ) (v w : Wire) →
+  test rise t k v w ≡ true → Safe rise t k v w
+verified rise t k v w h =
+  let req = need rise t k w in
+  let both = pair (reset k w) (w 1036) (v 1036) (check req v w guards) h in
+  (both.0,lookup (Preserved req v w) guards (verify req v w guards both.1))
+
+pub original : (rise : Bool) (t k : ℕ) (v w : Wire) → Phase w →
+  Start rise t k v w → test rise t k v w ≡ true
+original rise t k v w clk old =
+  let req = need rise t k w in
+  let pin = λ (enabled : reset k w ≡ true).
+    old.0.1 (grind_qf only enabled) (grind_qf only enabled) in
+  let charge : reset k w ≡ true → w 1036 ≡ v 1036 =
+    λ hit. (pin hit).1 (grind_qf only clk.0) in
+  let scheduled : (i : ℕ) → inside i guards ≡ true → Preserved req v w i = λ i _ hit.
+    let cases : ((want keepers (elapsed t k) i ≡ true) × ((rise && eqb i 854) ≡ false)) ⊎
+        ((i ≡ 854) × (reset k w ≡ true)) = grind_qf only hit in
+    elim cases [
+      inl exam ↦ let at = sample keepers t k i exam.0 in
+        (old.1 at.0 at.1 at.2 at.3).2 i at.4 exam.1
+    | inr take ↦ subst (λ j. Keeps v w j (raw j).3) (sym take.0) (pin take.1).3 ] in
+  join (reset k w) (w 1036) (v 1036) (check req v w guards)
+    charge (certify req v w guards scheduled)
+
+connected : (w : Wire) → w 710 ≡ true →
+  (i : ℕ) → inside i cells ≡ true → escape w [] (raw i).0 ≡ true
+connected w on = lookup (λ i. escape w [] (raw i).0 ≡ true) cells
+  (grind_qf only on,
+  (grind_qf only on,
+  (grind_qf only on,
+  (grind_qf only on,
+  (grind_qf only on,
+  (grind_qf only on,
+  (grind_qf only on,
+  (grind_qf only on,
+  (grind_qf only on,
+  (grind_qf only on,
+  (grind_qf only on,
+  (grind_qf only on,
+  (grind_qf only on,
+  (grind_qf only on,
+  (grind_qf only on,
+  (grind_qf only on,
+  (grind_qf only on,
+  (grind_qf only on,
+  (grind_qf only on,
+  (grind_qf only on,
+  (grind_qf only on,
+  (grind_qf only on,
+  (grind_qf only on,
+  (grind_qf only on,
+  (grind_qf only on,
+  refl)))))))))))))))))))))))))
+
+pub produce : (rise : Bool) (t k : ℕ) (v w : Wire) → k < t + 36 →
+  Phase w → Chip raw w w → Safe rise t k v w → Start rise t k v w
+produce rise t k v w bound clk dc safe =
+  ((dc,λ later asserted.
+    let pin : reset k w ≡ true = grind_qf only (later,asserted) in
+    (λ shut. absurd (grind_qf only (clk.1,shut)),
+     λ _. safe.0 pin,
+     λ shut. absurd (grind_qf only (clk.1,shut)),
+     safe.1 854 refl (grind_qf only pin))),
+   λ j lo left right.
+     let hi : j < 57 = omega only (bound,left) in
+     (dc,
+      λ i hit alive _ _ _ shut.
+        let range : (i < 1725) ⊎ (1725 ≤ i) = omega in
+        elim range [
+          inl small ↦
+            let open_ = connected w clk.1 i ((cover j i lo hi small).0 hit) in
+            absurd (grind_qf only (open_,shut))
+        | inr large ↦
+            let stop = ap (λ (s : Row). live s.0) (empty i large) in
+            absurd (grind_qf only (stop,alive)) ],
+      λ i hit allowed.
+        let range : (i < 1725) ⊎ (1725 ≤ i) = omega in
+        elim range [
+          inl small ↦ safe.1 i ((cover j i lo hi small).1 hit)
+            (grind_qf only (ask keepers t k i j lo left right hit,allowed))
+        | inr large ↦ subst (λ (s : Row). Keeps v w i s.3) (sym (empty i large)) refl ],
+      λ impossible. absurd (omega only (hi,impossible))))
+
+-- If the original selection fails one of the current tests, seed
+-- these sites with their previous levels. Driven sites still obey
+-- their gates. The only nontrivial latch drive is 1132.
+abbrev pub backup : Wire → Wire → Wire
+backup v x i = cond (inside i guards) (v i) (x i)
+
+pub pins : (v x : Wire) (i : ℕ) → live (raw i).0 ≡ false → backup v x i ≡ x i
+pins v x i free =
+  let active : Every (λ j. live (raw j).0 ≡ true) guards =
+    (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+    (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+    (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+    (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,refl)))))))))))))))))))))))))))))))) in
+  let law = lookup (λ j. live (raw j).0 ≡ true) guards active i in
+  grind_qf only (law,free)
+
+abbrev Link : Wire → Wire → ℕ → Type 0
+Link v w i =
+  Phase w → Isolated v w i → w 854 ≡ v 854 →
+  w 1132 ≡ (not (w 1382) && (w 1036 || v 1132)) → Keeps v w i (raw i).3
+
+links : (v w : Wire) → Every (Link v w) guards
+links v w =
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ _ _ pin _. grind_qf only pin),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ _ _ _ latch. grind_qf only latch),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  ((λ clk idle _ _. grind_qf only (clk.0,clk.1,idle)),
+  refl))))))))))))))))))))))))))))))))
+
+pub safe : (rise : Bool) (t k : ℕ) (v x w : Wire) →
+  Record (backup v x) w → Safe rise t k v w
+safe rise t k v x w result =
+  let remembered : (i : ℕ) → inside i guards ≡ true → Isolated v w i = λ i has shut.
+    result.3 i has shut ∙ (grind_qf only has) in
+  let link = lookup (Link v w) guards (links v w) in
+  (λ _. remembered 1036 refl (grind_qf only result.0.0),
+   λ i has _. link i has result.0 (remembered i has) result.1 result.2)

@@ -1,0 +1,221 @@
+-- A priority grant requires a reachable precharged heavy line.
+-- Any nonterminal or any heavy line without prior high charge vetoes it.
+-- Both tests use the very same conducting channels as the DC evaluator.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, [], ◌∷◌, true, false, not, eqb, refl, cond,
+  ◌≡◌, ◌≤◌, ◌||◌, ◌&&◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  Net, Joined, Low, High, live, inside, escape, singleton
+from Rattle.unified.specs.Lemmas.EngineUnion use switches, bus
+from Rattle.engine.specs.Law use precharge, terminal
+from Rattle.dragster.crate.proofs.CpuFlood use Bounded, hit, witness, reaches
+from Rattle.dragster.crate.proofs.CpuRank use Order, Ground, Agree, identical
+from Rattle.dragster.crate.proofs.CpuResolve use choose, discharge, supply, unequal, mixed
+from Rattle.dragster.crate.proofs.CpuSlice use view, Dark, channel, walk
+from Rattle.dragster.crate.proofs.CpuSheet use closed
+from Rattle.dragster.crate.proofs.KeeperCore use Dc
+from Rattle.dragster.crate.proofs.OverflowGate use lookup
+from Rattle.dragster.crate.proofs.PrechargePhase use Sharing
+from Rattle.dragster.crate.proofs.PrechargeLoads use Loads, recover
+
+abbrev pub off : Wire
+off i = inside i [ 943 ]
+
+abbrev pub net : Net
+net = view switches off
+
+abbrev request : Wire
+request i = bus i && precharge i
+
+abbrev veto : Net → Wire → Wire
+veto b v i = not (terminal i) || (bus i && not ((b i).2 && v i))
+
+abbrev pub grant : Net → Wire → Wire → Wire
+grant b v w i = hit b w request 1725 i && not (hit b w (veto b v) 1725 i)
+
+pub independent : (b : Net) (r d : Order) (k : ℕ) (v w z : Wire) (i : ℕ) →
+  Bounded b 1725 → Ground b r d → Agree r k w z → d i ≤ k →
+  grant b v w i ≡ grant b v z i
+independent b r d k v w z i fin law same le =
+  let rule = λ (f : Wire). identical b 1725 r d k w z f i fin law same le in
+  grind_qf only (rule request,rule (veto b v))
+
+abbrev pub Reach : Net → Wire → ℕ → Type 0
+Reach b w i =
+  (m : ℕ) × Joined b w i m × (bus m ≡ true) × (precharge m ≡ true)
+
+parts : (a b : Bool) → (a && not b) ≡ true → (a ≡ true) × (b ≡ false)
+parts a b h = grind_qf only h
+
+absent : (a : Bool) → (a ≡ true → ⊥) → a ≡ false
+absent a h = grind_qf only h
+
+vetoed : (a b : Bool) → (a ≡ true → b ≡ true) → b ≡ false → a ≡ false
+vetoed a b bad h = grind_qf only (bad,h)
+
+ready : (a b c d f x : Bool) → a ≡ false → d ≡ true → f ≡ true →
+  cond a false (cond b true (cond c (cond d (f || x) false) true)) ≡ true
+ready a b c d f x low high yes-bit = grind_qf only (low,high,yes-bit)
+
+issued : (j : ℕ) → request j ≡ true → (bus j ≡ true) × (precharge j ≡ true)
+issued j h = grind_qf only h
+
+pub target : (b : Net) (v w : Wire) (i : ℕ) → grant b v w i ≡ true → Reach b w i
+target b v w i h =
+  let p = parts (hit b w request 1725 i) (hit b w (veto b v) 1725 i) h in
+  let t = witness b w request 1725 i p.0 in
+  (t.0,t.1,(issued t.0 t.2).0,(issued t.0 t.2).1)
+
+pub region : (b : Net) (v w : Wire) (i : ℕ) → Bounded b 1725 → grant b v w i ≡ true →
+  (j : ℕ) → Joined b w i j →
+  (terminal j ≡ true) × (bus j ≡ true → ((b j).2 ≡ true) × (v j ≡ true))
+region b v w i fin h j path =
+  let bad : veto b v j ≡ true → hit b w (veto b v) 1725 i ≡ true =
+    λ fault. reaches b w (veto b v) 1725 i fin (j,path,fault) in
+  let p = parts (hit b w request 1725 i) (hit b w (veto b v) 1725 i) h in
+  let ok = vetoed (veto b v j) (hit b w (veto b v) 1725 i) bad p.1 in
+  (grind_qf only ok,λ big. grind_qf only (ok,big))
+
+pub terminal-at : (b : Net) (v w : Wire) (i : ℕ) → Bounded b 1725 →
+  grant b v w i ≡ true → terminal i ≡ true
+terminal-at b v w i fin h = (region b v w i fin h i ([],refl)).0
+
+-- One reachable charged terminal suffices to rule out unanimous low.
+-- Every reachable member being a terminal also excludes ground.
+pub strong : (b : Net) (v w : Wire) (i : ℕ) (x : Bool) → Bounded b 1725 →
+  w i ≡ choose b 1725 true v w i (grant b v w i || x) →
+  grant b v w i ≡ true → w i ≡ true
+strong b v w i x fin eq h =
+  let part = region b v w i fin h in
+  let a = target b v w i h in let old = (part a.0 a.1).1 a.2 in
+  let reject : discharge b 1725 w i ≡ true → ⊥ = λ low.
+    let hit = witness b w (eqb 558) 1725 i low in
+    let home : hit.0 ≡ 558 = grind only hit.2 in
+    let member = ap terminal (sym home) ∙ (part hit.0 hit.1).0 in
+    absurd (grind_qf only member) in
+  let rest = absent (discharge b 1725 w i) reject in
+  let high = reaches b w (unequal b v false) 1725 i fin
+    (a.0,a.1,grind_qf only (old.0,old.1)) in
+  eq ∙ ready (discharge b 1725 w i) (supply b 1725 w i)
+    (mixed b 1725 v w true i) (mixed b 1725 v w false i)
+    (grant b v w i) x rest high h
+
+pub force : (v w : Wire) (i : ℕ) (x : Bool) → w 943 ≡ false →
+  w i ≡ choose net 1725 true v w i (grant net v w i || x) →
+  grant net v w i ≡ true → w i ≡ true
+force v w i x _ = strong net v w i x (closed off)
+
+dark : (w : Wire) → w 943 ≡ false → Dark off w
+dark w low i hit = grind only (low,hit)
+
+pub expand : (w : Wire) (i j : ℕ) → w 943 ≡ false → Joined net w i j → Joined switches w i j
+expand w i j low path =
+  (path.0,walk net switches w i j path.0
+    (λ a z. channel w off z (switches a).0 false (dark w low)) path.1)
+
+pub shrink : (w : Wire) (i j : ℕ) → w 943 ≡ false → Joined switches w i j → Joined net w i j
+shrink w i j low path =
+  (path.0,walk switches net w i j path.0
+    (λ a z. sym (channel w off z (switches a).0 false (dark w low))) path.1)
+
+pub reaches-bus : (v w : Wire) (i : ℕ) → w 943 ≡ false →
+  grant net v w i ≡ true → Reach switches w i
+reaches-bus v w i low h =
+  let t = target net v w i h in (t.0,expand w i t.0 low t.1,t.2,t.3)
+
+pub no-charge : (v w : Wire) (i : ℕ) → w 943 ≡ false →
+  escape w [] (switches i).0 ≡ false → precharge i ≡ false → grant net v w i ≡ false
+no-charge v w i low free bare =
+  let reject : grant net v w i ≡ true → ⊥ = λ issued.
+    let t = reaches-bus v w i low issued in
+    let eq = singleton switches w i t.0 t.1.0 free t.1.1 in
+    absurd (grind_qf only (ap precharge eq,t.3,bare)) in
+  absent (grant net v w i) reject
+
+-- Reconstruct the priority hypotheses and their converse on the
+-- original, unfiltered channels.
+abbrev pub Eligible : Wire → Wire → ℕ → Type 0
+Eligible v w i = Reach switches w i ×
+  ((j : ℕ) → Joined switches w i j → terminal j ≡ true) ×
+  ((j : ℕ) → Joined switches w i j → bus j ≡ true →
+    ((switches j).2 ≡ true) × (v j ≡ true))
+
+pub open-grant : (v w : Wire) (i : ℕ) → w 943 ≡ false →
+  grant net v w i ≡ true → Eligible v w i
+open-grant v w i low h =
+  let info = λ (j : ℕ) (p : Joined switches w i j).
+    region net v w i (closed off) h j (shrink w i j low p) in
+  (reaches-bus v w i low h,λ j p. (info j p).0,λ j p. (info j p).1)
+
+combine : (a b : Bool) → a ≡ true → b ≡ false → (a && not b) ≡ true
+combine a b first second = grind_qf only (first,second)
+
+clear : (b : Net) (v : Wire) (j : ℕ) → terminal j ≡ true →
+  (bus j ≡ true → ((b j).2 ≡ true) × (v j ≡ true)) → veto b v j ≡ true → ⊥
+clear b v j here law conflict = grind_qf only (here,law,conflict)
+
+pub issue : (v w : Wire) (i : ℕ) → w 943 ≡ false → Eligible v w i →
+  grant net v w i ≡ true
+issue v w i low law =
+  let t = law.0 in
+  let ok = reaches net w request 1725 i (closed off)
+    (t.0,shrink w i t.0 low t.1,grind_qf only (t.2,t.3)) in
+  let blocked : hit net w (veto net v) 1725 i ≡ true → ⊥ = λ rejected.
+    let bad = witness net w (veto net v) 1725 i rejected in
+    let p = expand w i bad.0 low bad.1 in
+    clear net v bad.0 (law.1 bad.0 p) (law.2 bad.0 p) bad.2 in
+  combine (hit net w request 1725 i) (hit net w (veto net v) 1725 i) ok
+    (absent (hit net w (veto net v) 1725 i) blocked)
+
+pub sharing : (v w : Wire) →
+  ((i : ℕ) → w 943 ≡ false → grant net v w i ≡ true → w i ≡ true) → Sharing v w
+sharing v w law low i _ _ _ m path heavy trigger local held =
+  law i low (issue v w i low ((m,path,heavy,trigger),local,held))
+
+-- Every possible terminal is live and lacks a pull. A grant thus
+-- excludes a high path as well as the length-zero ground case.
+abbrev terminals : List ℕ
+terminals = [ 54,1150,1287,1188,1405,166,1336,1001,1108,991,1473,1302,892,1503,833,493,
+              1167,1248,1332,1680,1142,530,1627,1522,977,1432,704,96,1645,1678,235,1535 ]
+
+pin : (i : ℕ) → terminal i ≡ true →
+  (live (switches i).0 ≡ true) × ((switches i).1 ≡ false)
+pin i here =
+  lookup (λ j. (live (switches j).0 ≡ true) × ((switches j).1 ≡ false)) terminals
+    ((refl,refl),((refl,refl),((refl,refl),((refl,refl),
+    ((refl,refl),((refl,refl),((refl,refl),((refl,refl),
+    ((refl,refl),((refl,refl),((refl,refl),((refl,refl),
+    ((refl,refl),((refl,refl),((refl,refl),((refl,refl),
+    ((refl,refl),((refl,refl),((refl,refl),((refl,refl),
+    ((refl,refl),((refl,refl),((refl,refl),((refl,refl),
+    ((refl,refl),((refl,refl),((refl,refl),((refl,refl),
+    ((refl,refl),((refl,refl),((refl,refl),((refl,refl),refl))))))))))))))))))))))))))))))))
+    i (grind_qf only here)
+
+pub floating : (v w : Wire) (i : ℕ) → Eligible v w i →
+  (live (switches i).0 ≡ true) × (Low switches w i → ⊥) × (High switches w i → ⊥)
+floating v w i law =
+  ((pin i (law.1 i ([],refl))).0,
+   λ ground. let conflict : false ≡ true = law.1 558 ground in absurd (grind_qf only conflict),
+   λ high. let bare = (pin high.0 (law.1 high.0 high.1)).1 in
+     absurd (grind_qf only (bare,high.2)))
+
+pub granted : (v w : Wire) (i : ℕ) → w 943 ≡ false → Sharing v w →
+  grant net v w i ≡ true → w i ≡ true
+granted v w i low law h =
+  let p = open-grant v w i low h in let status = floating v w i p in
+  let t = p.0 in
+  law low i status.0 status.1 status.2 t.0 t.1 t.2 t.3 p.1 p.2
+
+pub back : (v w : Wire) (i : ℕ) → w 943 ≡ false → Dc v w → Loads v w →
+  grant net v w i ≡ true → w i ≡ true
+back v w i low dc loads = granted v w i low (recover v w dc loads)
+
+retain : (a b : Bool) → (a ≡ true → b ≡ true) → (a || b) ≡ b
+retain a b rule = grind_qf only rule
+
+pub fixed : (v w : Wire) (i : ℕ) → w 943 ≡ false → Dc v w → Loads v w →
+  (grant net v w i || w i) ≡ w i
+fixed v w i low dc loads = retain (grant net v w i) (w i) (back v w i low dc loads)

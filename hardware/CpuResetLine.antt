@@ -1,0 +1,146 @@
+-- With RES released, a high drives the reset latch even from an
+-- arbitrary previous charge. A following low copies it to 1395.
+-- Thereafter both clock levels keep the reset inverter deasserted.
+from RattleGenerated.Prelude use
+  ℕ, Bool, [], true, false, not, refl, inl, inr, ◌∷◌, ◌≡◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.physical.specs.Lemmas.CpuConduction use Chip, low, high, pass
+from Rattle.physical.specs.Lemmas.CpuSilicon use switches as raw
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.crate.proofs.KeeperCore use isolated
+from Rattle.dragster.crate.proofs.KeeperAcquire use Compact
+from Rattle.dragster.crate.proofs.CpuHighStart use Start
+from Rattle.dragster.crate.proofs.ReleaseLatch use Slice
+from Rattle.dragster.crate.proofs.CpuAperture use storage, keepers
+from Rattle.dragster.crate.proofs.CpuRise use edge
+from Rattle.dragster.crate.proofs.CpuBoot use Active
+from Rattle.dragster.crate.proofs.ColdRun use Pulse
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.ReadyClock use Locked
+from Rattle.dragster.crate.proofs.DataClock use Levels
+from Rattle.dragster.crate.proofs.DataOrder use next
+
+abbrev pub Armed : Wire → Type 0
+Armed w = (w 854 ≡ true) × (w 975 ≡ false)
+
+abbrev pub Clear : Wire → Type 0
+Clear w = Armed w × (w 1395 ≡ true) × (w 67 ≡ false)
+
+abbrev pub Storage : Wire → Wire → Type 0
+Storage v w =
+  (w 710 ≡ false → w 1395 ≡ v 1395) ×
+  (Armed v → w 943 ≡ false → w 854 ≡ true)
+
+abbrev pub Row : Wire → Wire → Type 0
+Row v w = Chip raw w w × (w 159 ≡ true) × (w 710 ≡ not (w 943)) × Storage v w
+
+pub open-latch : (v w : Wire) → Row v w → w 943 ≡ true → Armed w
+open-latch v w h on =
+  let pin = low raw w w 312 [ 558 ] h.0 refl (h.1,refl) in
+  let pull = high raw w w 995 995 [] [ 995 ] h.0 refl refl refl refl refl (grind_qf only pin) in
+  let ground = low raw w w 975 [ 886,558 ] h.0 refl (pull,(on,refl)) in
+  (high raw w w 854 854 [] [ 854,1395 ] h.0 refl refl refl refl refl
+    (grind_qf only (pin,ground)),ground)
+
+pub latch : (v w : Wire) → Row v w → Armed v → Armed w
+latch v w h held =
+  elim (either (w 943)) [
+    inl on ↦ open-latch v w h on
+  | inr off ↦ let set = h.3.1 held off in
+      (set,low raw w w 975 [ 558 ] h.0 refl (set,refl)) ]
+
+pub transfer : (v w : Wire) → Row v w → Armed v → w 943 ≡ false → Clear w
+transfer v w h arm off =
+  let a = latch v w h arm in let on = h.2 ∙ ap not off in
+  let bit = pass raw w w 1395 854 854 [] h.0 refl refl on on refl refl ∙ a.0 in
+  (a,bit,low raw w w 67 [ 558 ] h.0 refl (bit,refl))
+
+pub carry : (v w : Wire) → Row v w → Clear v → Clear w
+carry v w h clear =
+  elim (either (w 943)) [
+    inl on ↦
+      let bit = h.3.0 (h.2 ∙ ap not on) ∙ clear.1 in
+      (open-latch v w h on,bit,low raw w w 67 [ 558 ] h.0 refl (bit,refl))
+  | inr off ↦ transfer v w h clear.0 off ]
+
+pub warm : (flip : Bool) (v w : Wire) → Compact flip v w → Storage v w
+warm flip v w h =
+  elim (either flip) [
+    inl on ↦
+      let a = h.1 on in
+      (λ shut. isolated v w 1395 (a 1395 refl).0 refl refl refl refl (grind_qf only shut),
+       λ arm off. (a 854 refl).1.0 arm.0 (arm.1,refl) (off,refl))
+  | inr off ↦
+      let a = h.0 off in
+      (λ shut. isolated v w 1395 (a.0 1395) refl refl refl refl (grind_qf only shut),
+       λ arm shut. (a.1 854).0 arm.0 (arm.1,refl) (shut,refl)) ]
+
+pub cold : (j l : ℕ) (v w : Wire) → storage j 1395 ≡ true → keepers l 854 ≡ true →
+  Slice false j v w → Slice false l v w → Storage v w
+cold j l v w cell keep h g =
+  (λ shut. h.1 1395 cell refl refl refl refl (grind_qf only shut),
+   λ arm off. (g.2 854 keep refl).1.0 arm.0 (arm.1,refl) (off,refl))
+
+pub stored : (t k : ℕ) (v w : Wire) → t + 29 ≤ k → k < t + 36 →
+  Start false t k v w → Storage v w
+stored t k v w ge lt h =
+  let cases : (k ≤ t + 32) ⊎ (t + 33 ≤ k) = omega in
+  elim cases [
+    inl a ↦ cold 49 48 v w refl refl (h.1 49 omega (omega only ge) (omega only a))
+      (h.1 48 omega (omega only ge) (omega only a))
+  | inr b ↦ cold 51 52 v w refl refl (h.1 51 omega (omega only b) (omega only lt))
+      (h.1 52 omega (omega only b) (omega only lt)) ]
+
+pub opposite : (b p : Pads) (i : ℕ) → threshold b ≤ i + 2 → Locked b → Levels b p →
+  p (i + 3) 943 ≡ not (p i 943)
+opposite b p i le clock levels =
+  let j = i + 2 in
+  let phi : (k : ℕ) → p k 943 ≡ p k 421 =
+    λ k. (levels k).1 ∙ sym (levels k).0 in
+  let back : j - 2 ≡ i = omega in
+  let end : i + 3 ≡ j + 1 = omega in
+  phi (i + 3) ∙ ap (λ k. p k 421) end ∙ next b p j le clock levels ∙
+    ap not (ap (λ k. p k 421) back ∙ sym (phi i))
+
+pub window : (p : Pads) (t : ℕ) →
+  ((k : ℕ) → t + 29 ≤ k → k < t + 36 → Row (p (k - 1)) (p k)) →
+  (p (t + 32) 943 ≡ not (p (t + 29) 943)) →
+  (p (t + 35) 943 ≡ not (p (t + 32) 943)) → Clear (p (t + 35))
+window p t rows first second =
+  let a = p (t + 29) in let b = p (t + 30) in let c = p (t + 31) in
+  let d = p (t + 32) in let e = p (t + 33) in let f = p (t + 34) in
+  let g = p (t + 35) in
+  let at : (i k : ℕ) → i ≡ k - 1 → t + 29 ≤ k → k < t + 36 → Row (p i) (p k) =
+    λ i k back lo hi. subst (λ v. Row v (p k)) (ap p (sym back)) (rows k lo hi) in
+  let ha = at (t + 28) (t + 29) omega omega omega in
+  let hb = at (t + 29) (t + 30) omega omega omega in
+  let hc = at (t + 30) (t + 31) omega omega omega in
+  let hd = at (t + 31) (t + 32) omega omega omega in
+  let he = at (t + 32) (t + 33) omega omega omega in
+  let hf = at (t + 33) (t + 34) omega omega omega in
+  let hg = at (t + 34) (t + 35) omega omega omega in
+  elim (either (d 943)) [
+    inl on ↦
+      let armed = open-latch c d hd on in
+      transfer f g hg (latch e f hf (latch d e he armed)) (second ∙ ap not on)
+  | inr off ↦
+      let armed = open-latch (p (t + 28)) a ha (grind_qf only (first,off)) in
+      let clear = transfer c d hd (latch b c hc (latch a b hb armed)) off in
+      carry f g hg (carry e f hf (carry d e he clear)) ]
+
+pub start : (b p : Pads) (r t : ℕ) (y : Bool) →
+  threshold b ≤ r → r ≤ t + 1 → Locked b → Levels b p → Pulse p r →
+  Active p t (edge r y) → Clear (p (t + 35))
+start b p r t y le bound clock levels line h =
+  let row : (k : ℕ) → t + 29 ≤ k → k < t + 36 → Row (p (k - 1)) (p k) = λ k ge lt.
+    let v = p (k - 1) in let w = p k in
+    let off : edge r y k ≡ false = grind_qf only (ge,bound) in
+    let on : w 159 ≡ true = line k (omega only ge) ∙ (grind_qf only (ge,bound)) in
+    let step = subst (λ a. Start a t k v w) off (h k lt) in
+    (step.0.0,on,(levels k).2 ∙ ap not (sym (levels k).1),stored t k v w ge lt step) in
+  let first : t + 32 ≡ t + 29 + 3 = omega in
+  let last : t + 35 ≡ t + 32 + 3 = omega in
+  window p t row (ap (λ k. p k 943) first ∙ opposite b p (t + 29) (omega only (bound,le)) clock levels)
+                 (ap (λ k. p k 943) last ∙ opposite b p (t + 32) (omega only (bound,le)) clock levels)

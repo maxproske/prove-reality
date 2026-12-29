@@ -1,0 +1,168 @@
+-- A receiver counterexample, independent of the CPU and of the
+-- source's score. Keep gain 126. Only the 40 by 8 contrast taps
+-- receive upward noise, preserving the acquisition pulses.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, Some, true, false, cond, eqb, leb, ltb,
+  ◌&&◌, ◌||◌, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire, asNat, bit, Glyph
+from Rattle.dragster.crate.proofs.Composite use Signal, sync, mix, mask, score, Visible, Pulses
+from Rattle.dragster.crate.proofs.Filter use output, fir
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream, lines
+from Rattle.dragster.crate.proofs.Acquisition use frame, ready, accept, accepted, lock, Dot, locate, Located
+from Rattle.dragster.crate.proofs.Calibration use adapt, display
+from Rattle.dragster.crate.proofs.LocalSignal use sensor, compatible
+from Rattle.dragster.crate.proofs.Scan use recognize, pixel
+from Rattle.dragster.crate.proofs.Point use level
+from Rattle.dragster.specs.Video use Font, row
+from Rattle.dragster.specs.Scope use Border
+
+abbrev ink : List ℕ → ℕ → ℕ → Bool
+ink rom y x =
+  let slot = x / 8 in let i = x % 8 in
+  cond (eqb slot 2) ((eqb i 3 || eqb i 4) && level false y)
+    (bit (row rom (cond (eqb slot 0) 10 (cond (eqb slot 4) 1 5)) y) i)
+
+abbrev pub carrier : (ℕ → Wire) → Stream → Stream
+carrier b noise = output (λ k. mix (b k)) (λ _. 126) noise
+
+abbrev pub plain : (ℕ → Wire) → Stream
+plain b = carrier b (λ _. 3)
+
+abbrev pub active : ℕ → ℕ → Bool
+active s i =
+  let d = i - s in let t = d % 456 in
+  ltb d 3648 && leb 174 t && leb t 252 && eqb (t % 2) 0
+
+abbrev target : List ℕ → ℕ → ℕ → ℕ
+target rom s i =
+  let d = i - s in
+  cond (ink rom (d / 456) ((d % 456 - 174) / 2)) 180 168
+
+abbrev pub noise : List ℕ → (ℕ → Wire) → ℕ → Stream
+noise rom b s i =
+  cond (active s i) (target rom s i + 3 - plain b i) 3
+
+abbrev pub changed : List ℕ → (ℕ → Wire) → ℕ → Stream
+changed rom b s = carrier b (noise rom b s)
+
+peak : (v : Wire) → mix v ≤ 168
+peak v = grind
+
+base : (b : ℕ → Wire) (i : ℕ) → plain b i ≤ 168
+base b i = omega only (peak (b i),peak (b (i - 1)))
+
+pub support : (rom : List ℕ) (b : ℕ → Wire) (s i : ℕ) →
+  (3 ≤ noise rom b s i) × (noise rom b s i ≤ 183) ×
+  (active s i ≡ false → (noise rom b s i ≡ 3) × (changed rom b s i ≡ plain b i))
+support rom b s i = (grind only (base b i),grind,λ off.
+   let e : noise rom b s i ≡ 3 = grind_qf only off in
+   (e,ap (λ z. fir 126 2 z (mix (b i)) (mix (b (i - 1)))) e))
+
+hit : (rom : List ℕ) (b : ℕ → Wire) (s i : ℕ) → active s i ≡ true →
+  changed rom b s i ≡ target rom s i
+hit rom b s i hot =
+  let z = target rom s i in
+  let lower : 168 ≤ z = grind in
+  let eq : noise rom b s i ≡ z + 3 - plain b i = grind_qf only hot in
+  ap (λ n. fir 126 2 n (mix (b i)) (mix (b (i - 1)))) eq ∙ omega only (lower,base b i)
+
+pulse : (a : Stream) (i : ℕ) → sync (adapt a i) ≡ sync (a (i - 1))
+pulse a i = grind
+
+pub timing : (rom : List ℕ) (b : ℕ → Wire) (s : ℕ) →
+  ready (adapt (plain b)) (s + 1 + 3648) ≡ true →
+  Pulses (lines (adapt (changed rom b s)) (s + 1))
+timing rom b s h y t r c =
+  let i = s + 1 + 456 * y + t in let j = i - 1 in
+  let pos : (j - s) % 456 ≡ t = omega only c in
+  let clock = sym (pulse (plain b) i) ∙ accepted (adapt (plain b)) (s + 1) h y t r c in
+  let off = (support rom b s j).2 in
+  let cold : active s j ≡ false → sync (changed rom b s j) ≡ (leb 44 t && ltb t 76) =
+    λ u. ap sync (off u).1 ∙ clock in
+  let hot : active s j ≡ true → sync (changed rom b s j) ≡ (leb 44 t && ltb t 76) =
+    λ u. ap sync (hit rom b s j u) ∙ grind only (u,pos) in
+  pulse (changed rom b s) i ∙ (grind_qf only (cold,hot))
+
+tap : (rom : List ℕ) (b : ℕ → Wire) (s y x : ℕ) → y < 8 → x < 40 →
+  lines (changed rom b s) (s + 1) y (173 + 2 * x) ≡ cond (ink rom y x) 180 168
+tap rom b s y x r c =
+  let i = s + 1 + 456 * y + (173 + 2 * x) in
+  let d = i - s in let t = d % 456 in
+  let yy : d / 456 ≡ y = omega only c in
+  let col : (t - 174) / 2 ≡ x = omega only c in
+  let hot : active s i ≡ true = grind only (c,r) in
+  hit rom b s i hot ∙ ap (λ j. cond (ink rom j ((t - 174) / 2)) 180 168) yy ∙
+    ap (λ k. cond (ink rom y k) 180 168) col
+
+abbrev panel : List ℕ → (ℕ → Wire) → ℕ → Signal
+panel rom b s = frame (adapt (changed rom b s)) (s + 1 + 3648)
+
+cell : (rom : List ℕ) (b : ℕ → Wire) (s j y i : ℕ) → Border rom →
+  ready (adapt (plain b)) (s + 1 + 3648) ≡ true → j ≤ 4 → y < 8 → i < 8 →
+  mask (panel rom b s) (170 + 16 * j) y i ≡ asNat (ink rom y (8 * j + i))
+cell rom b s j y i border start lane r c =
+  let a = changed rom b s in let k = 170 + 16 * j in let x = 8 * j + i in
+  let pos : k + 2 * i + 3 ≡ 173 + 2 * x = omega in
+  let input = ap (lines a (s + 1) y) pos ∙ tap rom b s y x r (omega only (lane,c)) in
+  let paper : ink rom y 0 ≡ false = grind only (border 10 omega y r) in
+  let ref : lines a (s + 1) y 173 ≡ 168 =
+    tap rom b s y 0 r omega ∙ ap (λ z. cond z 180 168) paper in
+  sensor a (s + 1) k y i (timing rom b s start) omega (omega only lane) r c ∙
+    (grind only (input,ref))
+
+glyph : (rom : List ℕ) (b : ℕ → Wire) (s j : ℕ) → Border rom →
+  ready (adapt (plain b)) (s + 1 + 3648) ≡ true → j ≤ 4 → (j ≡ 2 → ⊥) →
+  Glyph rom (cond (eqb j 0) 10 (cond (eqb j 4) 1 5)) (mask (panel rom b s) (170 + 16 * j))
+glyph rom b s j border start lane neq y i r c =
+  let z = 8 * j + i in
+  let x : z / 8 ≡ j = omega only c in let ix : z % 8 ≡ i = omega only c in
+  let d = cond (eqb j 0) 10 (cond (eqb j 4) 1 5) in
+  let same : ink rom y z ≡ bit (row rom d y) i = grind only (x,ix,neq) in
+  let cast : (u v : ℕ) → asNat (bit u v) ≡ pixel u v = λ u v. grind in
+  cell rom b s j y i border start lane r c ∙ ap asNat same ∙ cast (row rom d y) i
+
+pub example : (rom : List ℕ) (b : ℕ → Wire) (s : ℕ) → Font rom → Border rom →
+  ready (adapt (plain b)) (s + 1 + 3648) ≡ true →
+  let a = carrier b (noise rom b s) in let q = s + 1 + 3648 in let z = frame (adapt a) q in
+  Glyph rom 10 (mask z 170) × Glyph rom 5 (mask z 186) ×
+  Glyph rom 5 (mask z 218) × Glyph rom 1 (mask z 234) ×
+  Dot z × Visible z × Located (adapt a) q × (display a q ≡ Some 551)
+example rom b s font border start =
+  let a = changed rom b s in let z = panel rom b s in
+  let one = glyph rom b s 0 border start omega (λ bad. omega only bad) in
+  let two = glyph rom b s 1 border start omega (λ bad. omega only bad) in
+  let three = glyph rom b s 3 border start omega (λ bad. omega only bad) in
+  let four = glyph rom b s 4 border start omega (λ bad. omega only bad) in
+  let p = recognize rom font 10 omega (mask z 170) one in
+  let q = recognize rom font 5 omega (mask z 186) two in
+  let t = recognize rom font 5 omega (mask z 218) three in
+  let u = recognize rom font 1 omega (mask z 234) four in
+  let dot : Dot z = λ y i r c.
+    let x : (16 + i) / 8 ≡ 2 = omega only c in
+    let ix : (16 + i) % 8 ≡ i = omega only c in
+    cell rom b s 2 y i border start omega r c ∙ (grind only (x,ix)) in
+  let visible : Visible z = λ bad. omega only (q,bad.1) in
+  let entry = locate (adapt a) (s + 1) (lock (adapt a) (s + 1) (timing rom b s start)) visible dot in
+  let digits : score z ≡ 551 = grind only (p,q,t,u) in
+  (one,two,three,four,dot,visible,entry,entry.1 ∙ ap Some digits)
+
+-- An explicit scalar test source demonstrates that the pulse
+-- hypothesis is inhabited. This test does not model a whole chip.
+abbrev pub source : ℕ → ℕ → Wire
+source s i n =
+  let t = (i - s) % 456 in
+  eqb n 1003 && leb 44 t && ltb t 76
+
+pub reference : (s : ℕ) → ready (adapt (plain (source s))) (s + 1 + 3648) ≡ true
+reference s =
+  let b = source s in let a = plain b in
+  let h = compatible b (λ _. 126) (λ _. 3) (λ _. (omega,omega,omega)) (s + 1) in
+  accept (adapt a) (s + 1) (λ y t r c.
+    let i = s + 1 + 456 * y + t in
+    let same : (i - 1 - s) % 456 ≡ t = omega only c in
+    pulse a i ∙ h.0 y t r c ∙ (grind only same))
+
+pub test : (rom : List ℕ) (s : ℕ) → Font rom → Border rom →
+  display (changed rom (source s) s) (s + 1 + 3648) ≡ Some 551
+test rom s font border = (example rom (source s) s font border (reference s)).7

@@ -1,0 +1,52 @@
+-- Once the current-sample dependencies strictly decrease in rank,
+-- a bounded number of passes produces the unique voltage solution.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use ℕ, ltb, true, ◌≡◌, ◌<◌
+from std.Path use sym, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.TiaFormula use Formula, value
+from Rattle.dragster.crate.proofs.TiaPropagation use determined, agrees
+from Rattle.dragster.crate.proofs.TiaOrder use before, sufficient
+
+abbrev pub Ranked : (ℕ → Formula) → (ℕ → ℕ) → ℕ → Type 0
+Ranked f rank depth = (n : ℕ) → (rank n < depth) × (before rank (rank n) (f n) ≡ true)
+
+abbrev pub evaluate : (ℕ → Formula) → Wire → Wire → ℕ → Wire
+evaluate f u x zero n = x n
+evaluate f u x (suc d) n = value u x (evaluate f u x d) (f n)
+
+abbrev pub Solution : (ℕ → Formula) → Wire → Wire → Wire → Type 0
+Solution f u x v = (n : ℕ) → v n ≡ value u x v (f n)
+
+pub lower : (f : ℕ → Formula) (r : ℕ → ℕ) (depth : ℕ) → Ranked f r depth →
+  (u x v w : Wire) (n : ℕ) → ((i : ℕ) → r i < r n → v i ≡ w i) →
+  value u x v (f n) ≡ value u x w (f n)
+lower f r depth ok u x v w n earlier =
+  let k = λ (i : ℕ). ltb (r i) (r n) in
+  let same : agrees k v w = λ i hit. earlier i (grind only hit) in
+  let ready = sufficient r (r n) u x k v (f n) (λ i lt. grind only lt) (ok n).1 in
+  determined u x k v w (f n) same ready
+
+stable : (f : ℕ → Formula) (r : ℕ → ℕ) (depth : ℕ) → Ranked f r depth →
+  (u x : Wire) (d n : ℕ) → r n < d →
+  evaluate f u x d n ≡ evaluate f u x (suc d) n
+stable f r depth ok u x zero n lt = absurd (omega only lt)
+stable f r depth ok u x (suc d) n lt =
+  lower f r depth ok u x (evaluate f u x d) (evaluate f u x (suc d)) n
+    (λ i before. stable f r depth ok u x d i (omega only (before,lt)))
+
+pub total : (f : ℕ → Formula) (r : ℕ → ℕ) (depth : ℕ) → Ranked f r depth →
+  (u x : Wire) → Solution f u x (evaluate f u x depth)
+total f r depth ok u x n = stable f r depth ok u x depth n (ok n).0
+
+same : (f : ℕ → Formula) (r : ℕ → ℕ) (depth : ℕ) → Ranked f r depth →
+  (u x v : Wire) → Solution f u x v → (d n : ℕ) → r n < d →
+  evaluate f u x d n ≡ v n
+same f r depth ok u x v h zero n lt = absurd (omega only lt)
+same f r depth ok u x v h (suc d) n lt =
+  lower f r depth ok u x (evaluate f u x d) v n
+    (λ i before. same f r depth ok u x v h d i (omega only (before,lt))) ∙ sym (h n)
+
+pub unique : (f : ℕ → Formula) (r : ℕ → ℕ) (depth : ℕ) → Ranked f r depth →
+  (u x v : Wire) → Solution f u x v → evaluate f u x depth ≡ v
+unique f r depth ok u x v h = fun_ext (λ n. same f r depth ok u x v h depth n (ok n).0)

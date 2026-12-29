@@ -1,0 +1,83 @@
+-- The crystal fixes a sequence of half-cycles after sample zero.
+-- Either level may come first. A falling PHI2 is a bus strobe only
+-- after the CPU has actually presented a low since power-on.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, cond, not, eqb, refl, inl, inr,
+  ◌≡◌, ◌⊎◌, ◌+◌, ◌≤◌, ◌&&◌, ◌||◌
+from std.Path use ap, sym, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.BoardNet use Off, Fall
+from Rattle.dragster.crate.proofs.OscillatorPhase use Alternates
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+
+abbrev pub put : Wire → ℕ → Bool → Wire
+put w n bit j = cond (eqb j n) bit (w j)
+
+pub idempotent : (w v : Wire) (n : ℕ) (bit : Bool) →
+  w ≡ v → bit ≡ v n → put w n bit ≡ v
+idempotent w v n bit prev same =
+  let idle : put v n (v n) ≡ v = fun_ext (λ j.
+    elim (either (eqb j n)) [
+      inl on ↦ taken (eqb j n) (v n) (v j) on ∙ ap v (grind_qf only on)
+    | inr off ↦ skipped (eqb j n) (v n) (v j) off ]) in
+  (λ t. put (prev t) n (same t)) ∙ idle
+
+pub choice : (test bit old : Bool) → (test ≡ true → old ≡ bit) → cond test bit old ≡ old
+choice test bit old keep =
+  elim (either test) [
+    inl on ↦ taken test bit old on ∙ sym (keep on)
+  | inr off ↦ skipped test bit old off ]
+
+abbrev alternate : Bool → ℕ → Bool
+alternate b zero = b
+alternate b (suc i) = not (alternate b i)
+
+abbrev pub crystal : Pads → ℕ → Bool
+crystal b zero = b zero 2461
+crystal b (suc i) = alternate (b 1 2461) i
+
+pub ticks : (b : Pads) (i : ℕ) → 1 ≤ i → crystal b (i + 1) ≡ not (crystal b i)
+ticks b zero lo = absurd (omega only lo)
+ticks b (suc i) lo = ap (crystal b) (let step : suc i + 1 ≡ suc (suc i) = omega in step)
+
+copy : (b : Pads) → Alternates b → (i : ℕ) → alternate (b 1 2461) i ≡ b (suc i) 2461
+copy b h zero = refl
+copy b h (suc i) = ap not (copy b h i) ∙ sym (h (suc i) omega) ∙ ap (λ j. b j 2461) omega
+
+pub actual : (b : Pads) → Alternates b → (i : ℕ) → crystal b i ≡ b i 2461
+actual b h zero = refl
+actual b h (suc i) = copy b h i
+
+abbrev low : Pads → ℕ → Bool
+low p zero = false
+low p (suc i) = low p i || not (p (suc i) 421)
+
+past : (p : Pads) (i : ℕ) → low p i ≡ true → Off p i
+past p zero h = absurd (grind_qf only h)
+past p (suc i) h =
+  elim (either (p (suc i) 421)) [
+    inl hi ↦
+      let prev = past p i (grind_qf only (h,hi)) in
+      (prev.0,prev.1,omega only prev.2,prev.3)
+  | inr lo ↦ (suc i,omega,omega,lo) ]
+
+seen : (p : Pads) (i : ℕ) → Off p i → low p i ≡ true
+seen p zero h = absurd (omega only (h.1,h.2))
+seen p (suc i) h =
+  let cases : (h.0 ≤ i) ⊎ (suc i ≡ h.0) = omega only h.2 in
+  elim cases [
+    inl le ↦ grind_qf only (seen p i (h.0,h.1,le,h.3))
+  | inr eq ↦
+      let here : p (suc i) 421 ≡ false = ap (λ j. p j 421) eq ∙ h.3 in
+      grind_qf only here ]
+
+abbrev pub strobe : Pads → ℕ → Bool
+strobe p i = low p i && p i 421 && not (p (i + 1) 421)
+
+pub falling : (p : Pads) (i : ℕ) → strobe p i ≡ true → Fall p i
+falling p i on = (past p i (grind_qf only on),grind_qf only on,grind_qf only on)
+
+pub driven : (p : Pads) (i : ℕ) → Fall p i → strobe p i ≡ true
+driven p i h = grind_qf only (seen p i h.0,h.1,h.2)

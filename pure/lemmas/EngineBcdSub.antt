@@ -1,0 +1,78 @@
+-- Decimal SBC (sbc_decimal in clone/cpu/specs/Ops.antt), on the A register only.
+-- No hypothesis that any nibble is a valid BCD digit: a and m are arbitrary
+-- bytes, so a % 16, a / 16, m % 16 and m / 16 may all be 10..15. No flags.
+from RattleGenerated.Prelude use
+    Bool, cond, false, ltb, refl, true, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌≡◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Ops use b2n, sbc_decimal
+
+abbrev pub b1 : Bool → ℕ
+b1 b = cond b 1 0
+
+abbrev pub fix : ℕ → ℕ
+fix x = cond (ltb x 16) ((x + 10) % 16) (x % 16)
+
+abbrev pub L : ℕ → ℕ → ℕ → ℕ
+L a m k = 16 + a % 16 - m % 16 - k
+
+abbrev pub H : ℕ → ℕ → ℕ → ℕ
+H a m k = 16 + a / 16 - m / 16 - b1 (ltb (L a m k) 16)
+
+-- The `high` intermediate of Ops.sbc_decimal, transcribed exactly (with
+-- b2n, as in Ops), for a Cpu. `ops-high-of` is the same intermediate with
+-- a = c.a and k = 1 - b2n c.carry written out as parameters.
+abbrev pub ops-high : Cpu → ℕ → ℕ
+ops-high c m =
+  let borrow = 1 - b2n c.carry in
+  let low = 16 + c.a % 16 - m % 16 - borrow in
+  let low_fixed = cond (ltb low 16) ((low + 10) % 16) low in
+  256 + c.a / 16 * 16 + low_fixed - m / 16 * 16 - 16
+
+abbrev pub ops-high-of : ℕ → ℕ → ℕ → ℕ
+ops-high-of a m k =
+  let low = L a m k in
+  let low_fixed = cond (ltb low 16) ((low + 10) % 16) low in
+  256 + a / 16 * 16 + low_fixed - m / 16 * 16 - 16
+
+abbrev pub ops-fixed-of : ℕ → ℕ → ℕ → ℕ
+ops-fixed-of a m k =
+  cond (ltb (ops-high-of a m k) 256) (ops-high-of a m k + 160) (ops-high-of a m k)
+
+pub b1-b2n : (b : Bool) → b1 b ≡ b2n b
+b1-b2n true = refl
+b1-b2n false = refl
+
+pub b1-le : (b : Bool) → b1 b ≤ 1
+b1-le true = omega
+b1-le false = omega
+
+pub L-lt32 : (a m k : ℕ) → a < 256 → m < 256 → k ≤ 1 → L a m k < 32
+L-lt32 a m k ha hm hk = omega only (ha, hm, hk)
+
+pub H-lt32 : (a m k : ℕ) → a < 256 → m < 256 → k ≤ 1 → H a m k < 32
+H-lt32 a m k ha hm hk = omega only (ha, hm, hk, b1-le (ltb (L a m k) 16))
+
+pub fix-lt16 : (x : ℕ) → fix x < 16
+fix-lt16 x = grind
+
+pub high-eq : (a m k : ℕ) → a < 256 → m < 256 → k ≤ 1 →
+  ops-high-of a m k ≡ H a m k * 16 + fix (L a m k)
+high-eq a m k ha hm hk = grind only (ha, hm, hk)
+
+pub a-eq : (a m k : ℕ) → a < 256 → m < 256 → k ≤ 1 →
+  ops-fixed-of a m k % 256 ≡ fix (H a m k) * 16 + fix (L a m k)
+a-eq a m k ha hm hk = grind only (ha, hm, hk, high-eq a m k ha hm hk, L-lt32 a m k ha hm hk, H-lt32 a m k ha hm hk)
+
+pub high-eq-cpu : (c : Cpu) (m : ℕ) → c.a < 256 → m < 256 →
+  ops-high c m ≡ H c.a m (1 - b1 c.carry) * 16 + fix (L c.a m (1 - b1 c.carry))
+high-eq-cpu c m ha hm = high-eq c.a m (1 - b1 c.carry) ha hm (omega only (b1-le c.carry))
+
+pub L-lt32-cpu : (c : Cpu) (m : ℕ) → c.a < 256 → m < 256 → L c.a m (1 - b1 c.carry) < 32
+L-lt32-cpu c m ha hm = L-lt32 c.a m (1 - b1 c.carry) ha hm (omega only (b1-le c.carry))
+
+pub H-lt32-cpu : (c : Cpu) (m : ℕ) → c.a < 256 → m < 256 → H c.a m (1 - b1 c.carry) < 32
+H-lt32-cpu c m ha hm = H-lt32 c.a m (1 - b1 c.carry) ha hm (omega only (b1-le c.carry))
+
+pub sbc-decimal-a : (c : Cpu) (m : ℕ) → c.a < 256 → m < 256 →
+  (sbc_decimal c m).a ≡ fix (H c.a m (1 - b1 c.carry)) * 16 + fix (L c.a m (1 - b1 c.carry))
+sbc-decimal-a c m ha hm = a-eq c.a m (1 - b1 c.carry) ha hm (omega only (b1-le c.carry))

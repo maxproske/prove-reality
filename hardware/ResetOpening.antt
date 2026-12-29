@@ -1,0 +1,115 @@
+-- Recover the held reset state from the actual first PH0 high.
+-- The next high may occur at 7 or 9. The next low is sampled at
+-- 12, then the regular clock supplies highs at 13, 14 and 15.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, true, false, not, ℕ, ◌≡◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌
+from std.Path use ap, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.GatedClock use
+  Laws, Delay, Group, Seed, first, prefix, gated, clock, clear
+from Rattle.dragster.crate.proofs.FreeClock use skip, Hit, wave
+from Rattle.dragster.crate.proofs.ClockPad use phi2
+from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.Ready use clocks
+from Rattle.dragster.crate.proofs.ResetHold use Prefix, Cell, primed
+from Rattle.dragster.crate.proofs.ResetBoard use Board
+from Rattle.dragster.crate.proofs.Wsync use raw
+
+abbrev pub point : (ℕ → Wire) → ℕ
+point s = first s + 6
+
+abbrev pub Phase : Wire → Bool → Type 0
+Phase v level = (v 1171 ≡ level) × (v 943 ≡ level) ×
+  (v 710 ≡ not level) × (v 421 ≡ level)
+
+abbrev pub Opening : (ℕ → Wire) → (ℕ → Wire) → Type 0
+Opening s p =
+  (7 ≤ point s) × (point s ≤ 9) ×
+  Phase (p (point s)) true × Phase (p 12) false ×
+  Phase (p 13) true × Phase (p 14) true ×
+  ((i : ℕ) → point s ≤ i → i ≤ 21 →
+    (p i 854 ≡ false) × (p i 1395 ≡ false) ×
+    (p i 1036 ≡ true) × (p i 159 ≡ false)) ×
+  ((i : ℕ) → 12 < i → i ≤ 21 → p i 402 ≡ false) ×
+  (s 15 1482 ≡ false) × (p 15 89 ≡ true)
+
+phase : (s p : ℕ → Wire) (i : ℕ) (level : Bool) →
+  Cable s p → s i 1123 ≡ level → Phase (p i) level
+phase s p i level cable pin =
+  let v = p i in let h = cable i in
+  let a = h.1 ∙ pin in let c = clocks v h.0.0 h.0.1 in
+  (a,c.1 ∙ a,c.0 ∙ ap not a,(phi2 v h.0).0 ∙ a)
+
+persist : (P : ℕ → Type 0) (k : ℕ) → P k →
+  ((i : ℕ) → k < i → i ≤ 21 → P (i - 1) → P i) →
+  (i : ℕ) → k ≤ i → i ≤ 21 → P i
+persist P k base step zero lo hi = subst P (omega only lo) base
+persist P k base step (suc i) lo hi =
+  let next : k ≤ i → P (suc i) = λ ok.
+    step (suc i) (omega only ok) hi
+      (subst P omega (persist P k base step i ok (omega only hi))) in
+  let start : k ≡ suc i → P (suc i) = λ eq. subst P eq base in
+  grind only (next,start,lo)
+
+-- Each open phase re-establishes the same value and each closed
+-- phase uses the actual predecessor of that cell.
+latch : (p : ℕ → Wire) (a b c : ℕ) →
+  Prefix p 21 → 0 < a → a < b → b < c → c ≤ 21 →
+  Phase (p a) true → Phase (p b) false → Phase (p c) true →
+  (i : ℕ) → c ≤ i → i ≤ 21 →
+  (p i 854 ≡ false) × (p i 1395 ≡ false) ×
+  (p i 1036 ≡ true) × (p i 159 ≡ false)
+latch p a b c pins pos ab bc top up down high =
+  let cell : (j : ℕ) → a < j → j ≤ 21 → Cell (p (j - 1)) (p j) =
+    λ j lo hi. (pins j (omega only lo) hi).5 (omega only (pos,lo)) in
+  let x = pins a pos (omega only (ab,bc,top)) in
+  let initial : p a 854 ≡ false = grind_qf only (x.0,x.3,x.4 up.1,up.1) in
+  let first = persist (λ i. p i 854 ≡ false) a initial (λ j lo hi old.
+    let h = cell j lo hi in let low = (pins j (omega only lo) hi).0 in
+    grind_qf only (low,old,h.input,h.pull,h.keep854)) in
+  let y = cell b ab (omega only (bc,top)) in
+  let second = persist (λ i. p i 1395 ≡ false) b
+    (y.pass1395 down.2 ∙ first b (omega only ab) (omega only (bc,top)))
+    (λ j lo hi old.
+      let h = cell j (omega only (ab,lo)) hi in
+      let d = first j (omega only (ab,lo)) hi in
+      grind_qf only (d,old,h.pass1395,h.keep1395)) in
+  let z = cell c (omega only (ab,bc)) top in
+  let third = persist (λ i. p i 1036 ≡ true) c
+    (z.pass1036 high.1 ∙ grind_qf only (z.invert,second c (omega only bc) top))
+    (λ j lo hi old.
+      let h = cell j (omega only (ab,bc,lo)) hi in
+      let d = second j (omega only (bc,lo)) hi in
+      grind_qf only (d,old,h.invert,h.pass1036,h.keep1036)) in
+  λ i lo hi.
+    (first i (omega only (ab,bc,lo)) hi,second i (omega only (bc,lo)) hi,
+     third i lo hi,(pins i (omega only (bc,lo)) hi).0)
+
+pub opening : (s p : ℕ → Wire) → Laws s → Delay s → Group s → Hit (s 3) → Seed s →
+  Cable s p → Prefix p 21 → Board (skip s 2) (skip p 2) → Opening s p
+opening s p gates delay group hit seed cable pins board =
+  let k = first s in
+  let bounds : (0 < k) × (k ≤ 3) = (grind_qf,grind_qf) in
+  let start = prefix s gates delay group hit seed in
+  let a = phase s p k true cable start.0 in
+  let b = phase s p (k + 3) false cable start.1 in
+  let c = phase s p (k + 6) true cable start.2 in
+  let d = phase s p 12 false cable start.3 in
+  let e = phase s p 13 true cable start.4 in
+  let r = skip s 2 in let v = skip p 2 in
+  let lock = clock s gates delay seed in let now = wave r 0 lock in
+  let edge = gated (s 13) (s 14) (s 15) (gates 6) in
+  let next = gated (s 15) (s 16) (s 17) (gates 7) in
+  let high : s 14 1123 ≡ true =
+    grind_qf only (start.4,now.0,edge.0,edge.2,edge.3,edge.4,next.2) in
+  let stored = latch p k (k + 3) (k + 6) pins bounds.0 omega omega
+    (omega only bounds.1) a b c in
+  let read = primed p 21 k (k + 3) (k + 6) 12 pins bounds.0 omega omega
+    (omega only bounds.1) omega a.0 b.0 c.0 d.0 e.0 in
+  let sample = raw r v 0 lock now
+    (λ i. let z = cable (12 + i) in (z.0,z.1,ap (λ j. s j 124) omega ∙ z.2))
+    board.0 board.1 (board.2 0) in
+  let idle = sample.1 (clear s gates delay group seed).0 in
+  (omega only bounds.0,omega only bounds.1,c,d,e,phase s p 14 true cable high,
+   stored,λ i lo hi. (read i lo hi).0,idle,sample.0 ∙ ap not idle)

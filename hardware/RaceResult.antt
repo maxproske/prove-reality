@@ -1,0 +1,172 @@
+-- A finite test at a TV sample q and CPU slot t. The test sees the
+-- cartridge's row signature on the bus and the lane byte written to
+-- RAM. It queries the first subsequent timer reload. It never compares
+-- the digits with a race time or a lower bound to decide eligibility.
+from RattleGenerated.Prelude use
+  ℕ, Bool, Option, Some, None, true, false, eqb, ltb, leb, refl, inl, inr,
+  ◌≡◌, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌⊎◌, ◌&&◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.specs.Bound use Recorded, time
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.crate.proofs.Continuous use Machine
+from Rattle.dragster.crate.proofs.Processor use Pads, pin
+from Rattle.dragster.crate.proofs.StartupMatch use initial as cold-state
+from Rattle.dragster.crate.proofs.SocketBus use Ram, memory
+from Rattle.dragster.crate.proofs.StripPins use
+  source-slot, source-write, source-wait, detector, detected, Marker
+from Rattle.dragster.crate.proofs.TimerWrites use reload, FirstAfter
+from Rattle.dragster.crate.proofs.ReceiverLock use seek, first
+from Rattle.dragster.crate.proofs.ReceiverEvent use Touches, covers
+from Rattle.dragster.crate.proofs.Calibration use display
+from Rattle.dragster.crate.proofs.ColdRun use running
+from Rattle.dragster.crate.proofs.ReleaseHistory use screen-at
+from Rattle.dragster.crate.proofs.VoltageSignal use voltage
+from Rattle.dragster.crate.proofs.VoltageObserve use Observe
+
+abbrev pub first-reload : Pads → ℕ → ℕ → Bool
+first-reload cpu u t =
+  ltb u t && reload (pin cpu t) &&
+  eqb (seek (λ j. reload (pin cpu j)) (u + 1) t) t
+
+pub accepts : (cpu : Pads) (u t : ℕ) →
+  FirstAfter cpu (6 * u) t → first-reload cpu u t ≡ true
+accepts cpu u t h =
+  let a = first (λ j. reload (pin cpu j)) (u + 1) t t (omega only h.0) omega
+    (λ k lower upper.
+      let cases : (reload (pin cpu k) ≡ true) ⊎ (reload (pin cpu k) ≡ false) = grind_qf in
+      elim cases [
+        inl hit ↦ absurd (omega only (upper,h.2 k (omega only lower) hit))
+      | inr quiet ↦ quiet ]) h.1 in
+  grind_qf only (h.0,h.1,a)
+
+pub identifies : (cpu : Pads) (u t a : ℕ) → FirstAfter cpu (6 * u) a →
+  first-reload cpu u t ≡ true → t ≡ a
+identifies cpu u t a h valid =
+  let after : 6 * u < 6 * t = grind_qf only valid in
+  let limit = h.2 t after (grind_qf only valid) in
+  let hit = first (λ j. reload (pin cpu j)) (u + 1) t a
+    (omega only h.0) (omega only limit)
+    (λ k lower upper.
+      let cases : (reload (pin cpu k) ≡ true) ⊎ (reload (pin cpu k) ≡ false) = grind_qf in
+      elim cases [
+        inl found ↦ absurd (omega only (upper,h.2 k (omega only lower) found))
+      | inr quiet ↦ quiet ]) h.1 in
+  grind_qf only (valid,hit)
+
+abbrev pub lane : Pads → Ram → ℕ → ℕ
+lane cpu mem q = memory cpu mem (source-write cpu q) 42 % 256
+
+abbrev pub qualifies : Pads → Ram → ℕ → ℕ → Bool
+qualifies cpu mem q t =
+  let f = car (memory cpu mem t) (lane cpu mem q) in
+  detector cpu q && first-reload cpu (source-write cpu q) t &&
+  eqb f.out 0 && leb 0x61 f.far
+
+abbrev pub early : Option ℕ → Bool
+early None = false
+early (Some v) = ltb v 557
+
+abbrev pub below : Pads → Pads → Ram → ℕ → ℕ → Bool
+below beam cpu mem q t =
+  qualifies cpu mem q t && early (display (voltage beam) q)
+
+-- The timer reload and lane come from the physical CPU history.
+-- A successful classification must use the corresponding record.
+abbrev pub Read : Pads → Ram → ℕ → ℕ → ℕ → Type 0
+Read cpu mem q t v =
+  let u = source-write cpu q in let k = source-wait cpu q in
+  let x = lane cpu mem q in let f = car (memory cpu mem t) x in
+  Marker cpu u k × FirstAfter cpu (6 * u) t × (x < 2) ×
+  (q ≡ 6 * source-slot q + 1 + 3648) × FirstAfter cpu q t ×
+  (f.out ≡ 0) × (0x61 ≤ f.far) × Recorded f × (0 < f.off) ×
+  (v ≡ time f / 100) × (557 ≤ v) × Touches (6 * (u + k) + 1) q
+
+pub correct : (initial : Machine) (tv : Pads) (n extra : ℕ) (vector : Pads) →
+  Observe initial tv n extra vector →
+  let beam = screen-at tv n in let cpu = running vector in
+  let mem = (cold-state initial extra beam).ram in
+  (q t v : ℕ) → display (voltage beam) q ≡ Some v →
+  qualifies cpu mem q t ≡ true → Read cpu mem q t v
+correct initial tv n extra vector h q t v seen valid =
+  let beam = screen-at tv n in let cpu = running vector in
+  let mem = (cold-state initial extra beam).ram in
+  let u = source-write cpu q in
+  let x = lane cpu mem q in
+  elim (h.1 q v seen).1 [
+    inl absent ↦ absurd (grind_qf only (absent,valid))
+  | inr found ↦
+    let j = found.2 in
+    let at : t ≡ j = identifies cpu u t j found.3 (grind_qf only valid) in
+    let right : qualifies cpu mem q j ≡ true =
+      subst (λ a. qualifies cpu mem q a ≡ true) at valid in
+    let f = car (memory cpu mem j) x in
+    let clean : f.out ≡ 0 = grind_qf only right in
+    let over : 0x61 ≤ f.far = grind_qf only right in
+    let exact = (found.5 clean over).3 in
+    let begin = 6 * (u + source-wait cpu q) + 1 in
+    let when : begin + 3648 ≡ q =
+      ap (λ o. 6 * o + 1 + 3648) (detected cpu q found.0).1 ∙ sym exact.0 in
+    subst (λ a. Read cpu mem q a v) (sym at)
+      (found.1,found.3,found.4,exact.0,exact.1,clean,over,exact.2,exact.3,exact.4,exact.5,
+       subst (Touches begin) when (covers begin)) ]
+
+-- No TV digit test is used to choose the matching memory row. For
+-- every qualifying marker touching the detected strip, the selection
+-- recovers that marker and its first later timer reload.
+pub complete : (initial : Machine) (tv : Pads) (n extra : ℕ) (vector : Pads) →
+  Observe initial tv n extra vector →
+  let beam = screen-at tv n in let cpu = running vector in
+  let mem = (cold-state initial extra beam).ram in
+  (q v u k t : ℕ) → display (voltage beam) q ≡ Some v →
+  Marker cpu u k → Touches (6 * (u + k) + 1) q → FirstAfter cpu (6 * u) t →
+  let x = memory cpu mem u 42 % 256 in let f = car (memory cpu mem t) x in
+  f.out ≡ 0 → 0x61 ≤ f.far →
+  (qualifies cpu mem q t ≡ true) × (source-write cpu q ≡ u) ×
+  (source-wait cpu q ≡ k) × (lane cpu mem q ≡ x)
+complete initial tv n extra vector h q v u k t seen marker touch next clean over =
+  let beam = screen-at tv n in let cpu = running vector in
+  let mem = (cold-state initial extra beam).ram in
+  let f = (h.1 q v seen).0 u k marker touch in
+  let exact : t ≡ f.0 = omega only (f.1.2 t next.0 next.1,next.2 f.0 f.1.0 f.1.1) in
+  let x = memory cpu mem u 42 % 256 in
+  let recog = (f.3
+    (subst (λ a. (car (memory cpu mem a) x).out ≡ 0) exact clean)
+    (subst (λ a. 0x61 ≤ (car (memory cpu mem a) x).far) exact over)).3 in
+  let slot : lane cpu mem q ≡ x = ap (λ a. memory cpu mem a 42 % 256) recog.1 in
+  let temporal = subst (λ j. first-reload cpu j t ≡ true) (sym recog.1)
+    (accepts cpu u t next) in
+  (grind_qf only (recog.0,temporal,slot,clean,over),recog.1,recog.2,slot)
+
+pub reject : (r : Option ℕ) (b : Bool) →
+  ((v : ℕ) → r ≡ Some v → b ≡ true → 557 ≤ v) →
+  b && early r ≡ false
+reject None b h = grind_qf
+reject (Some v) b h =
+  let cases : (b ≡ false) ⊎ (b ≡ true) = grind_qf in
+  elim cases [
+    inl off ↦ grind_qf only off
+  | inr on ↦ grind_qf only (h v refl on) ]
+
+abbrev pub Results : Machine → Pads → ℕ → ℕ → Pads → Type 0
+Results initial tv n extra vector =
+  let beam = screen-at tv n in let cpu = running vector in
+  let mem = (cold-state initial extra beam).ram in
+  ((q t : ℕ) → below beam cpu mem q t ≡ false) ×
+  ((q t v : ℕ) → display (voltage beam) q ≡ Some v →
+    qualifies cpu mem q t ≡ true → Read cpu mem q t v) ×
+  ((q v u k t : ℕ) → display (voltage beam) q ≡ Some v →
+    Marker cpu u k → Touches (6 * (u + k) + 1) q → FirstAfter cpu (6 * u) t →
+    let x = memory cpu mem u 42 % 256 in let f = car (memory cpu mem t) x in
+    f.out ≡ 0 → 0x61 ≤ f.far →
+    (qualifies cpu mem q t ≡ true) × (source-write cpu q ≡ u) ×
+    (source-wait cpu q ≡ k) × (lane cpu mem q ≡ x))
+
+pub results : (initial : Machine) (tv : Pads) (n extra : ℕ) (vector : Pads) →
+  Observe initial tv n extra vector → Results initial tv n extra vector
+results initial tv n extra vector h =
+  let beam = screen-at tv n in let cpu = running vector in
+  let mem = (cold-state initial extra beam).ram in
+  let read = correct initial tv n extra vector h in
+  (λ q t. reject (display (voltage beam) q) (qualifies cpu mem q t)
+      (λ v seen valid. (read q t v seen valid).10),
+   read,complete initial tv n extra vector h)

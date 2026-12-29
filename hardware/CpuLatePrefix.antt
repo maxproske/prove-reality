@@ -1,0 +1,69 @@
+-- A skewed capture checks three consecutive low samples and the next
+-- high. The trial cannot end between those observations since the
+-- cutoff is always a fall. With no skew, the first pair suffices.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use ℕ, Bool, true, false, inl, inr, ◌≡◌, ◌+◌, ◌-◌, ◌≤◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.crate.proofs.InputBank use skew
+from Rattle.dragster.crate.proofs.InputPhase use late
+from Rattle.dragster.crate.proofs.InputStep use weaken
+from Rattle.dragster.crate.proofs.KeeperCore use Dc
+from Rattle.dragster.crate.proofs.KeeperAcquire use Compact, recover-step, compact-step
+from Rattle.dragster.crate.proofs.CpuFrontier use trust, stop, before
+
+abbrev pub Same : Pads → Pads → ℕ → Wire → Type 0
+Same p q t ok = (j : ℕ) → trust p t ok j ≡ true → p j ≡ q j
+
+pub stay : (p : Pads) (t : ℕ) (ok : Wire) (k : ℕ) →
+  trust p t ok k ≡ true → p k 943 ≡ false → trust p t ok (k + 1) ≡ true
+stay p t ok k h low =
+  let no : trust p t ok (suc k) ≡ false → ⊥ =
+    λ bad. let high = (stop p t ok k bad h).1.0 in grind_qf only (high,low) in
+  let next : trust p t ok (suc k) ≡ true = grind_qf only no in
+  let eq : k + 1 ≡ suc k = omega in
+  ap (trust p t ok) eq ∙ next
+
+pub keep : (p q : Pads) (r t : ℕ) (ok : Wire) (i : ℕ) →
+  trust p t ok (i + 1) ≡ true → Same p q t ok →
+  late p r i ≡ true → late q r i ≡ true
+keep p q r t ok i h same hit =
+  let u = same i (before p t ok (i + 1) i h omega) in
+  let v = same (i + 1) h in
+  elim (either (skew (p (i + 1)))) [
+    inl split ↦
+      let a : p (i + 1) 943 ≡ false = grind_qf only hit in
+      let b : p (i + 2) 943 ≡ false = grind_qf only (hit,split) in
+      let c : p (i + 3) 943 ≡ false = grind_qf only (hit,split) in
+      let step : (j k : ℕ) → k ≡ j + 1 → trust p t ok j ≡ true → p j 943 ≡ false →
+          trust p t ok k ≡ true =
+        λ j k eq h low. ap (trust p t ok) eq ∙ stay p t ok j h low in
+      let second = step (i + 1) (i + 2) omega h a in
+      let third = step (i + 2) (i + 3) omega second b in
+      let fourth = step (i + 3) (i + 4) omega third c in
+      grind_qf only (u,v,hit,same (i + 2) second,same (i + 3) third,same (i + 4) fourth)
+  | inr aligned ↦ grind_qf only (u,v,hit,aligned) ]
+
+pub transfer : (p q : Pads) (r t : ℕ) (ok : Wire) (k : ℕ) →
+  t + 36 ≤ k → trust p t ok k ≡ true → Same p q t ok →
+  late p r (k - 1) ≡ true → late q r (k - 1) ≡ true
+transfer p q r t ok k ge h same =
+  let eq : k - 1 + 1 ≡ k = omega only ge in
+  keep p q r t ok (k - 1) (ap (trust p t ok) eq ∙ h) same
+
+pub promote : (a b : Bool) (v w : Wire) → (a ≡ true → b ≡ true) →
+  Dc v v → Compact a v w → Compact b v w
+promote a b v w allowed dc old =
+  elim (either a) [
+    inl late_ ↦ subst (λ f. Compact f v w) (late_ ∙ sym (allowed late_)) old
+  | inr full ↦ compact-step b v w (weaken b v w ((recover-step a v w dc old).0 full)) ]
+
+pub compact : (p q : Pads) (r t : ℕ) (ok : Wire) (k : ℕ) (v : Wire) →
+  t + 36 ≤ k → trust p t ok k ≡ true → Same p q t ok → Dc v v →
+  Compact (late p r (k - 1)) v (p k) → Compact (late q r (k - 1)) v (q k)
+compact p q r t ok k v ge h same dc old =
+  let change = transfer p q r t ok k ge h same in
+  subst (Compact (late q r (k - 1)) v) (same k h)
+    (promote (late p r (k - 1)) (late q r (k - 1)) v (p k) change dc old)

@@ -1,0 +1,183 @@
+//! Every fetch stall and resumption with a path-specific care.
+#![targets("x86_64-linux")]
+
+use engine::{Bdd, cut, drive, support};
+use engine::net::Net;
+use engine::run::Plan;
+use engine::path::Step;
+use engine::settle::Pair;
+use bridge::{Book, Cut, duplicate, call};
+
+ghost { from Rattle.engine.specs use Ok as Valid, Ext };
+ghost { from Rattle.engine.specs.Settle use Pairs, Sound };
+ghost { from Rattle.engine.types use settle-Pair as Cover };
+ghost { from Rattle.engine.specs.Cut use Refs, Compared };
+ghost { from native.List use get_or };
+ghost { from Rattle.engine.specs.Support use Reads, on };
+ghost { from Rattle.bridge.specs use mask, stop };
+ghost { from Rattle.matrix.specs use Held };
+
+#[total]
+fn addresses(m: &Bdd, refs: &[usize]) -> bool
+    ensures { result ≡ true → Refs m.now.nodes refs.now }
+{
+    if m.nodes.len() == 0 { return false; }
+    for r in refs {
+        if *r / 2 >= m.nodes.len() { return false; }
+    }
+    true
+}
+
+#[total]
+fn opcodes(code: &[usize]) -> bool
+    ensures { result ≡ true → (c : ℕ) → get_or code.now c 0 < 256 }
+{
+    for b in code {
+        if *b >= 256 { return false; }
+    }
+    true
+}
+
+
+#[total]
+fn matched(m: &mut Bdd, w: &[Pair], b: &Book, c: &Cut) -> bool
+    requires ok { Valid m.old }
+    requires start { Pairs m.old.nodes w.now }
+    ensures is { result ≡ true → Ext m.old.nodes m.new.nodes × Compared m.new.nodes w.now c.now.after b.now.templates 1725 b.now.codes c.now.guards c.now.care (length b.now.codes) }
+{
+    if c.care / 2 >= m.nodes.len() { return false; }
+    if c.after.len() != 54 { return false; }
+    if c.guards.len() != b.codes.len() { return false; }
+    if !addresses(m, &c.after) { return false; }
+    if !addresses(m, &c.guards) { return false; }
+    if !opcodes(&b.codes) { return false; }
+    cut::compare(m, c.care, w, &c.after, &b.templates, 1725, &b.codes, &c.guards)
+}
+
+#[total]
+fn quiet(m: &Bdd, x: &[Pair]) -> bool
+    requires ok { Valid m.now }
+    ensures is { result ≡ true → Reads m.now.nodes x.now [] (on mask) }
+{
+    let mask = [false, false, false, false, false, false, true, true, true, true, true, true, true, true];
+    support::clear(m, x, &[], &mask)
+}
+
+
+/// One complete resumption, including every guard column of all 1,725 cells.
+#[total]
+pub fn finish(mut m: Bdd, x: Vec<Pair>, net: &Net, p: &Plan, q: usize, b: &Book, c: &Cut) -> bool
+    requires ok { Valid m }
+    requires start { Pairs m.nodes x }
+    requires net { Sound net.now }
+    ensures is { result ≡ true → specs.Land net.now b.now q c.now m.nodes x }
+{
+    if !quiet(&m, &x) { return false; }
+    let fetch = drive::whole(&c.addr, &c.data, false, true);
+    let y = match call(&mut m, net, p, q, x, &fetch) {
+        Some(seen) => seen,
+        None => return false,
+    };
+    let cut = drive::short(&c.operand, &c.data, &b.registers, &c.after);
+    let z = match call(&mut m, net, p, c.care, y, &cut) {
+        Some(done) => done,
+        None => return false,
+    };
+    matched(&mut m, &z, b, c)
+}
+
+#[total]
+fn fork(m: &Bdd) -> Bdd
+    ensures is { result ≡ m.now }
+{
+    let nodes = duplicate(&m.nodes);
+    let heads = duplicate(&m.heads);
+    let next = duplicate(&m.next);
+    let memo = duplicate(&m.memo);
+    Bdd { nodes, heads, next, memo }
+}
+
+
+use engine::Node;
+
+#[total]
+fn same_nodes(a: &[Node], b: &[Node]) -> bool
+    ensures { result ≡ true → a.now ≡ b.now }
+{
+    if a.len() != b.len() { return false; }
+    for i in 0..a.len() {
+        let x = a[i];
+        let y = b[i];
+        if x.var != y.var { return false; }
+        if x.lo != y.lo { return false; }
+        if x.hi != y.hi { return false; }
+    }
+    true
+}
+
+#[total]
+fn same_pairs(a: &[Pair], b: &[Pair]) -> bool
+    ensures { result ≡ true → a.now ≡ b.now }
+{
+    if a.len() != b.len() { return false; }
+    for i in 0..a.len() {
+        let x = a[i];
+        let y = b[i];
+        if x.zero != y.zero { return false; }
+        if x.one != y.one { return false; }
+    }
+    true
+}
+
+
+
+/// Attempt one complete RDY-low clock.
+#[total]
+fn retry(m: &mut Bdd, x: Vec<Pair>, net: &Net, p: &Plan, q: usize, c: &Cut) -> Option<Vec<Pair>>
+    requires ok { Valid m.old }
+    requires start { Pairs m.old.nodes x }
+    requires net { Sound net.now }
+    ensures ok { Valid m.new }
+    ensures got { (y : List Cover) → result ≡ Some y → Pairs m.new.nodes y × Held net.now q c.now (stop m.old.nodes x) (stop m.new.nodes y) }
+{
+    let mut steps: Vec<Step> = Vec::new();
+    drive::cycle(&mut steps, &c.addr, false, true, &c.data, false, 0, 6);
+    call(m, net, p, q, x, &steps)
+}
+
+/// The last held cut must send the same table and cover back to itself.
+#[total]
+fn closed(m: &Bdd, x: &[Pair], net: &Net, p: &Plan, q: usize, c: &Cut) -> bool
+    requires ok { Valid m.now }
+    requires start { Pairs m.now.nodes x.now }
+    requires net { Sound net.now }
+    ensures is { result ≡ true → Held net.now q c.now (stop m.now.nodes x.now) (stop m.now.nodes x.now) }
+{
+    let mut u = fork(m);
+    let v = duplicate(x);
+    let y = match retry(&mut u, v, net, p, q, c) {
+        Some(held) => held,
+        None => return false,
+    };
+    if !same_nodes(&u.nodes, &m.nodes) { return false; }
+    same_pairs(&y, x)
+}
+
+/// Fuel bounds the search, independently of the number of holds in the theorem.
+#[total]
+pub fn wait(mut m: Bdd, x: Vec<Pair>, net: &Net, p: &Plan, q: usize, b: &Book, c: &Cut, fuel: usize) -> bool
+    requires ok { Valid m }
+    requires start { Pairs m.nodes x }
+    requires net { Sound net.now }
+    ensures is { result ≡ true → specs.Wait net.now b.now q c.now (stop m.nodes x) }
+{
+    let u = fork(&m);
+    let v = duplicate(&x);
+    if !finish(u, v, net, p, q, b, c) { return false; }
+    if fuel == 0 { return closed(&m, &x, net, p, q, c); }
+    let y = match retry(&mut m, x, net, p, q, c) {
+        Some(held) => held,
+        None => return false,
+    };
+    wait(m, y, net, p, q, b, c, fuel - 1)
+}

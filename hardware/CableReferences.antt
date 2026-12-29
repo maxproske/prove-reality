@@ -1,0 +1,92 @@
+-- A constructive sufficient test for the local channel. Read three
+-- references on the same row and measure the spread about their
+-- interpolated response. No calibration parameter enters the decoder.
+from RattleGenerated.Prelude use
+  ℕ, inl, inr, ◌⊎◌, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, true, false
+from native.Nat use mul-add
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Composite use mix, sync
+from Rattle.dragster.crate.proofs.Sync use sink
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.LocalSignal use Curve, Match, Hit, Digit
+
+-- In the row beginning at s measure the pulse, the black pedestal
+-- and the bright glyph border at offsets 44, 80 and 173 respectively.
+-- Gain is in units of 1/128, truncated toward zero.
+abbrev pub gain : (ℕ → Wire) → Stream → ℕ → ℕ
+gain b a s = 128 * (a (s + 173) - a (s + 80)) / (mix (b (s + 173)) - 52)
+
+abbrev pub floor : ℕ → ℕ → ℕ → ℕ → ℕ
+floor p g r x = p - r + g * (x - 52) / 128
+
+-- Equal levels have no lower gain limit. For unequal levels, their
+-- nominal difference times the measured gain must clear the receiver
+-- threshold with room for the two errors in opposite directions.
+abbrev pub Rise : ℕ → ℕ → ℕ → ℕ → Type 0
+Rise g r x y = (x + 24 ≤ y) × (128 * (12 + 2 * r) ≤ g * (y - x))
+
+abbrev pub Line : (ℕ → Wire) → Stream → ℕ → ℕ → Type 0
+Line b a s r =
+  let pulse = a (s + 44) in let p = a (s + 80) in
+  let y = mix (b (s + 173)) in let g = gain b a s in
+  (mix (b (s + 44)) ≡ 24) × (mix (b (s + 80)) ≡ 52) ×
+  (r ≤ 5) × (pulse + r < 44) × (44 + r ≤ p) ×
+  ((t : ℕ) → t < 456 → let i = s + t - 1 in let x = mix (b i) in
+    (x ≡ 24 → a i ≤ pulse + r) × (52 ≤ x → p ≤ a i + r)) ×
+  ((t : ℕ) → 173 ≤ t → t ≤ 251 → t % 2 ≡ 1 →
+    let i = s + t in let x = mix (b i) in let z = floor p g r x in
+    (84 ≤ x) × (52 ≤ mix (b (i - 1))) × (z ≤ a i) × (a i ≤ z + 2 * r) ×
+    ((x ≡ y) ⊎ (Rise g r x y ⊎ Rise g r y x)))
+
+pub margin : (p g r x y : ℕ) → 84 ≤ x → Rise g r x y →
+  floor p g r x + 2 * r + 12 ≤ floor p g r y
+margin p g r x y lo rise =
+  let gap : y - 52 ≡ (x - 52) + (y - x) = omega only (lo,rise.0) in
+  let delta = ap (λ k. g * k) gap ∙ mul-add g (x - 52) (y - x) in
+  omega only (delta,rise.1)
+
+voltage : (w : Wire) (v p h r : ℕ) →
+  h + r < 44 → 44 + r ≤ p → (mix w ≡ 24 → v ≤ h + r) → (52 ≤ mix w → p ≤ v + r) →
+  sync v ≡ sink w
+voltage w v p h r lo hi dark light =
+  let state : (sink w ≡ true) ⊎ (sink w ≡ false) = grind_qf in
+  elim state [
+    inl low ↦
+      let pulse : mix w ≡ 24 = grind_qf only low in
+      (grind only (lo,dark pulse)) ∙ sym low
+  | inr high ↦
+      let pedestal : 52 ≤ mix w = grind only high in
+      (grind only (hi,light pedestal)) ∙ sym high ]
+
+pub adjacent : (b : ℕ → Wire) (a : Stream) (s : ℕ) (radius : Stream) →
+  ((y : ℕ) → y < 8 → Line b a (s + 456 * y) (radius y)) → Match b a s
+adjacent b a s radius rows =
+  let c : Curve = λ y.
+    let j = s + 456 * y in
+    (floor (a (j + 80)) (gain b a j) (radius y),2 * radius y) in
+  let pulses : (y t : ℕ) → y < 8 → t < 456 →
+      let i = s + 456 * y + t - 1 in sync (a i) ≡ sink (b i) = λ y t row col.
+    let j = s + 456 * y in let i = j + t - 1 in
+    let h = rows y row in let level = h.5 t col in
+    voltage (b i) (a i) (a (j + 80)) (a (j + 44)) (radius y) h.3 h.4 level.0 level.1 in
+  let hit : (k y i : ℕ) → 170 ≤ k → k ≤ 234 → k % 2 ≡ 0 → y < 8 → i < 8 →
+      Hit b a c s k y i = λ k y i low high even row col.
+    let j = s + 456 * y in let t = k + 2 * i + 3 in
+    let p = a (j + 80) in let g = gain b a j in let r = radius y in
+    let x = mix (b (j + t)) in let z = mix (b (j + 173)) in
+    let h = rows y row in
+    let left = h.6 t (omega only low) (omega only (high,col)) (omega only even) in
+    let right = h.6 173 omega omega omega in
+    inr (left.0,right.0,left.1,right.1,
+      (omega only h.2,left.2,left.3,right.2,right.3,elim left.4 [
+        inl equal ↦ inl equal
+      | inr jump ↦ inr (elim jump [
+          inl rise ↦ (inl rise.0,inl (margin p g r x z left.0 rise))
+        | inr drop ↦ (inr drop.0,inr (margin p g r z x right.0 drop)) ]) ])) in
+  let digit : (k : ℕ) → 170 ≤ k → k ≤ 234 → k % 2 ≡ 0 → Digit b a c s k = λ k lo hi even.
+    (hit k 1 2 lo hi even omega omega,hit k 6 2 lo hi even omega omega,
+     hit k 4 3 lo hi even omega omega,hit k 1 5 lo hi even omega omega) in
+  (pulses,c,λ y i r l. hit 202 y i omega omega omega r l,
+   digit 170 omega omega omega,digit 186 omega omega omega,
+   digit 218 omega omega omega,digit 234 omega omega omega)

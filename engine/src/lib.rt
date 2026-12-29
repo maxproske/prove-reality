@@ -1,0 +1,226 @@
+//! Boolean functions as shared decision nodes.
+//!
+//! A reference r names node r / 2, negated when r is odd. Reference 0 is
+//! false and 1 is true. The table only grows, so a reference keeps its
+//! meaning. The buckets and the memo only save time: a hit is compared
+//! with the table before it is used, and a miss costs a second node.
+#![targets("x86_64-linux")]
+
+pub mod cut;
+pub mod drive;
+pub mod net;
+pub mod path;
+pub mod run;
+pub mod settle;
+pub mod support;
+
+#[derive(Clone, Copy)]
+pub struct Node {
+    pub var: u32,
+    pub lo: usize,
+    pub hi: usize,
+}
+
+/// One remembered conjunction.
+#[derive(Clone, Copy)]
+pub struct Entry {
+    pub a: usize,
+    pub b: usize,
+    pub r: usize,
+}
+
+#[derive(Drop)]
+pub struct Bdd {
+    pub nodes: Vec<Node>,
+    pub heads: Vec<usize>,
+    pub next: Vec<usize>,
+    pub memo: Vec<Entry>,
+}
+
+pub const BUCKETS: usize = 262144;
+
+#[total]
+pub fn fresh() -> Bdd
+    ensures { specs.Ok result }
+{
+    let mut nodes: Vec<Node> = Vec::new();
+    nodes.push(Node { var: 0, lo: 0, hi: 0 });
+    let mut memo: Vec<Entry> = Vec::with_capacity(BUCKETS);
+    let mut i: usize = 0;
+    while i < BUCKETS {
+        memo.push(Entry { a: 0, b: 0, r: 0 });
+        i += 1;
+    }
+    Bdd { nodes, heads: vec![0; BUCKETS], next: vec![0; 1], memo }
+}
+
+#[total]
+pub fn negate(r: usize) -> usize
+    ensures { result ≡ specs.neg r }
+{
+    if r % 2 == 1 { r - 1 } else { r + 1 }
+}
+
+#[total]
+fn slot(a: usize, b: usize, c: usize) -> usize
+    ensures { result < types.BUCKETS }
+{
+    let x = a.wrapping_mul(11400714819323198485) ^ b.wrapping_mul(13787848793156543929) ^ c.wrapping_mul(10723151780598845931);
+    (x ^ (x >> 29)) % BUCKETS
+}
+
+/// Look along one bucket for a node that is already there.
+#[total]
+fn lookup(m: &Bdd, var: u32, lo: usize, hi: usize, h: usize) -> usize
+    ensures { result ≢ 0 → specs.Same m.now.nodes result var lo hi }
+{
+    let mut at = if h < m.heads.len() { m.heads[h] } else { 0 };
+    let mut left: u32 = 64;
+    while left > 0 {
+        if at == 0 || at >= m.nodes.len() || at >= m.next.len() { return 0; }
+        let n = m.nodes[at];
+        if n.var == var && n.lo == lo && n.hi == hi { return at; }
+        at = m.next[at];
+        left -= 1;
+    }
+    0
+}
+
+#[total]
+fn place(m: &mut Bdd, var: u32, lo: usize, hi: usize) -> usize
+    requires ok { specs.Ok m.old }
+    requires lo { specs.In m.old.nodes lo }
+    requires hi { specs.In m.old.nodes hi }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures there { specs.In m.new.nodes result }
+    ensures is { specs.Branch m.new.nodes result var lo hi }
+{
+    let h = slot(var as usize, lo, hi);
+    let old = lookup(m, var, lo, hi, h);
+    let links: &[usize] = &m.next;
+    let at = links.len();
+    if old != 0 { return old * 2; }
+    m.nodes.push(Node { var, lo, hi });
+    let was = if h < m.heads.len() { m.heads[h] } else { 0 };
+    m.next.push(was);
+    if h < m.heads.len() { m.heads[h] = at; }
+    at * 2
+}
+
+/// The function that is `hi` where the variable is true and `lo` where it isn't.
+#[total]
+pub fn branch(m: &mut Bdd, var: u32, lo: usize, hi: usize) -> usize
+    requires ok { specs.Ok m.old }
+    requires lo { specs.In m.old.nodes lo }
+    requires hi { specs.In m.old.nodes hi }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures there { specs.In m.new.nodes result }
+    ensures is { specs.Branch m.new.nodes result var lo hi }
+{
+    if lo == hi { return lo; }
+    if lo % 2 == 1 {
+        let r = place(m, var, negate(lo), negate(hi));
+        negate(r)
+    } else {
+        place(m, var, lo, hi)
+    }
+}
+
+/// The conjunction, if the memo has it.
+#[total]
+fn recall(m: &Bdd, h: usize, a: usize, b: usize) -> Option<usize>
+    requires { specs.Ok m.now }
+    ensures { (r : ℕ) → result ≡ Some r → specs.In m.now.nodes r × specs.Both m.now.nodes r a b }
+{
+    if h < m.memo.len() {
+        let e = m.memo[h];
+        if e.a == a && e.b == b { return Some(e.r); }
+    }
+    None
+}
+
+#[total]
+fn remember(m: &mut Bdd, h: usize, a: usize, b: usize, r: usize)
+    requires ok { specs.Ok m.old }
+    requires is { specs.Memo m.old.nodes (record { a = a; b = b; r = r }) }
+    ensures ok { specs.Ok m.new }
+    ensures same { m.new.nodes ≡ m.old.nodes }
+{
+    if h < m.memo.len() { m.memo[h] = Entry { a, b, r }; }
+}
+
+/// The function where the variable is false, and where it is true.
+#[total]
+fn cofactor(m: &Bdd, r: usize, var: u32) -> (usize, usize)
+    requires ok { specs.Ok m.now }
+    requires r { specs.In m.now.nodes r }
+    requires big { 2 ≤ r }
+    ensures lo { specs.In m.now.nodes result.0 }
+    ensures hi { specs.In m.now.nodes result.1 }
+    ensures is { specs.Split m.now.nodes r var result.0 result.1 }
+    ensures less { specs.Less m.now.nodes r var result.0 result.1 }
+{
+    let n = m.nodes[r / 2];
+    if n.var != var { return (r, r); }
+    if r % 2 == 1 { (negate(n.lo), negate(n.hi)) } else { (n.lo, n.hi) }
+}
+
+#[total]
+pub fn both(m: &mut Bdd, a: usize, b: usize) -> usize
+    requires ok { specs.Ok m.old }
+    requires a { specs.In m.old.nodes a }
+    requires b { specs.In m.old.nodes b }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures there { specs.In m.new.nodes result }
+    ensures is { specs.Both m.new.nodes result a b }
+{
+    if a == 0 || b == 0 { return 0; }
+    if a == 1 { return b; }
+    if b == 1 { return a; }
+    if a == b { return a; }
+    if a / 2 == b / 2 { return 0; }
+    if b < a { return conjoin(m, b, a); }
+    conjoin(m, a, b)
+}
+
+#[total]
+fn conjoin(m: &mut Bdd, a: usize, b: usize) -> usize
+    requires ok { specs.Ok m.old }
+    requires a { specs.In m.old.nodes a }
+    requires b { specs.In m.old.nodes b }
+    requires big { (2 ≤ a) × (2 ≤ b) }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures there { specs.In m.new.nodes result }
+    ensures is { specs.Both m.new.nodes result a b }
+{
+    let h = slot(a, b, 0);
+    match recall(m, h, a, b) { Some(r) => return r, None => {} }
+    let l = m.nodes[a / 2].var;
+    let r = m.nodes[b / 2].var;
+    let top = if l < r { l } else { r };
+    let (al, ah) = cofactor(m, a, top);
+    let (bl, bh) = cofactor(m, b, top);
+    let u = both(m, al, bl);
+    let v = both(m, ah, bh);
+    let out = branch(m, top, u, v);
+    remember(m, h, a, b, out);
+    out
+}
+
+#[total]
+pub fn either(m: &mut Bdd, a: usize, b: usize) -> usize
+    requires ok { specs.Ok m.old }
+    requires a { specs.In m.old.nodes a }
+    requires b { specs.In m.old.nodes b }
+    ensures ok { specs.Ok m.new }
+    ensures ext { specs.Ext m.old.nodes m.new.nodes }
+    ensures there { specs.In m.new.nodes result }
+    ensures is { specs.Either m.new.nodes result a b }
+{
+    let r = both(m, negate(a), negate(b));
+    negate(r)
+}

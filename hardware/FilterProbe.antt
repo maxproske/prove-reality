@@ -1,0 +1,85 @@
+-- Compare two FIR numerators, keeping the exact position of the
+-- rounding boundary of the lower one. The raw levels are fixed by
+-- the physical carrier and the synchronisation of the preceding tap.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, false, inl, inr, ◌⊎◌, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire, asNat, bit
+from Rattle.dragster.crate.proofs.Composite use mix, pulses, ideal
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream, lines
+
+from Rattle.dragster.crate.proofs.FilterMargin use drive, rounds, Range, Pair, Marked
+from Rattle.dragster.crate.proofs.Carrier use Path, level, Line, Feed, raw
+from Rattle.dragster.crate.proofs.Calibration use different, compare, Probe, Report, resolve, adapt
+from Rattle.dragster.crate.proofs.Acquisition use Locked, Dot, frame
+
+from Rattle.dragster.crate.proofs.ReceiverEvent use Clear
+from Rattle.dragster.crate.proofs.Positioning use Setup
+from Rattle.dragster.crate.proofs.Glass use light
+from Rattle.dragster.crate.proofs.Ports use Pixel, Output
+from Rattle.dragster.crate.proofs.Spectrum use Panel, Separator
+from Rattle.dragster.crate.proofs.TopPalette use Choice
+from Rattle.dragster.types use frame-Car as Car
+from Rattle.dragster.specs.Scope use Border
+from Rattle.dragster.specs.Bound use Recorded
+from Rattle.dragster.specs.Video use Font, row, tens_index
+
+pub threshold : (x z a b : ℕ) →
+  84 ≤ x → 84 ≤ z → Range x a → Range z b → Pair x z a b →
+  (x ≡ z → different (a / 128 - 3) (b / 128 - 3) ≡ false) ×
+  ((x + 24 ≤ z) ⊎ (z + 24 ≤ x) → different (a / 128 - 3) (b / 128 - 3) ≡ true)
+threshold x z a b lo hi u v h =
+  let left : 3 ≤ a / 128 = omega only (lo,u.0 (omega only lo)) in
+  let right : 3 ≤ b / 128 = omega only (hi,v.0 (omega only hi)) in
+  (λ eq. grind only (left,right,(h.0 eq).0,(h.0 eq).1),
+   λ split. elim split [
+     inl l ↦ grind only (left,right,h.1 l)
+   | inr r ↦ grind only (left,right,h.2 r) ])
+
+distinguish : (x z a b flip m : ℕ) (mark : Bool) →
+  x ≡ level flip m mark → z ≡ level flip m false →
+  Range x a → Range z b → Pair x z a b →
+  different (a / 128 - 3) (b / 128 - 3) ≡ mark
+distinguish x z a b flip m false p q u v h =
+  (threshold x z a b (grind only p) (grind only q) u v h).0 (p ∙ sym q)
+distinguish x z a b flip m true p q u v h =
+  (threshold x z a b (grind only p) (grind only q) u v h).1 (grind only (p,q))
+
+pub result : (rom : List ℕ) (c : Car) (b : ℕ → Wire) (o : ℕ) (s : Setup)
+  (g n : Stream) (flip m : ℕ) → Font rom → Border rom →
+  let start = 6 * o in let w = Line b start in let a = Feed b g n in
+  Path b start s → Marked b g n o → Choice flip m →
+  Locked a start → Output w → Panel rom c w flip m →
+  Report rom c a start ×
+  (Recorded c → Pixel (light w 202) → Separator w c.mid flip m →
+    Dot (frame (adapt a) (start + 1 + 3648))) ×
+  ((Recorded c → ⊥) → Pixel (light w 202) → Separator w c.mid flip m →
+    Clear (frame (adapt a) (start + 1 + 3648)) × (c.mid ≡ 0xAA))
+result rom c b o s g n flip m font border src limits choice rx drivers panel =
+  let start = 6 * o in let w = Line b start in
+  let input = λ (i : ℕ). mix (b i) in
+  let a = Feed b g n in let d = drive input g n in
+  let quality = limits (pulses s w src.0 src.1 (lines input start) (ideal w)) in
+  let reference : (y : ℕ) → y < 8 →
+    let r = start + 456 * y + 174 in (input r ≡ level flip m false) × (52 ≤ input (r - 1)) =
+    λ y low.
+      let index = tens_index c.high in
+      let off : bit (row rom index y) 0 ≡ false = grind only (border index panel.4.0 y low) in
+      let tap = raw b start s flip m y 173 (bit (row rom index y) 0) src choice low
+        omega omega (grind) (drivers.0 y 0 low omega) (panel.0 y 0 low omega) in
+      let prior : start + 456 * y + 174 - 1 ≡ start + 456 * y + 173 = omega in
+      (tap.0 ∙ ap (level flip m) off,omega only (tap.1,ap input prior)) in
+  let probe : Probe w a start flip m = λ k y i mark left right even low col pixel pins.
+    let t = k + 2 * i + 3 in let j = start + 456 * y + (t + 1) in
+    let r = start + 456 * y + 174 in let ref = reference y low in
+    let cell = raw b start s flip m y t mark src choice low
+      (omega only left) (omega only (right,col)) (omega only even) (pixel y i low col) pins in
+    let prev : j - 1 ≡ start + 456 * y + t = omega in
+    let pair = quality.1 y (t + 1) low (omega only left) (omega only (right,col)) (omega only even)
+      (grind only cell.0) (grind only ref.0) (omega only (cell.1,ap input prev)) ref.1 in
+    let ok = distinguish (input j) (input r) (d j) (d r) flip m mark cell.0 ref.0
+      (quality.0 y (t + 1) low (omega only (right,col))) (quality.0 y 174 low omega) pair in
+    compare a start k y i rx left right low col ∙ ap asNat
+      (ap (λ x. different x (a r)) (rounds input g n j) ∙
+       ap (different (d j / 128 - 3)) (rounds input g n r) ∙ ok) in
+  resolve rom c w a start flip m font rx panel drivers probe

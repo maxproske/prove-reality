@@ -1,0 +1,51 @@
+from Rattle.engine.types use net-Net
+from Rattle.engine.specs.Drive use tip, whole
+from Rattle.bridge.types use Book
+from Rattle.bridge.specs use Stop, Returned, Land, Wait, Window, Packed, Held
+from Rattle.txs.types use Track
+from RattleGenerated.Prelude use false, true, ◌<◌, ◌+◌, ℕ, ◌≡◌, take, drop, List, length, ◌*◌
+abbrev pub Row : List ℕ → ℕ → List ℕ → Type 0
+Row ts byte xs = take (length xs) (drop (byte * length xs) ts) ≡ xs
+
+abbrev pub Rows : Book → Track → Type 0
+Rows b t = Row b.templates 149 t.seed_map × Row b.templates 154 t.entry_map × Row b.templates 232 t.exit_map
+
+abbrev pub Incoming : net-Net → Book → Track → Stop → Type 0
+Incoming net b t a = (first : Stop) × (second : Stop) × (third : Stop) ×
+  Returned net a.tab first.tab 1 a.cov first.cov (tip t.a1 t.d1) ×
+  Returned net first.tab second.tab 1 first.cov second.cov (whole t.a2 t.d2 false false) ×
+  Returned net second.tab third.tab 1 second.cov third.cov (whole t.a3 t.d3 true false) ×
+  Wait net b t.entry third
+
+abbrev pub Outgoing : net-Net → Book → Track → Stop → Type 0
+Outgoing net b t a = (s : Stop) ×
+  Returned net a.tab s.tab 1 a.cov s.cov (tip t.exit.addr t.tip) × Land net b t.exit s.tab s.cov
+
+
+pub record Prefix : Type 0 where
+  pub first : Stop
+  pub second : Stop
+  pub at : ℕ → Stop
+  pub pre : Window
+  pub post : Window
+
+abbrev pub front : Prefix → ℕ → Window
+front p n = record p.pre { base = (p.at n).tab; start = (p.at n).cov }
+
+-- Same two packed comparisons, three incoming advances, every stalled
+-- advance and one outgoing advance as EngineRun.Full, parameterized by
+-- the input arrays so the driver has no precondition at its entry point.
+abbrev pub Full : net-Net → Book → Track → Stop → Stop → Prefix → ℕ → Type 0
+Full net b t a d p n =
+  let c = t.entry in let f = t.exit in
+  Row b.templates 154 t.entry_map × Row b.templates 232 t.exit_map ×
+  Returned net a.tab p.first.tab 1 a.cov p.first.cov (tip t.a1 t.d1) ×
+  Returned net p.first.tab p.second.tab 1 p.first.cov p.second.cov (whole t.a2 t.d2 false false) ×
+  Returned net p.second.tab (p.at 0).tab 1 p.second.cov (p.at 0).cov (whole t.a3 t.d3 true false) ×
+  ((j : ℕ) → j < n → Held net c (p.at j) (p.at (j + 1))) ×
+  Packed net (front p n) c.care c.addr c.operand c.data b.registers c.after b.templates 1725 b.codes c.guards ×
+  Returned net d.tab p.post.base 1 d.cov p.post.start (tip f.addr t.tip) ×
+  Packed net p.post f.care f.addr f.operand f.data b.registers f.after b.templates 1725 b.codes f.guards
+
+abbrev pub Proved : net-Net → Book → Track → Stop → Stop → Type 0
+Proved net b t a d = Row b.templates 149 t.seed_map × ((n : ℕ) → (p : Prefix) × Full net b t a d p n)

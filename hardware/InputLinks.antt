@@ -1,0 +1,98 @@
+-- An instruction latch is isolated when 943 is low, and reaches a
+-- pull-up when 943 is high. In either case its old charge cannot
+-- decide the level of a different floating component.
+from RattleGenerated.Prelude use
+  Bool, ℕ, List, true, false, not, cond, eqb, [], refl, inl, inr,
+  ◌≡◌, ◌⊎◌, ◌∷◌, ◌<◌, ◌≤◌, ◌||◌, ◌&&◌, ◌++◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  Edges, High, Row, Keeps, Keeper, Walk, Joined, on, inside
+from Rattle.unified.specs.Lemmas.EngineUnion use switches, extra, Delta
+from Rattle.dragster.crate.proofs.OverflowNet use all, select, empty, no-extra
+from Rattle.dragster.crate.proofs.OverflowGate use Every, lookup
+from Rattle.dragster.crate.proofs.InputPins use decode, pair, edited
+from Rattle.dragster.crate.proofs.InputCone use feedback, Agrees
+
+abbrev guarded : Edges → Bool
+guarded [] = true
+guarded (e ∷ es) = (not (inside e.1 decode) || eqb e.0 943) && guarded es
+
+abbrev vacant : List Keeper → Bool
+vacant [] = true
+vacant (_ ∷ _) = false
+
+abbrev good : ℕ → Row → Bool
+good i r = guarded r.0 && (not (edited i) || pair i || vacant r.3)
+
+abbrev check : ℕ → Bool
+check i = good i (switches i)
+
+checked : all check 0 1725 ≡ true
+checked = refl
+
+locked : (i : ℕ) → (guarded (switches i).0 ≡ true) ×
+  (edited i ≡ true → pair i ≡ false → vacant (switches i).3 ≡ true)
+locked i =
+  let cases : (i < 1725) ⊎ (1725 ≤ i) = omega in
+  let h : check i ≡ true =
+    elim cases [
+      inl lt ↦ select check 0 i 1725 checked omega (omega only lt)
+    | inr ge ↦
+      let f = λ (s : Row) (d : Delta). good i (s.0,s.1,s.2 || d.0,s.3 ++ d.2) in
+      ap (λ s. f s (extra i)) (empty i ge) ∙ ap (f ([],false,false,[])) (no-extra i ge) ∙ grind_qf ] in
+  let bits : (guarded (switches i).0 && (not (edited i) || pair i || vacant (switches i).3)) ≡ true = h in
+  (grind_qf only bits,λ e p. grind_qf only (bits,e,p))
+
+unused : (v w : Wire) (i : ℕ) (ks : List Keeper) → vacant ks ≡ true → Keeps v w i ks
+unused v w i [] ok = refl
+unused v w i (k ∷ ks) ok = absurd (grind_qf only ok)
+
+pub hold : (v w a b : Wire) (i : ℕ) → Agrees v a → Agrees w b → pair i ≡ false →
+  Keeps v w i (switches i).3 → Keeps a b i (switches i).3
+hold v w a b i old now out h =
+  let two : (edited i ≡ false) ⊎ (edited i ≡ true) = grind_qf in
+  elim two [
+    inl away ↦ feedback v w a b i old now away h
+  | inr affected ↦ unused a b i (switches i).3 ((locked i).1 affected out) ]
+
+closed : (w : Wire) (j : ℕ) (es : Edges) → w 943 ≡ false → inside j decode ≡ true →
+  guarded es ≡ true → on w j es false ≡ false
+closed w j [] off hit ok = refl
+closed w j (e ∷ es) off hit ok =
+  let bits : ((not (inside e.1 decode) || eqb e.0 943) && guarded es) ≡ true = ok in
+  let equal : eqb j e.1 ≡ true → inside e.1 decode ≡ true = λ t.
+    let addr : e.1 ≡ j = grind only t in ap (λ n. inside n decode) addr ∙ hit in
+  let shut : cond (eqb j e.1) (false || w e.0) false ≡ false = grind only (bits,off,equal) in
+  ap (on w j es) shut ∙ closed w j es off hit (grind_qf only bits)
+
+pub apart : (w : Wire) (i j : ℕ) (xs : List ℕ) → w 943 ≡ false → inside i decode ≡ false →
+  Walk switches w i j xs → inside j decode ≡ false
+apart w i j [] off away eq = ap (λ n. inside n decode) (sym eq) ∙ away
+apart w i j (m ∷ xs) off away path =
+  let cases : (inside m decode ≡ true) ⊎ (inside m decode ≡ false) = grind_qf in
+  elim cases [
+    inl hit ↦ let bad = sym path.0 ∙ closed w m (switches i).0 off hit (locked i).0 in
+      absurd (grind_qf only bad)
+  | inr out ↦ apart w m j xs off out path.1 ]
+
+raise : (w : Wire) (i j : ℕ) (xs : List ℕ) → Walk switches w i j xs →
+  High switches w j → High switches w i
+raise w i j [] eq h = subst (High switches w) (sym eq) h
+raise w i j (k ∷ ks) path h =
+  let tail = raise w k j ks path.1 h in
+  (tail.0,(k ∷ tail.1.0,(path.0,tail.1.1)),tail.2)
+
+pub connected : (w : Wire) (i j : ℕ) → w 943 ≡ true → inside j decode ≡ true →
+  Joined switches w i j → High switches w i
+connected w i j hi hit path =
+  let routes : Every (High switches w) decode =
+    ((93,([ 93 ],(hi,refl)),refl),
+    ((1319,([ 1319 ],(hi,refl)),refl),
+    ((111,([ 111 ],(hi,refl)),refl),
+    ((1281,([ 1281 ],(hi,refl)),refl),
+    ((1075,([ 1075 ],(hi,refl)),refl),
+    ((1588,([ 1588 ],(hi,refl)),refl),
+    ((374,([ 374 ],(hi,refl)),refl),
+    ((62,([ 62 ],(hi,refl)),refl),refl)))))))) in
+  raise w i j path.0 path.1 (lookup (High switches w) decode routes j hit)

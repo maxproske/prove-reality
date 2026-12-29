@@ -1,0 +1,110 @@
+-- All external input pins survive the bus update. A covered read
+-- cannot be a late peripheral capture. The other observations of
+-- live data for that test are made with PHI2 already low.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, false, not, leb, refl, inl, inr,
+  ◌≡◌, ◌+◌, ◌-◌, ◌&&◌, ◌||◌
+from std.Path use ap, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use inside, live
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.crate.proofs.OverflowGate use Every, lookup
+from Rattle.dragster.crate.proofs.InputBank use movement, skew, disabled
+from Rattle.dragster.crate.proofs.InputPhase use late, masked, split, mark
+from Rattle.dragster.crate.proofs.SocketCells use enabled, reason, attach
+from Rattle.dragster.crate.proofs.Ready use pads, pad-byte
+from Rattle.dragster.crate.proofs.DataInput use members
+from Rattle.dragster.crate.proofs.DataSocket use run, bit, idle
+
+pub same : (rom : List ℕ) (p : Pads) (first k n : ℕ) →
+  inside n members ≡ false → run rom p first k n ≡ p k n
+same rom p first k n away = grind_qf only away
+
+abbrev Live : ℕ → Type 0
+Live n = live (switches n).0 ≡ true
+
+all : Every Live members
+all = (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+  (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+  (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+  (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+  (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+  (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+  (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+  (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+  (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+  (refl,(refl,refl))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+
+pub free : (rom : List ℕ) (p : Pads) (first k n : ℕ) →
+  live (switches n).0 ≡ false → run rom p first k n ≡ p k n
+free rom p first k n pin =
+  elim (either (inside n members)) [
+    inl hit ↦ absurd (grind_qf only (pin,lookup Live members all n hit))
+  | inr away ↦ same rom p first k n away ]
+
+pub address : (rom : List ℕ) (p : Pads) (first k : ℕ) →
+  pads (run rom p first k) ≡ pads (p k)
+address rom p first k = refl
+
+pub byte : (rom : List ℕ) (p : Pads) (first k : ℕ) →
+  pad-byte (run rom p first k) ≡ pad-byte (attach rom p first k)
+byte rom p first k =
+  let at = bit rom p first k in
+  grind_qf only (at 0 omega,at 1 omega,at 2 omega,at 3 omega,
+    at 4 omega,at 5 omega,at 6 omega,at 7 omega)
+
+pub low : (rom : List ℕ) (p : Pads) (first k : ℕ) →
+  p k 421 ≡ false → run rom p first k ≡ p k
+low rom p first k shut =
+  elim (either (enabled p first k)) [
+    inl on ↦ absurd (grind_qf only (shut,(reason p first k on).0.0))
+  | inr away ↦ idle rom p first k away ]
+
+abbrev peripheral : Wire → Bool
+peripheral v = not (v 1237) && (not (v 1493) || v 148)
+
+pub device : (rom : List ℕ) (p : Pads) (first k : ℕ) →
+  peripheral (p k) ≡ true → run rom p first k ≡ p k
+device rom p first k other =
+  elim (either (enabled p first k)) [
+    inl on ↦ elim (reason p first k on).1 [
+      inl card ↦ absurd (grind_qf only (other,card.1))
+    | inr line ↦ absurd (grind_qf only (other,line.0)) ]
+  | inr away ↦ idle rom p first k away ]
+
+abbrev watch : Pads → ℕ → ℕ → Wire → Wire → Bool
+watch p r i v w =
+  leb (r + 103) i && v 421 && not (w 421) && v 89 && v 1156 &&
+  not (v 1237) && (not (v 1493) || v 148) &&
+  v 943 && not (w 943) && not (v 710) && v 1077 && disabled v &&
+  movement v w && (not (skew w) ||
+    (masked w && masked (p (i + 2)) && masked (p (i + 3)) && p (i + 4) 943))
+
+pub flip : (rom : List ℕ) (p : Pads) (first r i : ℕ) →
+  late (run rom p first) r i ≡ late p r i
+flip rom p first r i =
+  let z = run rom p first in
+  elim (either (peripheral (p i) && not (p (i + 1) 421))) [
+    inl on ↦
+      let a = device rom p first i (grind_qf only on) in
+      let b = low rom p first (i + 1) (grind_qf only on) in
+      ap (λ v. watch p r i v (z (i + 1))) a ∙ ap (watch p r i (p i)) b
+  | inr away ↦ grind_qf only away ]
+
+pub skewed : (rom : List ℕ) (p : Pads) (first r i : ℕ) →
+  split (run rom p first) r i ≡ split p r i
+skewed rom p first r i =
+  let f = flip rom p first r i in
+  elim (either (late p r i)) [
+    inl on ↦
+      let h = ap skew (low rom p first (i + 1) (grind_qf only on)) in
+      grind_qf only (f,h)
+  | inr off ↦ grind_qf only (f,off) ]
+
+pub marking : (rom : List ℕ) (p : Pads) (first r i : ℕ) →
+  mark (run rom p first) r i ≡ mark p r i
+marking rom p first r i =
+  let h = skewed rom p first r in
+  grind_qf only (h (i - 1),h (i - 2),h (i - 3))

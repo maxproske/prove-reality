@@ -1,0 +1,110 @@
+-- In the last partial reset cycle, the high phases are T4 and T5.
+-- At T4 RDY is high, so the following three low samples retain the
+-- same commands. A cold low with free command plates can start blank.
+from RattleGenerated.Prelude use
+  ℕ, true, false, [], refl, inl, inr, ◌∷◌, ◌≡◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.KeeperCore use Dc, pull-down, separate
+from Rattle.dragster.crate.proofs.KeeperOld use reset
+from Rattle.dragster.crate.proofs.CpuConduction use Chip
+from Rattle.dragster.crate.proofs.CpuSilicon use switches as raw
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.ResetSteps use Step, project
+from Rattle.dragster.crate.proofs.CpuReset use
+  Aligned, Through, shorten, w51x89, w51x653, w51x378, w51x678,
+  w55x653, w55x1360, w55x644, w55x1606, w56x653, w56x1360, w56x644, w56x1606
+from Rattle.dragster.crate.proofs.AluDecode use Rest
+from Rattle.dragster.crate.proofs.AluStage use Guard
+from Rattle.dragster.crate.proofs.CpuDecimalStart use Blank
+from Rattle.dragster.crate.proofs.CpuCommands use inverse
+from Rattle.dragster.crate.proofs.CpuPoutGate use Command, retain, carry
+from Rattle.dragster.crate.proofs.CpuPoutHigh use window
+from Rattle.dragster.crate.proofs.CpuKeeperTest use held
+from Rattle.dragster.crate.proofs.IdbGate use Timed, decode
+from Rattle.dragster.crate.proofs.IdbLow use Apart, retain as keep
+from Rattle.dragster.crate.proofs.InputShift use Edge
+
+abbrev pub Safe : Wire → Type 0
+Safe w = Command w × Apart w × (w 805 ≡ false → w 688 ≡ true)
+
+pub blank : (w : Wire) → Blank w → Safe w
+blank w h = (grind_qf only h.4,grind_qf only h.3,grind_qf only h.3)
+
+pub more : (v w : Wire) → Edge v w → Guard v → w 943 ≡ false → Safe v → Safe w
+more v w e g low old =
+  let a = held v w 805 (switches 805).3 (e 805 refl).1 (grind_qf only (g,low)) in
+  let b = held v w 688 (switches 688).3 (e 688 refl).1 (grind_qf only (g,low)) in
+  (carry v w old.0 (retain v w low g (λ i here. (e i (grind_qf only here)).1)),
+   keep v w ((e 805 refl).1,(e 1477 refl).1) g low old.1,
+   λ off. b ∙ old.2 (sym a ∙ off))
+
+pub high : (w : Wire) → Dc w w → w 943 ≡ true → Command w → Timed w → Safe w
+high w d on command timed =
+  let rest : Rest w w = λ i here. d i (grind_qf only here) in
+  (command,decode w w d on timed,inverse w rest on (separate w w d on))
+
+pub dc : (c : Pads) (n : ℕ) → 3 ≤ n → Through n c → Dc (c n) (c n)
+dc c n le h =
+  let k = n - 1 in
+  let same : c (k + 1) ≡ c n = ap c (omega only le) in
+  subst (λ v. Dc v v) same (reset (c (k + 1)) (h k (grind only le)).0)
+
+last : (w : Wire) → Dc w w → w 1360 ≡ true → w 644 ≡ true → w 1606 ≡ true → Timed w
+last w d a b c =
+  let t2 = pull-down w w 1575 [ 558 ] d refl refl (grind_qf only a,refl) in
+  let t3 = pull-down w w 678 [ 558 ] d refl refl (grind_qf only b,refl) in
+  let t4 = pull-down w w 188 [ 558 ] d refl refl (grind_qf only c,refl) in
+  (grind_qf only (t2,t3,t4),grind_qf only t3)
+
+timing : (c : Pads) (n : ℕ) → 51 ≤ n → n ≤ 56 → Through n c → Aligned c →
+  c n 943 ≡ true → (c n 653 ≡ false) × Timed (c n)
+timing c n lo hi h s on =
+  let clk = s.0 8 omega in
+  let cases : (n ≡ 51) ⊎ (n ≡ 55) ⊎ (n ≡ 56) =
+    grind only (lo,hi,on,clk.2,clk.4,clk.6) in
+  let P = λ (i : ℕ). (c i 653 ≡ false) × Timed (c i) in
+  elim cases [
+    inl a ↦
+      let z = shorten c 51 n h lo in
+      subst P (sym a) (w51x653 c z s,(grind_qf only (w51x378 c z s),grind_qf only (w51x678 c z s)))
+  | inr (inl b) ↦
+      let z = shorten c 55 n h (omega only b) in
+      subst P (sym b) (w55x653 c z s,last (c 55) (dc c 55 omega z)
+        (w55x1360 c z s) (w55x644 c z s) (w55x1606 c z s))
+  | inr (inr d) ↦
+      let z = shorten c 56 n h (omega only d) in
+      subst P (sym d) (w56x653 c z s,last (c 56) (dc c 56 omega z)
+        (w56x1360 c z s) (w56x644 c z s) (w56x1606 c z s)) ]
+
+pub commands : (c : Pads) (n : ℕ) → 51 ≤ n → n ≤ 56 → Through n c → Aligned c →
+  c n 943 ≡ true → Command (c n) × Timed (c n)
+commands c n lo hi h s on =
+  let w = c n in let d = dc c n (omega only lo) h in
+  let rest : Rest w w = λ i here. d i (grind_qf only here) in
+  let t = timing c n lo hi h s on in
+  (window w rest on (separate w w d on) (λ _. t.0),t.1)
+
+pub seed : (c : Pads) (n : ℕ) → 51 ≤ n → n ≤ 56 → Through n c → Aligned c →
+  (c n 943 ≡ false → Blank (c n)) → Safe (c n)
+seed c n lo hi h s cold =
+  let split : (c n 943 ≡ true) ⊎ (c n 943 ≡ false) = grind_qf in
+  elim split [
+    inl on ↦ let a = commands c n lo hi h s on in high (c n) (dc c n (omega only lo) h) on a.0 a.1
+  | inr off ↦ blank (c n) (cold off) ]
+
+pub guard : (c : Pads) (n : ℕ) → 51 ≤ n → n ≤ 56 → Through n c → Aligned c →
+  c (n + 1) 943 ≡ false → Guard (c n)
+guard c n lo hi h s off =
+  let clk = s.0 8 omega in
+  let ready = w51x89 c (shorten c 51 n h lo) s in
+  grind only (lo,hi,off,ready,clk.2,clk.4,clk.6,clk.8,clk.10,(s.0 9 omega).0)
+
+pub step : (c : Pads) (n : ℕ) → Through n c → Chip raw (c n) (c (n + 1)) → Through (n + 1) c
+step c n h law i bounds =
+  let split : (i < n) ⊎ (i ≡ n) = grind only bounds in
+  elim split [
+    inl early ↦ h i (grind only (bounds,early))
+  | inr last ↦ subst (λ j. Step (j + 1) (c j) (c (j + 1))) (sym last)
+      (project (n + 1) (c n) (c (n + 1)) law) ]

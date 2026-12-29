@@ -1,0 +1,52 @@
+-- Every logged action advances one CPU slot. Validity checks RDY at
+-- each read. A write is admitted even if RDY is low.
+from RattleGenerated.Prelude use
+  [], true, not, refl, ℕ, ◌||◌, ◌≡◌, ◌+◌, ◌<◌, ◌≤◌, ◌⊎◌, inl, inr
+from std.Path use ap, sym
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use step
+from Rattle.dragster.crate.proofs.Processor use Pads, Cursor, pin, port, Valid
+from Rattle.dragster.crate.proofs.FetchCycle use instant
+from Rattle.dragster.crate.proofs.Refine use Actions, instruction
+
+abbrev Scan : Pads → ℕ → ℕ → Type 0
+Scan cpu t n =
+  (j : ℕ) → t < j → j ≤ n → (pin cpu j 89 || not (pin cpu j 1156)) ≡ true
+
+extend : (cpu : Pads) (t n m : ℕ) → m ≡ n + 1 → Scan cpu t n →
+  (pin cpu m 89 || not (pin cpu m 1156)) ≡ true → Scan cpu t m
+extend cpu t n m one prior last j lo hi =
+  let cases : (j ≤ n) ⊎ (j ≡ m) = omega only (hi,one) in
+  elim cases [
+    inl old ↦ prior j lo old
+  | inr final ↦ grind_qf only (final,last)
+  ]
+
+-- Relate a cursor to itself. The second component keeps all earlier
+-- samples while the generic instruction proof visits both bus actions.
+abbrev Track : Pads → ℕ → Cursor → Cursor → Type 0
+Track cpu t z w = (z ≡ w) × Scan cpu t z.0
+
+track : (cpu : Pads) (t : ℕ) →
+  let m = port cpu instant in
+  Actions m m (λ z. Valid cpu instant z.1) (Track cpu t)
+track cpu t =
+  let m = port cpu instant in
+  (λ z a ok. ok.0, λ z a v ok. ok.0,
+   λ z w a h _. ap (λ r. m.value r a) (sym h.0),
+   λ z w a h ok.
+     (ap (λ r. m.after_read r a) h.0,
+      extend cpu t z.0 (z.0 + 0 + 1) omega h.1 (grind_qf only ok.1.2)),
+   λ z w a v h ok.
+     (ap (λ r. m.after_write r a v) h.0,
+      extend cpu t z.0 (z.0 + 1) refl h.1 (grind_qf only ok.1.2)))
+
+pub span : (cpu : Pads) (c : Cpu) (t : ℕ) →
+  let x = step Cursor (port cpu instant) c (t,[]) in
+  Valid cpu instant x.1.1 →
+  (j : ℕ) → t < j → j ≤ x.1.0 → (pin cpu j 89 || not (pin cpu j 1156)) ≡ true
+span cpu c t ok =
+  let m = port cpu instant in
+  let move = instruction Cursor Cursor m m (λ z. Valid cpu instant z.1) (Track cpu t)
+    (track cpu t) c (t,[]) (t,[]) ok in
+  (move.1 (refl,λ j lo hi. absurd (omega only (lo,hi)))).0.1

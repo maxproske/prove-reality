@@ -1,0 +1,99 @@
+-- Eight constant reference tests certify a transfer for every
+-- sample pair in the two operating ranges. There is no hypothesis
+-- on the intermediate waveform or its relation to any score.
+from RattleGenerated.Prelude use
+  ℕ, inl, inr, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌≤◌, ◌⊎◌
+from native.Nat use mul-add, mul-le-mul_right
+from std.Path use ap, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Composite use mix
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.Filter use Bounds, fir, tolerance
+from Rattle.dragster.crate.proofs.Carrier use Band, tolerance as scale
+from Rattle.dragster.crate.proofs.FilterMargin use
+  Near, Signal, Strip, drive, paired, exact, rounds
+
+abbrev pub Test : ℕ → ℕ → Type 0
+Test g n =
+  let z = fir g 2 n in
+  Near 24 (z 24 24) × Near 24 (z 24 168) ×
+  Near 168 (z 168 24) × Near 168 (z 168 168) ×
+  Band 84 (z 84 52) × Band 84 (z 84 168) ×
+  Band 168 (z 168 52) × Band 168 (z 168 168)
+
+abbrev pub Range : ℕ → ℕ → Type 0
+Range g n =
+  ((x p : ℕ) → 24 ≤ x → x ≤ 168 → 24 ≤ p → p ≤ 168 → Near x (fir g 2 n x p)) ×
+  ((x p : ℕ) → 84 ≤ x → x ≤ 168 → 52 ≤ p → p ≤ 168 → Band x (fir g 2 n x p))
+
+pub required : (g n : ℕ) → Range g n → Test g n
+required g n h =
+  (h.0 24 24 omega omega omega omega,h.0 24 168 omega omega omega omega,
+   h.0 168 24 omega omega omega omega,h.0 168 168 omega omega omega omega,
+   h.1 84 52 omega omega omega omega,h.1 84 168 omega omega omega omega,
+   h.1 168 52 omega omega omega omega,h.1 168 168 omega omega omega omega)
+
+-- Compare the unrounded error at two levels. The sign of the
+-- coefficient relative to unity determines the order.
+slope : (g x y : ℕ) → x ≤ y →
+  (g ≤ 128 → g * y + 128 * x ≤ g * x + 128 * y) ×
+  (128 ≤ g → g * x + 128 * y ≤ g * y + 128 * x)
+slope g x y le =
+  let e : y ≡ x + (y - x) = omega only le in
+  let steps : g * y ≡ g * x + g * (y - x) = ap (λ k. g * k) e ∙ mul-add g x (y - x) in
+  (λ lo. omega only (steps,le,mul-le-mul_right (y - x) lo),
+   λ hi. omega only (steps,le,mul-le-mul_right (y - x) hi))
+
+pub sufficient : (g n : ℕ) → Test g n → Range g n
+sufficient g n h =
+  let side : (g ≤ 128) ⊎ (128 ≤ g) = omega in
+  (λ x p lo hi low high.
+     let a = slope g 24 x lo in let b = slope g x 168 hi in
+     elim side [
+       inl left ↦ (omega only (low,h.2.0,b.0 left),omega only (high,h.1.1,a.0 left))
+     | inr right ↦ (omega only (low,h.0.0,a.1 right),omega only (high,h.3.1,b.1 right)) ],
+   λ x p lo hi low high.
+     let a = slope g 84 x lo in let b = slope g x 168 hi in
+     elim side [
+       inl left ↦ (omega only (low,h.6.0,b.0 left),omega only (high,h.5.1,a.0 left))
+     | inr right ↦ (omega only (low,h.4.0,a.1 right),omega only (high,h.7.1,b.1 right)) ])
+
+abbrev pub Reference : Stream → Stream → Type 0
+Reference g n = (k : ℕ) → Test (g k) (n k)
+
+pub original : (g n : Stream) → Bounds g n → Reference g n
+original g n old k =
+  let h = old k in
+  required (g k) (n k)
+    (λ x p lo hi low high. tolerance (g k) (n k) x p h.0 h.1 h.2 hi (omega only high),
+     λ x p. scale (g k) (n k) x p h.0 h.1 h.2)
+
+limits : (v : Wire) → (24 ≤ mix v) × (mix v ≤ 168)
+limits v = (grind,grind)
+
+pub output-range : (b : ℕ → Wire) (g n : Stream) → Reference g n →
+  (s : ℕ) → Strip (λ k. mix (b k)) g n s
+output-range b g n valid s =
+  let raw = λ (k : ℕ). mix (b k) in
+  let level = drive raw g n in
+  let band : (k : ℕ) → 84 ≤ raw k → 52 ≤ raw (k - 1) →
+    Band (raw k) (level k / 128 - 3) = λ k high prev.
+    let check = sufficient (g k) (n k) (valid k) in
+    subst (Band (raw k)) (rounds raw g n k) (check.1 (raw k) (raw (k - 1))
+      high (limits (b k)).1 prev (limits (b (k - 1))).1) in
+  (λ y t _ _.
+     let k = s + 456 * y + t in let x = limits (b k) in let p = limits (b (k - 1)) in
+     let check = sufficient (g k) (n k) (valid k) in
+     (exact (raw k) (raw (k - 1)) (g k) (n k)).1
+       (check.0 (raw k) (raw (k - 1)) x.0 x.1 p.0 p.1),
+   λ y t _ _ _ _ lo hi u v.
+     let k = s + 456 * y + t in let r = s + 456 * y + 174 in
+     paired (raw k) (raw r) (level k) (level r) lo hi (band k lo u) (band r hi v))
+
+pub signal : (b : ℕ → Wire) (g n : Stream) → Reference g n → Signal b g n
+signal b g n h o _ = output-range b g n h (6 * o)
+
+pub extremal : (g n : ℕ) → Test g n → (118 ≤ g) × (g ≤ 132) × (n ≤ 9)
+extremal g n h =
+  (omega only (h.1.1,h.6.0,h.5.1),
+   omega only (h.7.1),omega only (h.1.1,h.6.0))

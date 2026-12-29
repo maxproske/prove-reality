@@ -1,0 +1,38 @@
+-- Binary SBC (sbc_binary in cpu/specs/Ops.antt) as ripple addition of
+-- the inverted operand. The result byte is total8 on a and inv b with
+-- carry-in k; the carry out is carry8, i.e. leb 256 of the inverted sum,
+-- which is leb (m + borrow) c.a; overflow is EngineDigits.ovf on the
+-- sign bits, via EngineSign.sbc-sign and EngineByte.n8-leb128.
+from RattleGenerated.Prelude use
+  Bool, true, false, not, ℕ, ◌-◌, ◌≡◌, ◌<◌
+from std.Path use ap
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Ops use sbc_binary, b2n
+from Rattle.coupled.specs.Lemmas.EngineOne use n8, b1
+from Rattle.pure.specs.Lemmas.EngineArithmetic use Bits, total, ripple, inv
+from Rattle.pure.specs.Lemmas.EngineRipple use total8, carry8
+from Rattle.pure.specs.Lemmas.EngineByte use n8-inv, n8-leb128, n8-lt256
+from Rattle.pure.specs.Lemmas.EngineDigits use ovf
+from Rattle.pure.specs.Lemmas.EngineSign use sbc-sign
+
+borrow-lt : (q : Bool) → 1 - b2n q < 2
+borrow-lt true = omega
+borrow-lt false = omega
+
+pub sub-binary : (a b : Bits) (k : Bool) (c : Cpu) (m : ℕ) →
+  n8 a ≡ c.a → n8 b ≡ m → k ≡ c.carry →
+  (n8 (total a (inv b) k) ≡ (sbc_binary c m).a) ×
+  (ripple a (inv b) k 8 ≡ (sbc_binary c m).carry) ×
+  (ovf (a 7) (not (b 7)) (total a (inv b) k 7) ≡ (sbc_binary c m).overflow)
+sub-binary a b k c m ha hm hk =
+  let ha256 : c.a < 256 = omega only (n8-lt256 a, ha) in
+  let hm256 : m < 256 = omega only (n8-lt256 b, hm) in
+  let lo : n8 (total a (inv b) k) ≡ (sbc_binary c m).a =
+    grind only (ha, hm, hk, total8 a (inv b) k, n8-inv b, ha256, hm256, ap b1 hk) in
+  let hi : ripple a (inv b) k 8 ≡ (sbc_binary c m).carry =
+    grind only (ha, hm, hk, carry8 a (inv b) k, n8-inv b, ha256, hm256, ap b1 hk) in
+  let ov : ovf (a 7) (not (b 7)) (total a (inv b) k 7) ≡ (sbc_binary c m).overflow =
+    grind only (ha, hm, hk, lo, ha256, hm256,
+      n8-leb128 a, n8-leb128 b, n8-leb128 (total a (inv b) k),
+      sbc-sign c.a m (1 - b2n c.carry) ha256 hm256 (borrow-lt c.carry)) in
+  (lo, hi, ov)

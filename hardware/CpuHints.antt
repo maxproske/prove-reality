@@ -1,0 +1,180 @@
+-- Short paths certify a ground or pull connection. A closed set
+-- containing the site excludes every longer path to ground.
+from RattleGenerated.Prelude use ℕ, Bool, List, [], ◌∷◌, true, false, not, eqb, cond, refl,
+  ◌&&◌, ◌||◌, ◌≡◌, ◌⊎◌, inl, inr
+from std.Path use ap, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  Joined, on, Settled, inside, leak, escape, enclosed, singleton,
+  Keeper, Keeps, Levels, Test, High, Low, live
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.KeeperStudy use rest
+from Rattle.dragster.crate.proofs.KeeperCore use isolated
+
+abbrev pub Paths : Type 0
+Paths = List (List ℕ)
+
+abbrev pub Hints : Type 0
+Hints = Paths × Paths × Paths
+
+abbrev route : Wire → Wire → ℕ → List ℕ → Bool
+route w target i [] = target i
+route w target i (j ∷ xs) = on w j (switches i).0 false && route w target j xs
+
+abbrev reaches : Wire → Wire → ℕ → Paths → Bool
+reaches w target i [] = false
+reaches w target i (xs ∷ more) = route w target i xs || reaches w target i more
+
+abbrev closed : Wire → ℕ → Paths → Bool
+closed w i [] = false
+closed w i (s ∷ more) =
+  (inside i s && not (inside 558 s || leak switches w s s)) || closed w i more
+
+abbrev down : Wire → ℕ → Hints → Bool
+down w i h = reaches w (eqb 558) i h.0
+
+abbrev up : Wire → ℕ → Hints → Bool
+up w i h = reaches w (λ j. (switches j).1) i h.1 && closed w i h.2
+
+abbrev loose : Wire → Wire → ℕ → Bool
+loose v w i =
+  not (eqb i 558 || (switches i).1 || escape w [] (switches i).0) &&
+  (not (switches i).2 || cond (v i) (w i) (not (w i)))
+
+abbrev Witness : Wire → Wire → ℕ → Type 0
+Witness w target i = (m : ℕ) × Joined switches w i m × (target m ≡ true)
+
+walk : (w target : Wire) (i : ℕ) (xs : List ℕ) →
+  route w target i xs ≡ true → Witness w target i
+walk w target i [] h = (i,([],refl),h)
+walk w target i (j ∷ xs) h =
+  let t = walk w target j xs (grind_qf only h) in
+  (t.0,(j ∷ t.1.0,(grind_qf only h,t.1.1)),t.2)
+
+find : (w target : Wire) (i : ℕ) (ps : Paths) →
+  reaches w target i ps ≡ true → Witness w target i
+find w target i [] h = absurd (grind_qf only h)
+find w target i (xs ∷ more) h =
+  let split : (route w target i xs ≡ true) ⊎ (reaches w target i more ≡ true) =
+    grind_qf only h in
+  elim split [
+    inl ok ↦ walk w target i xs ok
+  | inr next ↦ find w target i more next ]
+
+safe : (w : Wire) (i : ℕ) (ps : Paths) → closed w i ps ≡ true → Low switches w i → ⊥
+safe w i [] h path = absurd (grind_qf only h)
+safe w i (s ∷ more) h path =
+  let split : ((inside i s && not (inside 558 s || leak switches w s s)) ≡ true) ⊎
+      (closed w i more ≡ true) = grind_qf only h in
+  elim split [
+    inl ok ↦
+      let conflict = enclosed switches w s i 558 path.0
+        (grind_qf only ok) (grind_qf only ok) path.1 in
+      absurd (grind_qf only (ok,conflict))
+  | inr next ↦ safe w i more next path ]
+
+ground : (w : Wire) (i : ℕ) (h : Hints) → down w i h ≡ true → Low switches w i
+ground w i h ok =
+  let hit = find w (eqb 558) i h.0 ok in
+  subst (Joined switches w i) (grind_qf only hit.2) hit.1
+
+pull : (w : Wire) (i : ℕ) (h : Hints) → up w i h ≡ true →
+  (Low switches w i → ⊥) × High switches w i
+pull w i h ok =
+  (safe w i h.2 (grind_qf only ok),find w (λ j. (switches j).1) i h.1 (grind_qf only ok))
+
+pub floating : (v w : Wire) (i : ℕ) → loose v w i ≡ true → Settled switches v w i
+floating v w i ok =
+  let only : (j : ℕ) → Joined switches w i j → i ≡ j =
+    λ j path. singleton switches w i j path.0 (grind_qf only ok) path.1 in
+  let away : eqb i 558 ≡ false = grind_qf only ok in
+  inr (inr (λ d. absurd (grind only (away,only 558 d)),
+     λ h. let conflict = ap (λ n. (switches n).1) (only h.0 h.1) ∙ h.2 in
+          absurd (grind_qf only (conflict,ok)),
+     λ b all. let here = all i ([],refl) in grind_qf only (ok,here.0,here.1)))
+
+-- Check the complete keeper list, including both feedback polarities.
+abbrev pub matches : Wire → Levels → Bool
+matches w [] = true
+matches w (x ∷ xs) = cond x.1 (w x.0) (not (w x.0)) && matches w xs
+
+abbrev guarded : Wire → Wire → ℕ → List Keeper → Bool
+guarded v w i [] = true
+guarded v w i (k ∷ ks) =
+  (not (cond k.0 (v i) (not (v i)) && matches v k.1 && matches w k.2) ||
+    cond k.0 (w i) (not (w i))) && guarded v w i ks
+
+pub decode : (w : Wire) (xs : Levels) → matches w xs ≡ true → Test w xs
+decode w [] h = refl
+decode w (x ∷ xs) h = (grind_qf only h,decode w xs (grind_qf only h))
+
+pub encode : (w : Wire) (xs : Levels) → Test w xs → matches w xs ≡ true
+encode w [] h = refl
+encode w (x ∷ xs) h = grind_qf only (h.0,encode w xs h.1)
+
+keep : (v w : Wire) (i : ℕ) (ks : List Keeper) → guarded v w i ks ≡ true → Keeps v w i ks
+keep v w i [] h = refl
+keep v w i (k ∷ ks) h =
+  (λ bit a b. grind_qf only (h,bit,encode v k.1 a,encode w k.2 b),
+   keep v w i ks (grind_qf only h))
+
+kept : (v w : Wire) (i : ℕ) (ks : List Keeper) → Keeps v w i ks → guarded v w i ks ≡ true
+kept v w i [] h = refl
+kept v w i (k ∷ ks) h =
+  let law : v i ≡ k.0 → matches v k.1 ≡ true → matches w k.2 ≡ true → w i ≡ k.0 =
+    λ bit a b. h.0 bit (decode v k.1 a) (decode w k.2 b) in
+  grind_qf only (law,kept v w i ks h.1)
+
+abbrev pub Site : Wire → Wire → ℕ → Type 0
+Site v w i = Settled switches v w i × Keeps v w i (switches i).3
+
+abbrev pub valid : Wire → Wire → ℕ → Hints → Bool
+valid v w i h =
+  ((down w i h && not (w i)) || (up w i h && w i) || loose v w i) &&
+  guarded v w i (switches i).3
+
+pub settle : (v w : Wire) (i : ℕ) (h : Hints) → valid v w i h ≡ true → Site v w i
+settle v w i h ok =
+  let split : ((down w i h && not (w i)) ≡ true) ⊎ ((up w i h && w i) ≡ true) ⊎
+      (loose v w i ≡ true) = grind_qf only ok in
+  (elim split [
+     inl low ↦ inl (ground w i h (grind_qf only low),grind_qf only low)
+   | inr (inl high) ↦
+       let p = pull w i h (grind_qf only high) in inr (inl (p.0,p.1,grind_qf only high))
+   | inr (inr free) ↦ floating v w i free ],
+   keep v w i (switches i).3 (grind_qf only ok))
+
+-- A missed path can weaken this implication, never strengthen it.
+abbrev retains : Wire → Wire → ℕ → Bool
+retains v w i =
+  not (live (switches i).0) || not (switches i).2 || (switches i).1 ||
+  eqb 558 i || escape w [] (switches i).0 ||
+  cond (v i) (w i) (not (w i))
+
+held : (v w : Wire) (i : ℕ) → Settled switches v w i → retains v w i ≡ true
+held v w i law = grind_qf only (isolated v w i (λ _. law))
+
+abbrev pub required : Wire → Wire → ℕ → Hints → Bool
+required v w i h =
+  (not (down w i h) || not (w i)) && (not (up w i h) || w i) &&
+  guarded v w i (rest i) && retains v w i
+
+abbrev pub Reduced : Wire → Wire → ℕ → Type 0
+Reduced v w i = Settled switches v w i × Keeps v w i (rest i)
+
+pub recover : (v w : Wire) (i : ℕ) (h : Hints) → Reduced v w i → required v w i h ≡ true
+recover v w i h law =
+  let gates = kept v w i (rest i) law.1 in
+  let charge = held v w i law.0 in
+  let lower = ground w i h in let upper = pull w i h in
+  elim law.0 [
+    inl low ↦
+      let off : up w i h ≡ true → ⊥ = λ p. (upper p).0 low.0 in
+      grind_qf only (off,low.1,gates,charge)
+  | inr (inl high) ↦
+      let off : down w i h ≡ true → ⊥ = λ p. high.0 (lower p) in
+      grind_qf only (off,high.2,gates,charge)
+  | inr (inr free) ↦
+      let low : down w i h ≡ true → ⊥ = λ p. free.0 (lower p) in
+      let high : up w i h ≡ true → ⊥ = λ p. free.1 (upper p).1 in
+      grind_qf only (low,high,gates,charge) ]

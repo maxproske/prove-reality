@@ -1,0 +1,51 @@
+-- The cartridge and timer replies play no role here. Reconstruct
+-- RAM using only the physical writes through a completed CPU clock.
+from RattleGenerated.Prelude use List, ℕ, ◌+◌, ◌-◌, ◌%◌, ◌≤◌, ◌≡◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.specs.Ntsc use stall
+from Rattle.dragster.crate.proofs.Bound use join
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.Observe use empty
+from Rattle.dragster.crate.proofs.Processor use
+  Pads, System, At, Total, Watch, Monitor, marked, marks, interval, continue
+from Rattle.dragster.crate.proofs.SocketBus use Ram, memory, held, change, writing
+from Rattle.dragster.crate.proofs.Sweep use reads
+from Rattle.dragster.crate.proofs.Tape use run-same
+
+abbrev pub Snapshot : Pads → Ram → Machine → Type 0
+Snapshot cpu initial d = d.ram ≡ memory cpu initial d.beam.now
+
+pub follow : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
+  (initial : Ram) (c : Cpu) (d : Machine) → At sys c d → Total rom keys c d →
+  Snapshot cpu initial d → (n : ℕ) → Snapshot cpu initial (run Machine (bus rom keys) n c d).1
+follow rom keys cpu sys initial c d live ok start n =
+  let m = marked rom keys in
+  let P = λ (w : Watch). Snapshot cpu initial w.console in
+  let law : Monitor m cpu P =
+    (λ w a old rd.
+       let t = w.console.beam.now in let k = stall w.console.beam in
+       let all = reads cpu t k (a % 8192) rd in
+       old ∙ sym (held cpu initial t (k + 1)
+         (λ j lo. all (t + j + 1) omega (omega only lo))) ∙ ap (memory cpu initial) omega,
+     λ w a v old wr.
+       ap (λ r. change r (a % 8192) v) old ∙
+         sym (writing cpu initial w.console.beam.now (a % 8192) v wr)) in
+  let pair = run-same Watch Machine m (bus rom keys) (λ w. w.console) (marks rom keys) n c (empty d) in
+  let here = (interval rom keys cpu sys c d live ok m (marks rom keys) P law start n).0 in
+  subst (Snapshot cpu initial) (sym pair.1) here
+
+abbrev pub Reads : List ℕ → Inputs → Cpu → Machine → Pads → Type 0
+Reads rom keys c d cpu =
+  (i : ℕ) → 1028 ≤ i → Snapshot cpu d.ram (run Machine (bus rom keys) i c d).1
+
+pub after : (rom : List ℕ) (keys : Inputs) (cpu : Pads) (sys : System rom keys cpu)
+  (c : Cpu) (d : Machine) →
+  let r = run Machine (bus rom keys) 1028 c d in
+  At sys r.0 r.1 → Total rom keys c d → Snapshot cpu d.ram r.1 → Reads rom keys c d cpu
+after rom keys cpu sys c d live ok start i le =
+  let r = run Machine (bus rom keys) 1028 c d in
+  let pair = join Machine (bus rom keys) 1028 (i - 1028) i c d (omega only le) (ok 1028) in
+  let here = follow rom keys cpu sys d.ram r.0 r.1 live (continue rom keys c d ok 1028) start (i - 1028) in
+  subst (Snapshot cpu d.ram) (sym pair.1) here

@@ -1,0 +1,606 @@
+-- The driver bridge cut after the first two high samples of the operand
+-- clock. An accepted fetch at pin cpu (t + 1) is followed for six samples
+-- and then five more, to cpu (6 * (t + 2) + 2). The checker's cover for the
+-- opcode is stated there, before RDY and data arrive on the operand.
+--
+-- The data relation says what every prefix of stalled fetches shows. It
+-- holds of the pads alone, so keeping it across a stall is a change of
+-- index. The work is in getting it back at the end of an instruction.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, Option, None, Some, [], ◌∷◌, ◌++◌, true, false, cond, refl, ℕ,
+  ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌, inl, inr
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_elem?
+from Rattle.cpu.types use Cpu, Instr
+from Rattle.cpu.specs.Decode use decode
+from Rattle.cpu.specs.Step use step
+from Rattle.engine.types use Node, net-Net, settle-Pair, path-Bind, path-Step
+from Rattle.engine.specs use Env, den, In, Ext, Table
+from Rattle.engine.specs.Settle use Covers
+from Rattle.engine.specs.Path use Runs
+from Rattle.coupled.specs.Lemmas.BddTable use zero-den
+from Rattle.coupled.specs.Lemmas.BddChain use
+  All, all-none, all-more, all-first, all-join, all-split, window, Wider, covers-wider
+from Rattle.coupled.specs.Lemmas.Ready use pads
+from Rattle.coupled.specs.Lemmas.Processor use Pads, pin, Log, Valid, Cursor, port
+from Rattle.coupled.specs.Lemmas.FetchCycle use Ready, Drive, instant
+from Rattle.coupled.specs.Lemmas.Bound use Fine
+from Rattle.coupled.specs.Lemmas.HeldFetch use Data, Boundary, Retain, Active
+from Rattle.coupled.specs.Lemmas.DriverBridge use top, Steps, drive, Reg
+from Rattle.coupled.specs.Lemmas.EngineCycle use
+  bind, quiet, plain, last, cycle, up, Board, Lawful, turn, address, lines, adr, byt,
+  shown-address, shown-lines
+from Rattle.coupled.specs.Lemmas.EngineTrail use
+  Trail, reads, writes, turns, kind, trace, Stop, Rests
+
+-- ---- Samples that are not a whole clock
+
+calm : (cpu : Pads) (z k : ℕ) (env : Env) (t : List Node) (c : ℕ) → Board cpu z → z ≤ k → Table t →
+  den env t c ≡ up k → All env t (quiet c) (cpu k)
+calm cpu z k env t c board le table level =
+  let b = board k le in let zd = zero-den env t table in
+  all-more env t (bind 1171 c) (bind 159 1 ∷ bind 103 1 ∷ bind 1297 1 ∷ bind 1672 0 ∷ []) (cpu k) (b.0 ∙ sym level)
+    (all-more env t (bind 159 1) (bind 103 1 ∷ bind 1297 1 ∷ bind 1672 0 ∷ []) (cpu k) (b.1 ∙ sym zd.1)
+      (all-more env t (bind 103 1) (bind 1297 1 ∷ bind 1672 0 ∷ []) (cpu k) (b.2 ∙ sym zd.1)
+        (all-more env t (bind 1297 1) (bind 1672 0 ∷ []) (cpu k) (b.3 ∙ sym zd.1)
+          (all-more env t (bind 1672 0) [] (cpu k) (b.4 ∙ sym zd.0) (all-none env t (cpu k))))))
+
+-- Three low samples and two high ones. Nothing is asked of the board
+-- but the clock, and nothing is asked of the chip.
+abbrev pub five : List path-Step
+five = plain 0 ∷ plain 0 ∷ plain 0 ∷ plain 1 ∷ plain 1 ∷ []
+
+-- From pin cpu x to the sample before pin cpu (x + 1).
+pub fall : (t u : List Node) (net : net-Net) (care : ℕ) (v w : List settle-Pair)
+  (cpu : Pads) (z x : ℕ) (env : Env) →
+  Runs t u net care v w five 5 → Lawful net cpu z → Board cpu z → z ≤ 6 * x + 3 →
+  Table t → den env t care ≡ true → Covers env t v (pin cpu x) →
+  Covers env u w (cpu (6 * (x + 1) + 2))
+fall t u net care v w cpu z x env runs law board le table on cover =
+  let o = 6 * x + 3 in
+  let lo = (zero-den env t table).0 in let hi = (zero-den env t table).1 in
+  let r = window t u net care v w five 5 cpu o env runs
+    (λ k lt. law (o + k) (omega only le)) on cover (given table lo hi) in
+  subst (λ i. Covers env u w (cpu i)) omega r.1
+  where
+    given : Table t → den env t 0 ≡ false → den env t 1 ≡ true →
+      (k : ℕ) (s : path-Step) → k < 5 → get_elem? five k ≡ Some s →
+      All env t s.given (cpu (6 * x + 3 + k + 1))
+    given table lo hi zero s lt at =
+      let e : up (6 * x + 3 + 0 + 1) ≡ false = grind in
+      let same : plain 0 ≡ s = grind at in
+      subst (λ (q : path-Step). All env t q.given (cpu (6 * x + 3 + 0 + 1))) same
+        (calm cpu z (6 * x + 3 + 0 + 1) env t 0 board (omega only le) table (lo ∙ sym e))
+    given table lo hi (suc zero) s lt at =
+      let e : up (6 * x + 3 + 1 + 1) ≡ false = grind in
+      let same : plain 0 ≡ s = grind at in
+      subst (λ (q : path-Step). All env t q.given (cpu (6 * x + 3 + 1 + 1))) same
+        (calm cpu z (6 * x + 3 + 1 + 1) env t 0 board (omega only le) table (lo ∙ sym e))
+    given table lo hi (suc (suc zero)) s lt at =
+      let e : up (6 * x + 3 + 2 + 1) ≡ false = grind in
+      let same : plain 0 ≡ s = grind at in
+      subst (λ (q : path-Step). All env t q.given (cpu (6 * x + 3 + 2 + 1))) same
+        (calm cpu z (6 * x + 3 + 2 + 1) env t 0 board (omega only le) table (lo ∙ sym e))
+    given table lo hi (suc (suc (suc zero))) s lt at =
+      let e : up (6 * x + 3 + 3 + 1) ≡ true = grind in
+      let same : plain 1 ≡ s = grind at in
+      subst (λ (q : path-Step). All env t q.given (cpu (6 * x + 3 + 3 + 1))) same
+        (calm cpu z (6 * x + 3 + 3 + 1) env t 1 board (omega only le) table (hi ∙ sym e))
+    given table lo hi (suc (suc (suc (suc zero)))) s lt at =
+      let e : up (6 * x + 3 + 4 + 1) ≡ true = grind in
+      let same : plain 1 ≡ s = grind at in
+      subst (λ (q : path-Step). All env t q.given (cpu (6 * x + 3 + 4 + 1))) same
+        (calm cpu z (6 * x + 3 + 4 + 1) env t 1 board (omega only le) table (hi ∙ sym e))
+    given table lo hi (suc (suc (suc (suc (suc k))))) s lt at = absurd (omega only lt)
+
+-- The last high sample alone, from cpu (6 * x + 2) to pin cpu x. This is
+-- where the board answers, so the extra givens and the asks live here.
+pub rise : (t u : List Node) (net : net-Net) (care : ℕ) (v w : List settle-Pair)
+  (extra asks : List path-Bind) (cpu : Pads) (z x : ℕ) (env : Env) →
+  Runs t u net care v w (last extra asks ∷ []) 1 → Lawful net cpu z → Board cpu z → z ≤ 6 * x + 2 →
+  Table t → den env t care ≡ true → Covers env t v (cpu (6 * x + 2)) →
+  All env t extra (pin cpu x) →
+  All env t asks (pin cpu x) × Covers env u w (pin cpu x)
+rise t u net care v w extra asks cpu z x env runs law board le table on cover more =
+  let o = 6 * x + 2 in
+  let hi = (zero-den env t table).1 in
+  let r = window t u net care v w (last extra asks ∷ []) 1 cpu o env runs
+    (λ k lt. law (o + k) (omega only le)) on cover (given table hi) in
+  (subst (λ i. All env t asks (cpu i)) omega (r.0 0 (last extra asks) omega refl),
+   subst (λ i. Covers env u w (cpu i)) omega r.1)
+  where
+    given : Table t → den env t 1 ≡ true →
+      (k : ℕ) (s : path-Step) → k < 1 → get_elem? (last extra asks ∷ []) k ≡ Some s →
+      All env t s.given (cpu (6 * x + 2 + k + 1))
+    given table hi zero s lt at =
+      let e : up (6 * x + 2 + 0 + 1) ≡ true = grind in
+      let same : last extra asks ≡ s = grind at in
+      subst (λ (q : path-Step). All env t q.given (cpu (6 * x + 2 + 0 + 1))) same
+        (all-join env t (quiet 1) extra (cpu (6 * x + 2 + 0 + 1))
+          (calm cpu z (6 * x + 2 + 0 + 1) env t 1 board (omega only le) table (hi ∙ sym e))
+          (subst (λ i. All env t extra (cpu i)) omega more))
+    given table hi (suc k) s lt at = absurd (omega only lt)
+
+-- ---- What the checker is asked for
+
+-- The fetch pin of boundary u: internal SYNC, a read, and the PC.
+abbrev pub Shows : Pads → Cpu → ℕ → Type 0
+Shows cpu c u =
+  let y = pin cpu (u + 1) in
+  (y 862 ≡ true) × (y 1156 ≡ true) × (pads y ≡ c.pc % 8192)
+
+-- A stalled fetch from any certified stop, as one checked cycle with
+-- RDY low. It lands in a certified stop that is at least as wide.
+abbrev pub Stalls : net-Net → ℕ → (Stop → Type 0) → (Stop → Env → Cpu → Type 0) → Type 0
+Stalls net care Good Sees = (i : Stop) → Good i →
+  (j : Stop) × (g : List settle-Pair) × (a : List ℕ) × Good j × Table i.tab × In i.tab care ×
+  Ext i.tab j.tab ×
+  Runs i.tab j.tab net care i.cov g
+    (cycle (bind 89 0 ∷ []) (bind 862 1 ∷ bind 1156 1 ∷ address a)) 6 ×
+  Wider j.tab g j.cov ×
+  ((env : Env) (c : Cpu) → Sees i env c → Sees j env c × (adr env i.tab a ≡ c.pc % 8192))
+
+-- An accepted fetch with no data given, so it serves every byte on the
+-- pads, documented or not. Only its asks are used.
+abbrev pub Takes : net-Net → ℕ → (Stop → Type 0) → (Stop → Env → Cpu → Type 0) → Type 0
+Takes net care Good Sees = (i : Stop) → Good i →
+  (u : List Node) × (g : List settle-Pair) × (a : List ℕ) × Table i.tab ×
+  Runs i.tab u net care i.cov g
+    (cycle (bind 89 1 ∷ []) (bind 862 1 ∷ bind 1156 1 ∷ address a)) 6 ×
+  ((env : Env) (c : Cpu) → Sees i env c → adr env i.tab a ≡ c.pc % 8192)
+
+-- A trail is read differently here. tab 0 and cov 0 are the stop at pin
+-- cpu t. tab 1 and cov 1 are the opcode's cover at cpu (6 * (t + 2) + 2).
+-- For 2 ≤ j, tab j and cov j are the cover at pin cpu (t + j).
+
+-- From the stop to the cut: the accepted fetch with its data, then five.
+abbrev pub Lead : net-Net → ℕ → Trail → List Node → List settle-Pair → Type 0
+Lead net care T mid midc =
+  In (T.tab 0) care × Table (T.tab 0) × Table mid × Ext (T.tab 0) mid × Ext mid (T.tab 1) ×
+  Runs (T.tab 0) mid net care (T.cov 0) midc (cycle (bind 89 1 ∷ lines (T.d 0)) []) 6 ×
+  Runs mid (T.tab 1) net care midc (T.cov 1) five 5
+
+-- From the cut on: the operand's last high sample, then whole clocks.
+abbrev pub Tail : net-Net → ℕ → Trail → Type 0
+Tail net care T =
+  (2 ≤ T.n) × (T.wr 0 ≡ false) × (T.wr 1 ≡ false) ×
+  Runs (T.tab 1) (T.tab 2) net care (T.cov 1) (T.cov 2)
+    (last (bind 89 1 ∷ lines (T.d 1)) (T.more 1 ++ (bind 1156 1 ∷ address (T.a 1))) ∷ []) 1 ×
+  ((j : ℕ) → 1 ≤ j → j < T.n → Table (T.tab j) × Ext (T.tab j) (T.tab (j + 1))) ×
+  ((j : ℕ) → 2 ≤ j → j < T.n →
+    Runs (T.tab j) (T.tab (j + 1)) net care (T.cov j) (T.cov (j + 1)) (turns T j) 6)
+
+-- What is known at clock u of the instruction. After the fetch it is the
+-- cover at the cut. Later it is a cover at a pin.
+abbrev pub Seen : Pads → Env → Trail → ℕ → ℕ → Type 0
+Seen cpu env T t u =
+  (u ≡ t + 1 → Covers env (T.tab 1) (T.cov 1) (cpu (6 * (t + 2) + 2))) ×
+  (t + 2 ≤ u → Covers env (T.tab (u - t)) (T.cov (u - t)) (pin cpu u)) ×
+  ((j : ℕ) → u ≡ t + j + 1 → T.wr j ≡ false → Ready cpu (t + j) × (pin cpu u 1156 ≡ true))
+
+-- Board givens from the operand on. The opcode's own data is not here.
+abbrev pub Given : Pads → Env → Trail → ℕ → Type 0
+Given cpu env T t = (j : ℕ) → 1 ≤ j → j < T.n →
+  (T.wr j ≡ false → All env (T.tab j) (lines (T.d j)) (pin cpu (t + j + 1))) ×
+  (T.wr j ≡ true → Seen cpu env T t (t + j) → All env (T.tab j) (T.x j) (pin cpu (t + j + 1)))
+
+-- A ready fetch of a documented opcode, seen from the cut.
+abbrev pub Body : Pads → net-Net → ℕ → (Stop → Type 0) → (Stop → Env → Cpu → Type 0) →
+  Cpu → ℕ → Type 0
+Body cpu net care Good Sees c u =
+  let next = step Cursor (port cpu instant) c (u,[]) in
+  (T : Trail) × (env : Env) × Tail net care T × In (T.tab 1) care ×
+  (den env (T.tab 1) care ≡ true) ×
+  Covers env (T.tab 1) (T.cov 1) (cpu (6 * (u + 2) + 2)) × Given cpu env T u ×
+  (adr env (T.tab 0) (T.a 0) ≡ c.pc % 8192) ×
+  (next.1.1 ≡ trace env T u T.n) × (next.1.0 ≡ u + T.n) ×
+  (Fine next.2 → (j : Stop) × Good j × (j.tab ≡ T.tab T.n) × (j.cov ≡ T.cov T.n) ×
+    Sees j env next.0)
+
+abbrev pub Stage : Pads → net-Net → ℕ → (Stop → Type 0) → (Stop → Env → Cpu → Type 0) →
+  Cpu → ℕ → Type 0
+Stage cpu net care Good Sees c u = Shows cpu c u ×
+  (Ready cpu u → (op : Instr) → decode ((port cpu instant).value (u,[]) c.pc) ≡ Some op →
+    Body cpu net care Good Sees c u)
+
+-- The data relation of the cut. Nothing in it is a premise about
+-- another boundary: it reads the pads from t on and stops at the cut.
+abbrev pub Cut : Pads → net-Net → ℕ → (Stop → Type 0) → (Stop → Env → Cpu → Type 0) → Data
+Cut cpu net care Good Sees c t =
+  (r : ℕ) → ((j : ℕ) → j < r → pin cpu (t + j + 1) 89 ≡ false) →
+  Stage cpu net care Good Sees c (t + r)
+
+-- What is still owed per certified stop, register record, clock and
+-- documented opcode. The environment may be chosen again.
+abbrev pub Front : Pads → ℕ → net-Net → ℕ → (Stop → Type 0) → (Stop → Env → Cpu → Type 0) → Type 0
+Front cpu z net care Good Sees =
+  (i : Stop) (c : Cpu) (t : ℕ) (old : Env) → z ≤ t → Good i →
+  den old i.tab care ≡ true → Covers old i.tab i.cov (pin cpu t) → Sees i old c → Ready cpu t →
+  (op : Instr) → decode ((port cpu instant).value (t,[]) c.pc) ≡ Some op →
+  let next = step Cursor (port cpu instant) c (t,[]) in
+  (T : Trail) × (mid : List Node) × (midc : List settle-Pair) × (env : Env) ×
+  (T.tab 0 ≡ i.tab) × (T.cov 0 ≡ i.cov) ×
+  (den env i.tab care ≡ true) × Covers env i.tab i.cov (pin cpu t) ×
+  Lead net care T mid midc × Tail net care T ×
+  All env (T.tab 0) (lines (T.d 0)) (pin cpu (t + 1)) × Given cpu env T t ×
+  (adr env (T.tab 0) (T.a 0) ≡ c.pc % 8192) ×
+  (next.1.1 ≡ trace env T t T.n) × (next.1.0 ≡ t + T.n) ×
+  (Fine next.2 → (j : Stop) × Good j × (j.tab ≡ T.tab T.n) × (j.cov ≡ T.cov T.n) ×
+    Sees j env next.0)
+
+-- ---- Retain
+
+shift : (cpu : Pads) (t r : ℕ) → pin cpu (t + 1) 89 ≡ false →
+  ((j : ℕ) → j < r → pin cpu (t + 1 + j + 1) 89 ≡ false) →
+  (j : ℕ) → j < r + 1 → pin cpu (t + j + 1) 89 ≡ false
+shift cpu t r stop low zero lt = ap (λ k. pin cpu k 89) omega ∙ stop
+shift cpu t r stop low (suc j) lt = ap (λ k. pin cpu k 89) omega ∙ low j (omega only lt)
+
+-- One more stalled fetch in front is one more in the prefix.
+pub cut-retain : (cpu : Pads) (z : ℕ) (net : net-Net) (care : ℕ) (Good : Stop → Type 0)
+  (Sees : Stop → Env → Cpu → Type 0) → Retain cpu z (Cut cpu net care Good Sees)
+cut-retain cpu z net care Good Sees c t at frozen cut r low =
+  subst (λ k. Stage cpu net care Good Sees c k) omega
+    (cut (r + 1) (shift cpu t r frozen.0 low))
+
+-- ---- From a cover at a boundary pin to the cut
+
+stalled : (cpu : Pads) (z : ℕ) (net : net-Net) (care : ℕ) (Good : Stop → Type 0)
+  (Sees : Stop → Env → Cpu → Type 0) →
+  Lawful net cpu (6 * z + 3) → Board cpu (6 * z + 3) → Stalls net care Good Sees →
+  (i : Stop) (c : Cpu) (t : ℕ) → z ≤ t → Rests cpu care Good Sees i c t →
+  pin cpu (t + 1) 89 ≡ false →
+  Shows cpu c t × Reg Stop (Rests cpu care Good Sees) c (t + 1)
+stalled cpu z net care Good Sees law board stalls i c t le b stop =
+  let h = stalls i b.0 in let s = b.1 in
+  let j = h.0 in let env = s.0 in
+  let y = pin cpu (t + 1) in
+  let z0 = zero-den env i.tab h.4 in
+  let low : All env i.tab (bind 89 0 ∷ []) y =
+    all-more env i.tab (bind 89 0) [] y (stop ∙ sym z0.0) (all-none env i.tab y) in
+  let r = turn i.tab j.tab net care i.cov h.1 (bind 89 0 ∷ [])
+    (bind 862 1 ∷ bind 1156 1 ∷ address h.2)
+    cpu (6 * z + 3) t env h.7 law board (omega only le) h.4 s.1 s.2 low in
+  let sync : y 862 ≡ true = r.0 0 (bind 862 1) refl ∙ z0.1 in
+  let read : y 1156 ≡ true = r.0 1 (bind 1156 1) refl ∙ z0.1 in
+  let rest = (all-first env i.tab (bind 1156 1) (address h.2) y
+    (all-first env i.tab (bind 862 1) (bind 1156 1 ∷ address h.2) y r.0).1).1 in
+  let sees = h.9 env c s.3 in
+  ((sync,read,shown-address env i.tab h.2 y rest ∙ sees.1),
+   (j,(h.3,(env,h.6.1 care h.5 env ∙ s.1,covers-wider env j.tab h.1 j.cov y h.8 r.1,sees.0))))
+
+taken : (cpu : Pads) (z : ℕ) (net : net-Net) (care : ℕ) (Good : Stop → Type 0)
+  (Sees : Stop → Env → Cpu → Type 0) →
+  Lawful net cpu (6 * z + 3) → Board cpu (6 * z + 3) → Takes net care Good Sees →
+  (i : Stop) (c : Cpu) (t : ℕ) → z ≤ t → Rests cpu care Good Sees i c t → Ready cpu t →
+  Shows cpu c t
+taken cpu z net care Good Sees law board takes i c t le b go =
+  let h = takes i b.0 in let s = b.1 in
+  let env = s.0 in
+  let y = pin cpu (t + 1) in
+  let z0 = zero-den env i.tab h.3 in
+  let high : All env i.tab (bind 89 1 ∷ []) y =
+    all-more env i.tab (bind 89 1) [] y (go ∙ sym z0.1) (all-none env i.tab y) in
+  let r = turn i.tab h.0 net care i.cov h.1 (bind 89 1 ∷ [])
+    (bind 862 1 ∷ bind 1156 1 ∷ address h.2)
+    cpu (6 * z + 3) t env h.4 law board (omega only le) h.3 s.1 s.2 high in
+  let sync : y 862 ≡ true = r.0 0 (bind 862 1) refl ∙ z0.1 in
+  let read : y 1156 ≡ true = r.0 1 (bind 1156 1) refl ∙ z0.1 in
+  let rest = (all-first env i.tab (bind 1156 1) (address h.2) y
+    (all-first env i.tab (bind 862 1) (bind 1156 1 ∷ address h.2) y r.0).1).1 in
+  (sync,read,shown-address env i.tab h.2 y rest ∙ h.5 env c s.3)
+
+-- Any number of stalled fetches, each closed back into a certified stop.
+ahead : (cpu : Pads) (z : ℕ) (net : net-Net) (care : ℕ) (Good : Stop → Type 0)
+  (Sees : Stop → Env → Cpu → Type 0) →
+  Lawful net cpu (6 * z + 3) → Board cpu (6 * z + 3) → Stalls net care Good Sees →
+  (r : ℕ) (i : Stop) (c : Cpu) (t : ℕ) → z ≤ t → Rests cpu care Good Sees i c t →
+  ((j : ℕ) → j < r → pin cpu (t + j + 1) 89 ≡ false) →
+  Reg Stop (Rests cpu care Good Sees) c (t + r)
+ahead cpu z net care Good Sees law board stalls zero i c t le b low =
+  subst (λ k. Reg Stop (Rests cpu care Good Sees) c k) omega (i,b)
+ahead cpu z net care Good Sees law board stalls (suc r) i c t le b low =
+  let stop : pin cpu (t + 1) 89 ≡ false = ap (λ k. pin cpu k 89) omega ∙ low 0 omega in
+  let n = (stalled cpu z net care Good Sees law board stalls i c t le b stop).1 in
+  let rest = ahead cpu z net care Good Sees law board stalls r n.0 c (t + 1) (omega only le) n.1
+    (λ j lt. ap (λ k. pin cpu k 89) omega ∙ low (j + 1) (omega only lt)) in
+  subst (λ k. Reg Stop (Rests cpu care Good Sees) c k) omega rest
+
+-- The accepted fetch of a documented opcode: six samples with RDY and
+-- the opcode on the pads, then five that end at the cut.
+land : (cpu : Pads) (z : ℕ) (net : net-Net) (care : ℕ) (Good : Stop → Type 0)
+  (Sees : Stop → Env → Cpu → Type 0) →
+  Lawful net cpu (6 * z + 3) → Board cpu (6 * z + 3) → Front cpu z net care Good Sees →
+  (i : Stop) (c : Cpu) (t : ℕ) → z ≤ t → Rests cpu care Good Sees i c t → Ready cpu t →
+  (op : Instr) → decode ((port cpu instant).value (t,[]) c.pc) ≡ Some op →
+  Body cpu net care Good Sees c t
+land cpu z net care Good Sees law board front i c t le b go op code =
+  let s = b.1 in
+  let q = front i c t s.0 le b.0 s.1 s.2 s.3 go op code in
+  let T = q.0 in let mid = q.1 in let midc = q.2 in let env = q.3 in
+  let lead = q.8 in
+  let on0 : den env (T.tab 0) care ≡ true = subst (λ l. den env l care ≡ true) (sym q.4) q.6 in
+  let c0 : Covers env (T.tab 0) (T.cov 0) (pin cpu t) =
+    subst (λ l. Covers env (T.tab 0) l (pin cpu t)) (sym q.5)
+      (subst (λ l. Covers env l i.cov (pin cpu t)) (sym q.4) q.7) in
+  let y = pin cpu (t + 1) in
+  let one = (zero-den env (T.tab 0) lead.1).1 in
+  let rdy : All env (T.tab 0) (bind 89 1 ∷ lines (T.d 0)) y =
+    all-more env (T.tab 0) (bind 89 1) (lines (T.d 0)) y (go ∙ sym one) q.10 in
+  let r = turn (T.tab 0) mid net care (T.cov 0) midc (bind 89 1 ∷ lines (T.d 0)) []
+    cpu (6 * z + 3) t env lead.5 law board (omega only le) lead.1 on0 c0 rdy in
+  let inm : In mid care = omega only (lead.3.0,lead.0) in
+  let onm : den env mid care ≡ true = lead.3.1 care lead.0 env ∙ on0 in
+  let f = fall mid (T.tab 1) net care midc (T.cov 1) cpu (6 * z + 3) (t + 1) env lead.6
+    law board (omega only le) lead.2 onm r.1 in
+  let in1 : In (T.tab 1) care = omega only (lead.4.0,inm) in
+  let on1 : den env (T.tab 1) care ≡ true = lead.4.1 care inm env ∙ onm in
+  let cover : Covers env (T.tab 1) (T.cov 1) (cpu (6 * (t + 2) + 2)) =
+    subst (λ k. Covers env (T.tab 1) (T.cov 1) (cpu k)) omega f in
+  (T,env,q.9,in1,on1,cover,q.11,q.12,q.13,q.14,q.15)
+
+-- The cut from the old one: a certified cover at pin cpu t is enough.
+pub restore : (cpu : Pads) (z : ℕ) (net : net-Net) (care : ℕ) (Good : Stop → Type 0)
+  (Sees : Stop → Env → Cpu → Type 0) →
+  Lawful net cpu (6 * z + 3) → Board cpu (6 * z + 3) → Stalls net care Good Sees →
+  Takes net care Good Sees → Front cpu z net care Good Sees →
+  (i : Stop) (c : Cpu) (t : ℕ) → z ≤ t → Rests cpu care Good Sees i c t →
+  Cut cpu net care Good Sees c t
+restore cpu z net care Good Sees law board stalls takes front i c t le b r low =
+  let at = ahead cpu z net care Good Sees law board stalls r i c t le b low in
+  let far : z ≤ t + r = omega only le in
+  let split : Ready cpu (t + r) ⊎ (pin cpu (t + r + 1) 89 ≡ false) = grind_qf in
+  let shows : Shows cpu c (t + r) = elim split [
+    inl go ↦ taken cpu z net care Good Sees law board takes at.0 c (t + r) far at.1 go
+  | inr stop ↦ (stalled cpu z net care Good Sees law board stalls at.0 c (t + r) far at.1 stop).0 ] in
+  (shows,λ go op code.
+    land cpu z net care Good Sees law board front at.0 c (t + r) far at.1 go op code)
+
+-- ---- Active
+
+cares : (env : Env) (care : ℕ) (T : Trail) → In (T.tab 1) care →
+  ((j : ℕ) → 1 ≤ j → j < T.n → Ext (T.tab j) (T.tab (j + 1))) → den env (T.tab 1) care ≡ true →
+  (k : ℕ) → k + 1 ≤ T.n → In (T.tab (k + 1)) care × (den env (T.tab (k + 1)) care ≡ true)
+cares env care T first ext on zero le =
+  subst (λ i. In (T.tab i) care × (den env (T.tab i) care ≡ true)) omega (first,on)
+cares env care T first ext on (suc k) le =
+  let old = cares env care T first ext on k (omega only le) in
+  let e = ext (k + 1) omega (omega only le) in
+  let new : In (T.tab (k + 1 + 1)) care × (den env (T.tab (k + 1 + 1)) care ≡ true) =
+    (omega only (e.0,old.0),e.1 care old.0 env ∙ old.1) in
+  subst (λ i. In (T.tab i) care × (den env (T.tab i) care ≡ true)) omega new
+
+-- The fetch. Its outputs were shown before the instruction was known.
+link-a : (cpu : Pads) (env : Env) (T : Trail) (c : Cpu) (t m : ℕ) (xs : Log) → m ≡ 0 →
+  Shows cpu c t → adr env (T.tab 0) (T.a 0) ≡ c.pc % 8192 →
+  Covers env (T.tab 1) (T.cov 1) (cpu (6 * (t + 2) + 2)) → T.wr 0 ≡ false →
+  Steps cpu (Seen cpu env T t) t xs → t + m ≡ top t xs → (b : Bool) → T.wr m ≡ b →
+  Steps cpu (Seen cpu env T t) t
+    ((t + m,adr env (T.tab m) (T.a m),kind b (byt env (T.tab m) (T.d m))) ∷ xs)
+link-a cpu env T c t m xs is shows a0 cover dry old at false e =
+  (old,at,λ k ready.
+    let read : pin cpu (t + m + 1) 1156 ≡ true =
+      ap (λ i. pin cpu i 1156) (omega only is) ∙ shows.1 in
+    let shown : pads (pin cpu (t + m + 1)) ≡ adr env (T.tab m) (T.a m) =
+      ap (λ i. pads (pin cpu i)) (omega only is) ∙ shows.2 ∙ sym a0 ∙
+        ap (λ i. adr env (T.tab i) (T.a i)) (sym is) in
+    let seen : Seen cpu env T t (t + m + 1) =
+      (λ eq. cover,λ far. absurd (omega only (far,is)),
+       λ j eq wet. (subst (λ i. Ready cpu (t + i)) (omega only eq) ready,read)) in
+    (read,shown,seen))
+link-a cpu env T c t m xs is shows a0 cover dry old at true e =
+  absurd (grind only (e,dry,is))
+
+-- The operand. One sample from the cut, with RDY and data given on it.
+link-b : (cpu : Pads) (z : ℕ) (net : net-Net) (care : ℕ) (env : Env) (T : Trail) (t m : ℕ)
+  (xs : Log) → m ≡ 1 → Lawful net cpu z → Board cpu z → z ≤ 6 * t + 3 → Tail net care T →
+  den env (T.tab 1) care ≡ true → Given cpu env T t →
+  Steps cpu (Seen cpu env T t) t xs → t + m ≡ top t xs → (b : Bool) → T.wr m ≡ b →
+  Steps cpu (Seen cpu env T t) t
+    ((t + m,adr env (T.tab m) (T.a m),kind b (byt env (T.tab m) (T.d m))) ∷ xs)
+link-b cpu z net care env T t m xs is law board le tail on given old at false e =
+  (old,at,λ k ready.
+    let table = (tail.4 1 omega (omega only tail.0)).0 in
+    let cover : Covers env (T.tab 1) (T.cov 1) (cpu (6 * (t + 2) + 2)) = k.0 (omega only is) in
+    let y = pin cpu (t + 2) in
+    let one = (zero-den env (T.tab 1) table).1 in
+    let high : y 89 ≡ true = ap (λ i. pin cpu i 89) (omega only is) ∙ ready in
+    let fed : All env (T.tab 1) (lines (T.d 1)) y =
+      subst (λ i. All env (T.tab 1) (lines (T.d 1)) (pin cpu i)) omega
+        ((given 1 omega (omega only tail.0)).0 tail.2) in
+    let rdy : All env (T.tab 1) (bind 89 1 ∷ lines (T.d 1)) y =
+      all-more env (T.tab 1) (bind 89 1) (lines (T.d 1)) y (high ∙ sym one) fed in
+    let r = rise (T.tab 1) (T.tab 2) net care (T.cov 1) (T.cov 2)
+      (bind 89 1 ∷ lines (T.d 1)) (T.more 1 ++ (bind 1156 1 ∷ address (T.a 1)))
+      cpu z (t + 2) env tail.3 law board (omega only le) table on cover rdy in
+    let core = (all-split env (T.tab 1) (T.more 1) (bind 1156 1 ∷ address (T.a 1)) y r.0).1 in
+    let parts = all-first env (T.tab 1) (bind 1156 1) (address (T.a 1)) y core in
+    let read : y 1156 ≡ true = parts.0 ∙ one in
+    let read2 : pin cpu (t + m + 1) 1156 ≡ true =
+      ap (λ i. pin cpu i 1156) (omega only is) ∙ read in
+    let shown : pads (pin cpu (t + m + 1)) ≡ adr env (T.tab m) (T.a m) =
+      ap (λ i. pads (pin cpu i)) (omega only is) ∙ shown-address env (T.tab 1) (T.a 1) y parts.1 ∙
+        ap (λ i. adr env (T.tab i) (T.a i)) (sym is) in
+    let moved : Covers env (T.tab 2) (T.cov 2) (pin cpu (t + m + 1)) =
+      subst (λ i. Covers env (T.tab 2) (T.cov 2) (pin cpu i)) (omega only is) r.1 in
+    let next : Covers env (T.tab (t + m + 1 - t)) (T.cov (t + m + 1 - t)) (pin cpu (t + m + 1)) =
+      subst (λ i. Covers env (T.tab i) (T.cov i) (pin cpu (t + m + 1))) (omega only is) moved in
+    let seen : Seen cpu env T t (t + m + 1) =
+      (λ eq. absurd (omega only (eq,is)),λ far. next,
+       λ j eq wet. (subst (λ i. Ready cpu (t + i)) (omega only eq) ready,read2)) in
+    (read2,shown,seen))
+link-b cpu z net care env T t m xs is law board le tail on given old at true e =
+  absurd (grind only (e,tail.2,is))
+
+-- Every later clock is a whole cycle from pin to pin.
+link-c : (cpu : Pads) (z : ℕ) (net : net-Net) (care : ℕ) (env : Env) (T : Trail) (t m : ℕ)
+  (xs : Log) → 2 ≤ m → m < T.n → Lawful net cpu z → Board cpu z → z ≤ 6 * t + 3 →
+  Tail net care T → den env (T.tab m) care ≡ true → Given cpu env T t →
+  Steps cpu (Seen cpu env T t) t xs → t + m ≡ top t xs → (b : Bool) → T.wr m ≡ b →
+  Steps cpu (Seen cpu env T t) t
+    ((t + m,adr env (T.tab m) (T.a m),kind b (byt env (T.tab m) (T.d m))) ∷ xs)
+link-c cpu z net care env T t m xs two lt law board le tail on given old at false e =
+  (old,at,λ k ready.
+    let table = (tail.4 m (omega only two) lt).0 in
+    let runs : Runs (T.tab m) (T.tab (m + 1)) net care (T.cov m) (T.cov (m + 1)) (reads T m) 6 =
+      subst (λ (q : Bool). Runs (T.tab m) (T.tab (m + 1)) net care (T.cov m) (T.cov (m + 1))
+        (cond q (writes T m) (reads T m)) 6) e (tail.5 m two lt) in
+    let cover : Covers env (T.tab m) (T.cov m) (pin cpu (t + m)) =
+      subst (λ i. Covers env (T.tab i) (T.cov i) (pin cpu (t + m))) omega (k.1 (omega only two)) in
+    let y = pin cpu (t + m + 1) in
+    let one = (zero-den env (T.tab m) table).1 in
+    let rdy : All env (T.tab m) (bind 89 1 ∷ lines (T.d m)) y =
+      all-more env (T.tab m) (bind 89 1) (lines (T.d m)) y (ready ∙ sym one)
+        ((given m (omega only two) lt).0 e) in
+    let r = turn (T.tab m) (T.tab (m + 1)) net care (T.cov m) (T.cov (m + 1))
+      (bind 89 1 ∷ lines (T.d m)) (T.more m ++ (bind 1156 1 ∷ address (T.a m)))
+      cpu z (t + m) env runs law board (omega only le) table on cover rdy in
+    let core = (all-split env (T.tab m) (T.more m) (bind 1156 1 ∷ address (T.a m)) y r.0).1 in
+    let parts = all-first env (T.tab m) (bind 1156 1) (address (T.a m)) y core in
+    let read : y 1156 ≡ true = parts.0 ∙ one in
+    let next : Covers env (T.tab (t + m + 1 - t)) (T.cov (t + m + 1 - t)) y =
+      subst (λ i. Covers env (T.tab i) (T.cov i) y) omega r.1 in
+    let seen : Seen cpu env T t (t + m + 1) =
+      (λ eq. absurd (omega only (eq,two)),λ far. next,
+       λ j eq wet. (subst (λ i. Ready cpu (t + i)) (omega only eq) ready,read)) in
+    (read,shown-address env (T.tab m) (T.a m) y parts.1,seen))
+link-c cpu z net care env T t m xs two lt law board le tail on given old at true e =
+  (old,at,λ k.
+    let table = (tail.4 m (omega only two) lt).0 in
+    let runs : Runs (T.tab m) (T.tab (m + 1)) net care (T.cov m) (T.cov (m + 1)) (writes T m) 6 =
+      subst (λ (q : Bool). Runs (T.tab m) (T.tab (m + 1)) net care (T.cov m) (T.cov (m + 1))
+        (cond q (writes T m) (reads T m)) 6) e (tail.5 m two lt) in
+    let cover : Covers env (T.tab m) (T.cov m) (pin cpu (t + m)) =
+      subst (λ i. Covers env (T.tab i) (T.cov i) (pin cpu (t + m))) omega (k.1 (omega only two)) in
+    let y = pin cpu (t + m + 1) in
+    let r = turn (T.tab m) (T.tab (m + 1)) net care (T.cov m) (T.cov (m + 1))
+      (T.x m) (T.more m ++ (bind 1156 0 ∷ (address (T.a m) ++ lines (T.d m))))
+      cpu z (t + m) env runs law board (omega only le) table on cover
+      ((given m (omega only two) lt).1 e k) in
+    let core = (all-split env (T.tab m) (T.more m)
+      (bind 1156 0 ∷ (address (T.a m) ++ lines (T.d m))) y r.0).1 in
+    let parts = all-first env (T.tab m) (bind 1156 0) (address (T.a m) ++ lines (T.d m)) y core in
+    let both = all-split env (T.tab m) (address (T.a m)) (lines (T.d m)) y parts.1 in
+    let write : y 1156 ≡ false = parts.0 ∙ (zero-den env (T.tab m) table).0 in
+    let next : Covers env (T.tab (t + m + 1 - t)) (T.cov (t + m + 1 - t)) y =
+      subst (λ i. Covers env (T.tab i) (T.cov i) y) omega r.1 in
+    let seen : Seen cpu env T t (t + m + 1) =
+      (λ eq. absurd (omega only (eq,two)),λ far. next,
+       λ j eq dry. let same : j ≡ m = omega only eq in absurd (grind only (e,dry,same))) in
+    (λ _. (shown-address env (T.tab m) (T.a m) y both.0,
+       shown-lines env (T.tab m) (T.d m) y both.1,write),seen))
+
+-- Every prefix of the instruction. Clock m uses what was shown at the
+-- fetch, the cut, and the runs of clocks before it and its own.
+pub trail : (cpu : Pads) (z : ℕ) (net : net-Net) (care : ℕ) (env : Env) (T : Trail) (c : Cpu)
+  (t : ℕ) → Lawful net cpu z → Board cpu z → z ≤ 6 * t + 3 → Tail net care T →
+  In (T.tab 1) care → den env (T.tab 1) care ≡ true → Given cpu env T t →
+  Shows cpu c t → adr env (T.tab 0) (T.a 0) ≡ c.pc % 8192 →
+  Covers env (T.tab 1) (T.cov 1) (cpu (6 * (t + 2) + 2)) → (m : ℕ) → m ≤ T.n →
+  Steps cpu (Seen cpu env T t) t (trace env T t m) × (t + m ≡ top t (trace env T t m))
+trail cpu z net care env T c t law board le tail in1 on given shows a0 cover zero small =
+  (refl,omega)
+trail cpu z net care env T c t law board le tail in1 on given shows a0 cover (suc zero) small =
+  let old = trail cpu z net care env T c t law board le tail in1 on given shows a0 cover
+    zero omega in
+  (link-a cpu env T c t 0 (trace env T t 0) refl shows a0 cover tail.1 old.0 old.1 (T.wr 0) refl,
+   omega)
+trail cpu z net care env T c t law board le tail in1 on given shows a0 cover (suc (suc zero)) small =
+  let old = trail cpu z net care env T c t law board le tail in1 on given shows a0 cover
+    (suc zero) (omega only small) in
+  (link-b cpu z net care env T t 1 (trace env T t 1) refl law board le tail on given
+    old.0 old.1 (T.wr 1) refl,omega)
+trail cpu z net care env T c t law board le tail in1 on given shows a0 cover (suc (suc (suc m))) small =
+  let old = trail cpu z net care env T c t law board le tail in1 on given shows a0 cover
+    (suc (suc m)) (omega only small) in
+  let here = (cares env care T in1 (λ j one lt. (tail.4 j one lt).1) on (suc m)
+    (omega only small)).1 in
+  (link-c cpu z net care env T t (suc (suc m)) (trace env T t (suc (suc m))) omega
+    (omega only small) law board le tail
+    (subst (λ i. den env (T.tab i) care ≡ true) omega here) given
+    old.0 old.1 (T.wr (suc (suc m))) refl,omega)
+
+-- An undocumented opcode is read and nothing else happens. Its fetch
+-- is still driven, and there is no successor to answer for.
+idle : (cpu : Pads) (c : Cpu) (t : ℕ) → Shows cpu c t →
+  decode ((port cpu instant).value (t,[]) c.pc) ≡ None →
+  let next = step Cursor (port cpu instant) c (t,[]) in
+  Drive cpu next.1.1 × (Fine next.2 → ⊥)
+idle cpu c t shows code =
+  let m = port cpu instant in
+  let shape : step Cursor m c (t,[]) ≡ (c,m.after_read (t,[]) c.pc,None) = grind only code in
+  let log : (step Cursor m c (t,[])).1.1 ≡ (t,c.pc % 8192,None) ∷ [] =
+    ap (λ (z : Cpu × Cursor × Option ℕ). z.1.1) shape in
+  let d : Drive cpu ((t,c.pc % 8192,None) ∷ []) = (refl,λ valid ready. (shows.1,shows.2)) in
+  (subst (λ (l : Log). Drive cpu l) (sym log) d,
+   λ fine. absurd (grind_qf only (sym fine.1 ∙ ap (λ (z : Cpu × Cursor × Option ℕ). z.2) shape)))
+
+busy : (cpu : Pads) (z : ℕ) (net : net-Net) (care : ℕ) (Good : Stop → Type 0)
+  (Sees : Stop → Env → Cpu → Type 0) →
+  Lawful net cpu (6 * z + 3) → Board cpu (6 * z + 3) → Stalls net care Good Sees →
+  Takes net care Good Sees → Front cpu z net care Good Sees →
+  (c : Cpu) (t : ℕ) → z ≤ t → Shows cpu c t → Body cpu net care Good Sees c t →
+  let next = step Cursor (port cpu instant) c (t,[]) in
+  Drive cpu next.1.1 × (Valid cpu instant next.1.1 → Fine next.2 →
+    (pin cpu (next.1.0 + 1) 862 ≡ true) × Cut cpu net care Good Sees next.0 next.1.0)
+busy cpu z net care Good Sees law board stalls takes front c t le shows body =
+  let next = step Cursor (port cpu instant) c (t,[]) in
+  let T = body.0 in let env = body.1 in
+  let tail = body.2 in
+  let run = trail cpu (6 * z + 3) net care env T c t law board (omega only le) tail body.3 body.4 body.6
+    shows body.7 body.5 T.n omega in
+  let steps : Steps cpu (Seen cpu env T t) t next.1.1 =
+    subst (λ (l : Log). Steps cpu (Seen cpu env T t) t l) (sym body.8) run.0 in
+  let clock : next.1.0 ≡ top t next.1.1 = body.9 ∙ run.1 ∙ ap (top t) (sym body.8) in
+  let start : Seen cpu env T t t =
+    (λ eq. absurd (omega only eq),λ far. absurd (omega only far),
+     λ j eq wet. absurd (omega only eq)) in
+  let d = drive cpu (Seen cpu env T t) t next.1.1 steps start in
+  (d.0,λ valid fine.
+    let k = subst (Seen cpu env T t) (sym clock) (d.1 valid) in
+    let e = body.10 fine in
+    let last = cares env care T body.3 (λ j one lt. (tail.4 j one lt).1) body.4 (T.n - 1)
+      (omega only tail.0) in
+    let on : den env (T.tab T.n) care ≡ true =
+      subst (λ i. den env (T.tab i) care ≡ true) (omega only tail.0) last.1 in
+    let cover : Covers env (T.tab T.n) (T.cov T.n) (pin cpu next.1.0) =
+      subst (λ i. Covers env (T.tab i) (T.cov i) (pin cpu next.1.0)) (omega only body.9)
+        (k.1 (omega only (body.9,tail.0))) in
+    let rests : Rests cpu care Good Sees e.0 next.0 next.1.0 =
+      (e.1,(env,subst (λ l. den env l care ≡ true) (sym e.2) on,
+        subst (λ l. Covers env e.0.tab l (pin cpu next.1.0)) (sym e.3)
+          (subst (λ l. Covers env l (T.cov T.n) (pin cpu next.1.0)) (sym e.2) cover),e.4)) in
+    let cut = restore cpu z net care Good Sees law board stalls takes front e.0 next.0 next.1.0
+      (omega only (le,body.9)) rests in
+    let first : Stage cpu net care Good Sees next.0 next.1.0 =
+      subst (λ i. Stage cpu net care Good Sees next.0 i) omega
+        (cut 0 (λ j lt. absurd (omega only lt))) in
+    (first.0.0,cut))
+
+pick : (cpu : Pads) (z : ℕ) (net : net-Net) (care : ℕ) (Good : Stop → Type 0)
+  (Sees : Stop → Env → Cpu → Type 0) →
+  Lawful net cpu (6 * z + 3) → Board cpu (6 * z + 3) → Stalls net care Good Sees →
+  Takes net care Good Sees → Front cpu z net care Good Sees →
+  (c : Cpu) (t : ℕ) → z ≤ t → Stage cpu net care Good Sees c t → Ready cpu t →
+  (o : Option Instr) → decode ((port cpu instant).value (t,[]) c.pc) ≡ o →
+  let next = step Cursor (port cpu instant) c (t,[]) in
+  Drive cpu next.1.1 × (Valid cpu instant next.1.1 → Fine next.2 →
+    (pin cpu (next.1.0 + 1) 862 ≡ true) × Cut cpu net care Good Sees next.0 next.1.0)
+pick cpu z net care Good Sees law board stalls takes front c t le stage go None code =
+  let i = idle cpu c t stage.0 code in
+  (i.0,λ valid fine. absurd (i.1 fine))
+pick cpu z net care Good Sees law board stalls takes front c t le stage go (Some op) code =
+  busy cpu z net care Good Sees law board stalls takes front c t le stage.0 (stage.1 go op code)
+
+pub cut-active : (cpu : Pads) (z : ℕ) (net : net-Net) (care : ℕ) (Good : Stop → Type 0)
+  (Sees : Stop → Env → Cpu → Type 0) →
+  Lawful net cpu (6 * z + 3) → Board cpu (6 * z + 3) → Stalls net care Good Sees →
+  Takes net care Good Sees → Front cpu z net care Good Sees →
+  Active cpu z (Cut cpu net care Good Sees)
+cut-active cpu z net care Good Sees law board stalls takes front c t state go =
+  let stage : Stage cpu net care Good Sees c t =
+    subst (λ i. Stage cpu net care Good Sees c i) omega
+      (state.1 0 (λ j lt. absurd (omega only lt))) in
+  pick cpu z net care Good Sees law board stalls takes front c t state.0.0 stage go
+    (decode ((port cpu instant).value (t,[]) c.pc)) refl

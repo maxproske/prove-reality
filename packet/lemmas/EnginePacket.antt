@@ -1,0 +1,174 @@
+-- Turn the result of the executable path checker into a case indexed by
+-- actual bus cycles. Every table and cover in the case comes from Returned.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, [], ◌∷◌, true, false, cond, length, refl, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌%◌, ◌/◌,
+  ◌≡◌, ◌≤◌, ◌<◌, Some
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or, get_elem?
+from Rattle.engine.types use Node, net-Net, settle-Pair
+from Rattle.engine.specs use Env, den, Table, Ext, In
+from Rattle.engine.specs.Drive use whole, tip
+from Rattle.coupled.specs.Lemmas.BddTable use inside, ext-refl, ext-trans, zero-den
+from Rattle.bridge.types use Book
+from Rattle.bridge.specs use stop, Stop, Returned
+from Rattle.matrix.specs use Wait
+from Rattle.fixed.types use START, REGISTERS, CODES
+from Rattle.fixed.specs use template as generate
+from Rattle.lane.types use Clock, Sheet
+from Rattle.lane.specs use Proved, Path, Layout
+from Rattle.coupled.specs.Lemmas.EngineOne use nd
+from Rattle.coupled.specs.Lemmas.EnginePrior use prior, back
+from Rattle.coupled.specs.Lemmas.EngineLift use template, regs
+from Rattle.coupled.specs.Lemmas.EngineWays use Lits
+from Rattle.coupled.specs.Lemmas.EngineNumbers use w
+from Rattle.coupled.specs.Lemmas.EngineCapture use Marked
+from Rattle.coupled.specs.Lemmas.EngineRegisters use rv
+from Rattle.coupled.specs.Lemmas.EngineRoute use codes, registers
+from Rattle.coupled.specs.Lemmas.EngineLedger use returned
+from Rattle.universal.specs.Lemmas.EngineResume use bank
+from Rattle.packet.specs.Lemmas.EngineProjection use branch
+from Rattle.universal.specs.Lemmas.EngineUniversal use Case, Checked
+
+abbrev pub clock : List Clock → ℕ → Clock
+clock cs i = get_or cs i (record { addr = []; write = false; «data» = [] })
+
+abbrev pub Literal : List Node → ℕ → ℕ → Type 0
+Literal v r x = (2 ≤ r) × (r % 2 ≡ 0) ×
+  (get_elem? v (r / 2) ≡ Some (nd x 0 1))
+
+abbrev pub Read : List Node → List ℕ → ℕ → Type 0
+Read v ds j = (k : ℕ) → k < 8 → Literal v (regs ds k) (w j k)
+
+abbrev pub Shape : List Node → Sheet → Type 0
+Shape v t =
+  Marked REGISTERS t.cells ×
+  ((k : ℕ) → k < 54 → Literal v (regs START k) (rv k)) ×
+  Read v t.d1 1 ×
+  ((i : ℕ) → i < length t.later → let c = clock t.later i in
+    c.write ≡ false → Read v c.data (suc (suc i)))
+
+pub loc : (v : List Node) (r x : ℕ) → Literal v r x → In v r
+loc v r x lit = inside v (r / 2) (nd x 0 1) lit.2
+
+pub literal : (v u : List Node) (r x : ℕ) → Table v → Ext v u →
+  Literal v r x → (e : Env) → den e u r ≡ e x
+literal v u r x table ext lit e =
+  let z = zero-den e v table in
+  ext.1 r (loc v r x lit) e ∙
+    ap (den e v) (let even : r ≡ 2 * (r / 2) = omega only lit.1 in even) ∙
+    branch v e (r / 2) (nd x 0 1) table (omega only lit.0) lit.2 ∙
+    grind_qf only (z.0,z.1)
+
+pub read : (v u : List Node) (ds : List ℕ) (j : ℕ) → Table v → Ext v u →
+  Read v ds j → Lits u ds (w j)
+read v u ds j table ext facts k lt = literal v u (regs ds k) (w j k) table ext (facts k lt)
+
+same-template : (rs xs : List ℕ) → generate rs xs ≡ template (regs rs) xs
+same-template rs [] = refl
+same-template rs (zero ∷ xs) = ap (λ ys. record { zero = 1; one = 1 } ∷ ys) (same-template rs xs)
+same-template rs ((suc x) ∷ xs) = grind_qf only (same-template rs xs)
+
+abbrev pub lead : {T : Type 0} → T → (ℕ → T) → ℕ → T
+lead first rest zero = first
+lead first rest (suc i) = rest i
+
+abbrev pub Walk : net-Net → Book → Sheet → List Clock → Stop → Type 0
+Walk net b t cs s = (at : ℕ → Stop) × (at 0 ≡ s) ×
+  ((j : ℕ) → j < length cs → let c = clock cs j in
+    Returned net (at j).tab (at (suc j)).tab t.q (at j).cov (at (suc j)).cov
+      (whole c.addr c.data c.write false)) ×
+  Wait net b t.q t.exit (at (length cs))
+
+pub walk : (net : net-Net) (b : Book) (t : Sheet) (cs : List Clock) (s : Stop) →
+  Path net b t cs s → Walk net b t cs s
+walk net b t [] s path = (λ j. s,refl,λ j lt. absurd (omega only lt),path)
+walk net b t (c ∷ cs) s path =
+  let later = walk net b t cs path.0 path.2 in
+  let at = lead s later.0 in
+  let step : ℕ → Type 0 = λ j. j < length (c ∷ cs) → let r = clock (c ∷ cs) j in
+      Returned net (at j).tab (at (suc j)).tab t.q (at j).cov (at (suc j)).cov
+        (whole r.addr r.data r.write false) in
+  let one : (j : ℕ) → step j = λ j. elim j as step [
+      zero ↦ λ lt. subst (λ (u : Stop). Returned net s.tab u.tab t.q s.cov u.cov
+        (whole c.addr c.data c.write false)) (sym later.1) path.1
+    | suc i ↦ λ lt. later.2 i (omega only lt) ] in
+  (at,refl,one,later.3)
+
+abbrev pub event : Sheet → List Node → (ℕ → Stop) → Case
+event t v at = record {
+    byte = t.byte; n = suc (suc (length t.later));
+    tab = lead prior (lead v (λ j. (at j).tab));
+    cov = lead [] (lead (generate START t.cells) (λ j. (at j).cov));
+    wr = lead false (lead false (λ j. (clock t.later j).write));
+    a = lead back (lead t.a1 (λ j. (clock t.later j).addr));
+    d = lead [] (lead t.d1 (λ j. (clock t.later j).data));
+    xs = t.cells; reg = regs START; q = t.q; exit = t.exit
+  }
+
+pub same-bank : (b : Book) (t : Sheet) → Layout b t → b ≡ bank b.templates
+same-bank b t layout =
+  let r : b.registers ≡ registers = layout.3 in
+  let c : b.codes ≡ codes = layout.4 in
+  ap (λ xs. record b { registers = xs }) r ∙
+    ap (λ xs. record b { registers = registers; codes = xs }) c
+
+abbrev first : (net : net-Net) (t : Sheet) (v : List Node) (at : ℕ → Stop) → Type 0
+first net t v at =
+  Returned net v (at 0).tab t.q (generate START t.cells) (at 0).cov (tip t.a1 t.d1)
+
+abbrev rest : (net : net-Net) (t : Sheet) (at : ℕ → Stop) → Type 0
+rest net t at =
+  (j : ℕ) → j < length t.later → let c = clock t.later j in
+    Returned net (at j).tab (at (suc j)).tab t.q (at j).cov (at (suc j)).cov
+      (whole c.addr c.data c.write false)
+
+extends : (net : net-Net) (t : Sheet) (v : List Node) (at : ℕ → Stop) →
+  first net t v at → rest net t at →
+  (j : ℕ) → j ≤ length t.later → Ext v (at j).tab
+extends net t v at a b zero le =
+  (returned net v (at 0).tab t.q (generate START t.cells) (at 0).cov (tip t.a1 t.d1) a).2
+extends net t v at a b (suc j) le =
+  let c = clock t.later j in
+  let known = extends net t v at a b j (omega only le) in
+  let next = returned net (at j).tab (at (suc j)).tab t.q (at j).cov (at (suc j)).cov
+    (whole c.addr c.data c.write false) (b j (omega only le)) in
+  ext-trans v (at j).tab (at (suc j)).tab known next.2
+
+called : (net : net-Net) (t : Sheet) (v : List Node) (at : ℕ → Stop) →
+  rest net t at → let l = event t v at in
+  (j : ℕ) → 2 ≤ j → j < l.n →
+    Returned net (l.tab j) (l.tab (j + 1)) l.q (l.cov j) (l.cov (j + 1))
+      (whole (l.a j) (l.d j) (l.wr j) false)
+called net t v at b zero lo hi = absurd (omega only lo)
+called net t v at b (suc zero) lo hi = absurd (omega only lo)
+called net t v at b (suc (suc j)) lo hi =
+  let l = event t v at in let n = suc (suc j) in
+  subst (λ i. Returned net (l.tab n) (l.tab i) l.q (l.cov n) (l.cov i)
+    (whole (l.a n) (l.d n) (l.wr n) false)) (let eq : suc n ≡ n + 1 = omega in eq)
+    (b j (omega only hi))
+
+reads : (net : net-Net) (t : Sheet) (v : List Node) (at : ℕ → Stop) →
+  Table v → Shape v t → first net t v at → rest net t at → let l = event t v at in
+  (j : ℕ) → 1 ≤ j → j < l.n → l.wr j ≡ false → Lits (l.tab j) (l.d j) (w j)
+reads net t v at tab shape a b zero lo hi rd = absurd (omega only lo)
+reads net t v at tab shape a b (suc zero) lo hi rd = read v v t.d1 1 tab (ext-refl v) shape.2
+reads net t v at tab shape a b (suc (suc j)) lo hi rd =
+  read v (at j).tab (clock t.later j).data (suc (suc j)) tab
+    (extends net t v at a b j (omega only hi)) (shape.3 j (omega only hi) rd)
+
+pub complete : (net : net-Net) (b : Book) (t : Sheet) (v : List Node) →
+  Proved net b t v → Shape v t → (at : ℕ → Stop) × Checked net b.templates (event t v at)
+complete net b t v ran shape =
+  let path = walk net b t t.later ran.3.0 ran.3.2 in
+  let at = path.0 in
+  let a : first net t v at = subst (λ (u : Stop).
+      Returned net v u.tab t.q (generate START t.cells) u.cov (tip t.a1 t.d1))
+    (sym path.1) ran.3.1 in
+  let waits = subst (λ bk. Wait net bk t.q t.exit (at (length t.later)))
+    (same-bank b t ran.0) path.3 in
+  (at,
+   ((ran.0.5,ran.0.1,shape.0,ran.1,λ k lt. literal v v (regs START k) (rv k)
+      ran.1 (ext-refl v) (shape.1 k lt)),
+   same-template START t.cells,omega,omega only ran.0.2,refl,refl,ran.2,a,
+   called net t v at path.2,reads net t v at ran.1 shape a path.2,waits))

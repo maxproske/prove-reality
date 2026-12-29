@@ -1,0 +1,157 @@
+-- RSYNC can only be the result of a write sampled on the CPU bus.
+-- No initial address latch or initial PH0 phase is assumed.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, true, false, not, ℕ, ◌≡◌, ◌+◌, ◌-◌, ◌≤◌, ◌&&◌,
+  ◌⊎◌, inl, inr
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire, writing, capture, cpu-low
+from Rattle.dragster.crate.proofs.Pads use phase, reduceSync
+from Rattle.dragster.crate.proofs.GatedClock use gated
+from Rattle.dragster.crate.proofs.ClockPad use phi2
+from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Retention use low
+from Rattle.dragster.crate.proofs.Coupling use Gates, Circuit
+from Rattle.dragster.crate.proofs.PadNet use from-chip, ports
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.TiaClock use Oscillator, laws, link as return-clock
+from Rattle.dragster.crate.proofs.BoardNet use Off
+from Rattle.dragster.crate.proofs.Pick use either
+
+abbrev pub write3 : Wire → Bool
+write3 x = writing x && x 1824 && x 1088 && not (x 52) &&
+  not (x 1144) && not (x 2259) && not (x 1156)
+
+abbrev latched : Wire → Bool
+latched v = not (v 1813) && v 2559 && v 2509 && not (v 2126) &&
+  not (v 349) && not (v 883) && not (v 449)
+
+decode : (v : Wire) → Gates v →
+  v 826 ≡ (latched v && not (v 1123) && not (v 124))
+decode v h =
+  let s = h.0 in
+  let wr : v 947 ≡ v 1813 = grind_qf only (s.52,s.53) in
+  let x0 : v 1917 ≡ not (v 2559) = grind_qf only (s.22,s.23,h.2.0.0) in
+  let x1 : v 2099 ≡ not (v 2509) = grind_qf only (s.27,s.28,s.29) in
+  let x2 : v 2304 ≡ v 2126 = grind_qf only (s.32,s.34) in
+  let x3 : v 2454 ≡ v 349 = grind_qf only (s.37,s.39) in
+  let x4 : v 465 ≡ v 883 = grind_qf only (s.42,s.44) in
+  let x5 : v 2659 ≡ v 449 = grind_qf only (s.47,s.49) in
+  grind_qf only (reduceSync v h.1,(phase v s).0,wr,x0,x1,x2,x3,x4,x5)
+
+hold : (b : Pads) → Circuit b → (t : ℕ) → b (t + 1) 124 ≡ false →
+  latched (b (t + 1)) ≡ latched (b t)
+hold b c t off =
+  let z = low (b t) (b (t + 1)) (c.0 t).0 (c.1 t off).0 in
+  grind_qf only (z.0,z.1,z.2,z.3,z.4,z.5,z.6)
+
+load : (v : Wire) → Gates v → v 124 ≡ true → latched v ≡ write3 v
+load v h on =
+  let z = capture v h.0 on in
+  grind_qf only (z.0,z.1,z.2,z.3,z.4,z.5,z.6)
+
+-- The CPU pin goes low with PH0. The TIA sees the preceding
+-- level on CLK2 and thus retains the address on an extra sample.
+clock : (b p : Pads) → Cable b p → (i : ℕ) → b i 1123 ≡ p i 421
+clock b p link i = sym ((phi2 (p i) (link i).0).0 ∙ (link i).1)
+
+abbrev pub Edge : Pads → ℕ → Type 0
+Edge p i = (p i 421 ≡ true) × (p (i + 1) 421 ≡ false) × (p (i + 2) 421 ≡ false)
+
+pub sampled : (b p : Pads) → Chip b → Cable b p → (i : ℕ) → Edge p i →
+  b (i + 2) 826 ≡ write3 (b (i + 1))
+sampled b p h link i e =
+  let c = ports b (from-chip b h) in
+  let up : b (i + 1) 124 ≡ true = (link i).2 ∙ e.0 in
+  let down : b (i + 1 + 1) 124 ≡ false = (link (i + 1)).2 ∙ e.1 in
+  let off : b (i + 1 + 1) 1123 ≡ false = clock b p link (i + 1 + 1) ∙
+    ap (λ j. p j 421) omega ∙ e.2 in
+  ap (λ j. b j 826) {y = i + 1 + 1} omega ∙
+    grind_qf only (off,down,decode (b (i + 1 + 1)) (c.0 (i + 1 + 1)),
+      hold b c (i + 1) down,load (b (i + 1)) (c.0 (i + 1)) up)
+
+-- A first pulse at sample three cannot have come from a stale
+-- control latch. RSYNC inhibits the PH0 divider reset at that
+-- sample. Its slave can then be set only by the preceding master.
+first : (b p : Pads) → Chip b → Oscillator b → Cable b p →
+  b 3 826 ≡ true → b 2 124 ≡ true
+first b p h osc w on =
+  let g = laws b h osc (return-clock b p w) 0 in
+  let e = gated (b 1) (b 2) (b 3) g in
+  let v = b 3 in let r = h 3 in
+  let reset : v 1849 ≡ false =
+    grind_qf only (on,(r 1849).0,(r 2371).0,(r 693).0.0,
+      (r 56).0.0,(r 1043).0.0,(r 615).0.0) in
+  let down : v 1123 ≡ false = grind_qf only (on,reduceSync v g.after.net.rs) in
+  let high : b 1 1123 ≡ true =
+    grind_qf only (down,(cpu-low v g.after.net.cpu g.after.pin).4,reset,e.0,e.2,e.4) in
+  (w 1).2 ∙ sym (clock b p w 1) ∙ high
+
+abbrev pub Bus : Pads → Pads → ℕ → Type 0
+Bus b p n = (i : ℕ) → 1 ≤ i → i + 2 ≤ n → Edge p i → write3 (b (i + 1)) ≡ false
+
+abbrev pub Quiet : Pads → ℕ → Type 0
+Quiet b n = (j : ℕ) → 3 ≤ j → j ≤ n → b j 826 ≡ false
+
+pub necessary : (b p : Pads) (n : ℕ) → Chip b → Cable b p → Quiet b n → Bus b p n
+necessary b p n h w quiet i lo hi e =
+  sym (sampled b p h w i e) ∙ quiet (i + 2) (omega only lo) hi
+
+-- Decompose an arbitrary strobe into its first low sample and any
+-- additional lows. Extra lows inherit the entire address and write
+-- latch. This requires no regularity assumption on PH0.
+pub sufficient : (b p : Pads) (n : ℕ) → Chip b → Oscillator b → Cable b p →
+  Bus b p n → Quiet b n
+sufficient b p n h osc w pins zero lo hi = grind only lo
+sufficient b p n h osc w pins (suc t) lo hi =
+  let c = ports b (from-chip b h) in
+  let z = b (t + 1) in let v = b t in
+  let eq : suc t ≡ t + 1 = omega in
+  ap (λ j. b j 826) eq ∙
+  elim (either (z 826)) [
+    inr quiet ↦ quiet
+  | inl pulse ↦
+      let state = decode z (c.0 (t + 1)) in
+      let down : z 124 ≡ false = grind_qf only (state,pulse) in
+      let tail : z 1123 ≡ false = grind_qf only (state,pulse) in
+      let off : v 1123 ≡ false = clock b p w t ∙ sym (w t).2 ∙ down in
+      elim (either (v 124)) [
+        inl up ↦
+          let i = t - 1 in
+          let edge : Edge p i =
+            (sym (w i).2 ∙ ap (λ j. b j 124) (omega only lo) ∙ up,
+             ap (λ j. p j 421) (omega only lo) ∙ sym (clock b p w t) ∙ off,
+             ap (λ j. p j 421) (omega only lo) ∙ sym (clock b p w (t + 1)) ∙ tail) in
+          ap (λ j. b j 826) (omega only lo) ∙ sampled b p h w i edge ∙
+            pins i (omega only lo) (omega only (lo,hi)) edge
+      | inr low ↦
+          let cases : (t ≡ 2) ⊎ (3 ≤ t) = omega only lo in
+          elim cases [
+            inl start ↦
+              let required = first b p h osc w (ap (λ j. b j 826) (omega only start) ∙ pulse) in
+              grind_qf only (low,ap (λ j. b j 124) start,required)
+          | inr later ↦
+              let old = sufficient b p n h osc w pins t later (omega only hi) in
+              grind_qf only (old,decode v (c.0 t),low,off,hold b c t down,state) ] ] ]
+
+abbrev pub Read : Pads → Pads → Type 0
+Read b p = (i : ℕ) → Off p i → p i 421 ≡ true → p (i + 1) 421 ≡ false → b (i + 1) 646 ≡ p i 1156
+
+-- Regardless of the initial state, four consecutive highs are
+-- impossible. Hence the exceptional first incomplete CPU period
+-- can request a sample at one of just three indices.
+pub started : (b p : Pads) → Chip b → Oscillator b → Cable b p →
+  (i : ℕ) → 4 ≤ i → Off p i
+started b p h osc w i le =
+  let l = laws b h osc (return-clock b p w) in
+  let a = gated (b 1) (b 2) (b 3) (l 0) in
+  let d = gated (b 3) (b 4) (b 5) (l 1) in
+  elim (either (p 1 421)) [
+    inr off ↦ (1,omega,omega only le,off)
+  | inl x ↦ elim (either (p 3 421)) [
+      inr off ↦ (3,omega,omega only le,off)
+    | inl y ↦
+        let low : b 4 1123 ≡ false = grind_qf only
+          (x,y,clock b p w 1,clock b p w 3,a.1,a.2,a.5,d.2,d.3) in
+        (4,omega,le,sym (clock b p w 4) ∙ low) ] ]

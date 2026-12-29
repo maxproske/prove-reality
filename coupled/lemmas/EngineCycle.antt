@@ -1,0 +1,208 @@
+-- One CPU clock of the switch checker on the sampled pads. A cycle is
+-- the six samples after pin cpu u, three with the clock low and three
+-- with it high. The board is asked for RDY and data only on the last
+-- one, pin cpu (u + 1), which is also where the chip must answer.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, List, Option, None, Some, [], ◌∷◌, ◌++◌, true, false, not, cond, ltb, refl, ℕ,
+  ◌+◌, ◌*◌, ◌%◌, ◌≡◌, ◌≤◌, ◌<◌, ◌&&◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or, get_elem?
+from Rattle.engine.types use Node, net-Net, settle-Pair, path-Bind, path-Step
+from Rattle.engine.specs use Env, den, Table
+from Rattle.engine.specs.Law use Chip
+from Rattle.engine.specs.Settle use Covers
+from Rattle.engine.specs.Path use Runs
+from Rattle.coupled.specs.Lemmas.BddTable use zero-den
+from Rattle.coupled.specs.Lemmas.BddChain use All, all-none, all-more, all-first, all-join, all-split, window
+from Rattle.coupled.specs.Lemmas.Tia use Wire
+from Rattle.coupled.specs.Lemmas.Pla use opcode
+from Rattle.coupled.specs.Lemmas.Ready use pads, pad-byte
+from Rattle.coupled.specs.Lemmas.Processor use Pads, pin
+
+abbrev pub bind : ℕ → ℕ → path-Bind
+bind n r = record { node = n; to = r }
+
+-- CLK0 at reference c, RES, IRQ and NMI released, SO idle.
+abbrev pub quiet : ℕ → List path-Bind
+quiet c = bind 1171 c ∷ bind 159 1 ∷ bind 103 1 ∷ bind 1297 1 ∷ bind 1672 0 ∷ []
+
+abbrev pub plain : ℕ → path-Step
+plain c = record { given = quiet c; asks = [] }
+
+abbrev pub last : List path-Bind → List path-Bind → path-Step
+last extra asks = record { given = quiet 1 ++ extra; asks = asks }
+
+abbrev pub cycle : List path-Bind → List path-Bind → List path-Step
+cycle extra asks = plain 0 ∷ plain 0 ∷ plain 0 ∷ plain 1 ∷ plain 1 ∷ last extra asks ∷ []
+
+-- The clock is high on the three samples that end at a pin sample.
+abbrev pub up : ℕ → Bool
+up k = ltb 0 (k % 6) && ltb (k % 6) 4
+
+-- What the board does on every sample from z on. These are inputs.
+abbrev pub Board : Pads → ℕ → Type 0
+Board cpu z = (k : ℕ) → z ≤ k →
+  (cpu k 1171 ≡ up k) × (cpu k 159 ≡ true) × (cpu k 103 ≡ true) ×
+  (cpu k 1297 ≡ true) × (cpu k 1672 ≡ false)
+
+-- The switch law between every two adjacent samples from z on.
+abbrev pub Lawful : net-Net → Pads → ℕ → Type 0
+Lawful net cpu z = (k : ℕ) → z ≤ k → Chip net (cpu k) (cpu (k + 1))
+
+fed : (env : Env) (t : List Node) (y : Wire) (c : ℕ) (b : Bool) → Table t → den env t c ≡ b →
+  (y 1171 ≡ b) × (y 159 ≡ true) × (y 103 ≡ true) × (y 1297 ≡ true) × (y 1672 ≡ false) →
+  All env t (quiet c) y
+fed env t y c b table level h =
+  let z = zero-den env t table in
+  all-more env t (bind 1171 c) (bind 159 1 ∷ bind 103 1 ∷ bind 1297 1 ∷ bind 1672 0 ∷ []) y (h.0 ∙ sym level)
+    (all-more env t (bind 159 1) (bind 103 1 ∷ bind 1297 1 ∷ bind 1672 0 ∷ []) y (h.1 ∙ sym z.1)
+      (all-more env t (bind 103 1) (bind 1297 1 ∷ bind 1672 0 ∷ []) y (h.2 ∙ sym z.1)
+        (all-more env t (bind 1297 1) (bind 1672 0 ∷ []) y (h.3 ∙ sym z.1)
+          (all-more env t (bind 1672 0) [] y (h.4 ∙ sym z.0) (all-none env t y)))))
+
+-- One checked cycle on the real pads. The cover before it and the
+-- extra givens at its last sample are all that it needs.
+pub turn : (t u : List Node) (net : net-Net) (care : ℕ) (v w : List settle-Pair)
+  (extra asks : List path-Bind) (cpu : Pads) (z x : ℕ) (env : Env) →
+  Runs t u net care v w (cycle extra asks) 6 → Lawful net cpu z → Board cpu z → z ≤ 6 * x + 3 →
+  Table t → den env t care ≡ true → Covers env t v (pin cpu x) →
+  All env t extra (pin cpu (x + 1)) →
+  All env t asks (pin cpu (x + 1)) × Covers env u w (pin cpu (x + 1))
+turn t u net care v w extra asks cpu z x env runs law board le table on cover more =
+  let o = 6 * x + 3 in
+  let lo = (zero-den env t table).0 in let hi = (zero-den env t table).1 in
+  let r = window t u net care v w (cycle extra asks) 6 cpu o env runs
+    (λ k lt. law (o + k) (omega only le)) on cover (given table lo hi) in
+  (subst (λ i. All env t asks (cpu i)) omega (r.0 5 (last extra asks) omega refl),
+   subst (λ i. Covers env u w (cpu i)) omega r.1)
+  where
+    given : Table t → den env t 0 ≡ false → den env t 1 ≡ true →
+      (k : ℕ) (s : path-Step) → k < 6 → get_elem? (cycle extra asks) k ≡ Some s →
+      All env t s.given (cpu (6 * x + 3 + k + 1))
+    given table lo hi zero s lt at =
+      let b = board (6 * x + 3 + 0 + 1) (omega only le) in
+      let e : up (6 * x + 3 + 0 + 1) ≡ false = grind in
+      let same : plain 0 ≡ s = grind at in
+      subst (λ (q : path-Step). All env t q.given (cpu (6 * x + 3 + 0 + 1))) same
+        (fed env t (cpu (6 * x + 3 + 0 + 1)) 0 false table lo (b.0 ∙ e,b.1,b.2,b.3,b.4))
+    given table lo hi (suc zero) s lt at =
+      let b = board (6 * x + 3 + 1 + 1) (omega only le) in
+      let e : up (6 * x + 3 + 1 + 1) ≡ false = grind in
+      let same : plain 0 ≡ s = grind at in
+      subst (λ (q : path-Step). All env t q.given (cpu (6 * x + 3 + 1 + 1))) same
+        (fed env t (cpu (6 * x + 3 + 1 + 1)) 0 false table lo (b.0 ∙ e,b.1,b.2,b.3,b.4))
+    given table lo hi (suc (suc zero)) s lt at =
+      let b = board (6 * x + 3 + 2 + 1) (omega only le) in
+      let e : up (6 * x + 3 + 2 + 1) ≡ false = grind in
+      let same : plain 0 ≡ s = grind at in
+      subst (λ (q : path-Step). All env t q.given (cpu (6 * x + 3 + 2 + 1))) same
+        (fed env t (cpu (6 * x + 3 + 2 + 1)) 0 false table lo (b.0 ∙ e,b.1,b.2,b.3,b.4))
+    given table lo hi (suc (suc (suc zero))) s lt at =
+      let b = board (6 * x + 3 + 3 + 1) (omega only le) in
+      let e : up (6 * x + 3 + 3 + 1) ≡ true = grind in
+      let same : plain 1 ≡ s = grind at in
+      subst (λ (q : path-Step). All env t q.given (cpu (6 * x + 3 + 3 + 1))) same
+        (fed env t (cpu (6 * x + 3 + 3 + 1)) 1 true table hi (b.0 ∙ e,b.1,b.2,b.3,b.4))
+    given table lo hi (suc (suc (suc (suc zero)))) s lt at =
+      let b = board (6 * x + 3 + 4 + 1) (omega only le) in
+      let e : up (6 * x + 3 + 4 + 1) ≡ true = grind in
+      let same : plain 1 ≡ s = grind at in
+      subst (λ (q : path-Step). All env t q.given (cpu (6 * x + 3 + 4 + 1))) same
+        (fed env t (cpu (6 * x + 3 + 4 + 1)) 1 true table hi (b.0 ∙ e,b.1,b.2,b.3,b.4))
+    given table lo hi (suc (suc (suc (suc (suc zero))))) s lt at =
+      let b = board (6 * x + 3 + 5 + 1) (omega only le) in
+      let e : up (6 * x + 3 + 5 + 1) ≡ true = grind in
+      let same : last extra asks ≡ s = grind at in
+      subst (λ (q : path-Step). All env t q.given (cpu (6 * x + 3 + 5 + 1))) same
+        (all-join env t (quiet 1) extra (cpu (6 * x + 3 + 5 + 1))
+          (fed env t (cpu (6 * x + 3 + 5 + 1)) 1 true table hi (b.0 ∙ e,b.1,b.2,b.3,b.4))
+          (subst (λ i. All env t extra (cpu i)) omega more))
+    given table lo hi (suc (suc (suc (suc (suc (suc k)))))) s lt at = absurd (omega only lt)
+
+-- The thirteen address pads and the eight data pads, low bit first.
+abbrev pub address : List ℕ → List path-Bind
+address a =
+  bind 268 (get_or a 0 0) ∷ bind 451 (get_or a 1 0) ∷ bind 1340 (get_or a 2 0) ∷
+  bind 211 (get_or a 3 0) ∷ bind 435 (get_or a 4 0) ∷ bind 736 (get_or a 5 0) ∷
+  bind 887 (get_or a 6 0) ∷ bind 1493 (get_or a 7 0) ∷ bind 230 (get_or a 8 0) ∷
+  bind 148 (get_or a 9 0) ∷ bind 1443 (get_or a 10 0) ∷ bind 399 (get_or a 11 0) ∷
+  bind 1237 (get_or a 12 0) ∷ []
+
+abbrev pub lines : List ℕ → List path-Bind
+lines d =
+  bind 1005 (get_or d 0 0) ∷ bind 82 (get_or d 1 0) ∷ bind 945 (get_or d 2 0) ∷
+  bind 650 (get_or d 3 0) ∷ bind 1393 (get_or d 4 0) ∷ bind 175 (get_or d 5 0) ∷
+  bind 1591 (get_or d 6 0) ∷ bind 1349 (get_or d 7 0) ∷ []
+
+-- The numbers that those references stand for.
+abbrev pub adr : Env → List Node → List ℕ → ℕ
+adr env t a =
+  cond (den env t (get_or a 0 0)) 1 0 +
+  cond (den env t (get_or a 1 0)) 2 0 +
+  cond (den env t (get_or a 2 0)) 4 0 +
+  cond (den env t (get_or a 3 0)) 8 0 +
+  cond (den env t (get_or a 4 0)) 16 0 +
+  cond (den env t (get_or a 5 0)) 32 0 +
+  cond (den env t (get_or a 6 0)) 64 0 +
+  cond (den env t (get_or a 7 0)) 128 0 +
+  cond (den env t (get_or a 8 0)) 256 0 +
+  cond (den env t (get_or a 9 0)) 512 0 +
+  cond (den env t (get_or a 10 0)) 1024 0 +
+  cond (den env t (get_or a 11 0)) 2048 0 +
+  cond (den env t (get_or a 12 0)) 4096 0
+
+abbrev pub byt : Env → List Node → List ℕ → ℕ
+byt env t d =
+  opcode (not (den env t (get_or d 0 0))) (not (den env t (get_or d 1 0)))
+    (not (den env t (get_or d 2 0))) (not (den env t (get_or d 3 0)))
+    (not (den env t (get_or d 4 0))) (not (den env t (get_or d 5 0)))
+    (not (den env t (get_or d 6 0))) (not (den env t (get_or d 7 0)))
+
+pub shown-address : (env : Env) (t : List Node) (a : List ℕ) (y : Wire) →
+  All env t (address a) y → pads y ≡ adr env t a
+shown-address env t a y h =
+  let e0 = h 0 (bind 268 (get_or a 0 0)) refl in
+  let e1 = h 1 (bind 451 (get_or a 1 0)) refl in
+  let e2 = h 2 (bind 1340 (get_or a 2 0)) refl in
+  let e3 = h 3 (bind 211 (get_or a 3 0)) refl in
+  let e4 = h 4 (bind 435 (get_or a 4 0)) refl in
+  let e5 = h 5 (bind 736 (get_or a 5 0)) refl in
+  let e6 = h 6 (bind 887 (get_or a 6 0)) refl in
+  let e7 = h 7 (bind 1493 (get_or a 7 0)) refl in
+  let e8 = h 8 (bind 230 (get_or a 8 0)) refl in
+  let e9 = h 9 (bind 148 (get_or a 9 0)) refl in
+  let e10 = h 10 (bind 1443 (get_or a 10 0)) refl in
+  let e11 = h 11 (bind 399 (get_or a 11 0)) refl in
+  let e12 = h 12 (bind 1237 (get_or a 12 0)) refl in
+  grind_qf only (e0,e1,e2,e3,e4,e5,e6,e7,e8,e9,e10,e11,e12)
+
+pub shown-lines : (env : Env) (t : List Node) (d : List ℕ) (y : Wire) →
+  All env t (lines d) y → pad-byte y ≡ byt env t d
+shown-lines env t d y h =
+  let e0 = h 0 (bind 1005 (get_or d 0 0)) refl in
+  let e1 = h 1 (bind 82 (get_or d 1 0)) refl in
+  let e2 = h 2 (bind 945 (get_or d 2 0)) refl in
+  let e3 = h 3 (bind 650 (get_or d 3 0)) refl in
+  let e4 = h 4 (bind 1393 (get_or d 4 0)) refl in
+  let e5 = h 5 (bind 175 (get_or d 5 0)) refl in
+  let e6 = h 6 (bind 1591 (get_or d 6 0)) refl in
+  let e7 = h 7 (bind 1349 (get_or d 7 0)) refl in
+  grind_qf only (e0,e1,e2,e3,e4,e5,e6,e7)
+
+-- Data that the board puts on the pads. The references must stand for
+-- the levels actually there, which is how an environment is chosen.
+pub given-lines : (env : Env) (t : List Node) (d : List ℕ) (y : Wire) →
+  ((j : ℕ) → j < 8 → den env t (get_or d j 0) ≡ get_or
+    (y 1005 ∷ y 82 ∷ y 945 ∷ y 650 ∷ y 1393 ∷ y 175 ∷ y 1591 ∷ y 1349 ∷ []) j false) →
+  All env t (lines d) y
+given-lines env t d y h =
+  all-more env t (bind 1005 (get_or d 0 0)) (bind 82 (get_or d 1 0) ∷ bind 945 (get_or d 2 0) ∷ bind 650 (get_or d 3 0) ∷ bind 1393 (get_or d 4 0) ∷ bind 175 (get_or d 5 0) ∷ bind 1591 (get_or d 6 0) ∷ bind 1349 (get_or d 7 0) ∷ []) y (sym (h 0 omega))
+    (all-more env t (bind 82 (get_or d 1 0)) (bind 945 (get_or d 2 0) ∷ bind 650 (get_or d 3 0) ∷ bind 1393 (get_or d 4 0) ∷ bind 175 (get_or d 5 0) ∷ bind 1591 (get_or d 6 0) ∷ bind 1349 (get_or d 7 0) ∷ []) y (sym (h 1 omega))
+      (all-more env t (bind 945 (get_or d 2 0)) (bind 650 (get_or d 3 0) ∷ bind 1393 (get_or d 4 0) ∷ bind 175 (get_or d 5 0) ∷ bind 1591 (get_or d 6 0) ∷ bind 1349 (get_or d 7 0) ∷ []) y (sym (h 2 omega))
+        (all-more env t (bind 650 (get_or d 3 0)) (bind 1393 (get_or d 4 0) ∷ bind 175 (get_or d 5 0) ∷ bind 1591 (get_or d 6 0) ∷ bind 1349 (get_or d 7 0) ∷ []) y (sym (h 3 omega))
+          (all-more env t (bind 1393 (get_or d 4 0)) (bind 175 (get_or d 5 0) ∷ bind 1591 (get_or d 6 0) ∷ bind 1349 (get_or d 7 0) ∷ []) y (sym (h 4 omega))
+            (all-more env t (bind 175 (get_or d 5 0)) (bind 1591 (get_or d 6 0) ∷ bind 1349 (get_or d 7 0) ∷ []) y (sym (h 5 omega))
+              (all-more env t (bind 1591 (get_or d 6 0)) (bind 1349 (get_or d 7 0) ∷ []) y (sym (h 6 omega))
+                (all-more env t (bind 1349 (get_or d 7 0)) [] y (sym (h 7 omega))
+                  (all-none env t y))))))))

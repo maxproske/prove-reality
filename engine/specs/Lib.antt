@@ -1,0 +1,75 @@
+-- What a table of decision nodes means. A row may point only at rows
+-- above it, so one pass from the top values every row.
+pub mod Cut
+pub mod Drive
+pub mod Law
+pub mod Settle
+pub mod Path
+pub mod Support
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, [], cond, eqb, false, true, length, not, ℕ,
+    ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌&&◌, ◌||◌, ◌∷◌, ◌++◌, ◌≡◌
+from native.List use get_or, get_elem?
+from Rattle.engine.types use Node, Entry, Bdd
+
+abbrev pub Env : Type 0
+Env = ℕ → Bool
+
+abbrev pub neg : ℕ → ℕ
+neg r = cond (eqb (r % 2) 1) (r - 1) (r + 1)
+
+abbrev pub flip : ℕ → Bool → Bool
+flip r b = cond (eqb (r % 2) 1) (not b) b
+
+abbrev pub ref : List Bool → ℕ → Bool
+ref vs r = flip r (get_or vs (r / 2) false)
+
+abbrev pub value : Env → List Bool → Node → Bool
+value env vs n = cond (env n.var) (ref vs n.hi) (ref vs n.lo)
+
+abbrev pub vals : Env → List Bool → List Node → List Bool
+vals env seen [] = seen
+vals env seen (n ∷ ns) = vals env (seen ++ [ value env seen n ]) ns
+
+abbrev pub den : Env → List Node → ℕ → Bool
+den env t r = ref (vals env [] t) r
+
+abbrev pub In : List Node → ℕ → Type 0
+In t r = r / 2 < length t
+
+-- Row 0 is false.
+abbrev pub Table : List Node → Type 0
+Table t = (get_elem? t 0 ≡ Some (record { var = 0; lo = 0; hi = 0 })) ×
+  ((i : ℕ) (n : Node) → 0 < i → get_elem? t i ≡ Some n → (n.lo / 2 < i) × (n.hi / 2 < i))
+
+abbrev pub Both : List Node → ℕ → ℕ → ℕ → Type 0
+Both t r a b = (env : Env) → den env t r ≡ den env t a && den env t b
+
+abbrev pub Either : List Node → ℕ → ℕ → ℕ → Type 0
+Either t r a b = (env : Env) → den env t r ≡ den env t a || den env t b
+
+abbrev pub Branch : List Node → ℕ → ℕ → ℕ → ℕ → Type 0
+Branch t r var lo hi = (env : Env) → den env t r ≡ cond (env var) (den env t hi) (den env t lo)
+
+abbrev pub Same : List Node → ℕ → ℕ → ℕ → ℕ → Type 0
+Same t i var lo hi = get_elem? t i ≡ Some (record { var = var; lo = lo; hi = hi })
+
+abbrev pub Memo : List Node → Entry → Type 0
+Memo t e = In t e.a × In t e.b × In t e.r × Both t e.r e.a e.b
+
+abbrev pub Ok : Bdd → Type 0
+Ok m = Table m.nodes × (length m.next ≡ length m.nodes) × ((k : ℕ) (e : Entry) → get_elem? m.memo k ≡ Some e → Memo m.nodes e)
+
+abbrev pub Ext : List Node → List Node → Type 0
+Ext t u = (length t ≤ length u) × ((r : ℕ) → In t r → (env : Env) → den env u r ≡ den env t r)
+
+-- A reference seen from one variable.
+abbrev pub Split : List Node → ℕ → ℕ → ℕ → ℕ → Type 0
+Split t r var lo hi = (env : Env) → den env t r ≡ cond (env var) (den env t hi) (den env t lo)
+
+-- Splitting on a node's own variable goes down the table.
+abbrev pub Less : List Node → ℕ → ℕ → ℕ → ℕ → Type 0
+Less t r var lo hi = (lo / 2 ≤ r / 2) × (hi / 2 ≤ r / 2) ×
+  ((n : Node) → get_elem? t (r / 2) ≡ Some n → n.var ≡ var → (lo / 2 < r / 2) × (hi / 2 < r / 2))

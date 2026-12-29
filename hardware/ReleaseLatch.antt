@@ -1,0 +1,338 @@
+-- Resolution of RES immediately before a falling clock. The five
+-- changed levels form the input inverter and its cross-coupled latch.
+-- The remaining three terminals can conduct to them but cannot change
+-- the settled state of any other channel.
+from RattleGenerated.Prelude use
+  Bool, List, true, false, not, cond, eqb, [], refl, ℕ, inl, inr,
+  ◌≡◌, ◌⊎◌, ◌<◌, ◌≤◌, ◌+◌, ◌∷◌, ◌||◌, ◌&&◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  Edges, Levels, Keeper, Row, Chip, Settled, Walk, Joined, High, Low,
+  Keeps, Test, live, escape, leak, inside, on, low, shut, isolated, forget,
+  singleton, enclosed
+from Rattle.dragster.crate.proofs.CpuSilicon use switches
+from Rattle.dragster.crate.proofs.FirstPower use Before
+from Rattle.dragster.crate.proofs.ResetSteps use Step
+from Rattle.dragster.crate.proofs.CpuAperture use storage, keepers
+from Rattle.dragster.crate.proofs.OverflowNet use all, select, empty
+
+abbrev rise : ℕ → Bool
+rise i = eqb i 159 || eqb i 854 || eqb i 995
+
+abbrev drop : ℕ → Bool
+drop i = eqb i 312 || eqb i 975
+
+abbrev changed : ℕ → Bool
+changed i = rise i || drop i
+
+abbrev pub release : Wire → Wire
+release w i = cond (rise i) true (cond (drop i) false (w i))
+
+abbrev group : List ℕ
+group = [ 159,312,742,854,886,975,995,1395 ]
+
+abbrev Outside : ℕ → Type 0
+Outside i = inside i group ≡ false
+
+same : (w : Wire) (i : ℕ) → changed i ≡ false → release w i ≡ w i
+same w i h =
+  let both : (rise i || drop i) ≡ false = h in
+  let a : rise i ≡ false = grind_qf only both in
+  let b : drop i ≡ false = grind_qf only both in
+  ap (λ t. cond t true (cond (drop i) false (w i))) a ∙
+  ap (λ t. cond t false (w i)) b
+
+outside : (i : ℕ) → Outside i → changed i ≡ false
+outside i out =
+  let h : (eqb i 159 || (eqb i 312 || (eqb i 742 || (eqb i 854 ||
+          (eqb i 886 || (eqb i 975 || (eqb i 995 || (eqb i 1395 || false)))))))) ≡ false = out in
+  grind_qf only h
+
+abbrev terminals : Edges → Bool
+terminals [] = true
+terminals (e ∷ es) = not (changed e.0) && (not (inside e.1 group) && terminals es)
+
+abbrev guards : Levels → Bool
+guards [] = true
+guards (x ∷ xs) = not (changed x.0) && guards xs
+
+abbrev tests : List Keeper → Bool
+tests [] = true
+tests (k ∷ ks) = guards k.1 && (guards k.2 && tests ks)
+
+abbrev valid : ℕ → Row → Bool
+valid i r = (not (changed i) || not r.2) &&
+  ((eqb i 854 || tests r.3) && (inside i group || terminals r.0))
+
+abbrev check : ℕ → Bool
+check i = valid i (switches i)
+
+checked : all check 0 1725 ≡ true
+checked = refl
+
+facts : (i : ℕ) →
+  ((switches i).2 ≡ true → changed i ≡ false) ×
+  (eqb i 854 ≡ false → tests (switches i).3 ≡ true) ×
+  (Outside i → terminals (switches i).0 ≡ true)
+facts i =
+  let check-i : check i ≡ true =
+    let split : (i < 1725) ⊎ (1725 ≤ i) = omega in
+    elim split [
+      inl lt ↦ select check 0 i 1725 checked omega (omega only lt)
+    | inr ge ↦ ap (valid i) (empty i ge) ∙ grind_qf ] in
+  let bits : ((not (changed i) || not (switches i).2) &&
+     ((eqb i 854 || tests (switches i).3) && (inside i group || terminals (switches i).0))) ≡ true = check-i in
+  (λ h. grind_qf only (h,bits),λ h. grind_qf only (h,bits),λ h. grind_qf only (h,bits))
+
+-- Outside this component every conducting gate and channel is
+-- unchanged, and every connected endpoint is outside as well.
+edges : (w : Wire) (j : ℕ) (es : Edges) (a : Bool) → terminals es ≡ true →
+  (a ≡ true → Outside j) →
+  (on (release w) j es a ≡ on w j es a) × (on w j es a ≡ true → Outside j)
+edges w j [] a ok guard = (refl,guard)
+edges w j (e ∷ es) a ok guard =
+  let bits : (not (changed e.0) && (not (inside e.1 group) && terminals es)) ≡ true = ok in
+  let next = λ (b : Bool). cond (eqb j e.1) (a || b) a in
+  let enabled : next (w e.0) ≡ true → Outside j = λ t.
+    let split : (a ≡ true) ⊎ (eqb j e.1 ≡ true) = grind_qf only t in
+    elim split [
+      inl old ↦ guard old
+    | inr hit ↦
+        let addr : j ≡ e.1 = grind only hit in
+        ap (λ x. inside x group) addr ∙ grind_qf only bits ] in
+  let rest = edges w j es (next (w e.0)) (grind_qf only bits) enabled in
+  (ap (λ b. on (release w) j es (next b)) (same w e.0 (grind_qf only bits)) ∙ rest.0,rest.1)
+
+walk : (w : Wire) (i j : ℕ) (xs : List ℕ) → Outside i →
+  (Walk switches w i j xs → Walk switches (release w) i j xs) ×
+  (Walk switches (release w) i j xs → Walk switches w i j xs)
+walk w i j [] out = (λ p. p,λ p. p)
+walk w i j (k ∷ ks) out =
+  let e = edges w k (switches i).0 false ((facts i).2 out)
+    (λ impossible. absurd (grind_qf only impossible)) in
+  (λ p. (e.0 ∙ p.0,(walk w k j ks (e.1 p.0)).0 p.1),
+   λ p. let bit = sym e.0 ∙ p.0 in (bit,(walk w k j ks (e.1 bit)).1 p.1))
+
+forward : (w : Wire) (i j : ℕ) → Outside i →
+  Joined switches w i j → Joined switches (release w) i j
+forward w i j out p = (p.0,(walk w i j p.0 out).0 p.1)
+
+back : (w : Wire) (i j : ℕ) → Outside i →
+  Joined switches (release w) i j → Joined switches w i j
+back w i j out p = (p.0,(walk w i j p.0 out).1 p.1)
+
+settled : (v w : Wire) (i : ℕ) → Outside i →
+  Settled switches v w i → Settled switches v (release w) i
+settled v w i out (inl down) =
+  inl (forward w i 558 out down.0,same w i (outside i out) ∙ down.1)
+settled v w i out (inr (inl up)) =
+  inr (inl (λ d. up.0 (back w i 558 out d),
+     (up.1.0,forward w i up.1.0 out up.1.1,up.1.2),same w i (outside i out) ∙ up.2))
+settled v w i out (inr (inr rest)) =
+  inr (inr (λ d. rest.0 (back w i 558 out d),
+     λ h. rest.1 (h.0,back w i h.0 out h.1,h.2),
+     λ b uniform. same w i (outside i out) ∙ rest.2 b
+       (λ j path. uniform j (forward w i j out path))))
+
+abbrev Agrees : Wire → Wire → Type 0
+Agrees a b = (i : ℕ) → changed i ≡ false → b i ≡ a i
+
+read : (w b : Wire) (ts : Levels) → Agrees w b → guards ts ≡ true → Test b ts → Test w ts
+read w b [] agree ok seen = refl
+read w b (x ∷ xs) agree ok seen =
+  let bits : (not (changed x.0) && guards xs) ≡ true = ok in
+  (sym (agree x.0 (grind_qf only bits)) ∙ seen.0,read w b xs agree (grind_qf only bits) seen.1)
+
+keeps : (v w a b : Wire) (i : ℕ) (ks : List Keeper) → Agrees v a → Agrees w b →
+  changed i ≡ false → tests ks ≡ true → Keeps v w i ks → Keeps a b i ks
+keeps v w a b i [] old now out ok h = refl
+keeps v w a b i (k ∷ ks) old now out ok h =
+  let bits : (guards k.1 && (guards k.2 && tests ks)) ≡ true = ok in
+  (λ bit pre post. now i out ∙ h.0 (sym (old i out) ∙ bit)
+     (read v a k.1 old (grind_qf only bits) pre) (read w b k.2 now (grind_qf only bits) post),
+   keeps v w a b i ks old now out (grind_qf only bits) h.1)
+
+abbrev Every : (ℕ → Type 0) → List ℕ → Type 0
+Every P [] = true ≡ true
+Every P (j ∷ xs) = P j × Every P xs
+
+lookup : (P : ℕ → Type 0) (xs : List ℕ) → Every P xs → (i : ℕ) → inside i xs ≡ true → P i
+lookup P [] ok i hit = absurd (grind_qf only hit)
+lookup P (j ∷ xs) ok i hit =
+  let bit : (eqb i j || inside i xs) ≡ true = hit in
+  let either : (eqb i j ≡ true) ⊎ (inside i xs ≡ true) = grind_qf only bit in
+  elim either [
+    inl here ↦ let eq : j ≡ i = grind only here in subst P eq ok.0
+  | inr later ↦ lookup P xs ok.1 i later ]
+
+-- The only keeper in this component is on 854 itself. The previous
+-- PH0 high opens the evaluation path. The keeper guard is then false.
+abbrev Contact : Wire → Wire → ℕ → Type 0
+Contact v w i = (live (switches i).0 ≡ true → Settled switches v w i) × Keeps v w i (switches i).3
+
+raised : (v w : Wire) (i : ℕ) → (switches i).1 ≡ true →
+  eqb 558 i ≡ false → escape w [] (switches i).0 ≡ false →
+  w i ≡ true → Settled switches v w i
+raised v w i pull pos shut high =
+  inr (inl (λ d. absurd (grind only (singleton switches w i 558 d.0 shut d.1,pos)),
+    (i,([],refl),pull),high))
+
+floating : (v w : Wire) (i : ℕ) →
+  (switches i).1 ≡ false → eqb 558 i ≡ false → escape w [] (switches i).0 ≡ false →
+  w i ≡ v i → Settled switches v w i
+floating v w i bare internal closed holds =
+  let only : (j : ℕ) → Joined switches w i j → i ≡ j = λ j e.
+    singleton switches w i j e.0 closed e.1 in
+  inr (inr (λ d. absurd (grind only (only 558 d,internal)),
+     λ h. let conflict = ap (λ n. (switches n).1) (only h.0 h.1) ∙ h.2 in
+          absurd (grind_qf only (conflict,bare)),
+     λ b all. holds ∙ (all i ([],refl)).1))
+
+internal : (v w : Wire) → Chip switches v w → w 943 ≡ true → w 710 ≡ false →
+  (i : ℕ) → inside i group ≡ true → Contact v (release w) i
+internal v w h phi2 phi1 =
+  let b = release w in
+  let off = low switches v w 742 [ 558 ] h refl (phi2,refl) in
+  let grounded = low switches v w 886 [ 558 ] h refl (phi2,refl) in
+  let stored = isolated switches v w 1395 h refl refl refl refl (shut phi1 refl) in
+  let local : Every (Contact v b) group =
+    ((λ bad. absurd (grind_qf only bad),refl),
+    ((λ _. inl (([ 558 ],(refl,refl)),refl),refl),
+    ((λ _. inl (([ 558 ],(phi2,refl)),off),refl),
+    ((λ _. raised v b 854 refl refl (shut refl (shut phi1 refl)) refl,
+        (λ _ _ post. absurd (grind_qf only (phi2,post.0)),(λ _ _ _. refl,refl))),
+    ((λ _. inl (([ 558 ],(phi2,refl)),grounded),refl),
+    ((λ _. inl (([ 558 ],(refl,refl)),refl),refl),
+    ((λ _. raised v b 995 refl refl refl refl,refl),
+    ((λ _. floating v b 1395 refl refl (shut phi1 refl) stored,refl),refl)))))))) in
+  lookup (Contact v b) group local
+
+unrelated : (i : ℕ) → Outside i → eqb i 854 ≡ false
+unrelated i out =
+  let h : (eqb i 159 || eqb i 854 || eqb i 995 || (eqb i 312 || eqb i 975)) ≡ false =
+    outside i out in grind_qf only h
+
+before : (v w : Wire) → Chip switches v w → w 943 ≡ true → w 710 ≡ false →
+  Chip switches v (release w)
+before v w h phi2 phi1 =
+  let local : (i : ℕ) → Contact v (release w) i = λ i.
+    let split : (inside i group ≡ true) ⊎ (inside i group ≡ false) = grind_qf in
+    elim split [
+      inl inside ↦ internal v w h phi2 phi1 i inside
+    | inr out ↦ (λ live. settled v w i out (h.0 i live),
+        keeps v w v (release w) i (switches i).3 (λ _ _. refl) (same w)
+          (outside i out) ((facts i).1 (unrelated i out)) (h.1 i)) ] in
+  ((λ i. (local i).0),λ i. (local i).1)
+
+-- Putting the switch on the addressed node leaves every other
+-- projection definitionally unchanged, including all external buses.
+abbrev pub update : Bool → Wire → Wire
+update edge w i =
+  cond (rise i) (cond edge true (w i)) (cond (drop i) (cond edge false (w i)) (w i))
+
+pub raised-edge : (w : Wire) → update true w ≡ release w
+raised-edge w = refl
+
+pub steady-edge : (w : Wire) (i : ℕ) → update false w i ≡ w i
+steady-edge w i = grind_qf
+
+-- Only nodes with a storage label can hold isolated charge.
+-- Moving the feedback changes neither the label nor the voltage of
+-- any such node. Inside the latch only 1395 has this label.
+unchanged : (w : Wire) (i : ℕ) → (switches i).2 ≡ true → release w i ≡ w i
+unchanged w i saved = same w i ((facts i).0 saved)
+
+free : (w : Wire) (es : Edges) → terminals es ≡ true →
+  escape (release w) [] es ≡ escape w [] es
+free w [] ok = refl
+free w (e ∷ es) ok =
+  let bits : (not (changed e.0) && (not (inside e.1 group) && terminals es)) ≡ true = ok in
+  let gate = same w e.0 (grind_qf only bits) in
+  let rest = free w es (grind_qf only bits) in
+  ap (λ b. b || escape (release w) [] es) gate ∙ ap (λ b. w e.0 || b) rest
+
+independent : (w : Wire) (i : ℕ) → (switches i).2 ≡ true →
+  escape (release w) [] (switches i).0 ≡ escape w [] (switches i).0
+independent w i saved =
+  let split : (inside i group ≡ true) ⊎ (inside i group ≡ false) = grind_qf in
+  elim split [
+    inl touched ↦
+      let P = λ (n : ℕ). (switches n).2 ≡ true →
+        escape (release w) [] (switches n).0 ≡ escape w [] (switches n).0 in
+      let parts : Every P group =
+        ((λ _. refl),((λ bad. absurd (grind_qf only bad)),
+        ((λ bad. absurd (grind_qf only bad)),((λ bad. absurd (grind_qf only bad)),
+        ((λ bad. absurd (grind_qf only bad)),((λ bad. absurd (grind_qf only bad)),
+        ((λ bad. absurd (grind_qf only bad)),((λ _. refl),refl)))))))) in
+      lookup P group parts i touched saved
+  | inr out ↦ free w (switches i).0 ((facts i).2 out) ]
+
+-- Same masks as ResetSteps.Step. The only optional keeper is the
+-- feedback at 854 on the single sample at which RES actually rises.
+abbrev pub Slice : Bool → ℕ → Wire → Wire → Type 0
+Slice rising t v w =
+  Chip switches w w ×
+  ((n : ℕ) → storage t n ≡ true → live (switches n).0 ≡ true →
+    (switches n).2 ≡ true → (switches n).1 ≡ false → eqb 558 n ≡ false →
+    escape w [] (switches n).0 ≡ false → w n ≡ v n) ×
+  ((n : ℕ) → keepers t n ≡ true → (rising && eqb n 854) ≡ false → Keeps v w n (switches n).3) ×
+  (57 ≤ t → Chip switches v w)
+
+pub standard : (rising : Bool) (t : ℕ) (v w : Wire) → rising ≡ false →
+  Slice rising t v w → Step t v w
+standard rising t v w off h = (h.0,h.1,λ i needed. h.2 i needed (grind_qf only off),h.3)
+
+stationary : (w : Wire) → Chip switches w w → w 943 ≡ true → w 710 ≡ false →
+  Chip switches (release w) (release w)
+stationary w h on off = forget switches w (release w) (before w w h on off)
+
+pub prior : (k : ℕ) (v w : Wire) → Before k v w → w 943 ≡ true → w 710 ≡ false →
+  Before k v (release w)
+prior k v w h on off =
+  (stationary w h.0 on off,λ _ pin. absurd (grind_qf only pin))
+
+pub earlier : (t : ℕ) (v w : Wire) → Step t v w → w 943 ≡ true → w 710 ≡ false →
+  Step t v (release w)
+earlier t v w h on off =
+  (stationary w h.0 on off,
+   λ i needed live stored bare pos closed.
+      unchanged w i stored ∙ h.1 i needed live stored bare pos (sym (independent w i stored) ∙ closed),
+   λ i needed.
+      let split : (inside i group ≡ true) ⊎ (inside i group ≡ false) = grind_qf in
+      elim split [
+        inl touched ↦
+          let P = λ (n : ℕ). Keeps v (release w) n (switches n).3 in
+          let all : Every P group =
+            (refl,(refl,(refl,((λ _ _ post. absurd (grind_qf only (on,post.0)),
+              (λ _ _ _. refl,refl)),(refl,(refl,(refl,(refl,refl)))))))) in
+          lookup P group all i touched
+      | inr out ↦ keeps v w v (release w) i (switches i).3 (λ _ _. refl) (same w)
+          (outside i out) ((facts i).1 (unrelated i out)) (h.2 i needed) ],
+   λ full. before v w (h.3 full) on off)
+
+pub next : (k : ℕ) (v w : Wire) → Before k v w → w 854 ≡ true → Before k (release v) w
+next k v w h seen =
+  (h.0,λ lo pin. let prev = h.1 lo pin in
+    (prev.0,prev.1,prev.2,(λ bad _ _. absurd (grind_qf only bad),(λ _ _ _. seen,refl))))
+
+pub later : (rising : Bool) (t : ℕ) (v w : Wire) → t < 57 →
+  Slice rising t v w → w 854 ≡ true → Step t (release v) w
+later rising t v w small h seen =
+  (h.0,
+   λ i needed live stored bare pos closed.
+      h.1 i needed live stored bare pos closed ∙ sym (unchanged v i stored),
+   λ i needed.
+      let split : (inside i group ≡ true) ⊎ (inside i group ≡ false) = grind_qf in
+      elim split [
+        inl touched ↦
+          let P = λ (n : ℕ). Keeps (release v) w n (switches n).3 in
+          let all : Every P group =
+            (refl,(refl,(refl,((λ bad _ _. absurd (grind_qf only bad),
+              (λ _ _ _. seen,refl)),(refl,(refl,(refl,(refl,refl)))))))) in
+          lookup P group all i touched
+      | inr out ↦
+          let away = unrelated i out in
+          keeps v w (release v) w i (switches i).3 (same v) (λ _ _. refl)
+            (outside i out) ((facts i).1 away) (h.2 i needed (grind_qf only away)) ],
+   λ full. absurd (omega only (full,small)))

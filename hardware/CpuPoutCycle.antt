@@ -1,0 +1,77 @@
+-- Locate the falling phase in the reset-aligned CPU stream.
+-- After the last reset read, the distance between consecutive
+-- induction points is always six raw sample transitions.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, true, false, ◌⊎◌, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌≤◌, ◌<◌
+from std.Path use ap, subst
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.CpuStroke use High, Low, current
+from Rattle.dragster.crate.proofs.KeeperCore use Dc
+from Rattle.dragster.crate.proofs.KeeperOld use erase
+from Rattle.dragster.crate.proofs.InputShift use Edge
+from Rattle.dragster.crate.proofs.CpuReset use Through, Aligned
+from Rattle.dragster.crate.proofs.CpuPoutSeed use dc
+from Rattle.dragster.crate.proofs.IdbRun use Board, State, six
+from Rattle.dragster.crate.proofs.IdbSeed use seed
+
+abbrev pub Window : Pads → ℕ → Type 0
+Window c i =
+  High (c i) × Low (c (i + 1)) × Low (c (i + 2)) × Low (c (i + 3)) ×
+  High (c (i + 4)) × High (c (i + 5)) × High (c (i + 6))
+
+pub window : (c : Pads) (n : ℕ) → Aligned c → Window c (51 + 6 * n)
+window c n s =
+  let j = 8 + n in let a = s.0 j omega in let b = s.0 (j + 1) omega in
+  (subst High (ap c omega) (a.0,a.1),subst Low (ap c omega) (a.2,a.3),
+   subst Low (ap c omega) (a.4,a.5),subst Low (ap c omega) (a.6,a.7),
+   subst High (ap c omega) (a.8,a.9),subst High (ap c omega) (a.10,a.11),
+   subst High (ap c omega) (b.0,b.1))
+
+pub falling : (c : Pads) (k : ℕ) → Aligned c → 51 ≤ k →
+  c k 943 ≡ true → c (k + 1) 943 ≡ false → (n : ℕ) × (k ≡ 51 + 6 * n)
+falling c k s lo up down =
+  let n = (k - 51) / 6 in let i = 51 + 6 * n in let a = window c n s in
+  let cases : (k ≡ i) ⊎ (k ≡ i + 1) ⊎ (k ≡ i + 2) ⊎ (k ≡ i + 3) ⊎
+              (k + 1 ≡ i + 5) ⊎ (k + 1 ≡ i + 6) = omega only lo in
+  (n,grind_qf only (cases,up,down,a.1.0,a.2.0,a.3.0,a.5.0,a.6.0))
+
+abbrev pub Period : Pads → ℕ → Type 0
+Period c k =
+  ((j : ℕ) → 57 ≤ j → j < k → Edge (c j) (c (j + 1))) ×
+  ((j : ℕ) → 57 ≤ j → j < k → c j 159 ≡ true) ×
+  ((j : ℕ) → 57 ≤ j → j + 6 ≤ k → c j 943 ≡ true → c (j + 1) 943 ≡ false →
+    Board (c j) (c (j + 6)))
+
+abbrev pub Point : Pads → ℕ → Type 0
+Point c k = Dc (c k) (c k) × High (c k) × State (c k)
+
+pub next : (c : Pads) (k i : ℕ) → 57 ≤ i → i + 6 ≤ k → Period c k → Window c i →
+  Point c i → Point c (i + 6)
+next c k i lo hi period phase start =
+  let v = c i in let a = c (i + 1) in let b = c (i + 2) in let q = c (i + 3) in
+  let x = c (i + 4) in let y = c (i + 5) in let w = c (i + 6) in
+  let step : (j l : ℕ) → 57 ≤ j → j < k → j + 1 ≡ l → Edge (c j) (c l) =
+    λ j l a b e. subst (Edge (c j)) (ap c e) (period.0 j a b) in
+  let va = step i (i + 1) lo (omega only hi) omega in
+  let ab = step (i + 1) (i + 2) (omega only lo) (omega only hi) omega in
+  let bq = step (i + 2) (i + 3) (omega only lo) (omega only hi) omega in
+  let qx = step (i + 3) (i + 4) (omega only lo) (omega only hi) omega in
+  let xy = step (i + 4) (i + 5) (omega only lo) (omega only hi) omega in
+  let yw = step (i + 5) (i + 6) (omega only lo) (omega only hi) omega in
+  let pin = period.1 i lo (omega only hi) in
+  let board = period.2 i lo hi phase.0.0 phase.1.0 in
+  let state = six v a b q x y w start.0 start.1 phase.1 phase.2 phase.3
+    phase.4 phase.5 phase.6 va ab bq qx xy yw pin board start.2 in
+  (erase y w (current y w yw),phase.6,state)
+
+pub series : (c : Pads) (k n : ℕ) → Aligned c → Through 57 c → Period c k →
+  57 + 6 * n ≤ k → Point c (57 + 6 * n)
+series c k zero s h period le =
+  let d = dc c 57 omega h in let phase = (window c 0 s).6 in
+  (d,phase,seed c h s d phase)
+series c k (suc n) s h period le =
+  let i = 57 + 6 * n in
+  let prev = series c k n s h period (omega only le) in
+  let at : Window c i = subst (Window c) omega (window c (n + 1) s) in
+  subst (Point c) omega (next c k i omega (omega only le) period at prev)

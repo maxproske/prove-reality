@@ -1,0 +1,100 @@
+-- Splice at an arbitrary finite sample, not at the first occurrence of
+-- a computed CPU event. Both sides obey the same terminal equations,
+-- including the step across the splice.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, true, false, cond, ltb, refl, inl, inr, ◌≡◌, ◌≤◌, ◌-◌, ◌⊎◌
+from std.Path use ap, sym, subst, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.TiaSocket use Pins
+from Rattle.dragster.crate.proofs.TiaRows use Old
+from Rattle.dragster.crate.proofs.TiaPrefix use test, prefix, safe, verified-at, previous-run
+from Rattle.dragster.crate.proofs.TiaAudio use Safe
+from Rattle.dragster.crate.proofs.TiaAudioPulses use after
+
+abbrev Transition : Type 0
+Transition = Wire → Wire → Wire
+
+abbrev pub series : Transition → Pads → ℕ → Pads
+series next x h zero = prefix x 0
+series next x h (suc k) =
+  cond (ltb k h) (prefix x (suc k)) (next (series next x h k) (x (suc k)))
+
+early : (next : Transition) (x : Pads) (h i : ℕ) →
+  i ≤ h → series next x h i ≡ prefix x i
+early next x h zero le = refl
+early next x h (suc k) le =
+  let on : ltb k h ≡ true = grind_qf only le in
+  ap (λ a. cond a (prefix x (suc k)) (next (series next x h k) (x (suc k)))) on
+
+later : (next : Transition) (x : Pads) (h k : ℕ) → h ≤ k →
+  series next x h (suc k) ≡ next (series next x h k) (x (suc k))
+later next x h k le =
+  let off : ltb k h ≡ false = grind_qf only le in
+  ap (λ a. cond a (prefix x (suc k)) (next (series next x h k) (x (suc k)))) off
+
+abbrev Row : Pads → Pads → ℕ → ℕ → Type 0
+Row x p h t = Old (p (t - 1)) (p t) × Pins (x t) (p t) × (h ≤ t → Safe (p t))
+
+begin : (next : Transition) (x : Pads) (h i : ℕ) →
+  test x h ≡ true → i ≤ h → Row x (series next x h) h i
+begin next x h i ok le =
+  let p = series next x h in
+  let a = early next x h (i - 1) (omega only le) in
+  let b = early next x h i le in
+  let f = verified-at x h i ok le in
+  let last = λ (ge : h ≤ i).
+    let id : h ≡ i = omega only (ge,le) in
+    subst Safe (ap (prefix x) id) (safe x h ok) in
+  subst (λ w. Old (p (i - 1)) w × Pins (x i) w × (h ≤ i → Safe w)) (sym b)
+    (subst (λ u. Old u (prefix x i)) (sym a) f.0,f.1,last)
+
+abbrev Step : Transition → Type 0
+Step next = (q u v : Wire) → Safe u → Old q u →
+  let w = next u v in Old u w × Pins v w × Safe w
+
+rows : (next : Transition) → Step next → (x : Pads) (h : ℕ) →
+  test x h ≡ true → (t : ℕ) → Row x (series next x h) h t
+rows next step x h ok zero = begin next x h 0 ok omega
+rows next step x h ok (suc t) =
+  let split : (suc t ≤ h) ⊎ (h ≤ t) = omega in
+  elim split [
+    inl earlier ↦ begin next x h (suc t) ok earlier
+  | inr ge ↦
+      let p = series next x h in
+      let c = rows next step x h ok t in
+      let f = step (p (t - 1)) (p t) (x (suc t)) (c.2 ge) c.0 in
+      let at : t ≡ suc t - 1 = omega in
+      let w = next (p t) (x (suc t)) in
+      subst (λ a. Old (p (suc t - 1)) a × Pins (x (suc t)) a × (h ≤ suc t → Safe a))
+        (sym (later next x h t ge))
+        (subst (λ i. Old (p i) w) at f.0,f.1,λ _. f.2) ]
+
+pub legal : (next : Transition) → Step next → (x : Pads) (h : ℕ) →
+  test x h ≡ true → let p = series next x h in Chip p × ((i : ℕ) → Pins (x i) (p i))
+legal next step x h ok =
+  let r = rows next step x h ok in (λ t. (r t).0,λ t. (r t).1)
+
+abbrev Fixed : Transition → Type 0
+Fixed next = (q u v : Wire) → Safe u → Old q u → Old u v → next u v ≡ v
+
+same : (next : Transition) → Fixed next → (b : Pads) (h : ℕ) →
+  Chip b → Safe (b h) → prefix b ≡ b → (t : ℕ) → series next b h t ≡ b t
+same next fixed b h c last eq zero = ap (λ p. p 0) eq
+same next fixed b h c last eq (suc t) =
+  let split : (suc t ≤ h) ⊎ (h ≤ t) = omega in
+  elim split [
+    inl le ↦ early next b h (suc t) le ∙ ap (λ p. p (suc t)) eq
+  | inr ge ↦
+      let at : suc t - 1 ≡ t = omega in
+      let now = subst (λ i. Old (b i) (b (suc t))) at (c (suc t)) in
+      later next b h t ge ∙ ap (λ w. next w (b (suc t))) (same next fixed b h c last eq t) ∙
+        fixed (b (t - 1)) (b t) (b (suc t)) (after b c h t ge last) (c t) now ]
+
+pub prior : (next : Transition) → Fixed next → (b : Pads) (h : ℕ) →
+  Chip b → Safe (b h) → (test b h ≡ true) × (series next b h ≡ b)
+prior next fixed b h c last =
+  let f = previous-run b h c last in
+  (f.0,fun_ext (same next fixed b h c last f.1))

@@ -1,0 +1,100 @@
+-- An initial choice for each accumulator inverter and each internal
+-- data bus bit. The rank certificate will compute all the other rows,
+-- including X and Y. This test is confined to the sixteen choices.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, false, not, cond, [], inl, inr, refl, ◌≡◌, ◌∷◌, ◌&&◌
+from std.Path use ap, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use inside, live, Settled
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.CpuSchedule use Inputs, Local
+from Rattle.dragster.crate.proofs.CpuPair use union, join, inputs, local, On, first, both
+from Rattle.dragster.crate.proofs.CpuResolve use choose, sound, retract
+from Rattle.dragster.crate.proofs.CpuSheet use bounded
+from Rattle.dragster.crate.proofs.CpuHighEdge use still
+from Rattle.dragster.crate.proofs.CpuLowCore use Old, Rows
+from Rattle.dragster.crate.proofs.CpuIndices use
+  sites, apply, accept, fixed, region, depends, independent, self
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.crate.proofs.OverflowGate use Every, lookup
+
+abbrev pub cuts : List ℕ
+cuts = [ 5,1549,419,947,556,1719,1356,128,1108,991,1473,1302,892,1503,833,493 ]
+
+abbrev matches : Wire → ℕ → Bool
+matches w i = let h = choose switches 1725 false w w i (w i) in cond (w i) h (not h)
+
+abbrev check : Wire → List ℕ → Bool
+check w [] = true
+check w (i ∷ xs) = matches w i && check w xs
+
+abbrev pub test : Wire → Bool
+test w = check w cuts
+
+extract : (a b c : Bool) → (cond a b (not b) && c) ≡ true →
+  (a ≡ b) × (c ≡ true)
+extract a b c ok = grind_qf only ok
+
+insert : (a b c : Bool) → a ≡ b → c ≡ true → (cond a b (not b) && c) ≡ true
+insert a b c same ok = grind_qf only (same,ok)
+
+proof : (w : Wire) (xs : List ℕ) → check w xs ≡ true →
+  Every (Settled switches w w) xs
+proof w [] ok = refl
+proof w (i ∷ xs) ok =
+  let h = extract (w i) (choose switches 1725 false w w i (w i)) (check w xs) ok in
+  (sound switches 1725 false w w i (w i) bounded h.0,proof w xs h.1)
+
+abbrev Active : ℕ → Type 0
+Active i = live (switches i).0 ≡ true
+
+all : Every Active cuts
+all = (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+      (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,refl))))))))))))))))
+
+good : (w : Wire) (xs : List ℕ) → Old w → Every Active xs → check w xs ≡ true
+good w [] old alive = refl
+good w (i ∷ xs) old alive =
+  let same = retract switches 1725 false w w i bounded (old i alive.0) in
+  insert (w i) (choose switches 1725 false w w i (w i)) (check w xs) same
+    (good w xs old alive.1)
+
+pub previous : (w : Wire) → Old w → test w ≡ true
+previous w old = good w cuts old all
+
+abbrev xy : Wire
+xy i = inside i sites
+
+abbrev guessed : Wire
+guessed i = inside i cuts
+
+abbrev pub group : Wire
+group = union xy guessed
+
+abbrev pub uses : Inputs
+uses = inputs xy depends (λ _. [])
+
+abbrev pub driver : Wire → Wire → Wire
+driver x = join xy (apply false x x) (λ _. x)
+
+pub limited : (x : Wire) → Local group uses (driver x)
+limited x =
+  local xy guessed depends (λ _. []) (apply false x x) (λ _. x)
+    (independent false x x) (λ w z i hit h. refl)
+
+pub verified : (x w : Wire) → w 943 ≡ false → On group (driver x) w →
+  test w ≡ true → Rows group w
+verified x w low eq ok =
+  let part = accept false x x w low (first xy guessed (apply false x x) (λ _. x) w eq) in
+  λ i has _.
+    elim (either (xy i)) [
+      inl here ↦ (part i here).0
+    | inr away ↦ lookup (Settled switches w w) cuts (proof w cuts ok) i
+        (grind_qf only (has,away)) ]
+
+pub original : (w : Wire) → w 943 ≡ false → Old w → On group (driver w) w
+original w low old =
+  let eq = self false w w ∙ fixed false w w low
+    (λ i has. (old i (region i has).0,still w i (switches i).3)) in
+  both xy guessed (apply false w w) (λ _. w) w
+    (λ i _. ap (λ (a : Wire). a i) eq) (λ i _. refl)

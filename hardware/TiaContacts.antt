@@ -1,0 +1,197 @@
+-- Each non-rail side of each physical transistor appears in the
+-- incident index. Check both directions against the literal channels.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, false, eqb, leb, ltb, cond, not, inl, inr, refl, [],
+  ◌∷◌, ◌⊎◌, ◌≡◌, ◌+◌, ◌≤◌, ◌<◌, ◌&&◌, ◌||◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.TiaFets use row, FET, device as transistor
+from Rattle.dragster.crate.proofs.TiaNetwork use device, terminal, ties
+
+abbrev pub all : (ℕ → Bool) → ℕ → ℕ → Bool
+all p i zero = true
+all p i (suc k) = p i && all p (i + 1) k
+
+pub select : (p : ℕ → Bool) (s i k : ℕ) →
+  all p s k ≡ true → s ≤ i → i < s + k → p i ≡ true
+select p s i zero ok ge lt = absurd (omega only (ge,lt))
+select p s i (suc k) ok ge lt =
+  let both : (p s && all p (s + 1) k) ≡ true = ok in
+  let split : (s ≡ i) ⊎ (s + 1 ≤ i) = omega only ge in
+  elim split [
+    inl at ↦ sym (ap p at) ∙ grind_qf only both
+  | inr gt ↦ select p (s + 1) i k (grind_qf only both) gt (omega only lt) ]
+
+abbrev pub member : ℕ → List ℕ → Bool
+member n [] = false
+member n (m ∷ l) = eqb n m || member n l
+
+abbrev pub rail : ℕ → Bool
+rail n = eqb n 1756 || eqb n 2229
+
+abbrev listed : ℕ → ℕ → Bool
+listed i n = ltb n 2660 && (rail n || member i (row n).1)
+
+abbrev indexed : ℕ → Bool
+indexed i =
+  let e = transistor i in
+  ltb e.0 2660 && not (eqb e.1 e.2) && not (rail e.1 && rail e.2) && listed i e.1 && listed i e.2
+
+abbrev pub endpoint : ℕ → ℕ → Bool
+endpoint n i =
+  let e = transistor i in ltb i 4535 && (eqb n e.1 || eqb n e.2)
+
+abbrev pub valid : ℕ → List ℕ → Bool
+valid n [] = true
+valid n (i ∷ l) = endpoint n i && valid n l
+
+abbrev pub far : ℕ → FET → ℕ
+far n e = cond (eqb n e.1) e.2 e.1
+
+-- High-side internal loads are treated by the driver rule. The
+-- two external tri-state drivers on DB6 and DB7 remain contacts.
+abbrev pub pass : FET → Bool
+pass e =
+  not (eqb e.1 1756 || eqb e.2 1756) ||
+    (eqb e.1 2571 || eqb e.2 2571 || eqb e.1 1427 || eqb e.2 1427)
+
+abbrev pub Edges : Type 0
+Edges = List (ℕ × ℕ)
+
+abbrev pub ports : ℕ → List ℕ → Edges
+ports n [] = []
+ports n (i ∷ rest) =
+  let e = transistor i in let tail = ports n rest in
+  cond (pass e) ((e.0,far n e) ∷ tail) tail
+
+abbrev same : Edges → Edges → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (a ∷ l) (b ∷ r) = eqb a.0 b.0 && eqb a.1 b.1 && same l r
+
+abbrev match : ℕ → Bool
+match n = valid n (row n).1 && same (ports n (row n).1) (device n).1
+
+complete : all indexed 0 4535 ≡ true
+complete = refl
+
+reverse : all match 0 2660 ≡ true
+reverse = refl
+
+equal : (l r : Edges) → same l r ≡ true → l ≡ r
+equal [] [] h = refl
+equal [] (_ ∷ _) h = absurd (grind_qf only h)
+equal (_ ∷ _) [] h = absurd (grind_qf only h)
+equal (a ∷ l) (b ∷ r) h =
+  let info : (eqb a.0 b.0 && eqb a.1 b.1 && same l r) ≡ true = h in
+  let first : a.0 ≡ b.0 = grind_qf only info in
+  let second : a.1 ≡ b.1 = grind_qf only info in
+  let rest = equal l r (grind_qf only info) in
+  ap (λ i. (i,a.1) ∷ l) first ∙ ap (λ i. (b.0,i) ∷ l) second ∙ ap (λ s. b ∷ s) rest
+
+outside : {A : Type 0} (n : ℕ) {x y : A} → 2660 ≤ n → cond (leb n 2659) x y ≡ y
+outside n {x = x} {y = y} ge =
+  let off : leb n 2659 ≡ false = grind only ge in
+  ap (λ b. cond b x y) off
+
+pub empty : (n : ℕ) → 2660 ≤ n → (row n ≡ (false,[])) × (device n ≡ (terminal,[]))
+empty n ge = (outside n ge,outside n ge)
+
+pub agreement : (n : ℕ) →
+  (valid n (row n).1 ≡ true) × (ports n (row n).1 ≡ (device n).1)
+agreement n =
+  let split : (n < 2660) ⊎ (2660 ≤ n) = omega in
+  elim split [
+    inl lt ↦
+      let ok : (valid n (row n).1 && same (ports n (row n).1) (device n).1) ≡ true =
+        select match 0 n 2660 reverse omega (omega only lt) in
+      (grind_qf only ok,equal (ports n (row n).1) (device n).1 (grind_qf only ok))
+  | inr ge ↦
+      let h = empty n ge in
+      (ap (λ x. valid n x.1) h.0,
+       ap (λ x. ports n x.1) h.0 ∙ sym (ap (λ x. x.1) h.1)) ]
+
+abbrev pub Conduct : Wire → Type 0
+Conduct v = (i : ℕ) → i < 4535 →
+  let e = transistor i in pass e ≡ true → v e.0 ≡ true → v e.1 ≡ v e.2
+
+abbrev pub Contacts : Wire → Type 0
+Contacts v = (n : ℕ) → ties v n (device n).1 ≡ true
+
+strip : (v : Wire) (n g m : ℕ) (l : Edges) →
+  ties v n ((g,m) ∷ l) ≡ true →
+  (v g ≡ true → v n ≡ v m) × (ties v n l ≡ true)
+strip v n g m l on =
+  let h : ((not (v g) || cond (v n) (v m) (not (v m))) && ties v n l) ≡ true = on in
+  (λ gate. grind_qf only (gate,h),grind_qf only h)
+
+join : (v : Wire) (n g m : ℕ) (l : Edges) →
+  (v g ≡ true → v n ≡ v m) → ties v n l ≡ true →
+  ties v n ((g,m) ∷ l) ≡ true
+join v n g m l tied rest =
+  let edge : (not (v g) || cond (v n) (v m) (not (v m))) ≡ true = grind_qf only tied in
+  let h : ((not (v g) || cond (v n) (v m) (not (v m))) && ties v n l) ≡ true =
+    grind_qf only (edge,rest) in h
+
+point : (v : Wire) (n : ℕ) (l : List ℕ) →
+  valid n l ≡ true → Conduct v → ties v n (ports n l) ≡ true
+point v n [] ok conduct = refl
+point v n (i ∷ l) ok conduct =
+  let e = transistor i in
+  let info : (endpoint n i && valid n l) ≡ true = ok in
+  let tail = point v n l (grind_qf only info) conduct in
+  let split : (pass e ≡ true) ⊎ (pass e ≡ false) = grind_qf in
+  let xs = ports n l in
+  let choice = λ (b : Bool). ties v n (cond b ((e.0,far n e) ∷ xs) xs) in
+  elim split [
+    inl on ↦
+      let tied = conduct i (grind only info) on in
+      ap choice on ∙ join v n e.0 (far n e) xs
+        (λ h. grind_qf only (info,tied h)) tail
+  | inr off ↦ ap choice off ∙ tail ]
+
+pub contacts : (v : Wire) → Conduct v → Contacts v
+contacts v conduct n =
+  let h = agreement n in
+  sym (ap (ties v n) h.1) ∙ point v n (row n).1 h.0 conduct
+
+lookup : (v : Wire) (n i : ℕ) (l : List ℕ) → member i l ≡ true →
+  ties v n (ports n l) ≡ true →
+  let e = transistor i in pass e ≡ true → v e.0 ≡ true → v n ≡ v (far n e)
+lookup v n i [] ok1 wires pass-on gate = absurd (grind_qf only ok1)
+lookup v n i (j ∷ l) ok1 wires pass-on gate =
+  let info : (eqb i j || member i l) ≡ true = ok1 in
+  let e = transistor j in let xs = ports n l in
+  let choice = λ (b : Bool). ties v n (cond b ((e.0,far n e) ∷ xs) xs) in
+  let split : (pass e ≡ true) ⊎ (pass e ≡ false) = grind_qf in
+  elim split [
+    inl on ↦
+      let h = strip v n e.0 (far n e) xs (sym (ap choice on) ∙ wires) in
+      let which : (i ≡ j) ⊎ (member i l ≡ true) = grind_qf only info in
+      elim which [
+        inl here ↦ h.0 (grind_qf only (gate,here)) ∙ ap (λ t. v (far n (transistor t))) (sym here)
+      | inr there ↦ lookup v n i l there h.1 pass-on gate ]
+  | inr off ↦ lookup v n i l (grind_qf only (info,pass-on,off))
+      (sym (ap choice off) ∙ wires) pass-on gate ]
+
+flip : (v : Wire) (e : FET) → not (eqb e.1 e.2) ≡ true →
+  (v e.1 ≡ v (far e.1 e) → v e.1 ≡ v e.2) × (v e.2 ≡ v (far e.2 e) → v e.1 ≡ v e.2)
+flip v e ne =
+  (λ h. grind_qf only h,λ h. grind_qf only (h,ne))
+
+pub conducting : (v : Wire) → Contacts v → Conduct v
+conducting v wires i bound required on =
+  let e = transistor i in
+  let ok : (ltb e.0 2660 && not (eqb e.1 e.2) && not (rail e.1 && rail e.2) &&
+      listed i e.1 && listed i e.2) ≡ true =
+    select indexed 0 i 4535 complete omega (omega only bound) in
+  let linked : (n : ℕ) → member i (row n).1 ≡ true → v n ≡ v (far n e) =
+    λ n ok1. lookup v n i (row n).1 ok1 (ap (ties v n) (agreement n).1 ∙ wires n) required on in
+  let split : (member i (row e.1).1 ≡ true) ⊎ (member i (row e.2).1 ≡ true) =
+    grind_qf only ok in
+  let either = flip v e (grind_qf only ok) in
+  elim split [
+    inl left ↦ either.0 (linked e.1 left)
+  | inr right ↦ either.1 (linked e.2 right) ]

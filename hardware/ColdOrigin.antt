@@ -1,0 +1,89 @@
+-- Any starting phase is allowed. Inspect only raw samples 3 through
+-- 18, clipped to the first acquisition window. If one of the first
+-- writes resets the horizontal counter, begin the search again at 16.
+-- All raw samples, including those before the new origin, are governed
+-- by the same two chip laws and the same board.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, true, false, Bool, cond, leb, refl, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌≡◌, ◌≤◌, ◌<◌,
+  ◌&&◌, ◌||◌, ◌⊎◌, inl, inr
+from std.Path use ap, subst, sym, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.FirstPower use suffix
+from Rattle.dragster.crate.proofs.FreeClock use origin
+from Rattle.dragster.crate.proofs.BoardNet use Wiring, read-write
+from Rattle.dragster.crate.proofs.ColdPins use Quiet, sampled
+from Rattle.dragster.crate.proofs.ColdEdges use
+  cut, Powered, Reset, Opening, now, settled, two
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.TiaClock use Oscillator
+
+pub power : (p : Pads) (k : ℕ) → Powered p → Powered (cut p k)
+power = suffix
+
+abbrev early : Pads → ℕ → Bool
+early b zero = false
+early b (suc i) =
+  early b i || (leb (i + 3) (origin b + 12) && b (i + 3) 826)
+
+abbrev pub begin : Pads → ℕ
+begin b = cond (early b 16) 16 0
+
+pub even : (b : Pads) → begin b % 2 ≡ 0
+even b = grind_qf
+
+-- Every previously quiet window keeps exactly its old sample indices.
+clear : (b : Pads) (n : ℕ) → Quiet b (origin b + 12) → early b n ≡ false
+clear b zero h = refl
+clear b (suc i) h =
+  let x : leb (i + 3) (origin b + 12) ≡ true → b (i + 3) 826 ≡ false =
+    λ le. h (i + 3) omega (grind only le) in
+  grind_qf only (clear b i h,x)
+
+pub unchanged : (b : Pads) → Quiet b (origin b + 12) → begin b ≡ 0
+unchanged b h = skipped (early b 16) 16 0 (clear b 16 h)
+
+initial : (b : Pads) (n : ℕ) → early b n ≡ false → (i : ℕ) →
+  3 ≤ i → i ≤ n + 2 → i ≤ origin b + 12 → b i 826 ≡ false
+initial b zero h i lo hi le = grind only (lo,hi)
+initial b (suc n) h i lo hi le =
+  let split : (i ≤ n + 2) ⊎ (i ≡ n + 3) = omega only hi in
+  elim split [
+    inl earlier ↦ initial b n (grind_qf only h) i lo earlier le
+  | inr last ↦
+      let test : leb (n + 3) (origin b + 12) ≡ true = grind only (le,last) in
+      ap (λ t. b t 826) last ∙ (grind_qf only (h,test)) ]
+
+opening : (b p : Pads) → Chip b → Oscillator b → Cable b p →
+  early b 16 ≡ false → Opening b p
+opening b p net osc wires first i lo hi edge =
+  let split : (i ≤ 16) ⊎ (17 ≤ i) = omega in
+  elim split [
+    inl small ↦
+      let q = initial b 16 first (i + 2) (omega only lo) (omega only small) hi in
+      inl (sym (sampled b p net wires i edge) ∙ q)
+  | inr large ↦
+      let prev = two b p net osc wires in
+      inr (prev.0,prev.1,prev.2,prev.3,omega only (prev.4,large),prev.5,prev.6) ]
+
+pub quiet : (b p : Pads) (m : ℕ) → Chip b → Oscillator b → Cable b p →
+  Wiring b p → Powered p →
+  let k = begin b in let u = cut b k in
+  Reset p (k + origin u) m → Quiet u (origin u + 12)
+quiet b p m net osc wires board drive =
+  let read = read-write b p board in
+  let Goal = λ (k : ℕ). Reset p (k + origin (cut b k)) m →
+    Quiet (cut b k) (origin (cut b k) + 12) in
+  elim (either (early b 16)) [
+    inl seen ↦ subst Goal (sym (taken (early b 16) 16 0 seen))
+      (settled b p m net osc wires read drive)
+  | inr none ↦
+      let empty : b ≡ cut b 0 = fun_ext (λ i. ap b omega) in
+      let h : Reset p (0 + origin b) m → Quiet b (origin b + 12) = λ reset.
+        now b p m net osc wires read drive (λ j a d. reset j a (omega only d))
+          (opening b p net osc wires none) in
+      let proof : Goal 0 =
+        subst (λ u. Reset p (0 + origin u) m → Quiet u (origin u + 12)) empty h in
+      subst Goal (sym (skipped (early b 16) 16 0 none)) proof ]

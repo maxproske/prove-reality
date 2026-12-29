@@ -9,7 +9,7 @@ from Rattle.cpu.types use Cpu
 from Rattle.dragster.types use ntsc-Beam as Beam
 from Rattle.dragster.specs.Ntsc use tia, on_write, stall
 from Rattle.dragster.crate.proofs.SocketBus use
-  Ram, Socket, memory, change, response, samples, reading, writing, released
+  Ram, Since, memory, change, response, samples, reading-since, writing, released
 from Rattle.dragster.crate.proofs.Continuous use Machine, bus
 from Rattle.dragster.crate.proofs.Processor use
   Pads, Read, Instruction, Device, System, At, pin
@@ -90,14 +90,15 @@ Relation b c q start initial d =
 -- No equality of clock ordinals or horizontal phases is presumed
 -- between instructions. The two transition proofs preserve it.
 pub device : (rom : List ℕ) (b c : Pads) (q start : ℕ) (initial : Ram) (n : ℕ → ℕ) →
-  Socket rom c initial → Running b c q → ((j : ℕ) → start < j → Ordinary c j) →
+  Since rom c initial start → Running b c q → ((j : ℕ) → start < j → Ordinary c j) →
   Device rom (samples c) c n (Relation b c q start initial)
 device rom b c q start initial n sock run regular =
   let m = bus rom (samples c) in
   (λ d a r h.
      let t = d.beam.now in let w = n t in let u = m.after_read d a in
      let elapsed = wait b c q d.beam w (a % 8192) run r.2 h in
-     let value = reading rom c initial sock d.ram t w (a % 8192) r.1 h in
+     let value = reading-since rom c initial d.ram t w (a % 8192)
+       (λ j lo. sock j (omega only (lo,r.0))) r.1 h in
      let phase : u.beam.phase % 76 ≡ (u.beam.now - q) % 76 = omega only (r.2.0,r.2.1) in
      let clock : t + w + 1 ≡ u.beam.now = omega only elapsed.0 in
      (elapsed.0,released rom c d a w elapsed.0 ∙ value.0,
@@ -139,7 +140,7 @@ clear b c q run (suc k) off =
 pub start : (rom : List ℕ) (b c : Pads) (q : ℕ) (initial : Ram)
   (x : Cpu) (d : Machine) (n : ℕ → ℕ) (B : Cpu → ℕ → Type 0) →
   (graph : RasterSafe rom) → Placed graph x d.ram → d.ram ≡ memory c initial d.beam.now →
-  Socket rom c initial → Instruction c n B → B x d.beam.now →
+  Since rom c initial d.beam.now → Instruction c n B → B x d.beam.now →
   q ≤ d.beam.now → d.beam.phase % 76 ≡ (d.beam.now - q) % 76 → d.beam.hold ≡ false →
   ((j : ℕ) → q < j → j ≤ d.beam.now → wsync (pin c j) ≡ false) →
   (((j : ℕ) → d.beam.now < j → reset (pin c j) ≡ false) → Origin b q) →
@@ -148,7 +149,7 @@ pub start : (rom : List ℕ) (b c : Pads) (q : ℕ) (initial : Ram)
 start rom b c q initial x d n B graph placed ram sock proc live lo phase empty stopped origin
     cable net wire feedback =
   let t = d.beam.now in
-  let order = continuous rom c initial n B sock proc graph x d.ram t placed ram live in
+  let order = continuous rom c initial n B proc graph x d.ram t sock placed ram live in
   let scan = origin (λ j late. (order j late).0) in
   let run = running b c q scan cable net wire feedback in
   let erased = clear b c q run (t - q) (λ j start end. stopped j start (omega only (lo,end))) in

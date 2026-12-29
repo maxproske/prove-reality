@@ -1,0 +1,124 @@
+-- The candidate input supplies external levels, floating charges and
+-- unresolved feedback bits. Everything tested below is a function of
+-- that input. The current output is never supplied as a hypothesis.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use ℕ, List, false, ◌≡◌, ◌-◌
+from std.Path use ap, sym, subst, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.TiaSites use Physical, chip, include
+from Rattle.dragster.crate.proofs.TiaLevels use recover, static
+
+from Rattle.dragster.crate.proofs.TiaRows use Old, encode, decode
+from Rattle.dragster.crate.proofs.TiaPrior use
+  seed, preserve, cold, previous
+from Rattle.dragster.crate.proofs.TiaPropagation use Stage
+from Rattle.dragster.crate.proofs.TiaOrder use Sorted, cut
+from Rattle.dragster.crate.proofs.TiaSolve use
+  solve, Feedback, settle, retract, consistent, limited
+from Rattle.dragster.crate.proofs.TiaRanks use rank, limit, sorted
+
+abbrev generate : (ℕ → ℕ) → ℕ → List ℕ → Pads → Pads
+generate r d order x zero =
+  (solve r d (seed (x 0)) (x 0) order).1
+generate r d order x (suc t) =
+  (solve r d (generate r d order x t) (x (suc t)) order).1
+
+abbrev Start : Wire → Stage → Type 0
+Start x s = Feedback (seed x) x s
+
+abbrev More : Wire → Wire → Stage → Type 0
+More u x s = Feedback u x s
+
+abbrev Inputs : (ℕ → ℕ) → ℕ → List ℕ → Pads → Type 0
+Inputs r d order x =
+  Start (x 0) (solve r d (seed (x 0)) (x 0) order) ×
+  ((t : ℕ) → let u = generate r d order x t in
+    More u (x (suc t)) (solve r d u (x (suc t)) order))
+
+first : (r : ℕ → ℕ) (d : ℕ) → Sorted r d → (order : List ℕ) (x : Wire) →
+  let s = solve r d (seed x) x order in
+  Start x s → Old s.1 s.1
+first r d ok order x checks =
+  let s = solve r d (seed x) x order in
+  let now = settle r d ok (seed x) x order checks in
+  let sys = cold x s.1 now in
+  static s.1 (recover (seed x) s.1 (decode (seed x) x s.1 sys))
+
+later : (r : ℕ → ℕ) (d : ℕ) → Sorted r d → (order : List ℕ) (q u x : Wire) →
+  let s = solve r d u x order in
+  Old q u → More u x s → Old u s.1
+later r d ok order q u x prior checks =
+  let s = solve r d u x order in
+  let now = settle r d ok u x order checks in
+  decode u x s.1 (previous q u x s.1 prior now)
+
+build : (r : ℕ → ℕ) (d : ℕ) → Sorted r d → (order : List ℕ) (x : Pads) →
+  Inputs r d order x → (t : ℕ) →
+  Old (generate r d order x (t - 1)) (generate r d order x t)
+build r d ok order x checks zero = first r d ok order (x 0) checks.0
+build r d ok order x checks (suc t) =
+  let y = generate r d order x in
+  let at : t ≡ suc t - 1 = omega in
+  subst (λ i. Old (y i) (y (suc t))) at
+    (later r d ok order (y (t - 1)) (y t) (x (suc t))
+      (build r d ok order x checks t) (checks.1 t))
+
+identity : (r : ℕ → ℕ) (d : ℕ) (order : List ℕ) (b : Pads) → Chip b →
+  (t : ℕ) → generate r d order b t ≡ b t
+identity r d order b law zero =
+  let sys = preserve (b 0) (encode (b 0) (b 0) (law 0)) in
+  fun_ext (retract r d (seed (b 0)) (b 0) order sys)
+identity r d order b law (suc t) =
+  let u = generate r d order b t in
+  let v = b (suc t) in
+  let at : t ≡ suc t - 1 = omega in
+  let eq = identity r d order b law t ∙ ap b at in
+  let old = subst (λ q. Old q v) (sym eq) (law (suc t)) in
+  fun_ext (retract r d u v order (encode u v old))
+
+inputs : (r : ℕ → ℕ) (d : ℕ) (order : List ℕ) (b : Pads) → Chip b → Inputs r d order b
+inputs r d order b law =
+  let eq = identity r d order b law in
+  let x = b 0 in
+  let s = solve r d (seed x) x order in
+  let sys = preserve x (encode x x (law 0)) in
+  let initial = consistent (seed x) x s sys (λ n. ap (λ w. w n) (eq 0)) in
+  (initial,
+   λ t.
+    let u = generate r d order b t in
+    let v = b (suc t) in
+    let z = solve r d u v order in
+    let at : t ≡ suc t - 1 = omega in
+    let old : Old u v = subst (λ q. Old q v) (sym (eq t ∙ ap b at)) (law (suc t)) in
+    let good = encode u v old in
+    let same : z.1 ≡ v = eq (suc t) in
+    consistent u v z good (λ n. ap (λ w. w n) same))
+
+-- Optional priorities choose a still-unresolved feedback terminal,
+-- then propagate again. Terminals not in the verified cut are ignored.
+abbrev pub run : List ℕ → Pads → Pads
+run = generate rank limit
+
+abbrev pub Accepted : List ℕ → Pads → Type 0
+Accepted = Inputs rank limit
+
+pub construct : (order : List ℕ) (x : Pads) → Accepted order x → Chip (run order x)
+construct order x checks = build rank limit sorted order x checks
+
+pub represent : (order : List ℕ) (b : Pads) → Chip b →
+  Accepted order b × (run order b ≡ b)
+represent order b law =
+  (inputs rank limit order b law,fun_ext (identity rank limit order b law))
+
+pub realize : (order : List ℕ) (x : Pads) → Accepted order x → Physical (run order x)
+realize order x checks = include (run order x) (construct order x checks)
+
+pub restore : (order : List ℕ) (b : Pads) → Physical b →
+  Accepted order b × (run order b ≡ b)
+restore order b p = represent order b (chip b p)
+
+pub automatic : (u x : Wire) (order : List ℕ) (n : ℕ) →
+  cut rank n ≡ false → (solve rank limit u x order).2 n ≡ false
+automatic u x order n = limited rank limit u x order n

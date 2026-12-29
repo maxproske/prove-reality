@@ -1,0 +1,90 @@
+-- A single step may be computed with an arbitrary continuation of
+-- the finite buffer. Earlier samples can be either the temporary
+-- ones or the actual completed samples, since every write is intact.
+from RattleGenerated.Prelude use
+  ℕ, List, false, not, cond, ltb, eqb, refl, inl, inr,
+  ◌≡◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+from Rattle.dragster.crate.proofs.OverflowGate use Every, lookup
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.ReadyClock use Locked
+from Rattle.dragster.crate.proofs.SocketCells use enabled, attach
+from Rattle.dragster.crate.proofs.DataClock use Levels
+from Rattle.dragster.crate.proofs.DataInput use choices, pins, apply
+from Rattle.dragster.crate.proofs.DataOrder use next, order, Past, Controls
+from Rattle.dragster.crate.proofs.DataSocket use run, active, idle, early, store
+from Rattle.dragster.crate.proofs.DataPins use same
+
+abbrev pub window : Pads → ℕ → Wire → Pads
+window a i w k =
+  cond (ltb k i) (a k) (cond (eqb k i) w (λ _. not (a (i - 2) 421)))
+
+abbrev pub feed : List ℕ → Pads → ℕ → ℕ → Wire → Wire
+feed rom a start i w = run rom (window a i w) start i
+
+abbrev pub Earlier : Pads → Pads → ℕ → Type 0
+Earlier a p i = (k : ℕ) → k < i → a k ≡ p k
+
+pub ordered : (rom : List ℕ) (p q : Pads) (start i : ℕ) →
+  Past p q i → p i ≡ q i → p (i + 1) 421 ≡ q (i + 1) 421 →
+  run rom p start i ≡ run rom q start i
+ordered rom p q start i h eq tail =
+  let ok = order rom p q start i h tail in
+  elim (either (enabled p start i)) [
+    inr off ↦ idle rom p start i off ∙ eq ∙ sym (idle rom q start i (sym ok.0 ∙ off))
+  | inl on ↦
+      let x = attach rom p start i in let y = attach rom q start i in
+      let all = ok.1 on in let P = λ (n : ℕ). x n ≡ y n in
+      let bits : Every P pins =
+        (all 0 omega,(all 1 omega,(all 2 omega,(all 3 omega,
+        (all 4 omega,(all 5 omega,(all 6 omega,(all 7 omega,refl)))))))) in
+      active rom p start i on ∙ choices x y (p i) (ap (λ w. w 1515) eq) (lookup P pins bits) ∙
+        ap (apply y) eq ∙ sym (active rom q start i (sym ok.0 ∙ on)) ]
+
+pub step : (rom : List ℕ) (b p a : Pads) (start i : ℕ) (w : Wire) →
+  threshold b ≤ start → Locked b → Levels b p →
+  ((k : ℕ) → k < i → Controls (p k) (a k) × (p k 1156 ≡ false → p k ≡ a k)) →
+  w ≡ p i → feed rom a start i w ≡ run rom p start i
+step rom b p a start i w le clock wires prior now =
+  let q = window a i w in
+  let before : (k : ℕ) → k < i → q k ≡ a k = λ k lt.
+    taken (ltb k i) (a k) (cond (eqb k i) w (λ _. not (a (i - 2) 421))) (grind_qf only lt) in
+  let here : q i ≡ p i =
+    skipped (ltb i i) (a i) (cond (eqb i i) w (λ _. not (a (i - 2) 421))) (grind_qf) ∙
+    taken (eqb i i) w (λ _. not (a (i - 2) 421)) (grind_qf) ∙ now in
+  let split : (i < start) ⊎ (start ≤ i) = omega in
+  elim split [
+    inl lt ↦ early rom q start i lt ∙ here ∙ sym (early rom p start i lt)
+  | inr ge ↦
+      let end : q (i + 1) 421 ≡ not (a (i - 2) 421) =
+        ap (λ x. x 421)
+          (skipped (ltb (i + 1) i) (a (i + 1))
+            (cond (eqb (i + 1) i) w (λ _. not (a (i - 2) 421))) (grind_qf) ∙
+           skipped (eqb (i + 1) i) w (λ _. not (a (i - 2) 421)) (grind_qf)) in
+      let past : Past p q i =
+        (λ k lt. let h = prior k lt in
+          (λ n hit. h.0 n hit ∙ ap (λ x. x n) (sym (before k lt)),
+           λ low. h.1 low ∙ sym (before k lt)),
+         λ n _. ap (λ x. x n) (sym here)) in
+      let clk = (prior (i - 2) (omega only (clock.1,le,ge))).0 421 refl in
+      sym (ordered rom p q start i past (sym here)
+        (next b p i (omega only (le,ge)) clock wires ∙ ap not clk ∙ sym end)) ]
+
+pub raw : (rom : List ℕ) (b p a : Pads) (start i : ℕ) (w : Wire) →
+  threshold b ≤ start → Locked b → Levels b p → Earlier a p i →
+  w ≡ p i → feed rom a start i w ≡ run rom p start i
+raw rom b p a start i w le clock wires past =
+  step rom b p a start i w le clock wires
+    (λ k lt. (λ n _. ap (λ x. x n) (sym (past k lt)),λ _. sym (past k lt)))
+
+pub full : (rom : List ℕ) (b p a : Pads) (start i : ℕ) (w : Wire) →
+  threshold b ≤ start → Locked b → Levels b p → Earlier a (run rom p start) i →
+  w ≡ p i → feed rom a start i w ≡ run rom p start i
+full rom b p a start i w le clock wires past =
+  step rom b p a start i w le clock wires
+    (λ k lt.
+      (λ n hit. sym (same rom p start k n (grind_qf only hit)) ∙ ap (λ x. x n) (sym (past k lt)),
+       λ low. sym (store rom p start k low) ∙ sym (past k lt)))

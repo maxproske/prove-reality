@@ -1,0 +1,98 @@
+-- The extension covers signals strictly outside the original box.
+-- The full statement also prevents the removal of every margin.
+from RattleGenerated.Prelude use
+  ℕ, true, inl, inr, ◌⊎◌, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Composite use mix, sync, separate
+from Rattle.dragster.crate.proofs.Sync use sink
+from Rattle.dragster.crate.proofs.Filter use Bounds, output, fir
+from Rattle.dragster.crate.proofs.FilterMargin use Signal, Strip, Range, Pair, drive, exact
+from Rattle.dragster.crate.proofs.Acquisition use Reception, sample, accepted
+from Rattle.dragster.crate.proofs.Positioning use Setup
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+
+abbrev pub gain : Stream
+gain i = 128
+
+abbrev pub noise : Stream
+noise i = 7
+
+peak : (v : Wire) → mix v ≤ 168
+peak v = grind
+
+pub high : (x p : ℕ) → p ≤ 168 → (x + 4 ≤ fir 128 2 7 x p) × (fir 128 2 7 x p ≤ x + 7)
+high x p prev = (omega,omega only prev)
+
+swing : (x p z q : ℕ) → p ≤ 168 → q ≤ 168 →
+  Pair x z (128 * x + 2 * p + 64 + 128 * 7) (128 * z + 2 * q + 64 + 128 * 7)
+swing x p z q l r =
+  (λ eq. (omega only (eq,l),omega only (eq,r)),
+   λ le. omega only (l,le),λ le. omega only (r,le))
+
+-- No shape, state or signal hypothesis is needed for the witness.
+pub shifted : (b : ℕ → Wire) (start : ℕ) →
+  Strip (λ i. mix (b i)) gain noise start
+shifted b start =
+  let raw = λ (i : ℕ). mix (b i) in
+  (λ y t _ _.
+     let k = start + 456 * y + t in
+     let h = high (raw k) (raw (k - 1)) (peak (b (k - 1))) in
+     (exact (raw k) (raw (k - 1)) 128 7).1 (omega only h.0,h.1),
+   λ y t _ _ _ _ _ _ _ _.
+     let k = start + 456 * y + t in let r = start + 456 * y + 174 in
+     swing (raw k) (raw (k - 1)) (raw r) (raw (r - 1)) (peak (b (k - 1))) (peak (b (r - 1))))
+
+pub strict : (b : ℕ → Wire) → Signal b gain noise × (Bounds gain noise → ⊥)
+strict b = (λ o _. shifted b (6 * o), λ old. omega only (old 0).1)
+
+-- Every returned Reception includes the seven-count error bound
+-- on all 3648 taps, even in the sync interval and on blank lines.
+pub necessary : (b : ℕ → Wire) (s : Setup) (g n : Stream) (start : ℕ) →
+  let raw = λ (i : ℕ). mix (b i) in let a = output raw g n in
+  Reception s (λ y t. b (start + 456 * y + t)) a start →
+  (y t : ℕ) → y < 8 → t < 456 →
+  let k = start + 456 * y + t in Range (raw k) (drive raw g n k)
+necessary b s g n start rx y t row col =
+  let raw = λ (i : ℕ). mix (b i) in let a = output raw g n in
+  let k = start + 456 * y + t in let h = rx.2 y t row col in
+  let tap = sample a start y t row col in
+  (exact (raw k) (raw (k - 1)) (g k) (n k)).1
+    (omega only (h.0,tap),omega only (h.1,tap))
+
+-- At the first sync tap an encoded positive offset of 11 at gain
+-- 127 already defeats Reception regardless of the preceding tap.
+pub spike : (b : ℕ → Wire) (s : Setup) (g n : Stream) (start : ℕ) →
+  let k = start + 44 in let raw = λ (i : ℕ). mix (b i) in
+  g k ≡ 127 → 11 ≤ n k →
+  Reception s (λ y t. b (start + 456 * y + t)) (output raw g n) start → ⊥
+spike b s g n start amp large rx =
+  let raw = λ (i : ℕ). mix (b i) in let a = output raw g n in
+  let k = start + 456 * 0 + 44 in
+  let time : k ≡ start + 44 = omega in
+  let h = rx.2 0 44 omega omega in let tap = sample a start 0 44 omega omega in
+  let active : sync (a k) ≡ true = accepted a start rx.1.1 0 44 omega omega in
+  let low : sink (b k) ≡ true =
+    sym (separate (b k) (a k) (omega only (h.0,tap),omega only (h.1,tap))) ∙ active in
+  let x : raw k ≡ 24 = grind_qf only low in
+  let bad = necessary b s g n start rx 0 44 omega omega in
+  let eq = ap (λ m. m * raw k) (ap g time ∙ amp) in
+  omega only (x,eq,large,bad.1,ap n time)
+
+-- Strictness holds at the ADC output itself, even if the old gain
+-- and noise may be chosen independently at each sample.
+pub brighter : (x p g n : ℕ) → 125 ≤ g → g ≤ 127 → n ≤ 6 →
+  fir g 2 n x p < fir 128 2 7 x p
+brighter x p g n lo hi small =
+  let choices : (g ≡ 125) ⊎ ((g ≡ 126) ⊎ (g ≡ 127)) = omega only (lo,hi) in
+  let claim = λ (a : ℕ). fir a 2 n x p < fir 128 2 7 x p in
+  elim choices [
+    inl a ↦ subst claim (sym a) (omega only small)
+  | inr rest ↦ elim rest [
+      inl a ↦ subst claim (sym a) (omega only small)
+    | inr a ↦ subst claim (sym a) (omega only small) ] ]
+
+pub distinct : (raw g n : Stream) → Bounds g n →
+  (k : ℕ) → output raw g n k < output raw gain noise k
+distinct raw g n old k =
+  brighter (raw k) (raw (k - 1)) (g k) (n k) (old k).0 (old k).1 (old k).2

@@ -136,9 +136,9 @@ function consoleArt() {
     disk(x, y - 2, 7, "#9cafa4");
     path("M" + (x - 5) + " " + (y - 2) + "h10m-5 -5v10", "#566866");
   }
-  chip(485, 254, 97, 37, 14, "6507", "CPU", coral);
-  chip(629, 254, 109, 37, 20, "TIA", "VIDEO  /  AUDIO", gold);
-  chip(552, 313, 109, 34, 20, "6532", "RIOT", coral);
+  chip(485, 254, 97, 37, 14, "6507", "CPU", mint);
+  chip(629, 254, 109, 37, 20, "TIA", "VIDEO  /  AUDIO", mint);
+  chip(552, 313, 109, 34, 20, "6532", "RIOT", gold);
   box(363, 356, 402, 28, grad(0, 356, 0, 28, "#b2743c", "#7d4324", "#ad6b35"), 4, "#cc9256");
   for (let i = 0; i < 10; i++)
     path("M366 " + (358 + 2.5 * i) + "q80 " + Math.sin(i) * 8 + " 171 0t223 0", "#44231372", 0.9);
@@ -239,11 +239,11 @@ function board() {
     badge(565, 22, "CARTRIDGE", 0);
     badge(1001, 69, "NTSC TELEVISION", 2);
     badge(166, 412, "RDY  /  t475", 1);
-    badge(420, 421, "CPU", 2);
-    badge(552, 421, "RIOT", 2);
-    badge(686, 421, "TIA", 1);
-    badge(1002, 421, "LUMINANCE", 1);
-    badge(716, 85, "CHIP TIMING", 2);
+    badge(420, 421, "CPU", 0);
+    badge(552, 421, "RIOT", 1);
+    badge(686, 421, "TIA", 0);
+    badge(1002, 421, "LUMINANCE", 0);
+    badge(716, 85, "CLOCK SKEW", 2);
     path("M716 99V144", "#fb8a6b", 1.4);
     path("M420 406V396L485 385V274M552 406V331M686 406V395L629 384V274", "#a5c0ae", 1);
     for (const [x, y] of [

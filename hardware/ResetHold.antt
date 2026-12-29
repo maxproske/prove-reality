@@ -30,6 +30,15 @@ pub record Cell (u v : Wire) : Type 0 where
 abbrev pub Pins : (ℕ → Wire) → ℕ → Type 0
 Pins p n = (i : ℕ) → 0 < i → i ≤ n → (p i 159 ≡ false) × Cell (p (i - 1)) (p i)
 
+-- At the first sample we use only the active reset pull. Disabled
+-- feedback is first needed after that sample, when the previous
+-- inverter state has itself been established from the switches.
+abbrev pub Prefix : (ℕ → Wire) → ℕ → Type 0
+Prefix p n = (i : ℕ) → 0 < i → i ≤ n → let v = p i in
+  (v 159 ≡ false) × Core v × (v 558 ≡ false) × (v 312 ≡ not (v 159)) ×
+  (v 943 ≡ true → v 854 ≡ not (v 975 || v 312 && v 943)) ×
+  (1 < i → Cell (p (i - 1)) v)
+
 choose : {A : Type 0} (b : Bool) → (b ≡ true → A) → (b ≡ false → A) → A
 choose true a b = a refl
 choose false a b = b refl
@@ -56,39 +65,41 @@ driven u v h reset lo =
 
 -- Four alternating levels are enough to discharge 854, transfer to
 -- 1395, load 1036 and inhibit 402. The following high retains 402.
-pub held : (p : ℕ → Wire) (n a b c d : ℕ) → Pins p n →
+pub primed : (p : ℕ → Wire) (n a b c d : ℕ) → Prefix p n →
   0 < a → a < b → b < c → c < d → d < n →
   p a 1171 ≡ true → p b 1171 ≡ false → p c 1171 ≡ true →
   p d 1171 ≡ false → p (suc d) 1171 ≡ true →
   (i : ℕ) → d < i → i ≤ n → (p i 402 ≡ false) × (p i 1036 ≡ true)
-held p n a b c d h pos ab bc cd dn ha lb hc ld he =
-  let x = h a pos (omega only (ab,bc,cd,dn)) in
+primed p n a b c d pins pos ab bc cd dn ha lb hc ld he =
+  let x = pins a pos (omega only (ab,bc,cd,dn)) in
+  let h : (i : ℕ) → 1 < i → i ≤ n → (p i 159 ≡ false) × Cell (p (i - 1)) (p i) =
+    λ i lo hi. let t = pins i (omega only lo) hi in (t.0,t.5 lo) in
   let y = h b (omega only (pos,ab)) (omega only (bc,cd,dn)) in
   let z = h c (omega only (pos,ab,bc)) (omega only (cd,dn)) in
   let w = h d (omega only (pos,ab,bc,cd)) (omega only dn) in
   let end = h (suc d) omega (omega only dn) in
-  let aa = (clocks (p a) x.1.core x.1.ground).1 ∙ ha in
+  let aa = (clocks (p a) x.1 x.2).1 ∙ ha in
   let bb = (clocks (p b) y.1.core y.1.ground).0 ∙ ap not lb in
   let ee = (clocks (p (suc d)) end.1.core end.1.ground).0 ∙ ap not he in
-  let first = charge (p (a - 1)) (p a) x.1 x.0 aa in
+  let first : p a 854 ≡ false = grind_qf only (x.3,x.4 aa,x.0,aa) in
   let one = carry (λ i. p i 854 ≡ false) a n first (λ i lo hi old.
-    let t = h i (omega only lo) hi in
+    let t = h i (omega only (pos,lo)) hi in
     choose (p i 943)
       (charge (p (i - 1)) (p i) t.1 t.0)
       (λ off. t.1.keep854 off ∙ old)) in
   let second = y.1.pass1395 bb ∙ one b (omega only ab) (omega only (bc,cd,dn)) in
   let two = carry (λ i. p i 1395 ≡ false) b n second (λ i lo hi old.
-    let t = (h i (omega only lo) hi).1 in
+    let t = (h i (omega only (pos,ab,lo)) hi).1 in
     choose (p i 710)
       (λ on. t.pass1395 on ∙ one i (omega only (ab,lo)) hi)
       (λ off. t.keep1395 off ∙ old)) in
   let latch : Asserted (p a) (p b) (p c) =
-    (x.1.core,y.1.core,z.1.core,x.1.ground,y.1.ground,z.1.ground,x.0,x.1.input,x.1.pull aa,
+    (x.1,y.1.core,z.1.core,x.2,y.1.ground,z.1.ground,x.0,x.3,x.4 aa,
      λ _. one b (omega only ab) (omega only (bc,cd,dn)) ∙ sym first,y.1.pass1395,
      λ _. two c (omega only bc) (omega only (cd,dn)) ∙ sym second,z.1.invert,z.1.pass1036) in
   let third = force-reset (p a) (p b) (p c) latch ha lb hc in
   let three = carry (λ i. p i 1036 ≡ true) c n third (λ i lo hi old.
-    let t = (h i (omega only lo) hi).1 in
+    let t = (h i (omega only (pos,ab,bc,lo)) hi).1 in
     choose (p i 943)
       (λ on. t.pass1036 on ∙ grind_qf only (t.invert,two i (omega only (bc,lo)) hi))
       (λ off. t.keep1036 off ∙ old)) in
@@ -102,3 +113,12 @@ held p n a b c d h pos ab bc cd dn ha lb hc ld he =
       (driven (p (i - 1)) (p i) t (three i (omega only (cd,lo)) hi))
       (λ off. t.keep402 off ∙ old)) in
   λ i lo hi. (four i (omega only lo) hi,three i (omega only (cd,lo)) hi)
+
+pub held : (p : ℕ → Wire) (n a b c d : ℕ) → Pins p n →
+  0 < a → a < b → b < c → c < d → d < n →
+  p a 1171 ≡ true → p b 1171 ≡ false → p c 1171 ≡ true →
+  p d 1171 ≡ false → p (suc d) 1171 ≡ true →
+  (i : ℕ) → d < i → i ≤ n → (p i 402 ≡ false) × (p i 1036 ≡ true)
+held p n a b c d h =
+  primed p n a b c d (λ i lo hi. let t = h i lo hi in
+    (t.0,t.1.core,t.1.ground,t.1.input,t.1.pull,λ _. t.1))

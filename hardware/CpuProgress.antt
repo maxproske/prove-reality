@@ -1,0 +1,97 @@
+-- Extend a valid memory-corrected prefix by one sample. There
+-- are two ways to enter the solver. A completed step supplies the
+-- invariant directly. At a cut in the original prefix the command
+-- and decimal facts instead follow from the two preceding cycles.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use ℕ, List, true, false, not, inl, inr, ◌≡◌, ◌+◌, ◌-◌, ◌≤◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.AluStage use Guard
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.ReleaseClock use recognized, effective
+from Rattle.dragster.crate.proofs.InputPhase use late
+from Rattle.dragster.crate.proofs.InputStep use weaken
+from Rattle.dragster.crate.proofs.KeeperAcquire use compact-step, Compact
+from Rattle.dragster.crate.proofs.PrechargeLoads use Loads
+from Rattle.dragster.crate.proofs.DataSocket use run
+from Rattle.dragster.crate.proofs.CpuBoot use Active
+from Rattle.dragster.crate.proofs.CpuSupply use Connected
+from Rattle.dragster.crate.proofs.CpuRise use edge
+from Rattle.dragster.crate.proofs.CpuExtend use settle
+from Rattle.dragster.crate.proofs.CpuAuto use fixed
+from Rattle.dragster.crate.proofs.CpuTransfer use Strong, map
+from Rattle.dragster.crate.proofs.CpuMounted use After
+from Rattle.dragster.crate.proofs.CpuTick use tick, free, Post, Pre, total, carry, resume
+from Rattle.dragster.crate.proofs.CpuRecovery use total as recovery
+
+abbrev pub Sample : Pads → Pads → ℕ → Type 0
+Sample p q j = (u : Wire) × (u 1171 ≡ p j 943) × (p j ≡ settle u (tick (q (j - 1)) u))
+
+abbrev pub Stop : Pads → ℕ → ℕ → Type 0
+Stop q t k = (t + 48 ≤ k) × (q k 943 ≡ true) × (q (k + 1) 943 ≡ false) ×
+  (Guard (q k) → Guard (q (k - 6)))
+
+abbrev pub Power : Pads → Pads → ℕ → ℕ → Type 0
+Power b p r t = (threshold b ≤ r) × Connected b p r × (effective p r ≡ t) ×
+  Active p t (edge r (recognized p r))
+
+abbrev pub Entry : Pads → ℕ → ℕ → Type 0
+Entry q t k = Strong (q k) ⊎ Stop q t k
+
+pub advance : (rom : List ℕ) (b p : Pads) (r k : ℕ) →
+  let t = effective p r in let q = run rom p (t + 42) in
+  Power b p r t → t + 35 ≤ k → After p q r t k → Entry q t k →
+  Sample p q (suc k) → Post (q k) (p (suc k))
+advance rom b p r k h ge prefix enter s =
+  let t = effective p r in let q = run rom p (t + 42) in
+  let v = q k in let u = s.0 in let w = p (suc k) in
+  let past = recovery rom b p r k h.0 h.1 h.3 prefix ge in
+  let pins = h.1.3 k in
+  let clk : v 710 ≡ not (v 943) = pins.2 ∙ ap not (sym pins.1) in
+  let clock : u 1171 ≡ p (k + 1) 943 = s.1 ∙ ap (λ j. p j 943) omega in
+  let pre : Pre v u = elim enter [
+    inl strong ↦ carry v u past.0 clk strong
+      (λ hi lo. past.4 hi (sym clock ∙ lo))
+  | inr cut ↦ resume v u past.0 clk cut.1 (clock ∙ cut.2)
+      (past.4 cut.1 cut.2) (past.5 cut.1 cut.2 cut.0 cut.3) ] in
+  let step = total v u past.0 past.1 clk pre in
+  let eq : w ≡ tick v u =
+    s.2 ∙ ap (λ j. settle u (tick (q j) u)) omega ∙ fixed tick v u step.0 (free v u) in
+  subst (Post v) (sym eq) step
+
+abbrev Point : Pads → Pads → ℕ → ℕ → ℕ → Type 0
+Point p q r t j =
+  Compact (late p r (j - 1)) (q (j - 1)) (p j) × (t + 103 ≤ j → Loads (q (j - 1)) (p j))
+
+pub extend : (rom : List ℕ) (p : Pads) (r t k : ℕ) →
+  let q = run rom p (t + 42) in
+  After p q r t k → Post (q k) (p (suc k)) →
+  After p q r t (suc k) × Strong (q (suc k))
+extend rom p r t k work step =
+  let q = run rom p (t + 42) in let w = p (suc k) in let f = late p r (suc k - 1) in
+  let same : k ≡ suc k - 1 = omega in
+  let next = subst (λ j. Post (q j) w) same step in
+  let here : Point p q r t (suc k) =
+    (compact-step f (q (suc k - 1)) w (weaken f (q (suc k - 1)) w next.0),λ _. next.1) in
+  let all : After p q r t (suc k) = λ j lo hi.
+    let split : (j ≤ k) ⊎ (j ≡ suc k) = omega only hi in
+    elim split [
+      inl le ↦ work j lo le
+    | inr eq ↦ subst (Point p q r t) (sym eq) here ] in
+  (all,map rom p (t + 42) (suc k) step.2)
+
+abbrev Move : List ℕ → Pads → Pads → ℕ → ℕ → ℕ → Type 0
+Move rom b p r t k =
+  let q = run rom p (t + 42) in
+  Power b p r t → t + 35 ≤ k → After p q r t k → Entry q t k → Sample p q (suc k) →
+  After p q r t (suc k) × Strong (q (suc k))
+
+pub progress : (rom : List ℕ) (b p : Pads) (r t k : ℕ) → Power b p r t →
+  let q = run rom p (t + 42) in
+  t + 35 ≤ k → After p q r t k → Entry q t k → Sample p q (suc k) →
+  After p q r t (suc k) × Strong (q (suc k))
+progress rom b p r t k h =
+  let step : Move rom b p r (effective p r) k = λ a ge prefix enter s.
+    extend rom p r (effective p r) k prefix (advance rom b p r k a ge prefix enter s) in
+  subst (λ m. Move rom b p r m k) h.2 step h

@@ -1,0 +1,133 @@
+-- Startup may request charge and feedback on a sample whose DC law
+-- is still static. Seed only the selected sites before taking the
+-- ranked solution. The ALU seed remains independent.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, inl, inr, refl, ◌≡◌, ◌⊎◌, ◌+◌, ◌<◌
+from std.Path use ap, subst, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  Chip, live, Net
+from Rattle.physical.specs.Lemmas.CpuSilicon use switches as raw
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.KeeperCore use Site
+from Rattle.dragster.crate.proofs.KeeperOld use at-reset
+from Rattle.dragster.crate.proofs.CpuSlice use view, Dark, original, masked
+from Rattle.dragster.crate.proofs.CpuSchedule use Local, Solved, solve, valid, restore
+from Rattle.dragster.crate.proofs.CpuPair use join, local, On, first, second, both, apart
+from Rattle.dragster.crate.proofs.CpuSheet use closed
+from Rattle.dragster.crate.proofs.CpuHigh use
+  depends, apply, independent, accept, disabled, Local as Part
+from Rattle.dragster.crate.proofs.CpuHighEdge use still, static, phase
+from Rattle.dragster.crate.proofs.HighCold use
+  direct, alu, off, group, deps, rank, height, limit, valid as checked
+from Rattle.dragster.crate.proofs.CpuColdHigh use separate, block
+from Rattle.dragster.crate.proofs.CpuHighPlain use plain
+from Rattle.dragster.crate.proofs.CpuHighStart use
+  Start, clip, seed, produce, pins, direct as cells, ordinary, restore as recover
+from Rattle.dragster.crate.proofs.AluLaunch use
+  apply as start, depends as operands, independent as reduced, outside, restore as keep
+from Rattle.dragster.crate.proofs.AluDecode use Rest, Request, Decoded, decode
+from Rattle.dragster.crate.proofs.AluFree use fresh, initial
+
+abbrev net : Net
+net = view switches off
+
+abbrev driver : Wire → Wire → Wire → Wire → Wire
+driver v z a = join direct (apply false v z) (start a)
+
+abbrev run : Wire → Wire → Wire → Wire → Wire
+run v y z a = solve net 1725 rank limit group (driver v z a) false v y
+
+deps-ok : (v z a : Wire) → Local group deps (driver v z a)
+deps-ok v z a =
+  local direct alu depends operands (apply false v z) (start a) (independent false v z)
+    (λ w u i hit. reduced a w u i (grind_qf only hit))
+
+solution : (v y z a : Wire) → Solved net rank group (driver v z a) false v y (run v y z a)
+solution v y z a =
+  valid net 1725 rank height limit group deps (driver v z a) false v y (closed off)
+    checked.0 (deps-ok v z a)
+
+pin : (v y z a : Wire) (i : ℕ) → live (switches i).0 ≡ false → run v y z a i ≡ y i
+pin v y z a i free = (solution v y z a).1 i (checked.1.2 i free)
+
+on-high : (v y z a : Wire) → On direct (apply false v z) (run v y z a)
+on-high v y z a = first direct alu (apply false v z) (start a) (run v y z a) (solution v y z a).0
+
+on-alu : (v y z a : Wire) → On alu (start a) (run v y z a)
+on-alu v y z a = second direct alu (apply false v z) (start a)
+  (run v y z a) separate (solution v y z a).0
+
+part : (v y z a : Wire) → y 1171 ≡ true → Part false v (run v y z a)
+part v y z a hi = accept false v z (run v y z a) (pin v y z a 1171 refl ∙ hi) (on-high v y z a)
+
+dark : (v y z a : Wire) → y 1171 ≡ true → Dark off (run v y z a)
+dark v y z a hi =
+  disabled false v (run v y z a) (pin v y z a 1171 refl ∙ hi) (part v y z a hi)
+
+row : (v y z a : Wire) → y 1171 ≡ true → (i : ℕ) → Site (run v y z a) (run v y z a) i
+row v y z a hi i alive =
+  let w = run v y z a in let shut = dark v y z a hi in
+  let split : (direct i ≡ true) ⊎ (direct i ≡ false) = grind_qf in
+  elim split [
+    inl inner ↦ (part v y z a hi i inner).0
+  | inr away ↦
+      let next : (alu i ≡ true) ⊎ (alu i ≡ false) = grind_qf in
+      elim next [
+        inl here ↦ block a w shut (on-alu v y z a) i here alive
+      | inr other ↦ original switches off w w shut i
+          ((solution v y z a).2 i (grind_qf only (away,other)) (checked.1.0 i alive)) ] ]
+
+abbrev pub build : ℕ → ℕ → Wire → Wire → Wire → Wire
+build t k v x a = run v (clip t k v x) (seed t k v x) a
+
+pub free : (t k : ℕ) (v x a : Wire) (i : ℕ) →
+  live (switches i).0 ≡ false → build t k v x a i ≡ x i
+free t k v x a i h =
+  pin v (clip t k v x) (seed t k v x) a i h ∙ pins t k v x i h
+
+pub total : (rise : Bool) (t k : ℕ) (v x a : Wire) → k < t + 36 → x 1171 ≡ true →
+  let w = build t k v x a in Start rise t k v w × Rest w w × Decoded w
+total rise t k v x a lt hi =
+  let y = clip t k v x in let z = seed t k v x in let w = run v y z a in
+  let yes = pins t k v x 1171 refl ∙ hi in
+  let chip : Chip raw w w =
+    ((λ i active. static w i (row v y z a yes i active)),λ i. still w i (raw i).3) in
+  let hk = free t k v x a 1171 refl ∙ hi in
+  let rest : Rest w w = λ i _. row v y z a yes i in
+  let on = (phase false v w hk (part v y z a yes)).0 in
+  (produce rise t k v x w lt hk (free t k v x a 159 refl) chip
+    (λ i has.
+      let cell = ordinary i has in
+      let far = apart alu cells refl i has in
+      plain net 1725 rank height limit group deps (driver v z a) v y (closed off)
+        checked.0 (deps-ok v z a) i (grind_qf only (cell.0,far)) cell.1 cell.2 cell.3)
+    (on-high v y z a),
+   rest,decode w w rest on (dark v y z a yes 710 refl))
+
+pub fixed : (rise : Bool) (t k : ℕ) (v w : Wire) → w 1171 ≡ true →
+  Start rise t k v w → build t k v w w ≡ w
+fixed rise t k v w hi law =
+  let z = seed t k v w in let h = recover rise t k v w hi law in
+  let prior = at-reset w law.0.0 in
+  let shut = disabled false v w hi (accept false v z w hi h.1) in
+  let fixed-alu = keep w (λ i _. prior i) in
+  let linked = both direct alu (apply false v z) (start w) w h.1
+    (λ i _. ap (λ (s : Wire). s i) fixed-alu) in
+  ap (λ y. run v y z w) h.0 ∙
+    restore net 1725 rank limit group (driver v z w) false v w (closed off) linked
+      (λ i _ pos. masked switches off w w shut i (prior i (checked.1.1 i pos)))
+
+-- Choose the four free second-plate levels to supply a decoded request
+-- at entry, without requiring any condition on the preceding sample.
+pub ready : (t k : ℕ) (v x : Wire) → x 1171 ≡ true → Request (build t k v x (fresh x))
+ready t k v x hi =
+  let y = clip t k v x in let z = seed t k v x in let a = fresh x in
+  let w = run v y z a in let yes = pins t k v x 1171 refl ∙ hi in
+  let phase = dark v y z a yes 710 refl in
+  let eq : start a w ≡ w = fun_ext (λ i.
+    let split : (alu i ≡ true) ⊎ (alu i ≡ false) = grind_qf in
+    elim split [
+      inl bit ↦ on-alu v y z a i bit
+    | inr away ↦ outside a w i (grind_qf only (phase,away)) ]) in
+  subst Request eq (initial x w).0

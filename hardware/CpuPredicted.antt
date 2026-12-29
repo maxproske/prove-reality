@@ -1,0 +1,107 @@
+-- The twelve control rows depend only on the two rails, the phase,
+-- and four isolated plates. None of the four extra masks removes a
+-- channel here. This lets us derive the mask from the masked solution.
+from RattleGenerated.Prelude use ℕ, List, true, false, not, eqb, [], refl, inl, inr, ◌∷◌, ◌≡◌, ◌||◌
+from std.Path use ap, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  Net, Edges, Settled, High, Low, inside, live, on, enclosed, escape, leak
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.CpuSlice use view
+from Rattle.dragster.crate.proofs.CpuBias use ordinary
+from Rattle.dragster.crate.proofs.CpuPout use group
+from Rattle.dragster.crate.proofs.OverflowGate use Every, lookup
+from Rattle.dragster.crate.proofs.Pick use either
+
+abbrev pub sites : List ℕ
+sites = [ 1042,1068,859,437,1534,1541,763,491,1223,225,43,1247 ]
+
+abbrev pub mask : List ℕ → Wire
+mask off i = eqb i 943 || inside i off
+
+abbrev net : List ℕ → Net
+net off = view switches (mask off)
+
+abbrev Same : List ℕ → ℕ → Type 0
+Same off i = (net off i).0 ≡ (net [] i).0
+
+abbrev pub Checked : List ℕ → Type 0
+Checked off = Every (Same off) sites
+
+pub short : Checked [ 1042,1068 ]
+short = (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,refl))))))))))))
+
+pub quiet : Checked [ 1042,859,437 ]
+quiet = (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,refl))))))))))))
+
+pub status : Checked [ 1068 ]
+status = (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,refl))))))))))))
+
+pub flags : Checked [ 859,437 ]
+flags = (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,refl))))))))))))
+
+abbrev Base : ℕ → Type 0
+Base i = (ordinary i ≡ true) × (group i ≡ false) ×
+  (live (net [] i).0 ≡ true) × (live (switches i).0 ≡ true)
+
+pub regular : (off : List ℕ) → Checked off → (i : ℕ) → inside i sites ≡ true →
+  (ordinary i ≡ true) × (group i ≡ false) × (live (net off i).0 ≡ true) ×
+  (live (switches i).0 ≡ true)
+regular off test i hit =
+  let all : Every Base sites =
+    ((refl,refl,refl,refl),((refl,refl,refl,refl),((refl,refl,refl,refl),
+    ((refl,refl,refl,refl),((refl,refl,refl,refl),((refl,refl,refl,refl),
+    ((refl,refl,refl,refl),((refl,refl,refl,refl),((refl,refl,refl,refl),
+    ((refl,refl,refl,refl),((refl,refl,refl,refl),((refl,refl,refl,refl),refl)))))))))))) in
+  let info = lookup Base sites all i hit in
+  (info.0,info.1,ap live (lookup (Same off) sites test i hit) ∙ info.2,info.3)
+
+abbrev pub Rows : List ℕ → Wire → Wire → Type 0
+Rows off v w = (i : ℕ) → inside i sites ≡ true → Settled (net off) v w i
+
+abbrev pub Predicted : Wire → Type 0
+Predicted w = (w 1042 ≡ not (w 1577)) × (w 1068 ≡ not (w 805)) ×
+  (w 859 ≡ not (w 688)) × (w 437 ≡ not (w 1477))
+
+-- A one-step path to 558 forces a zero. If the only other reachable
+-- terminal is 657, its pull-up or the site's own forces a one.
+abbrev Rails : Wire → ℕ → Edges → Type 0
+Rails w i es =
+  (on w 558 es false ≡ true → w i ≡ false) ×
+  (escape w [ i,657 ] es ≡ false → ((switches i).1 || on w 657 es false) ≡ true → w i ≡ true)
+
+direct : (off : List ℕ) (v w : Wire) (i : ℕ) → eqb 558 i ≡ false →
+  Settled (net off) v w i → Rails w i (net off i).0
+direct off v w i away row =
+  let b = net off in let s = [ i,657 ] in
+  let low : on w 558 (b i).0 false ≡ true → Low b w i =
+    λ path. ([ 558 ],(path,refl)) in
+  let high : ((b i).1 || on w 657 (b i).0 false) ≡ true → High b w i =
+    λ supply. elim (either (b i).1) [
+      inl pull ↦ (i,([],refl),pull)
+    | inr bare ↦ (657,([ 657 ],(grind_qf only (bare,supply),refl)),refl) ] in
+  elim row [
+    inl down ↦
+      (λ _. down.1,λ open_ _.
+        let closed : leak b w s s ≡ false = grind_qf only open_ in
+        let bad = enclosed b w s i 558 down.0.0 closed grind down.0.1 in
+        absurd (grind_qf only (bad,away)))
+  | inr other ↦ elim other [
+      inl up ↦ (λ path. absurd (up.0 (low path)),λ _ _. up.2)
+    | inr rest ↦ (λ path. absurd (rest.0 (low path)),λ _ supply. absurd (rest.1 (high supply))) ] ]
+
+pub predict : (off : List ℕ) (v w : Wire) → Checked off → w 943 ≡ false →
+  w 710 ≡ true → Rows off v w → Predicted w
+predict off v w test clk active h =
+  let get = λ (i : ℕ) (hit : inside i sites ≡ true) (away : eqb 558 i ≡ false).
+    subst (Rails w i) (lookup (Same off) sites test i hit)
+      (direct off v w i away (h i hit)) in
+  let a : w 43 ≡ false = grind_qf only (active,get 43 refl refl) in
+  let b : w 1247 ≡ false = grind_qf only (active,get 1247 refl refl) in
+  let n : w 1534 ≡ not (w 805) = grind_qf only (a,get 1534 refl refl) in
+  let d : w 1223 ≡ not (w 688) = grind_qf only (a,get 1223 refl refl) in
+  let l : w 1541 ≡ not (w 1477) = grind_qf only (a,get 1541 refl refl) in
+  (grind_qf only (get 1042 refl refl),
+   grind_qf only (b,n,get 763 refl refl,get 1068 refl refl),
+   grind_qf only (b,d,get 225 refl refl,get 859 refl refl),
+   grind_qf only (b,l,get 491 refl refl,get 437 refl refl))

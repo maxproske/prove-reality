@@ -1,0 +1,217 @@
+//! Read decimal inputs and invoke the checked driver exactly once.
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+use engine::net::{Block, Channel, Keep, Level, Net};
+use engine::run::Plan;
+use engine::Node;
+
+struct Input { x: Vec<usize>, at: usize }
+
+impl Input {
+    fn next(&mut self) -> usize { self.at += 1; self.x[self.at - 1] }
+    fn list(&mut self) -> Vec<usize> {
+        let n = self.next();
+        let mut l: Vec<usize> = Vec::new();
+        for _ in 0..n { let v = self.next(); l.push(v); }
+        l
+    }
+    fn levels(&mut self) -> Vec<Level> {
+        let n = self.next();
+        let mut l: Vec<Level> = Vec::new();
+        for _ in 0..n { let node = self.next(); let high = self.next() == 1; l.push(Level { node, high }); }
+        l
+    }
+}
+
+fn net(i: &mut Input) -> Net {
+    let ground = i.next();
+    let supply = i.next();
+    let mut blocks: Vec<Block> = Vec::new();
+    let n = i.next();
+    for _ in 0..n {
+        let nodes = i.list();
+        let mut pull: Vec<bool> = Vec::new();
+        let mut store: Vec<bool> = Vec::new();
+        let mut big: Vec<bool> = Vec::new();
+        for _ in 0..nodes.len() {
+            let f = i.next();
+            pull.push(f % 2 == 1);
+            store.push(f / 2 % 2 == 1);
+            big.push(f / 4 % 2 == 1);
+        }
+        let c = i.next();
+        let mut channels: Vec<Channel> = Vec::new();
+        for _ in 0..c { let gate = i.next(); let a = i.next(); let b = i.next(); channels.push(Channel { gate, a, b }); }
+        blocks.push(Block { nodes, channels, pull, store, big });
+    }
+    let mut keeps: Vec<Keep> = Vec::new();
+    let n = i.next();
+    for _ in 0..n {
+        let node = i.next();
+        let high = i.next() == 1;
+        let before = i.levels();
+        let after = i.levels();
+        keeps.push(Keep { node, high, before, after });
+    }
+    Net { ground, supply, blocks, keeps }
+}
+
+fn plan(net: &Net, n: usize) -> Plan {
+    let mut users: Vec<Vec<usize>> = Vec::new();
+    for _ in 0..n { users.push(Vec::new()); }
+    let mut gives: Vec<Vec<usize>> = Vec::new();
+    let mut reads: Vec<usize> = Vec::new();
+    let mut cost: Vec<usize> = Vec::new();
+    for t in 0..net.blocks.len() {
+        let b = &net.blocks[t];
+        let mut r = 0;
+        for c in 0..b.channels.len() {
+            let g = b.channels[c].gate;
+            let l = users[g].len();
+            if l == 0 || users[g][l - 1] != t { users[g].push(t); r += 1; }
+        }
+        let mut give: Vec<usize> = Vec::new();
+        for k in 2..b.nodes.len() { give.push(b.nodes[k]); }
+        gives.push(give);
+        reads.push(r);
+        cost.push(b.channels.len());
+    }
+    for k in 0..net.keeps.len() {
+        let t = net.blocks.len() + k;
+        for j in 0..net.keeps[k].after.len() { users[net.keeps[k].after[j].node].push(t); }
+        let mut give: Vec<usize> = Vec::new();
+        give.push(net.keeps[k].node);
+        gives.push(give);
+        reads.push(0);
+        cost.push(0);
+    }
+    Plan { users, gives, reads, cost }
+}
+
+fn equal(a: &[usize], b: &[usize]) -> bool {
+    if a.len() != b.len() { return false; }
+    for k in 0..a.len() {
+        if a[k] != b[k] { return false; }
+    }
+    true
+}
+
+use controller::Card;
+use lane::{Clock, Sheet};
+use bridge::{Book, Cut};
+
+fn take_n(i: &mut Input, n: usize) -> Vec<usize> {
+    let mut result: Vec<usize> = Vec::new();
+    for _ in 0..n { result.push(i.next()); }
+    result
+}
+
+fn nodes(i: &mut Input) -> Vec<Node> {
+    let n = i.next();
+    let mut rows = Vec::new();
+    for _ in 0..n {
+        let var = i.next();
+        let lo = i.next();
+        let hi = i.next();
+        if var > 4294967295 { return Vec::new(); }
+        rows.push(Node { var: var as u32, lo, hi });
+    }
+    rows
+}
+
+struct Family {
+    net: Net,
+    plan: Plan,
+    book: Book,
+    common: Vec<Node>,
+    cards: Vec<Card>,
+}
+
+fn parse(i: &mut Input) -> Option<Family> {
+    if i.next() != 1725 { return None; }
+    let net = net(i);
+    let plan = plan(&net, 1725);
+    if !equal(&i.list(), &[1171,89,159,103,1297,1672,1156,539]) { return None; }
+    if !equal(&i.list(), &[268,451,1340,211,435,736,887,1493,230,148,1443,399,1237,349,672,195]) { return None; }
+    if !equal(&i.list(), &[1005,82,945,650,1393,175,1591,1349]) { return None; }
+    let registers = i.list();
+    let templates = i.list();
+    if templates.len() != 441600 { return None; }
+    let mut cards: Vec<Card> = Vec::new();
+    if i.next() != 190 { return None; }
+    let mut codes: Vec<usize> = Vec::new();
+    for k in 0..151 { codes.push(fixed::CODES[k]); }
+    for _ in 0..190 {
+        let byte = i.next();
+        let _variant = i.next();
+        if byte >= 256 { return None; }
+        let raw = nodes(i);
+        let q = i.next();
+        let care = i.next();
+        if !equal(&take_n(i,54), &fixed::START) { return None; }
+        let count = i.next();
+        if count < 1 || count > 6 { return None; }
+        let a1 = take_n(i,16);
+        if i.next() != 0 { return None; }
+        let d1 = take_n(i,8);
+        let mut later = Vec::new();
+        for _ in 1..count {
+            let addr = take_n(i,16);
+            let flag = i.next();
+            if flag > 1 { return None; }
+            let data = take_n(i,8);
+            later.push(Clock { addr, write: flag == 1, data });
+        }
+        let addr = take_n(i,16);
+        let operand = take_n(i,16);
+        let after = take_n(i,54);
+        let data = take_n(i,8);
+        if i.next() != 151 { return None; }
+        let mut guards = Vec::new();
+        for k in 0..151 {
+            if i.next() != codes[k] { return None; }
+            guards.push(i.next());
+        }
+        let exit = Cut { care, addr, operand, data, after, guards };
+        let mut cells = Vec::new();
+        for k in 0..1725 { cells.push(templates[byte * 1725 + k]); }
+        let t = Sheet { byte, q, cells, a1, d1, later, exit };
+        cards.push(Card { t, raw, ids: Vec::new(), row: Vec::new() });
+    }
+    let common = nodes(i);
+    if common.len() != 6060 { return None; }
+    if i.next() != 190 { return None; }
+    for k in 0..190 { cards[k].ids = i.list(); }
+    for k in 0..190 { cards[k].row = take_n(i, 202); }
+    if i.at != i.x.len() { return None; }
+    Some(Family { net, plan, book: Book { registers, templates, codes }, common, cards })
+}
+
+fn full(f: &Family) -> bool {
+    driver::check(&f.net, &f.plan, &f.book, &f.common, &f.cards)
+}
+
+
+#[unconfined]
+#[partial]
+fn main()
+{
+    let text = std::io::read_to_string(std::io::stdin()).unwrap();
+    let bytes = text.as_bytes();
+    let mut x: Vec<usize> = Vec::new();
+    let mut number: usize = 0;
+    let mut inside = false;
+    for &b in bytes {
+        if b >= b'0' && b <= b'9' { number = number * 10 + (b - b'0') as usize; inside = true; }
+        else if inside { x.push(number); number = 0; inside = false; }
+    }
+    if inside { x.push(number); }
+    let mut i = Input { x, at: 0 };
+    let family = match parse(&mut i) {
+        Some(value) => value,
+        None => { println!("input refused"); return; },
+    };
+    if full(&family) { println!("all paths accepted"); }
+    else { println!("all paths refused"); }
+}

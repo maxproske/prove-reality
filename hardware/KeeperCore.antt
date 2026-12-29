@@ -1,0 +1,79 @@
+-- Each argument below is a single settled site. No keeper,
+-- bus priority, external pin polarity or global reach assumption is used.
+from RattleGenerated.Prelude use
+  ℕ, List, [], true, false, eqb, refl, inl, inr, ◌≡◌, ◌∷◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  live, Settled, Joined, Walk, inside, escape, leak, singleton, enclosed, shut
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.InputPins use pair
+
+abbrev pub Site : Wire → Wire → ℕ → Type 0
+Site v w i = live (switches i).0 ≡ true → Settled switches v w i
+
+abbrev pub Dc : Wire → Wire → Type 0
+Dc v w = (i : ℕ) → pair i ≡ false → Site v w i
+
+pub pull-down : (v w : Wire) (i : ℕ) (xs : List ℕ) →
+  Dc v w → pair i ≡ false → live (switches i).0 ≡ true →
+  Walk switches w i 558 xs → w i ≡ false
+pull-down v w i xs dc here exists path =
+  elim (dc i here exists) [
+    inl down ↦ down.1
+  | inr other ↦ elim other [
+      inl up ↦ absurd (up.0 (xs,path))
+    | inr rest ↦ absurd (rest.0 (xs,path)) ] ]
+
+pub pull-up : (v w : Wire) (i m : ℕ) (xs s : List ℕ) →
+  Dc v w → pair i ≡ false → live (switches i).0 ≡ true →
+  (switches m).1 ≡ true → Walk switches w i m xs →
+  inside i s ≡ true → inside 558 s ≡ false → leak switches w s s ≡ false → w i ≡ true
+pull-up v w i m xs s dc allowed exists pull path here away closed =
+  elim (dc i allowed exists) [
+    inl down ↦
+      let bad = enclosed switches w s i 558 down.0.0 closed here down.0.1 in
+      absurd (grind_qf only (bad,away))
+  | inr other ↦ elim other [
+      inl up ↦ up.2
+    | inr rest ↦ absurd (rest.1 (m,(xs,path),pull)) ] ]
+
+-- A site may be one of the sixteen capture cells. Only use its
+-- own Settled proof when the enclosing predicate supplies it.
+pub isolated : (v w : Wire) (i : ℕ) →
+  Site v w i → live (switches i).0 ≡ true → (switches i).2 ≡ true →
+  (switches i).1 ≡ false → eqb 558 i ≡ false →
+  escape w [] (switches i).0 ≡ false → w i ≡ v i
+isolated v w i dc exists store bare internal closed =
+  let alone : (j : ℕ) → Joined switches w i j → i ≡ j = λ j walk.
+    singleton switches w i j walk.0 closed walk.1 in
+  elim (dc exists) [
+    inl down ↦ absurd (grind only (alone 558 down.0,internal))
+  | inr other ↦ elim other [
+      inl up ↦
+        let h = ap (λ z. (switches z).1) (alone up.1.0 up.1.1) ∙ up.1.2 in
+        absurd (grind_qf only (h,bare))
+    | inr rest ↦ rest.2 (v i) (λ j walk.
+        let same = sym (alone j walk) in (ap (λ z. (switches z).2) same ∙ store,ap v same)) ] ]
+
+-- The two clock phases cannot both be high. Only seven site
+-- instances are needed. The source 1171 may take either value.
+pub separate : (v w : Wire) → Dc v w → w 943 ≡ true → w 710 ≡ false
+separate v w d hi =
+  let a : w 358 ≡ false → w 1715 ≡ true = λ e.
+    pull-up v w 1715 1715 [] [ 1715 ] d refl refl refl refl refl refl (shut (shut e refl) refl) in
+  let b : w 1715 ≡ true → w 1399 ≡ false = λ e.
+    pull-down v w 1399 [ 558 ] d refl refl (e,refl) in
+  let c : w 1715 ≡ true → w 1399 ≡ false → w 1105 ≡ true = λ e f.
+    pull-up v w 1105 657 [ 657 ] [ 1105,657 ] d refl refl refl (e,refl) refl refl
+      (shut (shut f refl) refl) in
+  let h : w 1105 ≡ true → w 710 ≡ false = λ e.
+    pull-down v w 710 [ 558 ] d refl refl (e,refl) in
+  let p : w 358 ≡ true → w 1129 ≡ false = λ e.
+    pull-down v w 1129 [ 558 ] d refl refl (grind_qf only e,refl) in
+  let q : w 358 ≡ true → w 1129 ≡ false → w 1467 ≡ true = λ e f.
+    pull-up v w 1467 657 [ 657 ] [ 1467,657 ] d refl refl refl (e,refl) refl refl
+      (shut (shut refl (shut f refl)) refl) in
+  let r : w 1467 ≡ true → w 943 ≡ false = λ e.
+    pull-down v w 943 [ 558 ] d refl refl (e,refl) in
+  grind_qf only (hi,a,b,c,h,p,q,r)

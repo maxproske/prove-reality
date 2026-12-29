@@ -1,0 +1,109 @@
+-- Each data bit drives two input paths. Small differences in the two
+-- paths can leave their latches with different bits. The instruction
+-- input has no effect while 1077 grounds the mask and 943 is low.
+-- Inspect the actual three low samples and the re-opening edge.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, not, leb, cond, inl, inr,
+  ◌≡◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌⊎◌, ◌&&◌, ◌||◌
+from std.Path use ap, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+
+from Rattle.physical.specs.Lemmas.CpuConduction use inside
+from Rattle.dragster.crate.proofs.InputPins use decode
+from Rattle.dragster.crate.proofs.InputBank use channel, disabled, movement, skew, align
+
+abbrev pub masked : Wire → Bool
+masked w = not (w 943) && w 1077
+
+-- The controller, peripheral and timer inputs are allowed to
+-- vary, but cartridge and RAM reads and all writes are excluded.
+abbrev pub late : Pads → ℕ → ℕ → Bool
+late p r i =
+  let v = p i in let w = p (i + 1) in
+  leb (r + 103) i && v 421 && not (w 421) && v 89 && v 1156 &&
+  not (v 1237) && (not (v 1493) || v 148) &&
+  v 943 && not (w 943) && not (v 710) && v 1077 && disabled v &&
+  movement v w && (not (skew w) ||
+    (masked w && masked (p (i + 2)) && masked (p (i + 3)) && p (i + 4) 943))
+
+abbrev pub split : Pads → ℕ → ℕ → Bool
+split p r i = late p r i && skew (p (i + 1))
+
+abbrev pub mark : Pads → ℕ → ℕ → Bool
+mark p r i = split p r (i - 1) || split p r (i - 2) || split p r (i - 3)
+
+abbrev pub normal : Pads → ℕ → Pads
+normal p r i = cond (mark p r i) (align (p i)) (p i)
+
+pub agree : (p : Pads) (r i j : ℕ) → inside j decode ≡ false → normal p r i j ≡ p i j
+agree p r i j diff =
+  let choose : (bit : Bool) → cond bit (align (p i)) (p i) j ≡ p i j = λ bit.
+    let sides : (bit ≡ true) ⊎ (bit ≡ false) = grind_qf in
+    elim sides [
+      inl yes-edge ↦ ap (λ b. cond b (align (p i)) (p i) j) yes-edge ∙
+        ap (λ b. cond b (p i (channel j)) (p i j)) diff
+    | inr quiet ↦ ap (λ b. cond b (align (p i)) (p i) j) quiet ] in
+  choose (mark p r i)
+
+pub clear : (p : Pads) (r i : ℕ) → mark p r i ≡ false → normal p r i ≡ p i
+clear p r i h = ap (λ b. cond b (align (p i)) (p i)) h
+
+pub set : (p : Pads) (r i : ℕ) → mark p r i ≡ true → normal p r i ≡ align (p i)
+set p r i h = ap (λ b. cond b (align (p i)) (p i)) h
+
+pub active : (p : Pads) (r i : ℕ) → split p r i ≡ true → r + 103 ≤ i
+active p r i hit =
+  let large : leb (r + 103) i ≡ true = grind_qf only hit in
+  grind only large
+
+pub begins : (p : Pads) (r i : ℕ) → split p r i ≡ true → mark p r (i + 1) ≡ true
+begins p r i hit =
+  let same : i + 1 - 1 ≡ i = omega in
+  let flag = ap (split p r) same ∙ hit in grind_qf only flag
+
+pub phase : (p : Pads) (r i : ℕ) → mark p r i ≡ true →
+  (r + 104 ≤ i) × (masked (p i) ≡ true) ×
+  ((mark p r (i + 1) ≡ true) ⊎ (p (i + 1) 943 ≡ true))
+phase p r i flag =
+  let a = i - 1 in let b = i - 2 in let c = i - 3 in
+  let cases : (split p r a ≡ true) ⊎ ((split p r b ≡ true) ⊎ (split p r c ≡ true)) =
+    grind_qf only flag in
+  elim cases [
+    inl first ↦
+      let ge = active p r a first in
+      let eq : i ≡ a + 1 = omega only ge in
+      let next : i + 1 - 2 ≡ a = omega only ge in
+      let bit = ap (split p r) next ∙ first in
+      (omega only ge,ap (λ j. masked (p j)) eq ∙ grind_qf only first,inl (grind_qf only bit))
+  | inr later ↦ elim later [
+    inl second ↦
+      let ge = active p r b second in
+      let eq : i ≡ b + 2 = omega only ge in
+      let next : i + 1 - 3 ≡ b = omega only ge in
+      let bit = ap (split p r) next ∙ second in
+      (omega only ge,ap (λ j. masked (p j)) eq ∙ grind_qf only second,inl (grind_qf only bit))
+  | inr third ↦
+      let ge = active p r c third in
+      let eq : i ≡ c + 3 = omega only ge in
+      let next : i + 1 ≡ c + 4 = omega only ge in
+      (omega only ge,ap (λ j. masked (p j)) eq ∙ grind_qf only third,
+        inr (ap (λ j. p j 943) next ∙ grind_qf only third)) ] ]
+
+pub initial : (p : Pads) (r i : ℕ) → i < r + 104 → normal p r i ≡ p i
+initial p r i lt =
+  let cases : (mark p r i ≡ true) ⊎ (mark p r i ≡ false) = grind_qf in
+  elim cases [
+    inl flag ↦ absurd (omega only (lt,(phase p r i flag).0))
+  | inr none ↦ clear p r i none ]
+
+pub source : (p : Pads) (r i : ℕ) → mark p r i ≡ false → mark p r (i + 1) ≡ true →
+  split p r i ≡ true
+source p r i prev now =
+  let e1 : i + 1 - 1 ≡ i = omega in
+  let e2 : i + 1 - 2 ≡ i - 1 = omega in
+  let e3 : i + 1 - 3 ≡ i - 2 = omega in
+  let a = ap (split p r) e1 in
+  let b = ap (split p r) e2 in
+  let c = ap (split p r) e3 in
+  grind_qf only (a,b,c,prev,now)

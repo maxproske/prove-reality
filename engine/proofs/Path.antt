@@ -1,0 +1,225 @@
+-- Chains of samples.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, [], cond, eqb, true, false, length, not, refl, inl, inr, ℕ,
+    ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌&&◌, ◌||◌, ◌∷◌, ◌++◌, ◌≡◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or, get_elem?, get_or-append, get_or-append_right, get_or-eq_default, lengths
+from Rattle.engine.types use Node, net-Net, settle-Pair, path-Bind, path-Step
+from Rattle.engine.specs use Env, neg, den, In, Ext, Table, Both, Either
+from Rattle.engine.specs.Law use Wire, Chip
+from Rattle.engine.specs.Settle use any, pair, Covers, Allows, Pairs, Meets, Follows
+from Rattle.engine.specs.Path use Binds, Steps, Bound, Blank, Drives, Shows, After, Obeyed, Shown, Runs, LiveTo, Live
+from Rattle.engine.crate.proofs.Table use neg-den, neg-half, zero-den, ext-trans, ext-refl
+from Rattle.engine.crate.proofs.Spread use pairs-ext
+from Rattle.engine.crate.proofs.Meet use covers-ext
+
+pub blank-none : (w : List settle-Pair) (care : ℕ) → w ≡ [] → Blank w care
+blank-none w care h n = inr (ap (λ l. pair l n) h)
+
+pub blank-push : (w : List settle-Pair) (care : ℕ) → Blank w care → Blank (w ++ [ record { zero = care; one = care } ]) care
+blank-push w care h n =
+  let p : settle-Pair = record { zero = care; one = care } in
+  let cases : (n < length w) ⊎ ((n ≡ length w) ⊎ (length w + 1 ≤ n)) = omega in
+  elim cases [
+    inl lt ↦ subst (λ q. (q ≡ p) ⊎ (q ≡ any)) (sym (get_or-append w [ p ] any n lt)) (h n)
+  | inr more ↦ elim more [
+      inl at ↦ inl (get_or-append_right w [ p ] any n (omega at) ∙
+        ap (λ i. get_or [ p ] i any) (let z : n - length w ≡ 0 = omega at in z))
+    | inr far ↦ inr (get_or-eq_default (w ++ [ p ]) any
+        (let l : length (w ++ [ p ]) ≡ length w + 1 = grind (lengths) in omega (l,far))) ] ]
+
+pub blank-covers : (env : Env) (t : List Node) (w : List settle-Pair) (care : ℕ) (y : Wire) → Table t → Blank w care →
+  den env t care ≡ true → Covers env t w y
+blank-covers env t w care y ht h on n = elim (h n) [
+    inl e ↦ subst (λ q. den env t (cond (y n) q.one q.zero) ≡ true) (sym e) (both (y n) care on)
+  | inr e ↦ subst (λ q. den env t (cond (y n) q.one q.zero) ≡ true) (sym e) (both (y n) 1 (zero-den env t ht).1) ]
+  where
+    both : (b : Bool) (r : ℕ) → den env t r ≡ true → den env t (cond b r r) ≡ true
+    both true r k = k
+    both false r k = k
+
+pub blank-pairs : (t : List Node) (w : List settle-Pair) (care : ℕ) → Table t → In t care → Blank w care → Pairs t w
+blank-pairs t w care ht hc h n = elim (h n) [
+    inl e ↦ subst (λ q. In t q.zero × In t q.one) (sym e) (hc,hc)
+  | inr e ↦ let one : In t 1 = omega (zero-den (λ n. false) t ht).2 in
+      subst (λ q. In t q.zero × In t q.one) (sym e) (one,one) ]
+
+pub binds-ext : (t u : List Node) (bs : List path-Bind) → Ext t u → Binds t bs → Binds u bs
+binds-ext t u bs e h k b is = omega (e.0,h k b is)
+
+pub steps-ext : (t u : List Node) (ss : List path-Step) → Ext t u → Steps t ss → Steps u ss
+steps-ext t u ss e h k s is = (binds-ext t u s.given e (h k s is).0,binds-ext t u s.asks e (h k s is).1)
+
+pub bound-ext : (env : Env) (t u : List Node) (bs : List path-Bind) (n : ℕ) (y : Wire) → Ext t u → Binds t bs →
+  Bound env t bs n y → Bound env u bs n y
+bound-ext env t u bs n y e hb h k b lt is = h k b lt is ∙ sym (e.1 b.to (hb k b is) env)
+
+pub bound-back : (env : Env) (t u : List Node) (bs : List path-Bind) (n : ℕ) (y : Wire) → Ext t u → Binds t bs →
+  Bound env u bs n y → Bound env t bs n y
+bound-back env t u bs n y e hb h k b lt is = h k b lt is ∙ e.1 b.to (hb k b is) env
+
+-- One more pin.
+pub drives-start : (t : List Node) (w : List settle-Pair) (bs : List path-Bind) → Drives t t w w bs 0
+drives-start t w bs env y c h = c
+
+pub drives-next : (t0 t u : List Node) (w0 w w2 : List settle-Pair) (bs : List path-Bind) (n : ℕ) (b : path-Bind) → Ext t0 t →
+  Binds t0 bs → get_elem? bs n ≡ Some b → Drives t0 t w0 w bs n → Meets t u w w2 b.node (record { zero = neg b.to; one = b.to }) →
+  Drives t0 u w0 w2 bs (n + 1)
+drives-next t0 t u w0 w w2 bs n b e hb is h m env y c g =
+  let old = h env y c (λ k q lt at. g k q (omega lt) at) in
+  let here : y b.node ≡ den env t b.to = g n b omega is ∙ sym (e.1 b.to (hb n b is) env) in
+  m env y old (pick (y b.node) here)
+  where
+    pick : (l : Bool) → l ≡ den env t b.to → den env t (cond l b.to (neg b.to)) ≡ true
+    pick true h = sym h
+    pick false h = neg-den env t b.to ∙ ap not (sym h)
+
+pub shows-start : (t : List Node) (w : List settle-Pair) (bs : List path-Bind) → Shows t w bs 0
+shows-start t w bs env y c k b lt is = absurd omega
+
+pub shows-ext : (t u : List Node) (w : List settle-Pair) (bs : List path-Bind) (n : ℕ) → Ext t u → Pairs t w → Binds t bs →
+  Shows t w bs n → Shows u w bs n
+shows-ext t u w bs n e pw hb h env y c = bound-ext env t u bs n y e hb (h env y back)
+  where
+    pick : (k : ℕ) (b : Bool) → den env u (cond b (pair w k).one (pair w k).zero) ≡ true →
+      den env t (cond b (pair w k).one (pair w k).zero) ≡ true
+    pick k true g = sym (e.1 (pair w k).one (pw k).1 env) ∙ g
+    pick k false g = sym (e.1 (pair w k).zero (pw k).0 env) ∙ g
+    back : Covers env t w y
+    back k = pick k (y k) (c k)
+
+pub shows-next : (u : List Node) (w : List settle-Pair) (bs : List path-Bind) (n p q : ℕ) (b : path-Bind) → Table u →
+  get_elem? bs n ≡ Some b → Both u p b.to (pair w b.node).zero → Both u q (neg b.to) (pair w b.node).one →
+  p ≡ 0 → q ≡ 0 → Shows u w bs n → Shows u w bs (n + 1)
+shows-next u w bs n p q b ht is hp hq zp zq h env y c k b2 lt at =
+  let cases : (k < n) ⊎ (k ≡ n) = omega in
+  elim cases [
+    inl less ↦ h env y c k b2 less at
+  | inr now ↦
+      let same : b2 ≡ b = grind only (at,is,now) in
+      let z = (zero-den env u ht).0 in
+      let ep : den env u b.to && den env u (pair w b.node).zero ≡ false = sym (hp env) ∙ ap (den env u) zp ∙ z in
+      let eq : not (den env u b.to) && den env u (pair w b.node).one ≡ false =
+        ap (λ r. r && den env u (pair w b.node).one) (sym (neg-den env u b.to)) ∙ sym (hq env) ∙ ap (den env u) zq ∙ z in
+      ap (λ r. y r.node) same ∙ pick (y b.node) (c b.node) ep eq ∙ ap (λ r. den env u r.to) (sym same) ]
+  where
+    pick : (l : Bool) → den env u (cond l (pair w b.node).one (pair w b.node).zero) ≡ true →
+      den env u b.to && den env u (pair w b.node).zero ≡ false →
+      not (den env u b.to) && den env u (pair w b.node).one ≡ false → l ≡ den env u b.to
+    pick true g ep eq = grind only (g,eq)
+    pick false g ep eq = grind only (g,ep)
+
+pub after : (t0 t u : List Node) (net : net-Net) (care : ℕ) (v w0 w w2 : List settle-Pair) (bs : List path-Bind) → Table t0 →
+  Ext t0 t → Pairs t0 v → Blank w0 care → Drives t0 t w0 w bs (length bs) → Follows t u v w w2 (Chip net) →
+  After t0 u net care v bs w2
+after t0 t u net care v w0 w w2 bs ht e pv hb hd hf env x y on cv g law =
+  hf env x y (covers-ext env t0 t v x e pv cv) (hd env y (blank-covers env t0 w0 care y ht hb on) g) law
+
+pub runs-start : (t : List Node) (net : net-Net) (care : ℕ) (v : List settle-Pair) (ss : List path-Step) → Runs t t net care v v ss 0
+runs-start t net care v ss env h on c g = (λ k s lt is. absurd omega,c)
+
+pub runs-next : (t0 t t1 u : List Node) (net : net-Net) (care : ℕ) (v0 v w : List settle-Pair) (ss : List path-Step) (n : ℕ) (s : path-Step) →
+  Ext t0 t → Ext t t1 → Ext t1 u → In t0 care → Steps t0 ss → get_elem? ss n ≡ Some s → Pairs t1 w → Runs t0 t net care v0 v ss n →
+  After t t1 net care v s.given w → Shows u w s.asks (length s.asks) → Runs t0 u net care v0 w ss (n + 1)
+runs-next t0 t t1 u net care v0 v w ss n s e e1 e2 hc hs is pw r a c env h on cv g =
+  let old = r env h on cv (λ k q lt at. g k q (omega lt) at) in
+  let now = g n s omega is in
+  let hb = hs n s is in
+  let new = a env (h n) (h (n + 1)) (e.1 care hc env ∙ on) old.1
+    (bound-ext env t0 t s.given (length s.given) (h (n + 1)) e hb.0 now.1) now.0 in
+  let new2 = covers-ext env t1 u w (h (n + 1)) e2 pw new in
+  let eu = ext-trans t0 t u e (ext-trans t t1 u e1 e2) in
+  ((λ k q lt at.
+     let cases : (k < n) ⊎ (k ≡ n) = omega in
+     elim cases [
+       inl less ↦ old.0 k q less at
+     | inr last ↦
+         let same : q ≡ s = grind only (at,is,last) in
+         subst (λ z. Bound env t0 z.asks (length z.asks) (h (k + 1))) (sym same)
+           (subst (λ z. Bound env t0 s.asks (length s.asks) (h (z + 1))) (sym last)
+             (bound-back env t0 u s.asks (length s.asks) (h (n + 1)) eu hb.1 (c env (h (n + 1)) new2))) ]),new2)
+
+-- advance: one sample at a time, and after each a look at every node.
+
+pub live-start : (t : List Node) (care : ℕ) (w : List settle-Pair) → LiveTo t care w 0
+live-start t care w env k lt on = absurd omega
+
+-- One more node: e is zero or one, and care never meets its negation.
+pub live-next : (t0 t t1 u : List Node) (care : ℕ) (w : List settle-Pair) (n e r : ℕ) → Table u →
+  Ext t0 t → Ext t t1 → Ext t1 u → In t0 care → Pairs t0 w → In t1 e →
+  Either t1 e (pair w n).zero (pair w n).one → Both u r care (neg e) → r ≡ 0 →
+  LiveTo t care w n → LiveTo u care w (n + 1)
+live-next t0 t t1 u care w n e r ht e0 e1 e2 hc pw he is hb z h env k lt on =
+  let eu = ext-trans t t1 u e1 e2 in
+  let p0 = pairs-ext t0 t w e0 pw in
+  let p1 = pairs-ext t t1 w e1 p0 in
+  let cases : (k < n) ⊎ (k ≡ n) = omega in
+  elim cases [
+    inl less ↦
+      let c : den env t care ≡ true = sym (eu.1 care (omega (e0.0,hc)) env) ∙ on in
+      ap (λ b. b || den env u (pair w k).one) (eu.1 (pair w k).zero (p0 k).0 env) ∙
+      ap (λ b. den env t (pair w k).zero || b) (eu.1 (pair w k).one (p0 k).1 env) ∙ h env k less c
+  | inr here ↦
+      let none : den env u care && den env u (neg e) ≡ false = sym (hb env) ∙ ap (den env u) z ∙ (zero-den env u ht).0 in
+      let some : den env u e ≡ true = grind only (none,on,neg-den env u e) in
+      let both : den env u (pair w n).zero || den env u (pair w n).one ≡ true =
+        ap (λ b. b || den env u (pair w n).one) (e2.1 (pair w n).zero (p1 n).0 env) ∙
+        ap (λ b. den env t1 (pair w n).zero || b) (e2.1 (pair w n).one (p1 n).1 env) ∙
+        sym (is env) ∙ sym (e2.1 e he env) ∙ some in
+      subst (λ i. den env u (pair w i).zero || den env u (pair w i).one ≡ true) (sym here) both ]
+
+-- Past the end of the list every pair is `any`.
+pub live-all : (t : List Node) (care : ℕ) (w : List settle-Pair) (n : ℕ) → Table t → length w ≤ n →
+  LiveTo t care w n → Live t care w
+live-all t care w n ht le h env k on =
+  let cases : (k < n) ⊎ (length w ≤ k) = omega in
+  elim cases [
+    inl less ↦ h env k less on
+  | inr far ↦
+      let e : pair w k ≡ any = get_or-eq_default w any far in
+      subst (λ q. den env t q.zero || den env t q.one ≡ true) (sym e)
+        (ap (λ b. b || den env t 1) (zero-den env t ht).1) ]
+
+pub live-ext : (t u : List Node) (care : ℕ) (w : List settle-Pair) → Ext t u → In t care → Pairs t w →
+  Live t care w → Live u care w
+live-ext t u care w e hc pw h env k on =
+  ap (λ b. b || den env u (pair w k).one) (e.1 (pair w k).zero (pw k).0 env) ∙
+  ap (λ b. den env t (pair w k).zero || b) (e.1 (pair w k).one (pw k).1 env) ∙
+  h env k (sym (e.1 care hc env) ∙ on)
+
+-- What Live is for: where care holds, the cover has a sample.
+pub live-covers : (env : Env) (t : List Node) (care : ℕ) (w : List settle-Pair) → Live t care w →
+  den env t care ≡ true → (y : Wire) × Covers env t w y
+live-covers env t care w h on =
+  (λ n. den env t (pair w n).one,
+   λ n. pick (den env t (pair w n).one) (den env t (pair w n).zero) (pair w n).one (pair w n).zero refl refl (h env n on))
+  where
+    pick : (o z : Bool) (a b : ℕ) → den env t a ≡ o → den env t b ≡ z → z || o ≡ true →
+      den env t (cond o a b) ≡ true
+    pick true z a b ea eb g = ea
+    pick false true a b ea eb g = eb
+    pick false false a b ea eb g = absurd (grind only (g))
+
+-- A run still ends in a table that grew afterwards.
+pub runs-grown : (t u x : List Node) (net : net-Net) (care : ℕ) (v w : List settle-Pair) (ss : List path-Step) (n : ℕ) →
+  Ext u x → Pairs u w → Runs t u net care v w ss n → Runs t x net care v w ss n
+runs-grown t u x net care v w ss n e p runs env h on c ob =
+  let r = runs env h on c ob in
+  (r.0,covers-ext env u x w (h n) e p r.1)
+
+-- All of advance's loop for one sample: t0 at the call, t before the
+-- sample, t1 after it, u after its asks were confirmed, x after the
+-- look at every node.
+pub advance-next : (t0 t t1 u x : List Node) (net : net-Net) (care : ℕ) (v0 v w : List settle-Pair) (ss : List path-Step)
+  (n : ℕ) (s : path-Step) → Ext t0 t → Ext t t1 → Ext t1 u → Ext u x → In t0 care → Steps t0 ss →
+  get_elem? ss n ≡ Some s → Pairs t1 w → Runs t0 t net care v0 v ss n → After t t1 net care v s.given w →
+  Shows u w s.asks (length s.asks) → Live x care w →
+  Ext t0 x × Pairs x w × Runs t0 x net care v0 w ss (n + 1) × (0 < n + 1 → Live x care w)
+advance-next t0 t t1 u x net care v0 v w ss n s e e1 e2 e3 hc hs is pw r a c l =
+  let pu = pairs-ext t1 u w e2 pw in
+  (ext-trans t0 t x e (ext-trans t t1 x e1 (ext-trans t1 u x e2 e3)),
+   pairs-ext u x w e3 pu,
+   runs-grown t0 u x net care v0 w ss (n + 1) e3 pu
+     (runs-next t0 t t1 u net care v0 v w ss n s e e1 e2 hc hs is pw r a c),
+   λ lt. l)

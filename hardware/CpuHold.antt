@@ -1,0 +1,152 @@
+-- The same CPU switch law spans the first PH0 group, every held reset
+-- cycle, both vector reads and the entry code. Only RES is external here.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, not, [], refl, ◌∷◌, ◌≡◌, ◌||◌, ◌&&◌,
+  ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from std.Path use ap, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.CpuConduction use Chip, high, low, pass, shut, isolated
+from Rattle.dragster.crate.proofs.CpuSilicon use switches
+from Rattle.dragster.crate.proofs.ResetSteps use Step, ResetCircuit
+from Rattle.dragster.crate.proofs.FirstPower use First, Charge
+from Rattle.dragster.crate.proofs.CpuStages use Timing
+from Rattle.dragster.crate.proofs.FreeClock use skip
+from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.Ready use Core, level
+from Rattle.dragster.crate.proofs.ResetHold use Prefix, Cell
+
+abbrev pub Power : (ℕ → Wire) → ℕ → Type 0
+Power p m = First p × ((i : ℕ) → 6 * suc (suc m) + 2 ≤ i →
+  Step (i + 1 - 6 * suc (suc m)) (p i) (p (i + 1)))
+
+abbrev pub Asserted : (ℕ → Wire) → ℕ → Type 0
+Asserted p m = (i : ℕ) → 0 < i → i ≤ 27 + 6 * m → p i 159 ≡ false
+
+pub window : (p : ℕ → Wire) (m : ℕ) → Power p m → ResetCircuit (skip p (suc (suc m)))
+window p m h i bound =
+  let cap : 2 ≤ i = grind only bound in
+  let k = 6 * suc (suc m) + i in
+  subst (Step (i + 1) (p k)) (ap p omega)
+    (subst (λ t. Step t (p k) (p (k + 1))) omega (h.1 k (omega only cap)))
+
+invert : (x : Bool) {y : Bool} → (x ≡ true → y ≡ false) →
+  (x ≡ false → y ≡ true) → y ≡ not x
+invert false lo hi = hi refl
+invert true lo hi = lo refl
+
+pub input : (u v : Wire) → Chip switches u v → v 312 ≡ not (v 159)
+input u v h =
+  invert (v 159)
+    (λ on. low switches u v 312 [ 558 ] h refl (on,refl))
+    (λ off. high switches u v 312 312 [] [ 312 ] h refl refl refl refl refl (shut (shut off refl) refl))
+
+pull : (u v : Wire) → Chip switches u v → v 159 ≡ false → v 943 ≡ true →
+  v 854 ≡ not (v 975 || v 312 && v 943)
+pull u v h pin phase =
+  let gate : v 312 ≡ true = input u v h ∙ ap not pin in
+  low switches u v 854 [ 742, 558 ] h refl (gate,(phase,refl)) ∙
+    grind_qf only (gate,phase)
+
+pub feedback : (u v : Wire) → Chip switches u v → v 159 ≡ false → v 975 ≡ not (v 854)
+feedback u v h pin =
+  let gate : v 312 ≡ true = input u v h ∙ ap not pin in
+  let off = low switches u v 995 [ 558 ] h refl (gate,refl) in
+  invert (v 854)
+    (λ on. low switches u v 975 [ 558 ] h refl (on,refl))
+    (λ no. high switches u v 975 975 [] [ 975 ] h refl refl refl refl refl
+      (shut (shut no (shut off refl)) refl))
+
+keep : (u v : Wire) → Charge u v → u 975 ≡ not (u 854) →
+  v 943 ≡ false → v 854 ≡ u 854
+keep u v h old off =
+  let lo : u 854 ≡ false → v 854 ≡ false =
+    λ e. h.3.0 e (old ∙ ap not e,refl) (off,refl) in
+  let hi : u 854 ≡ true → v 854 ≡ true =
+    λ e. h.3.1.0 e (old ∙ ap not e,refl) (off,refl) in
+  grind_qf only (lo,hi)
+
+-- When 943 conducts, the only other incident paths at 67 terminate
+-- at the two floating taps 449 and 1036.
+buffer : (u v : Wire) → Chip switches u v → v 67 ≡ not (v 1395 || v 1395)
+buffer u v h =
+  let k : v 67 ≡ not (v 1395) = invert (v 1395)
+    (λ on. low switches u v 67 [ 558 ] h refl (on,refl))
+    (λ off. high switches u v 67 67 [] [ 67, 449, 1036 ] h refl refl refl refl refl
+      (shut (shut refl (shut refl (shut off refl))) refl)) in
+  grind_qf only k
+
+pub mask : (u v : Wire) → Chip switches u v → v 717 ≡ not (v 1036 || v 1132)
+mask u v h =
+  invert (v 1036 || v 1132)
+    (λ on. low switches u v 717 [ 558 ] h refl (on,refl))
+    (λ off. high switches u v 717 717 [] [ 717 ] h refl refl refl refl refl
+      (grind_qf only off))
+
+pub inhibit : (u v : Wire) → Chip switches u v → v 926 ≡ not (v 717)
+inhibit u v h =
+  invert (v 717)
+    (λ on. low switches u v 926 [ 558 ] h refl (on,refl))
+    (λ off. high switches u v 926 926 [] [ 926 ] h refl refl refl refl refl
+      (shut (shut off refl) refl))
+
+drive : (u v : Wire) → Chip switches u v → Core v →
+  v 710 ≡ true → v 402 ≡ level v 402
+drive u v h core on =
+  pass switches u v 402 187 187 [] h refl refl on on refl refl ∙
+    grind_qf only (on,core.14)
+
+cell : (u v : Wire) → Chip switches v v → Charge u v → Core v → v 558 ≡ false →
+  v 159 ≡ false → u 975 ≡ not (u 854) → Cell u v
+cell u v h charge core g pin old = record {
+  core = core;
+  ground = g;
+  input = input v v h;
+  pull = pull v v h pin;
+  keep854 = keep u v charge old;
+  pass1395 = λ on. pass switches v v 1395 854 854 [] h refl refl on on refl refl;
+  keep1395 = λ off. charge.0 (shut off refl);
+  invert = buffer v v h;
+  pass1036 = λ on. pass switches v v 1036 67 67 [] h refl refl on on refl refl;
+  keep1036 = λ off. charge.1 (shut off refl);
+  mask = mask v v h;
+  inhibit = inhibit v v h;
+  drive = drive v v h core;
+  keep402 = λ off. charge.2 (shut off refl);
+}
+
+-- No phase or full-cycle alignment is needed while RES remains low.
+pub prefix : (s p : ℕ → Wire) (n : ℕ) → Cable s p → First p →
+  ((i : ℕ) → 0 < i → i ≤ n → p i 159 ≡ false) → Prefix p n
+prefix s p n wire h reset i pos le =
+  let v = p i in let u = p (i - 1) in let dc = (h i).0 in
+  let pin = reset i pos le in let core = (wire i).0 in
+  (pin,core.0,core.1,input v v dc,pull v v dc pin,
+   λ later. cell u v dc ((h i).1 (omega only later) pin) core.0 core.1 pin
+     (feedback u u (h (i - 1)).0 (reset (i - 1) (omega only later) (omega only le))))
+
+pub pins : (s p : ℕ → Wire) (m : ℕ) → Cable s p → First p → Asserted p m →
+  Prefix p (27 + 6 * m)
+pins s p m = prefix s p (27 + 6 * m)
+
+-- The last low sample captures the R/W direction at 402. Its sole
+-- gate stays off at all three following samples.
+pub direction : (b c : ℕ → Wire) → Cable b c → Timing c → ResetCircuit c →
+  (i : ℕ) → i < 9 → let k = 6 * i in
+  (c (k + 6) 710 ≡ true → c (k + 6) 402 ≡ level (c (k + 6)) 402) ×
+  (c (k + 9) 402 ≡ c (k + 6) 402)
+direction b c wire clock h i lt =
+  let k = 6 * i in let old = clock i in
+  let step : (j l : ℕ) → 5 ≤ j → j ≤ 8 → j + 1 ≡ l →
+      Step (k + j + 1) (c (k + j)) (c (k + l)) =
+    λ j l lo hi eq. subst (Step (k + j + 1) (c (k + j))) (ap c (omega only eq))
+      (h (k + j) (grind only (lo,hi,lt))) in
+  let closed : (j l : ℕ) → 5 ≤ j → j ≤ 8 → j + 1 ≡ l →
+      c (k + l) 710 ≡ false → c (k + l) 402 ≡ c (k + j) 402 =
+    λ j l lo hi eq off. (step j l lo hi eq).1 402 refl refl refl refl refl (shut off refl) in
+  let phase : c (k + 9) 710 ≡ false =
+    ap (λ j. c j 710) omega ∙ (clock (i + 1)).1 in
+  (drive (c (k + 6)) (c (k + 6)) (step 5 6 omega omega omega).0 (wire (k + 6)).0.0,
+   closed 8 9 omega omega omega phase ∙
+   closed 7 8 omega omega omega old.11 ∙
+   closed 6 7 omega omega omega old.9)

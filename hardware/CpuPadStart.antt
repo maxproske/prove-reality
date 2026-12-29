@@ -1,0 +1,74 @@
+-- The initial divider search and either reset schedule have the
+-- same eight independent input bits as the caller at every read.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, leb, ltb, cond, refl, inl, inr, ◌≡◌, ◌+◌, ◌-◌
+from std.Path use subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+from Rattle.dragster.crate.proofs.TiaPins use feed
+from Rattle.dragster.crate.proofs.CpuStream use buffer
+from Rattle.dragster.crate.proofs.CpuPrefix use step, free
+from Rattle.dragster.crate.proofs.CpuPilot use pilot, drive, last
+from Rattle.dragster.crate.proofs.CpuBoot use Init, begin
+from Rattle.dragster.crate.proofs.CpuRise use boot, moment, choice, edge
+from Rattle.dragster.crate.proofs.CpuExtend use Rule, settle, pins, advance
+from Rattle.dragster.crate.proofs.CpuSupply use run, reset, start
+from Rattle.dragster.crate.proofs.CpuPrime use run as backup, init, adjust
+from Rattle.dragster.crate.proofs.CpuPadSource use
+  Read, step as read, feed as inputs, adjust as same
+from Rattle.dragster.crate.proofs.CpuPadSettle use Source, through
+
+abbrev pub Reads : Pads → Pads → Type 0
+Reads x p = (k : ℕ) → Source (x k) (p k)
+
+abbrev pub Valid : Rule → Type 0
+Valid f = (k : ℕ) (a : Pads) (u : Wire) → u 1171 ≡ true → Read u (settle u (f k a u))
+
+select : (x : Wire) (b : Bool) (v w : Wire) →
+  Source x v → Source x w → Source x (cond b v w)
+select x b v w first second =
+  elim (either b) [
+    inl on ↦ subst (Source x) (sym (taken b v w on)) first
+  | inr off ↦ subst (Source x) (sym (skipped b v w off)) second ]
+
+pub startup : (b x a : Pads) (r t k : ℕ) (rise : Bool) (z : Wire) →
+  let u = feed b a r k (x k) in Source (x k) (step rise t k (a (k - 1)) u z)
+startup b x a r t k rise z =
+  let v = a (k - 1) in let u = feed b a r k (x k) in
+  through (x k) u (step rise t k v u z) (inputs b a r k (x k))
+    (λ hi. read rise t k v u z (sym (free rise t k v u z 1171 refl) ∙ hi))
+
+pub initial : (b x : Pads) → Reads x (pilot b x)
+initial b x k =
+  let a = buffer (drive b x) k in
+  startup b x a (k + 1) (k + 26) k false (feed b a (k + 1) k (x k))
+
+pub trial : (b x : Pads) (n r t : ℕ) (rise : ℕ → Bool) (choose : Init) (k : ℕ) (a : Pads) →
+  Source (x k) (begin b x n r t rise choose k a)
+trial b x n r t rise choose k a =
+  let u = feed b a r k (x k) in let z = choose k u in
+  select (x k) (leb k n) (pilot b x k) (step (rise k) t k (a (k - 1)) u z)
+    (initial b x k) (startup b x a r t k (rise k) z)
+
+pub prefix : (b x : Pads) (delay : ℕ) (choose : Init) → Reads x (boot b x delay choose)
+prefix b x delay choose k =
+  let n = last b (pilot b x) in let r = reset b x delay in
+  let y = choice b x n r choose in let t = moment r y in let rise = edge r y in
+  trial b x n r t rise choose k (buffer (begin b x n r t rise choose) k)
+
+pub execute : (b x : Pads) (delay : ℕ) (choose : Init) (f : Rule) →
+  Valid f → Reads x (run b x delay choose f)
+execute b x delay choose f valid k =
+  let c = boot b x delay choose in let r = reset b x delay in
+  let m = start b x delay choose + 36 in let a = buffer (advance b x c r m f) k in
+  let u = feed b a r k (x k) in let w = f k a u in
+  select (x k) (ltb k m) (c k) (settle u w) (prefix b x delay choose k)
+    (through (x k) u (settle u w) (inputs b a r k (x k))
+      (λ hi. valid k a u (sym (pins u w 1171 refl) ∙ hi)))
+
+pub prime : (b x : Pads) (delay : ℕ) (f : Rule) →
+  Valid f → Reads x (backup b x delay f)
+prime b x delay f valid k =
+  through (x k) (adjust x k) (backup b x delay f k)
+    (same x k) (execute b (adjust x) delay init f valid k)

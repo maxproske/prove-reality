@@ -1,0 +1,189 @@
+-- Only the storage sites carry a previous sample. A reciprocal pair
+-- needs one rule per rising terminal. The falling partner follows from
+-- the cross-coupled discharges, including the old sample's own DC law.
+from Prim.Native.Nat use zero
+from RattleGenerated.Prelude use ℕ, Bool, [], ◌∷◌, true, false, not,
+  eqb, leb, cond, ◌&&◌, ◌≡◌, ◌⊎◌, inl, inr, refl, ⊤, ◌-◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.TiaNetwork use
+  Cell, terminal, rail, pulled, driver, plate, loop, pair, Routes, charged,
+  device, apply, Chip, interlock
+from Rattle.dragster.crate.proofs.TiaCircuit use DC
+from Rattle.dragster.crate.proofs.TiaTopology use verified, correct, topology
+from Rattle.dragster.crate.proofs.TiaLevels use
+  Holds, static, from-levels, to-levels
+from Rattle.dragster.crate.proofs.TiaFeedback use
+  set, other, raw, trim, unique, masked, sample
+
+pub data Role : Type 0 where
+  free : Role
+  isolated : ℕ → (Wire → Wire → Bool) → Role
+  returning : ℕ → ℕ → Role
+  reciprocal : ℕ → (Wire → Wire → Bool) → Role
+
+abbrev pub retain : Wire → Wire → ℕ → Role → Type 0
+retain u v n free = ⊤
+retain u v n (isolated g stable) = v g ≡ false → stable u v ≡ true → v n ≡ u n
+retain u v n (returning k g) = v g ≡ true → other v n k ≡ false → v n ≡ u n
+retain u v n (reciprocal m guard) =
+  v n ≡ true → guard u v ≡ true → other v m n ≡ false → u n ≡ true
+
+abbrev pub State : (ℕ → Role) → Pads → Type 0
+State role b = (t : ℕ) → DC (b t) ×
+  ((n : ℕ) → retain (b (t - 1)) (b t) n (role n))
+
+-- Both orientations use exactly the same guard. Keep every old
+-- history, even if a pair had no high side before it was released.
+abbrev pub release : ℕ → Role → Role
+release n free = free
+release n (isolated g test) = isolated g test
+release n (returning k g) = returning k g
+release n (reciprocal m test) =
+  reciprocal m (cond (leb n m) (interlock n m test) (interlock m n test))
+
+weaken : (u v : Wire) (n : ℕ) (r : Role) →
+  retain u v n r → retain u v n (release n r)
+weaken u v n free h = h
+weaken u v n (isolated g test) h = h
+weaken u v n (returning k g) h = h
+weaken u v n (reciprocal m test) h = λ high ok quiet.
+  h high (grind_qf only ok) quiet
+
+pub relax : (role : ℕ → Role) (b : Pads) →
+  State role b → State (λ n. release n (role n)) b
+relax role b h t =
+  ((h t).0,λ n. weaken (b (t - 1)) (b t) n (role n) ((h t).1 n))
+
+abbrev index : Role → ℕ
+index free = 0
+index (isolated g _) = g
+index (returning k g) = g
+index (reciprocal m _) = m
+
+abbrev main : Cell → Routes
+main terminal = []
+main (rail _) = []
+main (pulled ps) = ps
+main (driver ps) = ps
+main (plate ps _ _) = ps
+main (loop ps _ _) = ps
+main (pair ps _ _ _) = ps
+
+-- Check the role index against the compiled cells. The interlock
+-- comparison includes the exact guard function on both orientations.
+abbrev pub Assigned : (ℕ → Role) → ℕ → Cell → Type 0
+Assigned role n terminal = role n ≡ free
+Assigned role n (rail _) = role n ≡ free
+Assigned role n (pulled _) = role n ≡ free
+Assigned role n (driver _) = role n ≡ free
+Assigned role n (plate ps g guard) = role n ≡ isolated g guard
+Assigned role n (loop ps gates k) =
+  let g = index (role n) in
+  (role n ≡ returning k g) × (eqb g k ≡ false) × (unique k (g ∷ k ∷ []) ps ≡ true)
+Assigned role n (pair ps left right guard) =
+  let m = index (role n) in
+  let qs = main (device m).0 in
+  (role n ≡ reciprocal m guard) × (role m ≡ reciprocal n guard) ×
+  ((device m).0 ≡ pair qs right left guard) ×
+  (unique m (m ∷ []) ps ≡ true) × (trim m ps ≡ left) ×
+  (unique n (n ∷ []) qs ≡ true) × (trim n qs ≡ right)
+
+abbrev pub Check : (ℕ → Role) → ℕ → Type 0
+Check role n = Assigned role n (device n).0
+
+-- The actual feedback test consists of one conducting enable contact
+-- and the absence of any drive independent of the return inverter.
+test : (v : Wire) (n g k : ℕ) (ps : Routes) →
+  verified n ps ≡ true → eqb g k ≡ false → unique k (g ∷ k ∷ []) ps ≡ true →
+  (charged (set v k false) ps ≡ not (other v n k)) ×
+  (charged (set v k true) ps ≡ (not (other v n k) && not (v g)))
+test v n g k ps ok apart one =
+  let a = raw v n k ps ok in
+  let low = masked v k false (g ∷ k ∷ []) ps one in
+  let high = masked v k true (g ∷ k ∷ []) ps one in
+  (a,grind_qf only (a,low,high,apart))
+
+arm : (v : Wire) (n m : ℕ) (ps l r : Routes) (guard : Wire → Wire → Bool) →
+  DC v → (device n).0 ≡ pair ps l r guard →
+  unique m (m ∷ []) ps ≡ true → trim m ps ≡ l →
+  (v n ≡ (charged v l && not (v m))) × (charged v l ≡ not (other v n m))
+arm v n m ps l r guard dc id one rem =
+  let ok : correct n (pair ps l r guard) ≡ true =
+    sym (ap (correct n) id) ∙ topology n in
+  let pair-level = subst (apply v v n) id (static v dc n).0 in
+  let measured : v n ≡ charged v ps = pair-level.0 in
+  let base = sample v m (m ∷ []) ps one in
+  let fixed = masked v m false (m ∷ []) ps one in
+  let actual = raw v n m ps (grind_qf only ok) in
+  let same = ap (charged v) rem in
+  (grind_qf only (measured,base,same),grind_qf only (actual,fixed,same))
+
+keep : (role : ℕ → Role) (u v : Wire) (n : ℕ) (p : Cell) →
+  DC v → (device n).0 ≡ p → Assigned role n p → Holds u v n p → retain u v n (role n)
+keep role u v n terminal dc id ass old = subst (retain u v n) (sym ass) tt
+keep role u v n (rail _) dc id ass old = subst (retain u v n) (sym ass) tt
+keep role u v n (pulled _) dc id ass old = subst (retain u v n) (sym ass) tt
+keep role u v n (driver _) dc id ass old = subst (retain u v n) (sym ass) tt
+keep role u v n (plate ps g guard) dc id ass old = subst (retain u v n) (sym ass) old
+keep role u v n (loop ps gates k) dc id ass old =
+  let g = index (role n) in
+  let ok : correct n (loop ps gates k) ≡ true = sym (ap (correct n) id) ∙ topology n in
+  let side = test v n g k ps (grind_qf only ok) ass.1 ass.2 in
+  subst (retain u v n) (sym ass.0)
+    (λ active dry. old (grind_qf only (side,dry)) (grind_qf only (side,active)))
+keep role u v n (pair ps l r guard) dc id ass old =
+  let m = index (role n) in
+  let qs = main (device m).0 in
+  let a = arm v n m ps l r guard dc id ass.3 ass.4 in
+  let b = arm v m n qs r l guard dc ass.2 ass.5 ass.6 in
+  subst (retain u v n) (sym ass.0)
+    (λ high enabled dry.
+      sym (old enabled (grind_qf only (high,a.0)) (grind_qf only (dry,b.1))) ∙ high)
+
+restore : (role : ℕ → Role) (u v : Wire) (n : ℕ) (p : Cell) →
+  DC u → DC v → (device n).0 ≡ p → Assigned role n p →
+  ((i : ℕ) → retain u v i (role i)) → Holds u v n p
+restore role u v n terminal prior dc id ass now = tt
+restore role u v n (rail _) prior dc id ass now = tt
+restore role u v n (pulled _) prior dc id ass now = tt
+restore role u v n (driver _) prior dc id ass now = tt
+restore role u v n (plate ps g guard) prior dc id ass now =
+  subst (retain u v n) ass (now n)
+restore role u v n (loop ps gates k) prior dc id ass now = λ low high.
+  let g = index (role n) in
+  let ok : correct n (loop ps gates k) ≡ true = sym (ap (correct n) id) ∙ topology n in
+  let side = test v n g k ps (grind_qf only ok) ass.1 ass.2 in
+  let saved = subst (retain u v n) ass.0 (now n) in
+  saved (grind_qf only (side,low,high)) (grind_qf only (side,low))
+restore role u v n (pair ps l r guard) prior dc id ass now = λ enabled left right.
+  let m = index (role n) in
+  let qs = main (device m).0 in
+  let a = arm v n m ps l r guard dc id ass.3 ass.4 in
+  let b = arm v m n qs r l guard dc ass.2 ass.5 ass.6 in
+  let prev = arm u n m ps l r guard prior id ass.3 ass.4 in
+  let first = subst (retain u v n) ass.0 (now n) in
+  let second = subst (retain u v m) ass.1 (now m) in
+  let split : (v n ≡ true) ⊎ (v n ≡ false) = grind_qf in
+  elim split [
+    inl high ↦
+      high ∙ sym (first high enabled (grind_qf only (right,b.1)))
+  | inr low ↦
+      let high : v m ≡ true = grind_qf only (low,left,a.0) in
+      let other-high = second high enabled (grind_qf only (left,a.1)) in
+      grind_qf only (low,other-high,prev.0) ]
+
+pub implement : (role : ℕ → Role) → ((n : ℕ) → Check role n) →
+  (b : Pads) → State role b → Chip b
+implement role cert b law =
+  from-levels b (λ t.
+    ((law t).0,λ n. restore role (b (t - 1)) (b t) n (device n).0
+      (law (t - 1)).0 (law t).0 refl (cert n) (law t).1))
+
+pub preserve : (role : ℕ → Role) → ((n : ℕ) → Check role n) →
+  (b : Pads) → Chip b → State role b
+preserve role cert b law t =
+  let step = to-levels b law t in
+  (step.0,λ n. keep role (b (t - 1)) (b t) n (device n).0
+    step.0 refl (cert n) (step.1 n))

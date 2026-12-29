@@ -1,0 +1,95 @@
+-- Join the reset solver to an arbitrary rule for the remaining
+-- samples. Settle the whole die even for a candidate which supplies
+-- inconsistent internal nodes. The inverse needs no determinism.
+from RattleGenerated.Prelude use ℕ, false, cond, ltb, refl, inl, inr, ◌≡◌, ◌⊎◌, ◌<◌, ◌≤◌
+from std.Path use ap, sym, subst, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use Chip, live
+from Rattle.physical.specs.Lemmas.CpuSilicon use switches as raw
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+from Rattle.dragster.crate.proofs.TiaDelay use Earlier
+from Rattle.dragster.crate.proofs.TiaPins use feed, same
+from Rattle.dragster.crate.proofs.CpuStream use Advance, buffer, run, past, restore
+from Rattle.dragster.crate.proofs.CpuStatic use build, chip, free, fixed
+from Rattle.dragster.crate.proofs.CpuPilot use Source, Prior
+from Rattle.dragster.crate.proofs.CpuBoot use copy-source
+from Rattle.dragster.crate.proofs.CpuHarness use Live
+
+abbrev pub Rule : Type 0
+Rule = ℕ → Pads → Wire → Wire
+
+abbrev pub shape : Wire → Wire → Wire
+shape u w i = cond (live (switches i).0) (w i) (u i)
+
+abbrev pub settle : Wire → Wire → Wire
+settle u w = build (shape u w)
+
+pub pins : (u w : Wire) (i : ℕ) → live (switches i).0 ≡ false → settle u w i ≡ u i
+pins u w i off =
+  free (shape u w) i off ∙ skipped (live (switches i).0) (w i) (u i) off
+
+pub unchanged : (u w : Wire) → Chip raw w w →
+  ((i : ℕ) → live (switches i).0 ≡ false → w i ≡ u i) → settle u w ≡ w
+unchanged u w law equal =
+  let keep : shape u w ≡ w = fun_ext (λ i.
+    elim (either (live (switches i).0)) [
+      inl on ↦ taken (live (switches i).0) (w i) (u i) on
+    | inr off ↦ skipped (live (switches i).0) (w i) (u i) off ∙ sym (equal i off) ]) in
+  ap build keep ∙ fixed w law
+
+abbrev pub advance : Pads → Pads → Pads → ℕ → ℕ → Rule → Advance
+advance b x c r m f k a =
+  let u = feed b a r k (x k) in
+  cond (ltb k m) (c k) (settle u (f k a u))
+
+abbrev pub extend : Pads → Pads → Pads → ℕ → ℕ → Rule → Pads
+extend b x c r m f = run (advance b x c r m f)
+
+pub before : (b x c : Pads) (r m : ℕ) (f : Rule) → Earlier c (extend b x c r m f) m
+before b x c r m f k lt =
+  let a = buffer (advance b x c r m f) k in let u = feed b a r k (x k) in
+  sym (taken (ltb k m) (c k) (settle u (f k a u)) (grind_qf only lt))
+
+pub after : (b x c : Pads) (r m : ℕ) (f : Rule) (k : ℕ) →
+  let a = buffer (advance b x c r m f) k in let u = feed b a r k (x k) in
+  m ≤ k → extend b x c r m f k ≡ settle u (f k a u)
+after b x c r m f k le =
+  let a = buffer (advance b x c r m f) k in let u = feed b a r k (x k) in
+  skipped (ltb k m) (c k) (settle u (f k a u)) (grind_qf only le)
+
+pub total : (b x c : Pads) (r m : ℕ) (f : Rule) →
+  ((k : ℕ) → k < m → Source b x c r k) → ((k : ℕ) → k < m → Chip raw (c k) (c k)) →
+  Live b x (extend b x c r m f) r
+total b x c r m f supply reset =
+  let go = advance b x c r m f in let q = run go in let eq = before b x c r m f in
+  let split : (k : ℕ) → (k < m) ⊎ (m ≤ k) = λ k. omega in
+  ((λ k. elim (split k) [
+      inl lt ↦ copy-source b x c q r k (supply k lt) (λ j le. eq j (omega only (lt,le)))
+    | inr le ↦
+        let a = buffer go k in let u = feed b a r k (x k) in
+        (a,past go k,same u (q k) (λ i off. ap (λ w. w i) (after b x c r m f k le) ∙
+          pins u (f k a u) i off)) ]),
+   λ k. elim (split k) [
+      inl lt ↦ subst (λ w. Chip raw w w) (eq k lt) (reset k lt)
+    | inr le ↦
+        let a = buffer go k in let u = feed b a r k (x k) in
+        subst (λ w. Chip raw w w) (sym (after b x c r m f k le)) (chip (shape u (f k a u))) ])
+
+abbrev pub Keeps : Pads → ℕ → Rule → Type 0
+Keeps p m f = (k : ℕ) → m ≤ k → (a : Pads) → Earlier a p k → f k a (p k) ≡ p k
+
+pub previous : (b p c : Pads) (r m : ℕ) (f : Rule) →
+  Earlier c p m → Prior b p r → ((k : ℕ) → Chip raw (p k) (p k)) →
+  Keeps p m f → extend b p c r m f ≡ p
+previous b p c r m f init supply law keep =
+  restore (advance b p c r m f) p (λ k a h.
+    let v = p k in let u = feed b a r k v in
+    let out = λ (w : Wire). settle w (f k a w) in
+    let cases : (k < m) ⊎ (m ≤ k) = omega in
+    elim cases [
+      inl lt ↦ taken (ltb k m) (c k) (out u) (grind_qf only lt) ∙ init k lt
+    | inr le ↦ skipped (ltb k m) (c k) (out u) (grind_qf only le) ∙
+       ap out (supply a k h) ∙ ap (settle v) (keep k le a h) ∙
+       unchanged v v (law k) (λ _ _. refl) ])

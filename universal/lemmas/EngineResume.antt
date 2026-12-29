@@ -1,0 +1,170 @@
+-- The fetch boundary carries an actual environment and cover, with an
+-- indefinitely reusable checked RDY-low edge and RDY-high exit. Only the
+-- fresh byte may change when RDY rises. No log or future bus premise.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  Bool, inl, inr, ◌⊎◌, List, [], ◌∷◌, false, true, cond, length, refl, ℕ, ◌+◌, ◌*◌, ◌%◌, ◌≡◌, ◌≤◌, ◌<◌
+from std.Path use ap, sym, subst, ◌∙◌
+from native.List use get_or
+from Rattle.cpu.types use Cpu
+from Rattle.bridge.types use Cut, Book
+from Rattle.bridge.specs use Stop, stop, Window, mask
+from Rattle.matrix.specs use Held, Wait, Land, Packed
+from Rattle.engine.types use Node, net-Net, settle-Pair
+from Rattle.engine.specs use Env, den, Table, In, Ext
+from Rattle.engine.specs.Path use Runs
+from Rattle.engine.specs.Drive use dadr, whole, short, dextra
+from Rattle.engine.specs.Settle use Covers
+from Rattle.engine.specs.Support use on
+from Rattle.coupled.specs.Lemmas.BddSupport use reads-clear, clear-less, clear-same
+from Rattle.coupled.specs.Lemmas.BddChain use All, all-first, all-more, all-none
+from Rattle.coupled.specs.Lemmas.BddTable use zero-den, ext-trans, ext-refl
+from Rattle.coupled.specs.Lemmas.Ready use pad-byte
+from Rattle.coupled.specs.Lemmas.Processor use Pads, pin, port
+from Rattle.coupled.specs.Lemmas.FetchCycle use Ready, instant
+from Rattle.coupled.specs.Lemmas.HeldFetch use Data, Retain
+from Rattle.coupled.specs.Lemmas.EngineCycle use Board, Lawful, turn, bind, adr, byt, lines, shown-address, shown-lines
+from Rattle.coupled.specs.Lemmas.EngineStage use Shows
+from Rattle.coupled.specs.Lemmas.EngineWays use Lits
+from Rattle.coupled.specs.Lemmas.EngineNumbers use w, slot, line
+from Rattle.coupled.specs.Lemmas.EngineRegisters use late
+from Rattle.coupled.specs.Lemmas.EngineState use state
+from Rattle.coupled.specs.Lemmas.EngineLift use regs
+from Rattle.coupled.specs.Lemmas.EngineDrive use fed-fetch, adr-shown
+from Rattle.coupled.specs.Lemmas.EngineWindow use Advanced, sample
+from Rattle.coupled.specs.Lemmas.EngineLedger use returned
+from Rattle.coupled.specs.Lemmas.EngineWait use retry
+from Rattle.coupled.specs.Lemmas.EngineOne use more
+from Rattle.coupled.specs.Lemmas.EngineRoute use codes, registers
+
+abbrev pub bank : List ℕ → Book
+bank ts = record { registers = registers; codes = codes; templates = ts }
+
+-- Only opcode bits 6..13 are fresh for a resuming fetch.
+abbrev pub Together : Env → Env → Type 0
+Together old e = (v : ℕ) → late v ≡ false → old v ≡ e v
+
+pub updated : (cpu : Pads) (t : ℕ) (old : Env) → Together old (sample cpu t old)
+updated cpu t old v off = sym (ap (λ b. cond b (pin cpu (t + slot v + 1) (line v)) (old v)) off)
+
+-- The path condition and output are already determined. The distinct
+-- second care and one of the 151 guards must hold for a matching code.
+abbrev pub Meaning : ℕ → Cut → List Node → Env → Cpu → Type 0
+Meaning q x u e c =
+  (den e u q ≡ true) × (adr e u x.addr ≡ c.pc % 8192) ×
+  (state (λ k. den e u (regs x.after k)) ≡ c) ×
+  ((i : ℕ) → i < length codes → get_or codes i 0 ≡ byt e u x.data →
+    (den e u x.care ≡ true) × (den e u (regs x.guards i) ≡ true))
+
+abbrev pub Layout : ℕ → Cut → List Node → Type 0
+Layout q x u = Lits u x.data (w 0) × In u x.care ×
+  ((k : ℕ) → k < 54 → In u (regs x.after k)) ×
+  ((i : ℕ) → i < length codes → In u (regs x.guards i))
+
+abbrev pub Fits : ℕ → Cut → List Node → Env → Cpu → Type 0
+Fits q x base old c = (u : List Node) → Ext base u →
+  Layout q x u × ((e : Env) → Together old e → Meaning q x u e c)
+
+-- The base table may have grown since the end of the instruction.
+-- No entry in R assumes a future sample, the drive conclusion or R.
+abbrev pub R : net-Net → List ℕ → Pads → Data
+R net ts cpu c t =
+  (q : ℕ) × (x : Cut) × (old : Env) × (s : Stop) × Wait net (bank ts) q x s ×
+  Fits q x s.tab old c × Covers old s.tab s.cov (pin cpu t)
+
+abbrev pub Hold : net-Net → ℕ → Cut → Stop → Stop → Type 0
+Hold net q x s u = Advanced net s.tab u.tab q s.cov u.cov (retry x.addr x.data)
+
+pub held : (net : net-Net) (b : Book) (q : ℕ) (x : Cut) (s : Stop) →
+  Wait net b q x s → (u : Stop) × Hold net q x s u × Wait net b q x u
+held net b q x s wait =
+  let f = wait.0 in let u = f 1 in
+  let h = subst (λ v. Held net q x v u) wait.1 (wait.2 0) in
+  (u,returned net s.tab u.tab q s.cov u.cov (retry x.addr x.data) h,
+   ((λ j. f (j + 1)),refl,λ j. wait.2 (j + 1),λ j. wait.3 (j + 1)))
+
+pub pause : (net : net-Net) (cpu : Pads) (z t q : ℕ) (x : Cut) (old : Env) (s u : Stop) →
+  Lawful net cpu z → Board cpu z → z ≤ 6 * t + 3 → pin cpu (t + 1) 89 ≡ false →
+  Hold net q x s u → den old s.tab q ≡ true → Covers old s.tab s.cov (pin cpu t) →
+  (pin cpu (t + 1) 862 ≡ true) × Covers old u.tab u.cov (pin cpu (t + 1))
+pause net cpu z t q x old s u law board le off adv onq cover =
+  let y = pin cpu (t + 1) in let zd = zero-den old s.tab adv.0 in
+  let a = dadr x.addr in
+  let ask = bind 1156 1 ∷ bind 539 1 ∷ bind 862 1 ∷ bind 248 1 ∷ a in
+  let given = all-more old s.tab (bind 89 0) [] y (off ∙ sym zd.0) (all-none old s.tab y) in
+  let ans = turn s.tab u.tab net q s.cov u.cov (bind 89 0 ∷ []) ask cpu z t
+    old adv.4 law board le adv.0 onq cover given in
+  (ans.0 2 (bind 862 1) refl ∙ zd.1,ans.1)
+
+pub retain : (net : net-Net) (ts : List ℕ) (cpu : Pads) (z : ℕ) →
+  Lawful net cpu (6 * z + 3) → Board cpu (6 * z + 3) → Retain cpu z (R net ts cpu)
+retain net ts cpu z law board c t at frozen r =
+  let q = r.0 in let x = r.1 in let old = r.2 in let s = r.3 in
+  let h = held net (bank ts) q x s r.4 in
+  let stable = (r.5 s.tab (ext-refl s.tab)).1 old (λ v low. refl) in
+  let p = pause net cpu (6 * z + 3) t q x old s h.0 law board (omega only at.0)
+    frozen.0 h.1 stable.0 r.6 in
+  (q,x,old,h.0,h.2,λ u e. r.5 u (ext-trans s.tab h.0.tab u h.1.2 e),p.1)
+
+masked : (k : ℕ) → late k ≡ true → on mask k ≡ true
+masked k sel =
+  let P : ℕ → Type 0 = λ i. late i ≡ true → on mask i ≡ true in
+  let low : (i : ℕ) → i < 6 → P i = λ i lt h. absurd (grind only (lt,h)) in
+  let high = more P 13 (more P 12 (more P 11 (more P 10 (more P 9 (more P 8
+    (more P 7 (more P 6 low (λ _. refl)) (λ _. refl)) (λ _. refl)) (λ _. refl))
+    (λ _. refl)) (λ _. refl)) (λ _. refl)) (λ _. refl) in
+  high k (grind only sel) sel
+
+abbrev pub Packet : net-Net → List ℕ → ℕ → Cut → Window → Type 0
+Packet net ts q x a =
+  Packed net q a x.care x.addr x.operand x.data registers x.after ts 1725 codes x.guards
+
+abbrev pub Proceed : net-Net → List ℕ → Pads → Cpu → ℕ → Type 0
+Proceed net ts cpu c t =
+  (q : ℕ) × (x : Cut) × (e : Env) × (a : Window) × Packet net ts q x a ×
+  Layout q x a.base × Meaning q x a.base e c ×
+  Covers e a.mid a.seen (pin cpu (t + 1)) ×
+  ((port cpu instant).value (t,[]) c.pc ≡ byt e a.base x.data)
+
+pub fetch : (net : net-Net) (ts : List ℕ) (cpu : Pads) (z t : ℕ) (c : Cpu) →
+  Lawful net cpu z → Board cpu z → z ≤ 6 * t + 3 → Ready cpu t → R net ts cpu c t →
+  Shows cpu c t × Proceed net ts cpu c t
+fetch net ts cpu z t c law board le go r =
+  let q = r.0 in let x = r.1 in let old = r.2 in let s = r.3 in
+  let land : Land net (bank ts) q x s.tab s.cov =
+    subst (λ (u : Stop). Land net (bank ts) q x u.tab u.cov) r.4.1 (r.4.3 0) in
+  let a = land.0 in let p = land.3 in let u = a.base in
+  let ds = x.data in let e = sample cpu t old in let y = pin cpu (t + 1) in
+  let adv = returned net u a.mid q a.start a.seen (whole x.addr ds false true) p.3 in
+  let ok = r.5 u (subst (λ v. Ext s.tab v) (sym land.1) (ext-refl s.tab)) in
+  let facts = ok.1 e (updated cpu t old) in
+  let before : Covers old u a.start (pin cpu t) =
+    subst (λ v. Covers old u v (pin cpu t)) (sym land.2)
+      (subst (λ v. Covers old v s.cov (pin cpu t)) (sym land.1) r.6) in
+  let clear = clear-less u a.start late (on mask) masked (reads-clear u a.start [] (on mask) (p.2 p.7)) in
+  let start = clear-same u a.start late clear old e (updated cpu t old) (pin cpu t) before in
+  let high = (zero-den e u adv.0).1 in
+  let dat-in : All e u (lines ds) y =
+    subst (λ j. All e u (lines ds) (pin cpu j)) omega (fed-fetch cpu t old u ds ok.0.0) in
+  let given = all-more e u (bind 89 1) (lines ds) y (go ∙ sym high) dat-in in
+  let asks = bind 1156 1 ∷ bind 539 1 ∷ bind 862 1 ∷ dadr x.addr in
+  let ans = turn u a.mid net q a.start a.seen (bind 89 1 ∷ lines ds) asks cpu z t
+    e adv.4 law board le adv.0 facts.0 start given in
+  let tail = all-first e u (bind 1156 1) (bind 539 1 ∷ bind 862 1 ∷ dadr x.addr) y ans.0 in
+  let mid = all-first e u (bind 539 1) (bind 862 1 ∷ dadr x.addr) y tail.1 in
+  let last = all-first e u (bind 862 1) (dadr x.addr) y mid.1 in
+  let addr = shown-address e u x.addr y (adr-shown e u x.addr y last.1) in
+  ((last.0 ∙ high,tail.0 ∙ high,addr ∙ facts.1),
+   (q,x,e,a,p,ok.0,facts,ans.1,ap (λ i. pad-byte (pin cpu i)) omega ∙ shown-lines e u ds y dat-in))
+
+pub sync : (net : net-Net) (ts : List ℕ) (cpu : Pads) (z t : ℕ) (c : Cpu) →
+  Lawful net cpu z → Board cpu z → z ≤ 6 * t + 3 → R net ts cpu c t → pin cpu (t + 1) 862 ≡ true
+sync net ts cpu z t c law board le r =
+  let split : (pin cpu (t + 1) 89 ≡ true) ⊎ (pin cpu (t + 1) 89 ≡ false) = grind_qf in
+  elim split [
+    inl go ↦ (fetch net ts cpu z t c law board le go r).0.0
+  | inr low ↦
+      let q = r.0 in let x = r.1 in let old = r.2 in let s = r.3 in
+      let h = held net (bank ts) q x s r.4 in
+      let facts = (r.5 s.tab (ext-refl s.tab)).1 old (λ v off. refl) in
+      (pause net cpu z t q x old s h.0 law board le low h.1 facts.0 r.6).0 ]

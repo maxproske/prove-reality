@@ -1,0 +1,93 @@
+from RattleGenerated.Prelude use
+  Bool, ℕ, List, true, false, not, cond, eqb, [], refl, inl, inr,
+  ◌≡◌, ◌⊎◌, ◌∷◌, ◌<◌, ◌≤◌, ◌||◌, ◌&&◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use Edges, Walk, Joined, on, inside
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.OverflowNet use all, select, empty
+from Rattle.dragster.crate.proofs.OverflowGate use Every, lookup
+from Rattle.dragster.crate.proofs.InputPins use edited, decode
+from Rattle.dragster.crate.proofs.InputBank use masks, align, channel
+from Rattle.dragster.crate.proofs.InputPhase use masked
+
+abbrev pub Pins : Wire → Wire → Type 0
+Pins w b = (i : ℕ) → inside i decode ≡ false → b i ≡ w i
+
+abbrev pub Gate : Wire → Wire → Type 0
+Gate w b = (b ≡ w) ⊎ ((masked w ≡ true) × (b ≡ align w))
+
+pub pins : (w b : Wire) → Gate w b → Pins w b
+pins w b (inl eq) i _ = ap (λ v. v i) eq
+pins w b (inr change) i away =
+  ap (λ v. v i) change.1 ∙ ap (λ f. cond f (w (channel i)) (w i)) away
+
+pub fixed : (w b : Wire) → Pins w b → (i : ℕ) → edited i ≡ false → b i ≡ w i
+fixed w b h i out = h i (grind_qf only out)
+
+abbrev clean : Edges → Bool
+clean [] = true
+clean (e ∷ es) = not (inside e.0 decode) && clean es
+
+abbrev check : ℕ → Bool
+check i = inside i masks || clean (switches i).0
+
+checked : all check 0 1725 ≡ true
+checked = refl
+
+ordinary : (i : ℕ) → (inside i masks ≡ true) ⊎ (clean (switches i).0 ≡ true)
+ordinary i =
+  let cases : (i < 1725) ⊎ (1725 ≤ i) = omega in
+  elim cases [
+    inl lt ↦
+      let ok : check i ≡ true = select check 0 i 1725 checked omega (omega only lt) in
+      let split : (inside i masks ≡ true) ⊎ (clean (switches i).0 ≡ true) = grind_qf only ok in
+      elim split [
+        inl hit ↦ inl hit
+      | inr safe ↦ inr safe ]
+  | inr ge ↦ inr (ap (λ r. clean r.0) (empty i ge)) ]
+
+along : (w b : Wire) (j : ℕ) (es : Edges) (a : Bool) → Pins w b → clean es ≡ true →
+  on b j es a ≡ on w j es a
+along w b j [] a same ok = refl
+along w b j (e ∷ es) a same ok =
+  let bits : (not (inside e.0 decode) && clean es) ≡ true = ok in
+  let f = λ (x : Bool). cond (eqb j e.1) (a || x) a in
+  ap (λ x. on b j es (f x)) (same e.0 (grind_qf only bits)) ∙
+  along w b j es (f (w e.0)) same (grind_qf only bits)
+
+-- Each instruction input drives just one pulldown in parallel
+-- with the 1077 mask. The mask already connects it to ground.
+parallel : (w b : Wire) (i j : ℕ) → inside i masks ≡ true → Gate w b →
+  on b j (switches i).0 false ≡ on w j (switches i).0 false
+parallel w b i j here (inl same) = ap (λ v. on v j (switches i).0 false) same
+parallel w b i j here (inr h) =
+  let ground : w 1077 ≡ true = grind_qf only h.0 in
+  let P = λ (k : ℕ). on (align w) j (switches k).0 false ≡ on w j (switches k).0 false in
+  let paths : Every P masks =
+    (grind_qf only ground,(grind_qf only ground,(grind_qf only ground,(grind_qf only ground,
+    (grind_qf only ground,(grind_qf only ground,(grind_qf only ground,(grind_qf only ground,refl)))))))) in
+  ap (λ v. on v j (switches i).0 false) h.1 ∙ lookup P masks paths i here
+
+edges : (w b : Wire) (i j : ℕ) → Gate w b →
+  on b j (switches i).0 false ≡ on w j (switches i).0 false
+edges w b i j h =
+  elim (ordinary i) [
+    inl special ↦ parallel w b i j special h
+  | inr safe ↦ along w b j (switches i).0 false (pins w b h) safe ]
+
+walk : (w b : Wire) (i j : ℕ) (xs : List ℕ) → Gate w b →
+  (Walk switches w i j xs → Walk switches b i j xs) ×
+  (Walk switches b i j xs → Walk switches w i j xs)
+walk w b i j [] h = (λ p. p,λ p. p)
+walk w b i j (k ∷ xs) h =
+  let e = edges w b i k h in let rest = walk w b k j xs h in
+  (λ p. (e ∙ p.0,rest.0 p.1),λ p. (sym e ∙ p.0,rest.1 p.1))
+
+pub forward : (w b : Wire) (i j : ℕ) → Gate w b →
+  Joined switches w i j → Joined switches b i j
+forward w b i j h p = (p.0,(walk w b i j p.0 h).0 p.1)
+
+pub back : (w b : Wire) (i j : ℕ) → Gate w b →
+  Joined switches b i j → Joined switches w i j
+back w b i j h p = (p.0,(walk w b i j p.0 h).1 p.1)

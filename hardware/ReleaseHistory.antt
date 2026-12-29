@@ -1,0 +1,266 @@
+-- The ordinary release theorem is still expressed at its original
+-- timing and on its original CPU. Only the one-sample adjustment is
+-- needed to reuse it for a coincident, already recognized RES rise.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  ℕ, List, true, false, cond, ltb, inl, inr, refl, ◌⊎◌, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌<◌, ◌≤◌
+from std.Path use ap, subst, sym, fun_ext, ◌∙◌
+from Rattle.dragster.specs.Bound use Bound, Lift
+from Rattle.dragster.specs.Rules use Fastest
+from Rattle.dragster.specs.Scope use Hardware, Kernel, Stages
+from Rattle.dragster.specs.Video use Font, Program
+from Rattle.dragster.crate.proofs.Continuous use Machine
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.BoardNet use Wiring, cut
+from Rattle.dragster.crate.proofs.ColdOrigin use begin
+from Rattle.dragster.crate.proofs.FreeClock use skip, later, origin
+from Rattle.dragster.crate.proofs.EnginePower use Silicon
+from Rattle.dragster.crate.proofs.MemoryBoard use Contacts
+from Rattle.dragster.crate.proofs.ReleaseClock use Power, effective, recognized
+from Rattle.dragster.crate.proofs.ReleaseBoard use Resolved, resolve
+from Rattle.dragster.crate.proofs.ColdRun use
+  earliest-reset, reset-delay, sampled-release, reset-offset, Pulse, window, cpu-window,
+  vector-phase, socket-origin, running, startup-waits, elapsed, registers, Catalogue, Clearing, cold-catalogue
+from Rattle.dragster.crate.proofs.StartupLock use anchor as epoch
+from Rattle.dragster.crate.proofs.StartupMatch use initial as cold-state
+from Rattle.dragster.crate.proofs.SocketBus use samples
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.Filter use Bounds
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip as TiaChip
+from Rattle.dragster.crate.proofs.TiaClock use Oscillator
+from Rattle.driver.specs use Certified
+
+abbrev pub vector : Pads → Pads → ℕ → Pads
+vector tv p extra =
+  let tia = cut tv (begin tv) in let chip = cut p (begin tv) in
+  vector-phase (skip (cpu-window tia chip) (suc (suc extra)))
+
+abbrev pub screen : Pads → ℕ → Pads
+screen tv extra =
+  let tia = cut tv (begin tv) in later (skip (window tia tia) (suc (suc extra)))
+
+abbrev pub start : Pads → Pads → ℕ → ℕ
+start tv p delay = effective p (earliest-reset tv + delay)
+
+-- For any positive external delay the ordinary window always
+-- applies. Delay zero also applies unless the latch recognized
+-- the input on the very first admissible falling edge.
+pub range : (tv p : Pads) (delay : ℕ) →
+  (start tv p delay ≤ earliest-reset tv + delay) ×
+  (earliest-reset tv + delay ≤ start tv p delay + 1)
+range tv p delay =
+  let r = earliest-reset tv + delay in
+  let bit = recognized p r in
+  let split : (bit ≡ true) ⊎ (bit ≡ false) = grind_qf in
+  elim split [
+    inl early ↦
+      let e : start tv p delay ≡ r - 1 = ap (λ b. cond b (r - 1) r) early in
+      (omega only e,omega only e)
+  | inr late ↦
+      let e : start tv p delay ≡ r = ap (λ b. cond b (r - 1) r) late in
+      (omega only e,omega only e) ]
+
+pub positive : (tv p : Pads) (delay : ℕ) → 0 < delay →
+  earliest-reset tv ≤ start tv p delay
+positive tv p delay after = omega only (after,(range tv p delay).1)
+
+abbrev pub Minimal : Pads → Pads → ℕ → Type 0
+Minimal tv p delay =
+  (delay ≡ 0) × (recognized p (earliest-reset tv + delay) ≡ true) ×
+  (start tv p delay + 1 ≡ earliest-reset tv)
+
+pub cases : (tv p : Pads) (delay : ℕ) →
+  (earliest-reset tv ≤ start tv p delay) ⊎ Minimal tv p delay
+cases tv p delay =
+  let split : (earliest-reset tv ≤ start tv p delay) ⊎ (start tv p delay < earliest-reset tv) = omega in
+  elim split [
+    inl standard ↦ inl standard
+  | inr early ↦
+      let bound = (range tv p delay).1 in
+      let r = earliest-reset tv + delay in
+      let signal : recognized p r ≡ true =
+        let impossible : recognized p r ≡ false → ⊥ = λ late.
+          let e : start tv p delay ≡ r = ap (λ b. cond b (r - 1) r) late in
+          absurd (omega only (early,e)) in grind_qf only impossible in
+      inr (omega only (early,bound),signal,omega only (early,bound)) ]
+
+-- Even in the minimal case the same physical conversion applies.
+pub minimal : (rom : List ℕ) (tv p : Pads) (delay : ℕ) →
+  let r = earliest-reset tv + delay in
+  Minimal tv p delay → Wiring tv p → Pulse p r → Power p r →
+  Contacts rom p (start tv p delay + 42) → Resolved rom tv p (earliest-reset tv - 1)
+minimal rom tv p delay special wires line powered memory =
+  let r = earliest-reset tv + delay in
+  subst (Resolved rom tv p) (omega only special.2) (resolve rom tv p r omega wires line powered memory)
+
+-- No registers are rewritten after the synthetic sample. Transfer
+-- can therefore retain arbitrary conclusions about the entire vector
+-- suffix, even ones inspecting internal or unused CPU nodes.
+abbrev pub Claim : Pads → Pads → ℕ → (ℕ → Pads → Type 0) → Type 0
+Claim tv p at Q =
+  let extra = reset-delay tv at in Q extra (vector tv p extra)
+
+abbrev pub Original : List ℕ → Pads → (ℕ → Pads → Type 0) → Type 0
+Original rom tv Q =
+  (delay : ℕ) (p : Pads) → let t = earliest-reset tv + delay in
+  Wiring tv p → Pulse p t → Silicon p t → Contacts rom p (t + 42) → Claim tv p t Q
+
+pub transport : (rom : List ℕ) (tv p : Pads) (t : ℕ) (Q : ℕ → Pads → Type 0) →
+  earliest-reset tv ≤ t → Resolved rom tv p t → Original rom tv Q → Claim tv p t Q
+transport rom tv p t Q eligible solved prove =
+  let e = reset-delay tv t in let v = solved.0 in
+  let later = (sampled-release tv t eligible).0 in
+  let same : vector tv v e ≡ vector tv p e = fun_ext (λ i.
+    solved.5 (begin tv + (origin (cut tv (begin tv)) + (3 + (6 * suc (suc e) + (54 + i)))))
+      (omega only later)) in
+  let establish : (i : ℕ) → earliest-reset tv + i ≡ t → Claim tv v t Q = λ i eq.
+    let lift = λ (u : ℕ). Pulse v u → Silicon v u → Contacts rom v (u + 42) → Claim tv v u Q in
+    subst lift eq (prove i v solved.1) solved.2 solved.3 solved.4 in
+  subst (Q e) same (establish (t - earliest-reset tv) (reset-offset tv t eligible))
+
+pub aligned : (rom : List ℕ) (tv p : Pads) (delay : ℕ) (Q : ℕ → Pads → Type 0) →
+  let r = earliest-reset tv + delay in let t = start tv p delay in
+  earliest-reset tv ≤ t → Wiring tv p → Pulse p r → Power p r →
+  Contacts rom p (t + 42) → Original rom tv Q → Claim tv p t Q
+aligned rom tv p delay Q eligible wires line powered memory =
+  let r = earliest-reset tv + delay in
+  transport rom tv p (start tv p delay) Q eligible (resolve rom tv p r omega wires line powered memory)
+
+abbrev pub CatalogueAt : List ℕ → Machine → Pads → Stream → Stream → ℕ → Pads → Type 0
+CatalogueAt rom initial tv gain noise extra v =
+  let beam = screen tv extra in let cpu = running v in let w = startup-waits extra in
+  let keys = samples cpu in let c = registers (cpu 5) in let d = cold-state initial extra beam in
+  Catalogue rom keys c d v beam gain noise ×
+  (epoch rom keys c d ≡ elapsed w 67 + 13) × Clearing cpu w
+
+pub catalogue : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
+  Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
+  (initial : Machine) (die tv : Pads) (delay : ℕ) (gain noise : Stream) →
+  let r = earliest-reset tv + delay in let t = start tv die delay in
+  earliest-reset tv ≤ t → Oscillator tv → Wiring tv die → Pulse die r → Power die r →
+  Contacts rom die (t + 42) → Certified → TiaChip tv → Bounds gain noise →
+  Claim tv die t (CatalogueAt rom initial tv gain noise)
+catalogue rom bound lift fastest checks font program hw initial die tv delay gain noise
+    eligible osc wires line powered socket certified io limits =
+  aligned rom tv die delay (CatalogueAt rom initial tv gain noise)
+    eligible wires line powered socket (λ d v wiring pulse chip memory.
+      cold-catalogue rom bound lift fastest checks font program hw initial v tv d gain noise
+        osc wiring pulse chip memory certified io limits)
+
+-- The minimal case has a distinct physical cut. Its wait count
+-- uses the representative 75, giving phase 45 modulo 76. Keep
+-- that count separate from the number of cycles cut from the beam.
+abbrev pub index : Pads → ℕ → ℕ
+index tv t = cond (ltb t (earliest-reset tv)) 1 (suc (suc (reset-delay tv t)))
+
+abbrev pub waits : Pads → ℕ → ℕ
+waits tv t = cond (ltb t (earliest-reset tv)) 75 (reset-delay tv t)
+
+abbrev pub raw-at : Pads → Pads → ℕ → Pads
+raw-at tv p n =
+  let tia = cut tv (begin tv) in let chip = cut p (begin tv) in
+  skip (cpu-window tia chip) n
+
+abbrev pub vector-at : Pads → Pads → ℕ → Pads
+vector-at tv p n = vector-phase (raw-at tv p n)
+
+abbrev pub screen-at : Pads → ℕ → Pads
+screen-at tv n =
+  let tia = cut tv (begin tv) in later (skip (window tia tia) n)
+
+pub regular : (tv : Pads) (t : ℕ) → earliest-reset tv ≤ t →
+  (index tv t ≡ suc (suc (reset-delay tv t))) × (waits tv t ≡ reset-delay tv t)
+regular tv t le =
+  let bit : ltb t (earliest-reset tv) ≡ false = grind only le in
+  (ap (λ b. cond b 1 (suc (suc (reset-delay tv t)))) bit,ap (λ b. cond b 75 (reset-delay tv t)) bit)
+
+pub boundary : (tv : Pads) (t : ℕ) → t + 1 ≡ earliest-reset tv →
+  (index tv t ≡ 1) × (waits tv t ≡ 75)
+boundary tv t le =
+  let bit : ltb t (earliest-reset tv) ≡ true = grind only le in
+  (ap (λ b. cond b 1 (suc (suc (reset-delay tv t)))) bit,ap (λ b. cond b 75 (reset-delay tv t)) bit)
+
+pub phase : (tv : Pads) (t : ℕ) →
+  (waits tv t + 46) % 76 ≡ (index tv t + 44) % 76
+phase tv t =
+  let split : (t < earliest-reset tv) ⊎ (earliest-reset tv ≤ t) = omega in
+  elim split [
+    inl early ↦
+      let bit : ltb t (earliest-reset tv) ≡ true = grind only early in
+      ap (λ b. (cond b 75 (reset-delay tv t) + 46) % 76) bit ∙
+      sym (ap (λ b. (cond b 1 (suc (suc (reset-delay tv t))) + 44) % 76) bit)
+  | inr late ↦
+      let ok = regular tv t late in omega only (ok.0,ok.1) ]
+
+abbrev pub base : Pads → ℕ → ℕ
+base tv n = begin tv + origin (cut tv (begin tv)) + 6 * n + 57
+
+pub alignment : (tv p : Pads) (delay : ℕ) →
+  let t = start tv p delay in let b = base tv (index tv t) in
+  (t + 36 ≤ b) × (b ≤ t + 41)
+alignment tv p delay =
+  let t = start tv p delay in
+  elim (cases tv p delay) [
+    inl ok ↦
+      let gate = sampled-release tv t ok in let n = (regular tv t ok).0 in
+      (omega only (gate.0,n),omega only (gate.1,n))
+  | inr short ↦
+      let n = (boundary tv t short.2).0 in
+      (omega only (short.2,n),omega only (short.2,n)) ]
+
+-- Even the first socket suffix starts strictly beyond the adjusted
+-- sample. The vector and running suffixes agree as functions of all
+-- nodes at all times. No weaker equivalence on observed pads is used.
+pub tails : (tv p v : Pads) (delay : ℕ) →
+  let t = start tv p delay in let n = index tv t in
+  ((i : ℕ) → t < i → v i ≡ p i) →
+  ((u : ℕ) → t < u → cut v u ≡ cut p u) ×
+  (socket-origin (raw-at tv v n) ≡ socket-origin (raw-at tv p n)) ×
+  (vector-at tv v n ≡ vector-at tv p n) ×
+  (running (vector-at tv v n) ≡ running (vector-at tv p n))
+tails tv p v delay same =
+  let t = start tv p delay in let n = index tv t in
+  let b = begin tv in let s = origin (cut tv b) in
+  let lo = (alignment tv p delay).0 in
+  let synced : vector-at tv v n ≡ vector-at tv p n =
+    fun_ext (λ i. same (b + (s + (3 + (6 * n + (54 + i))))) (omega only lo)) in
+  (λ u later. fun_ext (λ i. same (u + i) (omega only later)),
+   fun_ext (λ i. same (b + (s + (3 + (6 * n + (51 + i))))) (omega only lo)),
+   synced,ap running synced)
+
+abbrev pub Result : Pads → Pads → ℕ → (ℕ → ℕ → Pads → Type 0) → Type 0
+Result tv p t Q = Q (index tv t) (waits tv t) (vector-at tv p (index tv t))
+
+abbrev pub Boundary : List ℕ → Pads → (ℕ → ℕ → Pads → Type 0) → Type 0
+Boundary rom tv Q =
+  (v : Pads) (r : ℕ) → r + 1 ≡ earliest-reset tv →
+  Wiring tv v → Pulse v r → Silicon v r → Contacts rom v (r + 42) →
+  Q 1 75 (vector-at tv v 1)
+
+-- Move a universal conclusion along the exact pair of indices for
+-- the observed release. Neither continuation receives a clock phase
+-- assumption or a conjectured CPU instruction.
+at : (tv p : Pads) (t n e : ℕ) (Q : ℕ → ℕ → Pads → Type 0) →
+  (index tv t ≡ n) × (waits tv t ≡ e) → Q n e (vector-at tv p n) → Result tv p t Q
+at tv p t n e Q eq proof =
+  subst (λ i. Q i (waits tv t) (vector-at tv p i)) (sym eq.0)
+    (subst (λ j. Q n j (vector-at tv p n)) (sym eq.1) proof)
+
+pub both : (rom : List ℕ) (tv p : Pads) (delay : ℕ) (Q : ℕ → ℕ → Pads → Type 0) →
+  let r = earliest-reset tv + delay in let t = start tv p delay in
+  Wiring tv p → Pulse p r → Power p r → Contacts rom p (t + 42) →
+  Original rom tv (λ e. Q (suc (suc e)) e) → Boundary rom tv Q → Result tv p t Q
+both rom tv p delay Q wires line powered memory standard first =
+  let r = earliest-reset tv + delay in let t = start tv p delay in
+  let solved = resolve rom tv p r omega wires line powered memory in let v = solved.0 in
+  let have : Result tv v t Q =
+    elim (cases tv p delay) [
+      inl ok ↦
+        let e = reset-delay tv t in
+        let ordinary = transport rom tv v t (λ m. Q (suc (suc m)) m) ok
+          (v,solved.1,solved.2,solved.3,solved.4,λ _ _. refl) standard in
+        at tv v t (suc (suc e)) e Q (regular tv t ok) ordinary
+    | inr short ↦
+        at tv v t 1 75 Q (boundary tv t short.2)
+          (first v t short.2 solved.1 solved.2 solved.3 solved.4) ] in
+  subst (Q (index tv t) (waits tv t)) (tails tv p v delay solved.5).2 have

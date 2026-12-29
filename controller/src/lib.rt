@@ -1,0 +1,83 @@
+//! A successful call certifies every path, every opcode guard and the
+//! BNE seed against one and the same die, template book and common table.
+#![targets("x86_64-linux")]
+
+use engine::{fresh, Bdd, Node, BUCKETS};
+use engine::net::Net;
+use engine::run::Plan;
+use bridge::Book;
+use lane::Sheet;
+ghost { from Rattle.assembly.specs.Lemmas.EngineAssembly use Evidence, All, Certificate };
+
+#[derive(Drop)]
+pub struct Card {
+    pub t: Sheet,
+    pub raw: Vec<Node>,
+    pub ids: Vec<usize>,
+    pub row: Vec<usize>,
+}
+
+// Hashes are performance hints only. Both the path recognizer and the
+// common-table projection inspect the actual resulting nodes.
+#[total]
+fn bucket(a: usize, b: usize, c: usize) -> usize
+    ensures { result < 262144 }
+{
+    let x = a.wrapping_mul(11400714819323198485) ^ b.wrapping_mul(13787848793156543929) ^ c.wrapping_mul(10723151780598845931);
+    (x ^ (x >> 29)) % BUCKETS
+}
+
+#[total]
+fn seed(raw: &[Node]) -> Option<Bdd> {
+    let mut m = fresh();
+    for n in raw {
+        let h = bucket(n.var as usize, n.lo, n.hi);
+        if h >= m.heads.len() { return None; }
+        let old = m.heads[h];
+        let k = m.nodes.len();
+        m.nodes.push(*n);
+        m.next.push(old);
+        m.heads[h] = k;
+    }
+    Some(m)
+}
+
+#[total]
+fn verify(net: &Net, p: &Plan, b: &Book, common: &[Node], i: usize, card: &Card, m: Bdd) -> bool
+    ensures { result ≡ true → Evidence net.now b.now.templates common.now i }
+{
+    if !encoded::page(i, &card.row) { return false; }
+    if !projected::verify(&m.nodes, common, &card.ids) { return false; }
+    if !shown::verify(&m.nodes, &card.ids, &card.t, &card.row) { return false; }
+    if !shape::verify(&m.nodes, &card.t) { return false; }
+    if !gates::verify(&m, card.t.q, &card.t.exit) { return false; }
+    lane::verify(net, p, b, &card.t, m)
+}
+
+#[total]
+pub fn single(net: &Net, p: &Plan, b: &Book, common: &[Node], i: usize, card: &Card) -> bool
+    ensures { result ≡ true → Evidence net.now b.now.templates common.now i }
+{
+    let m = match seed(&card.raw) { Some(value) => value, None => return false, };
+    verify(net, p, b, common, i, card, m)
+}
+
+#[total]
+fn all(net: &Net, p: &Plan, b: &Book, common: &[Node], cards: &[Card]) -> bool
+    ensures { result ≡ true → All net.now b.now.templates common.now 190 }
+{
+    if cards.len() != 190 { return false; }
+    for i in 0..190 {
+        if !single(net, p, b, common, i, &cards[i]) { return false; }
+    }
+    true
+}
+
+#[total]
+pub fn check(net: &Net, p: &Plan, b: &Book, common: &[Node], cards: &[Card]) -> bool
+    ensures { result ≡ true → Certificate net.now b.now.templates }
+{
+    if !encoded::bound(common) { return false; }
+    if !shape::anchor(&b.templates) { return false; }
+    all(net, p, b, common, cards)
+}

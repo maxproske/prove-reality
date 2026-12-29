@@ -1,0 +1,48 @@
+-- Four unsigned fourteen-bit indices fit in one stock usize on this target.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  List, [], ◌∷◌, ◌++◌, take, drop, length, refl, ℕ, ◌+◌, ◌*◌, ◌%◌, ◌/◌, ◌≡◌, ◌<◌
+from std.Path use ap, sym, ◌∙◌
+from native.List use get_or
+from Rattle.engine.types use Node
+from Rattle.packing.specs.Lemmas.EnginePacking use triple
+
+abbrev pub fields : ℕ → List ℕ
+fields x = [ x % 16384, (x / 16384) % 16384, (x / 268435456) % 16384 ]
+
+abbrev pub node : ℕ → Node
+node x = triple (fields x)
+
+abbrev pub rows : List ℕ → List (List ℕ)
+rows [] = []
+rows (x ∷ xs) = fields x ∷ rows xs
+
+pub decode : (xs : List ℕ) (i : ℕ) → i < length xs →
+  node (get_or xs i 0) ≡ triple (get_or (rows xs) i [])
+decode [] i lt = absurd (omega only lt)
+decode (x ∷ xs) zero lt = refl
+decode (x ∷ xs) (suc i) lt = decode xs i (omega only lt)
+
+abbrev pub expand : List ℕ → List ℕ
+expand [] = []
+expand (x ∷ xs) = x % 16384 ∷ ((x / 16384) % 16384) ∷ ((x / 268435456) % 16384) ∷
+  ((x / 4398046511104) % 16384) ∷ expand xs
+
+abbrev pub chunks : ℕ → List ℕ → List (List ℕ)
+chunks zero xs = []
+chunks (suc n) xs = take 202 (expand (take 51 xs)) ∷ chunks n (drop 51 xs)
+
+shift : (xs : List ℕ) (a b : ℕ) → drop b (drop a xs) ≡ drop (a + b) xs
+shift xs zero b = ap (λ i. drop i xs) (let e : b ≡ 0 + b = omega in e)
+shift [] (suc a) b = grind
+shift (x ∷ xs) (suc a) b =
+  shift xs a b ∙ ap (λ i. drop i (x ∷ xs)) (let e : suc (a + b) ≡ suc a + b = omega in e)
+
+pub chunk : (xs : List ℕ) (n i : ℕ) → i < n →
+  get_or (chunks n xs) i [] ≡ take 202 (expand (take 51 (drop (i * 51) xs)))
+chunk xs zero i lt = absurd (omega only lt)
+chunk xs (suc n) zero lt = refl
+chunk xs (suc n) (suc i) lt =
+  chunk (drop 51 xs) n i (omega only lt) ∙
+    ap (λ words. take 202 (expand (take 51 words)))
+      (shift xs 51 (i * 51) ∙ ap (λ j. drop j xs) (let e : 51 + i * 51 ≡ suc i * 51 = omega in e))

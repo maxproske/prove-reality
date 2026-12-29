@@ -1,0 +1,85 @@
+-- Keep both orders of the RES edge. The peripheral read exception starts
+-- only in the running circuit. The old rule embeds with no change
+-- to even one observed level, including the external data pads.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, eqb, refl, inl, inr, ◌⊎◌, ◌≡◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from std.Path use sym, subst, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use Chip
+from Rattle.unified.specs.Lemmas.EngineUnion use switches, bus
+from Rattle.unified.specs.Lemmas.EngineUnified use Priority
+from Rattle.dragster.crate.proofs.FirstPower use Before
+from Rattle.dragster.crate.proofs.ReleaseClock use Power, recognized
+from Rattle.dragster.crate.proofs.ReleaseLatch use Slice, standard
+from Rattle.dragster.crate.proofs.InputPhase use late
+from Rattle.dragster.crate.proofs.InputBoard use recognize
+from Rattle.dragster.crate.proofs.InputStep use Law, step, weaken, initial, stable, sampled, preserve
+
+abbrev Start : (ℕ → Bool) → ℕ → ℕ → Wire → Wire → Type 0
+Start rise t k v w =
+  (k < t + 36 → Before k v w) ×
+  (k < t + 36 → (j : ℕ) → 3 ≤ j → t + j ≤ k + 21 → k + 16 ≤ t + j →
+    Slice (rise k) j v w)
+
+abbrev Circuit : Pads → ℕ → ℕ → (ℕ → Bool) → Type 0
+Circuit p r t rise = (k : ℕ) →
+  let v = p (k - 1) in let w = p k in
+  Start rise t k v w ×
+  (t + 36 ≤ k → Law (late p r (k - 1)) v w) ×
+  (t + 103 ≤ k → Priority switches bus v w)
+
+abbrev pub Acquisition : Pads → ℕ → Type 0
+Acquisition p r =
+  (recognized p r ≡ false → Circuit p r r (λ _. false)) ×
+  (recognized p r ≡ true → Circuit p r (r - 1) (λ k. eqb k (r - 1 + 1)))
+
+prefix : (p : Pads) (r t k : ℕ) (rise : ℕ → Bool) → t ≤ r →
+  Start rise t k (p (k - 1)) (p k) →
+  Start rise t k (sampled p r (k - 1)) (sampled p r k)
+prefix p r t k rise le h =
+  let keep : k < t + 36 → Start rise t k (sampled p r (k - 1)) (sampled p r k) = λ small.
+    subst (λ v. Start rise t k v (sampled p r k)) (sym (initial p r (k - 1) (omega only (le,small))))
+      (subst (Start rise t k (p (k - 1))) (sym (initial p r k (omega only (le,small)))) h) in
+  (λ small. (keep small).0 small,λ small. (keep small).1 small)
+
+project : (p : Pads) (r t : ℕ) (rise : ℕ → Bool) → t ≤ r → Circuit p r t rise → (k : ℕ) →
+  let v = sampled p r (k - 1) in let w = sampled p r k in
+  Start rise t k v w × (t + 36 ≤ k → Chip switches v w) ×
+  (t + 103 ≤ k → Priority switches bus v w)
+project p r t rise le c k =
+  (prefix p r t k rise le (c k).0,
+   λ ge. (step p r k (omega only ge) ((c k).1 ge)).0,
+   λ ge. (step p r k (omega only ge) ((c k).1 (omega only ge))).1 ((c k).2 ge))
+
+pub power : (p : Pads) (r : ℕ) → Acquisition p r → Power (sampled p r) r
+power p r law =
+  let same = recognize p (sampled p r) r (preserve p r) in
+  (λ low k.
+     let h = project p r r (λ _. false) omega (law.0 (sym same ∙ low)) k in
+     (h.0.0,λ lt j a b d. standard false j (sampled p r (k - 1)) (sampled p r k) refl
+       (h.0.1 lt j a b d),h.1,h.2),
+   λ high k.
+     let h = project p r (r - 1) (λ k. eqb k (r - 1 + 1)) omega (law.1 (sym same ∙ high)) k in
+     (h.0.0,h.0.1,h.1,h.2))
+
+pub inclusion : (p : Pads) (r : ℕ) → Power p r → Acquisition p r
+inclusion p r old =
+  (λ low k.
+     let h = old.0 low k in
+     ((h.0,λ lt j a b d. let s = h.1 lt j a b d in
+       (s.0,s.1,λ i needed _. s.2 i needed,s.3)),
+      λ ge. weaken (late p r (k - 1)) (p (k - 1)) (p k) (h.2 ge),h.3),
+   λ high k.
+     let h = old.1 high k in
+     ((h.0,h.1),λ ge. weaken (late p r (k - 1)) (p (k - 1)) (p k) (h.2 ge),h.3))
+
+pub unchanged : (p : Pads) (r : ℕ) → Power p r → sampled p r ≡ p
+unchanged p r old =
+  fun_ext (stable p r (λ i ge.
+    let eq : i + 1 - 1 ≡ i = omega in
+    let raw : Chip switches (p (i + 1 - 1)) (p (i + 1)) =
+      let split : (recognized p r ≡ true) ⊎ (recognized p r ≡ false) = grind_qf in
+      elim split [ inl high ↦ (old.1 high (i + 1)).2 (omega only ge)
+                 | inr low ↦ (old.0 low (i + 1)).2 (omega only ge) ] in
+    subst (λ k. Chip switches (p k) (p (i + 1))) eq raw))

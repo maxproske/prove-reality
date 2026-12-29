@@ -1,0 +1,156 @@
+-- A memory request sees completed writes and the current address,
+-- R/W, RDY and PHI2. A11 is absent on a mirrored 2 KiB cartridge.
+-- Even the closing PHI2 level follows from the earlier clock samples.
+from RattleGenerated.Prelude use
+  ℕ, List, Bool, true, false, not, cond, leb, [], refl, inl, inr,
+  ◌∷◌, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌≤◌, ◌<◌, ◌&&◌, ◌⊎◌
+from std.Path use ap, sym, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use inside
+from Rattle.dragster.crate.proofs.BoardNet use cut
+from Rattle.dragster.crate.proofs.FreeClock use wave
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.ReadyClock use Locked
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.crate.proofs.IoSelect use address, offset, cell, ram
+from Rattle.dragster.crate.proofs.MemoryBoard use
+  db, select, write, latest, Filled
+from Rattle.dragster.crate.proofs.SocketCells use
+  ready, filled, complete, enabled, attach, attached, reason, on-write
+from Rattle.dragster.crate.proofs.DataClock use Levels, after
+
+abbrev pub query : List ℕ
+query = [ 268,451,1340,211,435,736,887,1493,230,148,1443,1237,1156,421,89 ]
+
+abbrev pub Controls : Wire → Wire → Type 0
+Controls v w = (n : ℕ) → inside n query ≡ true → v n ≡ w n
+
+abbrev pub Past : Pads → Pads → ℕ → Type 0
+Past p q i = ((k : ℕ) → k < i → Controls (p k) (q k) ×
+  (p k 1156 ≡ false → p k ≡ q k)) × Controls (p i) (q i)
+
+abbrev view : Wire → Wire
+view w n = cond (inside n query) (w n) false
+
+same : (v w : Wire) → Controls v w → view v ≡ view w
+same v w h = fun_ext (λ n.
+  elim (either (inside n query)) [
+    inl hit ↦ grind_qf only (hit,h n hit)
+  | inr off ↦ grind_qf only off ])
+
+event : (p q : Pads) (i : ℕ) → Past p q i →
+  (k a : ℕ) → k < i → write p k a ≡ write q k a
+event p q i h k a lt =
+  let at = same (p k) (q k) (h.0 k lt).0 in
+  let split : ((k + 1) < i) ⊎ ((k + 1) ≡ i) = omega only lt in
+  let edge : p (k + 1) 421 ≡ q (k + 1) 421 =
+    elim split [
+      inl old ↦ (h.0 (k + 1) old).0 421 refl
+    | inr now ↦ ap (λ t. p t 421) now ∙ h.1 421 refl ∙ ap (λ t. q t 421) (sym now) ] in
+  λ t. (at t 421 && not (edge t)) && not (at t 1156) && select (at t) a
+
+coverage : (p q : Pads) (first i : ℕ) → Past p q i → Filled p first i → Filled q first i
+coverage p q first i h full a small =
+  let row = full a small in
+  (row.0,row.1,row.2,sym (event p q i h row.0 a row.2) ∙ row.3)
+
+flags : (p q : Pads) (first i : ℕ) → Past p q i → ready p first i ≡ ready q first i
+flags p q first i h =
+  let reverse : Past q p i =
+    (λ k lt. let earlier = h.0 k lt in
+      (λ n hit. sym (earlier.0 n hit),λ low. sym (earlier.1 (earlier.0 1156 refl ∙ low))),
+     λ n hit. sym (h.1 n hit)) in
+  let f : ready p first i ≡ true → ready q first i ≡ true = λ on.
+    complete q first i (coverage p q first i h (filled p first i on)) in
+  let g : ready q first i ≡ true → ready p first i ≡ true = λ on.
+    complete p first i (coverage q p first i reverse (filled q first i on)) in
+  grind_qf only (f,g)
+
+abbrev pub Result : List ℕ → Pads → Pads → ℕ → ℕ → Type 0
+Result rom p q first i = (enabled p first i ≡ enabled q first i) ×
+  (enabled p first i ≡ true → (j : ℕ) → j < 8 →
+    attach rom p first i (db j) ≡ attach rom q first i (db j))
+
+pub order : (rom : List ℕ) (p q : Pads) (first i : ℕ) →
+  Past p q i → p (i + 1) 421 ≡ q (i + 1) 421 → Result rom p q first i
+order rom p q first i h edge =
+  let now = same (p i) (q i) h.1 in
+  let good = flags p q first i h in
+  let en : enabled p first i ≡ enabled q first i =
+    λ t. ((now t 421 && not (edge t)) && now t 1156 && now t 89) &&
+      cond (now t 1237) (leb first i) (ram (now t) && good t) in
+  let x = attached rom p first in let y = attached rom q first in
+  (en,λ active j small.
+    let src = reason p first i active in let dst = reason q first i (sym en ∙ active) in
+    elim src.1 [
+      inl line ↦
+        let a = offset (p i) in
+        let size : a < 2048 = omega only (address (p i)).2 in
+        x.0 i a j line.0 size small src.0 line.1 refl ∙
+          sym (y.0 i a j line.0 size small dst.0 (sym (h.1 1237 refl) ∙ line.1)
+            (sym (ap offset now)))
+    | inr full ↦
+        let a = cell (p i) in
+        let size : a < 128 = omega only (address (p i)).1 in
+        let hit : select (p i) a ≡ true = grind_qf only full.0 in
+        let row = full.1 a size in let last = latest p a row.0 i row.2 row.3 in
+        let k = last.0 in let start : first ≤ k = omega only (row.1,last.1) in
+        let set : write q k a ≡ true = sym (event p q i h k a last.2) ∙ last.3 in
+        let other : select (q i) a ≡ true = sym (ap (λ w. select w a) now) ∙ hit in
+        x.1 i a j size small src.0 hit full.1 k start last.2 last.3 last.4 ∙
+        on-write rom p first k (db j) (grind_qf only last.3) ∙
+        ap (λ w. w (db j)) ((h.0 k last.2).1 (grind_qf only last.3)) ∙
+        sym (on-write rom q first k (db j) (grind_qf only set)) ∙
+        sym (y.1 i a j size small dst.0 other (coverage p q first i h full.1)
+          k start last.2 set (λ u lo hi. sym (event p q i h u a hi) ∙ last.4 u lo hi)) ])
+
+pub next : (b p : Pads) (i : ℕ) → threshold b ≤ i → Locked b → Levels b p →
+  p (i + 1) 421 ≡ not (p (i - 2) 421)
+next b p i le lock wires =
+  let o = lock.0 in let n = (i - o - 5) / 6 in
+  let a = wave (cut b o) n lock.2 in let d = wave (cut b o) (n + 1) lock.2 in
+  let part : (i - 2 ≡ o + (6 * n + 3)) ⊎
+             ((i - 2 ≡ o + (6 * n + 4)) ⊎
+             ((i - 2 ≡ o + (6 * n + 5)) ⊎
+             ((i - 2 ≡ o + (6 * n + 6)) ⊎
+             ((i - 2 ≡ o + (6 * n + 7)) ⊎ (i - 2 ≡ o + (6 * n + 8)))))) =
+    omega only (lock.1,le) in
+  let turn : (k m : ℕ) (c : Bool) → i - 2 ≡ k → k + 3 ≡ m →
+    b k 1123 ≡ c → b m 1123 ≡ not c → b (i + 1) 1123 ≡ not (b (i - 2) 1123) =
+    λ k m c prev shift old new.
+      ap (λ t. b t 1123) (omega only (prev,shift,lock.1,le)) ∙ new ∙
+        ap not (sym (ap (λ t. b t 1123) prev ∙ old)) in
+  let ans : b (i + 1) 1123 ≡ not (b (i - 2) 1123) =
+    elim part [
+      inl k ↦ turn (o + (6 * n + 3)) (o + (6 * n + 6)) true k omega a.0 a.3
+    | inr b1 ↦ elim b1 [
+      inl k ↦ turn (o + (6 * n + 4)) (o + (6 * n + 7)) false k omega a.1 a.4
+    | inr b2 ↦ elim b2 [
+      inl k ↦ turn (o + (6 * n + 5)) (o + (6 * n + 8)) false k omega a.2 a.5
+    | inr b3 ↦ elim b3 [
+      inl k ↦ turn (o + (6 * n + 6)) (o + (6 * (n + 1) + 3)) false k omega a.3 d.0
+    | inr b4 ↦ elim b4 [
+      inl k ↦ turn (o + (6 * n + 7)) (o + (6 * (n + 1) + 4)) true k omega a.4 d.1
+    | inr k ↦ turn (o + (6 * n + 8)) (o + (6 * (n + 1) + 5)) true k omega a.5 d.2 ] ] ] ] ] in
+  (wires (i + 1)).0 ∙ ans ∙ ap not (sym (wires (i - 2)).0)
+
+pub causal : (rom : List ℕ) (b c p q : Pads) (first i : ℕ) →
+  threshold b ≤ first → threshold c ≤ first →
+  Locked b → Locked c → Levels b p → Levels c q →
+  Past p q i → Result rom p q first i
+causal rom b c p q first i left right x y v w h =
+  let split : (i < first) ⊎ (first ≤ i) = omega in
+  elim split [
+    inl lt ↦
+      let bad : enabled p first i ≡ true → i < i =
+        λ on. omega only (lt,after p first i on) in
+      let off : enabled q first i ≡ true → i < i =
+        λ on. omega only (lt,after q first i on) in
+      (grind_qf only (bad,off),λ on. absurd (omega only (bad on)))
+  | inr ge ↦
+      let eq = (h.0 (i - 2) (omega only (x.1,left,ge))).0 421 refl in
+      order rom p q first i h
+        (next b p i (omega only (left,ge)) x v ∙
+         ap not eq ∙
+         sym (next c q i (omega only (right,ge)) y w)) ]
