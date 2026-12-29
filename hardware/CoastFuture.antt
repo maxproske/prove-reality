@@ -1,0 +1,64 @@
+-- Execute arbitrary numbers of actual instructions from a parked
+-- loop entry. No assumption on the subsequent peripheral answers.
+-- Either we find a new countdown or a blank clock, or every later
+-- loop entry still has exactly the same six decimal digits.
+from RattleGenerated.Prelude use
+  List, ℕ, inl, inr, refl, ◌≤◌, ◌<◌, ◌≡◌, ◌+◌, ◌-◌, ◌⊎◌
+from Prim.Native.Nat use zero, suc
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.dragster.types use frame-Car as Car
+from Rattle.dragster.specs.Bound use Frames, TOP, machine, ran, At
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Frame use view
+from Rattle.dragster.crate.proofs.Bound use Fine, join
+from Rattle.dragster.crate.proofs.CoastStay use Clear, State, step, tidy
+
+abbrev pub Exited : ℕ → (ℕ → ℕ) → (ℕ → ℕ → ℕ) → Type 0
+Exited n pc ram = (i : ℕ) × (0 < i) × (i ≤ n) × (pc i ≡ TOP) × Clear (view (ram i))
+
+abbrev pub Verdict : Car → ℕ → (ℕ → ℕ) → (ℕ → ℕ → ℕ) → Type 0
+Verdict a n pc ram = Exited n pc ram ⊎ (pc n ≡ TOP → State a (view (ram n)))
+
+pub carry : (a : Car) (n : ℕ) (p : ℕ → ℕ) (r : ℕ → ℕ → ℕ)
+  (q : ℕ → ℕ) (s : ℕ → ℕ → ℕ) →
+  ((i : ℕ) → i ≤ n → (p i ≡ q i) × (r i ≡ s i)) → Verdict a n p r → Verdict a n q s
+carry a n p r q s same (inl e) =
+  let h = same e.0 e.2 in
+  inl (e.0,e.1,e.2,sym h.0 ∙ e.3,subst (λ z. Clear (view z)) h.1 e.4)
+carry a n p r q s same (inr live) =
+  let h = same n omega in
+  inr (λ top. subst (λ z. State a (view z)) h.1 (live (h.0 ∙ top)))
+
+abbrev pub Answer : Car → List ℕ → (ℕ → ℕ) → ℕ → Cpu → Atari → Type 0
+Answer a rom world n c d = Verdict a n
+  (λ i. (ran rom world i c d).0.pc) (λ i. (ran rom world i c d).1.ram)
+
+pub later : (a : Car) (rom : List ℕ) (world : ℕ → ℕ) (n k : ℕ) (c : Cpu) (d : Atari) →
+  k ≤ n → Fine (ran rom world k c d).2 →
+  Answer a rom world (n - k) (ran rom world k c d).0 (ran rom world k c d).1 →
+  Answer a rom world n c d
+later a rom world n k c d within fine (inl e) =
+  let j = join Atari (machine rom world) k e.0 (k + e.0) c d refl fine in
+  inl (k + e.0,omega only e.1,omega only (within,e.2),ap (λ r. r.pc) j.0 ∙ e.3,
+    subst (λ b. Clear (view b.ram)) (sym j.1) e.4)
+later a rom world n k c d within fine (inr live) =
+  let j = join Atari (machine rom world) k (n - k) n c d (omega only within) fine in
+  inr (λ top. subst (λ b. State a (view b.ram)) (sym j.1) (live (sym (ap (λ r. r.pc) j.0) ∙ top)))
+
+pub through : (a : Car) (rom : List ℕ) → Frames rom → (world : ℕ → ℕ) (fuel n : ℕ)
+  (c : Cpu) (d : Atari) → n < fuel → At c d → State a (view d.ram) →
+  Answer a rom world n c d
+through a rom frames world zero n c d less at h = absurd (omega only less)
+through a rom frames world (suc fuel) n c d less at h =
+  elim (frames world c d at (tidy a (view d.ram) h) n) [
+    inl empty ↦ subst (λ m. Answer a rom world m c d) (sym empty) (inr (λ top. h))
+  | inr (inl between) ↦ inr (λ top. absurd (between.2 top))
+  | inr (inr next) ↦
+      let k = next.0 in let here = ran rom world k c d in let read = next.5.1 in
+      elim (step a (view d.ram) read.0 h) [
+        inl cleared ↦ inl (k,next.1,next.2,next.5.0.0,subst Clear (sym read.1) cleared)
+      | inr stable ↦
+          later a rom world n k c d next.2 (next.3,next.4)
+            (through a rom frames world fuel (n - k) here.0 here.1
+              (omega only (less,next.1,next.2)) next.5.0 (subst (State a) (sym read.1) stable)) ] ]

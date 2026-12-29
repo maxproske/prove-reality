@@ -1,0 +1,106 @@
+-- The threshold can move 5 mV either way. At every instant the
+-- current can move 5 µA either way, subject to the same 300 µA cap.
+-- Write q for the least delivered charge history. A design commands
+-- q' + 5 and must pay for the possible q' + 10 at every instant.
+from RattleGenerated.Prelude use Bool, true, ℕ, inl, inr, ◌⊎◌, ◌≤◌ as ◌≤ℕ◌
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, ℝ_archimedean, ℝ_complete, 𝟘, 𝟙, whole, rat, ◌//◌,
+  Trace, scale, In, exp, exp_nonneg, ◌*◌, ◌+◌, ◌≤◌, ◌<◌,
+  atom, lin, of_≡, to_≡, ◌&◌, ◌✕◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.RealMotion use positive
+from Rattle.dragster.crate.proofs.ChargeLimit use Pulse, fraction, barrier, bounds
+from Rattle.dragster.crate.proofs.ChargeLimitPeak use Decision
+from Rattle.dragster.crate.proofs.BeamDose use electron, count, conversion
+from Rattle.dragster.crate.proofs.CellGate use Threshold
+from reals.Analysis.Log use log, exp-log
+from reals.Analysis.Exp use exp_reflects, exp_remainder
+from reals.Analysis.Deriv use monotone
+from reals.Field.Size use whole_mono
+unfoldable from reals.Analysis.Series use partial, factorial, divided
+unfoldable from reals.Field.Sum use sum
+from std.Path use ◌≡◌
+
+abbrev pub Slow : {b : ℝ} → Trace b → Trace b → Type 1
+Slow {b} q v = Pulse q v × ((t : ℝ) → In 𝟘 b t → q.slope t ≤ whole 290)
+
+abbrev pub Possible : {b : ℝ} → Trace b → Trace b → Trace b → Type 1
+Possible {b} q r w = Pulse r w ×
+  ((t : ℝ) → In 𝟘 b t → In (q.slope t) (q.slope t + whole 10) (r.slope t))
+
+abbrev pub Sure : {b : ℝ} → Trace b → Type 1
+Sure {b} q = (r w : Trace b) → Possible q r w → (z : ℝ) → Threshold z →
+  Decision w z true × ((s : Bool) → Decision w z s → s ≡ true)
+
+abbrev pub reserve : {b : ℝ} → Trace b → ℝ
+reserve {b} q = q.value b + whole 10 * b
+
+abbrev pub threshold : ℝ
+threshold = rat (2005 // 1000)
+
+-- At 290 µA the equilibrium voltage is 5.8 V. The ratio of the
+-- initial to the final headroom is 5.8 / (5.8 - 2.005).
+pub pos : 𝟘 {R = ℝ} < rat (1160 // 759)
+pos = positive _ (lin tt (reify atom) unfold follows in tt)
+
+abbrev pub critical : ℝ
+critical = log (rat (1160 // 759)) pos
+
+pub ratio : exp critical ≡ rat (1160 // 759)
+ratio = exp-log _ pos
+
+pub numerical : In (rat (42417350670 // 100000000000)) (rat (42417350671 // 100000000000)) critical
+unfolding partial factorial divided sum
+numerical =
+  let r = exp_remainder {R = ℝ} 16 in
+  let a = r (rat (42417350670 // 100000000000)) 𝟙
+    (lin tt (reify atom) unfold follows in tt) (lin tt (reify atom) unfold follows in tt) in
+  let b = r (rat (42417350671 // 100000000000)) 𝟙
+    (lin tt (reify atom) unfold follows in tt) (lin tt (reify atom) unfold follows in tt) in
+  (exp_reflects _ _ (lin (a & of_≡ ratio) (reify atom) unfold follows in tt),
+   exp_reflects _ _ (lin (b & of_≡ ratio) (reify atom) unfold follows in tt))
+
+abbrev pub lift : {b : ℝ} → Trace b → Trace b
+lift = scale (rat (30 // 29))
+
+pub full : {b : ℝ} (q v : Trace b) → Slow q v → Pulse (lift q) (lift v)
+full q v a =
+  (to_≡ (lin (of_≡ a.0.0) (reify atom) unfold follows in tt),
+   to_≡ (lin (of_≡ a.0.1) (reify atom) unfold follows in tt),
+   λ t h. let d = a.0.2 t h in
+     (lin (d.0 & a.1 t h) (reify atom) unfold follows in tt,
+      to_≡ (lin (of_≡ d.1) (reify atom) unfold follows in tt)))
+
+pub limiting : {b : ℝ} (q v : Trace b) → Slow q v → Possible q q v
+limiting q v a = (a.0,λ t h. lin tt (reify atom) unfold follows in tt)
+
+pub high : Threshold threshold
+high = lin tt (reify atom) unfold follows in tt
+
+-- The least current trajectory must be exhibited. A guarantee about
+-- an empty set of possible voltage histories cannot establish this cost.
+pub lower : {b : ℝ} (q v : Trace b) → Slow q v → Sure q →
+  (critical ≤ b) × (whole 290 * critical ≤ q.value b) × (whole 300 * critical ≤ reserve q)
+lower {b} q v a sure =
+  let hit = (sure q v (limiting q v a) threshold high).0 in
+  let t = hit.0 in
+  let x = (fraction (lift q)).value t in
+  let k = full q v a in
+  let m = barrier (lift q) (lift v) k t hit.1 in
+  let cost : critical ≤ x =
+    exp_reflects _ _ (lin (m & exp_nonneg x ✕ hit.2 & of_≡ ratio) (reify atom) unfold follows in tt) in
+  let rest = monotone q.smooth t b hit.1 (lin hit.1 (reify atom) unfold follows in tt) hit.1.1
+    (λ u d. (a.0.2 u (lin (d & hit.1) (reify atom) unfold follows in tt)).0.0) in
+  lin (cost & rest & (bounds (lift q) (lift v) k t hit.1).0 & hit.1) (reify atom) unfold follows in tt
+
+pub floor : In (rat (79424483 // 100)) (rat (79424484 // 100)) (count (whole 300 * critical))
+floor = lin (numerical & of_≡ (conversion (whole 300 * critical))) (reify atom) unfold follows in tt
+
+pub required : {b : ℝ} (q v : Trace b) → Slow q v → Sure q →
+  (m : ℕ) → reserve q ≤ whole m * electron → 794245 ≤ℕ m
+required q v a sure m budget =
+  let k = lower q v a sure in
+  let split : (m ≤ℕ 794244) ⊎ (794245 ≤ℕ m) = omega in
+  elim split [
+    inl h ↦ absurd (lin (k.2 & numerical & budget & whole_mono ℝ m 794244 h) (reify atom) unfold follows in tt)
+  | inr h ↦ h ]

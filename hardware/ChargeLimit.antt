@@ -1,0 +1,102 @@
+-- A least-charge experiment in the CellMotion node, with one extra
+-- engineering constraint. Limit the instantaneous collection current
+-- to the old fixture's peak of 300 µA. The duration is free.
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, ℝ_archimedean, ℝ_complete, 𝟘, 𝟙, whole, rat, ◌//◌,
+  neg, In, exp, exp_nonneg, Trace, fixed, scale, product, relax, drain,
+  ◌*◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌, atom, lin, of_≡, to_≡, multiple, ◌&◌, ◌✕◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.RealMotion use positive, sub
+from Rattle.dragster.crate.proofs.RealArea use area, net
+from reals.Analysis.Deriv use after, monotone
+from reals.Analysis.Log use log, exp-log
+from reals.Analysis.Exp use exp_deriv, exp-zero, exp_reflects, exp_remainder
+unfoldable from reals.Analysis.Series use partial, factorial, divided
+unfoldable from reals.Field.Sum use sum
+from std.Path use ◌≡◌, ◌∙◌, ap
+
+pub pos : 𝟘 {R = ℝ} < rat (3 // 2)
+pos = positive _ (lin tt (reify atom) unfold follows in tt)
+
+abbrev pub crossing : ℝ
+crossing = log (rat (3 // 2)) pos
+
+abbrev pub least : ℝ
+least = whole 300 * crossing
+
+pub ratio : exp crossing ≡ rat (3 // 2)
+ratio = exp-log _ pos
+
+pub numerical : In (rat (40546510810 // 100000000000)) (rat (40546510811 // 100000000000)) crossing
+unfolding partial factorial divided sum
+numerical =
+  let r = exp_remainder {R = ℝ} 16 in
+  let a = r (rat (40546510810 // 100000000000)) 𝟙
+    (lin tt (reify atom) unfold follows in tt) (lin tt (reify atom) unfold follows in tt) in
+  let b = r (rat (40546510811 // 100000000000)) 𝟙
+    (lin tt (reify atom) unfold follows in tt) (lin tt (reify atom) unfold follows in tt) in
+  (exp_reflects _ _ (lin (a & of_≡ ratio) (reify atom) unfold follows in tt),
+   exp_reflects _ _ (lin (b & of_≡ ratio) (reify atom) unfold follows in tt))
+
+-- q in fC counts all collected charge, including the part returned
+-- to ground. The instantaneous current is its derivative in fC/ns.
+abbrev pub Pulse : {b : ℝ} → Trace b → Trace b → Type 1
+Pulse {b} q v =
+  (q.value 𝟘 ≡ 𝟘) × (v.value 𝟘 ≡ 𝟘) ×
+  ((t : ℝ) → In 𝟘 b t → In 𝟘 (whole 300) (q.slope t) ×
+    (q.slope t ≡ whole 50 * v.slope t + whole 50 * v.value t))
+
+pub integral : {b : ℝ} (q v i : Trace b) (h : 𝟘 ≤ b) → Pulse q v →
+  ((t : ℝ) → In 𝟘 b t → q.slope t ≡ i.value t) → area h i ≡ q.value b
+integral q v i h pulse di =
+  net h q i di ∙ to_≡ (lin (of_≡ pulse.0) (reify atom) unfold follows in tt)
+
+pub bounds : {b : ℝ} (q v : Trace b) → Pulse q v → (t : ℝ) → In 𝟘 b t →
+  In 𝟘 (whole 300 * t) (q.value t) × (𝟘 ≤ v.value t)
+bounds q v p t h =
+  let lo = drain q 𝟘 (λ x a. lin (p.2 x a).0 (reify atom) unfold follows in tt) t h in
+  let hi = drain (scale (neg 𝟙) q) (whole 300)
+    (λ x a. lin (p.2 x a).0 (reify atom) unfold follows in tt) t h in
+  let floor = relax (scale (neg 𝟙) v) 𝟙 𝟘 𝟘
+    (lin tt (reify atom) unfold follows in tt)
+    (lin (of_≡ p.1) (reify atom) unfold follows in tt)
+    (λ x a. lin ((p.2 x a).0 & of_≡ (p.2 x a).1) (reify atom) unfold follows in tt) t h in
+  lin (lo & hi & floor & of_≡ p.0) (reify atom) unfold follows in tt
+
+abbrev pub fraction : {b : ℝ} → Trace b → Trace b
+fraction = scale (rat (1 // 300))
+
+-- exp(q/300) * (6 - v) has derivative exp(q/300) * v * (1 - i/300).
+-- Nonnegativity bounds every prefix, including a peak between samples.
+pub barrier : {b : ℝ} (q v : Trace b) → Pulse q v → (t : ℝ) → In 𝟘 b t →
+  whole 6 ≤ exp ((fraction q).value t) * (whole 6 - v.value t)
+barrier {b} q v p t h =
+  let r = fraction q in
+  let w : Trace b = record {
+    value = λ x. exp (r.value x);
+    slope = λ x. exp (r.value x) * r.slope x;
+    smooth = after (exp_deriv 𝟘 b) r.smooth
+      (λ x a. lin ((bounds q v p x a).0 & a) (reify atom) unfold follows in tt);
+  } in
+  let f = product w (sub (fixed (whole 6)) v) in
+  let rise = monotone f.smooth 𝟘 t (lin h (reify atom) unfold follows in tt) h h.0
+    (λ x inner.
+      let a : In 𝟘 b x = lin (inner & h) (reify atom) unfold follows in tt in
+      let e = exp_nonneg (r.value x) in
+      let k = p.2 x a in
+      lin (e ✕ ((bounds q v p x a).1 ✕ k.0.1) & multiple (w.value x) (of_≡ k.1))
+        (reify atom) unfold follows in tt) in
+  let one : w.value 𝟘 ≡ 𝟙 =
+    ap exp (to_≡ (lin (of_≡ p.0) (reify atom) unfold follows in tt)) ∙ exp-zero in
+  lin (rise & of_≡ one & multiple (w.value 𝟘) (of_≡ p.1)) (reify atom) unfold follows in tt
+
+pub lower : {b : ℝ} (q v : Trace b) → Pulse q v → (t : ℝ) → In 𝟘 b t →
+  whole 2 ≤ v.value t → (crossing ≤ t) × (least ≤ q.value t) × (least ≤ q.value b)
+lower {b} q v p t h hit =
+  let x = (fraction q).value t in
+  let bound = barrier q v p t h in
+  let cost : crossing ≤ x =
+    exp_reflects _ _ (lin (bound & exp_nonneg x ✕ hit & of_≡ ratio) (reify atom) unfold follows in tt) in
+  let rest = monotone q.smooth t b h (lin h (reify atom) unfold follows in tt) h.1
+    (λ u a. (p.2 u (lin (a & h) (reify atom) unfold follows in tt)).0.0) in
+  lin (cost & rest & (bounds q v p t h).0) (reify atom) unfold follows in tt

@@ -21,6 +21,22 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### How precisely timed must the accident be?
+
+[CoastPulse.checked](CoastPulse.antt) connects a memory excursion
+to [328 different winning loop visits](WINDOW.md) on the same drive.
+It also recovers the original lower bound for clean runs.
+[CoastForever](CoastForever.antt) prevents a later different score
+at the loop without an intervening reset countdown or blank clock.
+
+All 1,213 build inputs matched. Inventory SHA-256 was
+`2196ce4f3c72bbe62138da8f31969f303539f544f1da4a280d7e0040f28c428b`.
+The integrated check accepted all paths and proved `screen`.
+The proof check rejected 22 altered claims and the executable refused
+14 bad inputs to `window` and `line`. The original inputs passed.
+Gopher2600 independently repeated the 328 starts, measured each
+segment and checked 39,360 complete clocks after the finish.
+
 ### How close can Todd come to the line?
 
 [Exactly on it](HUMAN.md). [CoastReport.checked](CoastReport.antt)

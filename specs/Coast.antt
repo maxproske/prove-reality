@@ -2,7 +2,7 @@
 -- Stop just short, cross, and require a fixed result at EVERY
 -- instruction for at least another 120 visits of the display loop.
 from RattleGenerated.Prelude use
-  List, ℕ, Bool, true, Some, cond, bit_xor, length, ◌<◌, ◌≤◌, ◌≡◌, ◌+◌, ◌*◌
+  List, ℕ, Bool, true, false, Some, cond, leb, bit_xor, length, ◌<◌, ◌≤◌, ◌≡◌, ◌+◌, ◌*◌, ◌%◌
 from native.List use get_or
 from Rattle.cpu.specs.Step use pins13, run
 from Rattle.cpu.types use Cpu
@@ -36,11 +36,21 @@ Held t d = (d.ram 13 ≡ 0) × (d.ram 82 ≡ 1) × (d.ram 84 ≡ 0) ×
   (d.ram 58 ≡ 97) × (d.ram 66 ≡ t.part) ×
   (d.ram 51 ≡ t.high) × (d.ram 53 ≡ t.mid) × (d.ram 55 ≡ t.low)
 
+-- Registers and the other lane matter to the proof of the next
+-- frame, even though they are not part of the first player's score.
+abbrev pub Station : Cpu → Board → Type 0
+Station c d =
+  (c.s ≡ 255) × (c.decimal ≡ false) × (c.a < 256) × (c.x < 256) × (c.y < 256) ×
+  (d.ram 15 ≤ 1) × (d.ram 0 ≤ 1) × (0 < d.ram 2) × (d.ram 2 < 256) ×
+  (d.ram 40 ≤ 31) × (d.ram 41 ≤ 31) ×
+  (d.ram 83 < 256) × (d.ram 77 < 256) ×
+  (d.ram 83 ≡ 0 → (d.ram 77 % 128 ≤ 4) × (d.ram 87 ≡ cond (leb 128 (d.ram 77)) 0 4))
+
 abbrev pub Landed : Trip → Cpu → Board → Type 0
 Landed t c d =
   (c.pc ≡ 0xF016) × (d.beam.pass ≡ t.finish) ×
   (0 < d.marks.cross) × (d.marks.cross < d.marks.stopped) ×
-  (d.marks.stopped ≤ d.beam.now) × Held t d
+  (d.marks.stopped ≤ d.beam.now) × Held t d × Station c d
 
 abbrev pub Still : Trip → Cpu → Board → ℕ → Type 0
 Still t c d n = (i : ℕ) → 0 < i → i ≤ n →
@@ -65,3 +75,10 @@ Coast rom keys t =
     ((e : Cpu) × (f : Board) × Segment t.crossing c d e f × Landed t e f ×
      Still t e f t.tail ×
      ((g : Cpu) × (h : Board) × Segment t.tail e f g h × Later t g h))))
+
+-- Cover each loop boundary between the first game tick (175) and
+-- the last pass with an uncrossed line (502). The supplied table
+-- proposes instruction counts. None of its rows are assumed sound.
+abbrev pub Covered : List ℕ → List ℕ → ℕ → Type 0
+Covered rom keys n = (i : ℕ) → i < n →
+  (t : Trip) × (t.hit ≡ true) × (t.event ≡ 175 + i) × Coast rom keys t

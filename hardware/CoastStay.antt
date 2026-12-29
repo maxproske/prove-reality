@@ -1,0 +1,87 @@
+-- The original CPU lift asks for Tidy. Recover and preserve that
+-- invariant without using the healthy lower bound on this car's time.
+from RattleGenerated.Prelude use
+  ℕ, eqb, leb, inl, inr, refl, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.dragster.types use frame-Car as Car, frame-Game as Game, frame-Input as Input, ntsc-Trip as Trip
+from Rattle.dragster.specs.Frame use view, frame, played, active, resets, ticked, stick, next_game,
+  counted, selected, reset, shuffled
+from Rattle.dragster.specs.Bound use At, Tidy
+from Rattle.dragster.specs.Coast use Landed
+from Rattle.dragster.specs.Ntsc use Board
+from Rattle.dragster.crate.proofs.Car use Base, base-drove, drove
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.crate.proofs.Kept use selected-shape
+from Rattle.dragster.crate.proofs.FinishTurn use identity, Same
+from Rattle.dragster.crate.proofs.CoastRest use Still, play
+
+abbrev pub State : Car → Game → Type 0
+State c g = Still c g × (g.game ≤ 1) × (0 < g.chance) × (g.chance < 256) ×
+  (g.one.tach ≤ 31) × Base g.two
+
+abbrev pub Clear : Game → Type 0
+Clear g = (g.wait ≡ 159) ⊎ (g.one.high ≡ 170)
+
+pub tidy : (c : Car) (g : Game) → State c g → Tidy g
+tidy c g h = (h.1,omega only h.0.0,λ z. absurd (omega only (h.2,z)),
+  (h.4,λ z. absurd (omega only (h.0.1,z))),(h.5.0,h.5.4))
+
+pub entry : (t : Trip) (p : Cpu) (d : Board) → Landed t p d →
+  let g = view d.ram in
+  At p (record { ram = d.ram; heard = 0 }) × State g.one g
+entry t p d won =
+  let h = won.6 in
+  ((won.0,h.0,h.1,h.2,h.3,h.4,omega only h.5),
+   ((omega only won.5.0,omega only won.5.1,identity (view d.ram).one),
+    omega only h.6,omega only (h.7,h.8),omega only,omega only h.9,
+    (omega only h.10,omega only,omega only,omega only,
+     λ off. let k = h.13 (omega only (h.11,off)) in
+        (omega only k.0,grind only (k.1,h.12)))))
+
+pub other : (g : Game) (i : Input) (x : ℕ) → Base g.two →
+  Base (played g i x).two × ((played g i x).game ≡ g.game) ×
+  ((played g i x).chance ≡ shuffled g.chance)
+other g i x two =
+  let h = base-drove g.wait g.game g.count g.chance i (stick i x) g.two two in
+  elim (either (leb 128 g.idle)) [
+    inl asleep ↦ (subst Base {x = g.two} {y = (played g i x).two} (grind_qf only asleep) two,grind_qf only asleep,grind_qf only asleep)
+  | inr awake ↦ elim (either (eqb x 0)) [
+      inl first ↦ (subst Base {x = g.two} {y = (played g i x).two} (grind_qf only (awake,first)) two,
+                    grind_qf only (awake,first),grind_qf only (awake,first))
+    | inr second ↦ (subst Base {x = drove g.wait g.game g.count g.chance i (stick i x) g.two}
+        {y = (played g i x).two} (grind_qf only (awake,second)) h,
+                     grind_qf only (awake,second),grind_qf only (awake,second)) ] ]
+
+pub stay : (c : Car) (g : Game) (i : Input) (x : ℕ) → State c g → State c (played g i x)
+stay c g i x h =
+  let r = play g i x (omega only h.0.1) in let b = other g i x h.5 in
+  let arm = λ (z : Car). (z.off ≡ 1) × (z.tach ≤ 31) × Same c z in
+  let keep : arm (played g i x).one =
+        elim r.1 [
+          inl skip ↦ subst arm (sym skip) (h.0.1,h.4,h.0.2)
+        | inr stop ↦ subst arm (sym stop) (refl,omega,h.0.2) ] in
+  ((r.0 ∙ h.0.0,keep.0,keep.2),omega only (h.1,b.1),
+   omega only (h.2,h.3,b.2),omega only b.2,keep.1,b.0)
+
+pub step : (c : Car) (g : Game) (i : Input) → State c g → Clear (frame g i) ⊎ State c (frame g i)
+step c g i h =
+  elim (either (resets g i (active g))) [
+    inl press ↦
+      let e : frame g i ≡ reset (ticked g) = grind_qf only (press,h.2) in
+      inl (inl (ap (λ a. a.wait) e))
+  | inr free ↦
+      let m = counted (selected (ticked g) i) in
+      let path : frame g i ≡ played m i (active g) = grind_qf only free in
+      elim (selected-shape (ticked g) i) [
+        inl sel ↦
+          let a = next_game (ticked g) in
+          let move : m ≡ a = grind_qf only sel in
+          let same = path ∙ ap (λ b. played b i (active g)) move in
+          let r = play a i (active g) omega in
+          inl (inr (ap (λ b. b.one.high) same ∙ grind_qf only r.1))
+      | inr hold ↦
+          let a = record (ticked g) { hold = hold.0 } in
+          let move : m ≡ a = grind_qf only (hold.1,h.0.0) in
+          let same = path ∙ ap (λ b. played b i (active g)) move in
+          inr (subst (State c) (sym same) (stay c a i (active g) h)) ] ]

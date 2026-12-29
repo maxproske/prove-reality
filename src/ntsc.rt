@@ -323,7 +323,7 @@ pub struct Trip {
     pub hit: bool,
 }
 
-ghost { from Rattle.dragster.specs.Coast use Ready as CoastReady, offset, Short, Held, Landed, Still, Later, Segment, Coast };
+ghost { from Rattle.dragster.specs.Coast use Ready as CoastReady, offset, Short, Held, Station, Landed, Still, Later, Segment, Coast };
 
 #[total]
 fn ready(t: Trip, c: &Cpu, d: &Board) -> bool
@@ -367,11 +367,21 @@ fn held(t: Trip, d: &Board) -> bool
 }
 
 #[total]
+fn station(c: &Cpu, d: &Board) -> bool
+    ensures { result ≡ true → Station c.now d.now }
+{
+    c.s == 255 && !c.decimal && d.ram[15] <= 1 && d.ram[0] <= 1 &&
+        d.ram[2] > 0 && d.ram[40] <= 31 && d.ram[41] <= 31 &&
+        (d.ram[83] != 0 || (d.ram[77] % 128 <= 4 &&
+            d.ram[87] == if d.ram[77] >= 128 { 0 } else { 4 }))
+}
+
+#[total]
 fn landed(t: Trip, c: &Cpu, d: &Board) -> bool
     ensures { result ≡ true → Landed t c.now d.now }
 {
     c.pc == 0xF016 && d.beam.pass == t.finish && d.marks.cross > 0 &&
-        d.marks.cross < d.marks.stopped && d.marks.stopped <= d.beam.now && held(t, d)
+        d.marks.cross < d.marks.stopped && d.marks.stopped <= d.beam.now && held(t, d) && station(c, d)
 }
 
 #[total]
@@ -423,4 +433,22 @@ pub fn coast(rom: Vec<u8>, keys: Vec<u8>, t: Trip) -> bool
     if !landed(t, &cpu, &pins.bus) { return false; }
     if !linger(t, &mut cpu, &mut pins) { return false; }
     later(t, &cpu, &pins.bus)
+}
+
+ghost { from Rattle.dragster.specs.Coast use Covered };
+
+/// Each proposed timing starts at reset with the very same keys.
+#[total]
+pub fn survey(rom: &Vec<u8>, keys: &Vec<u8>, trips: &Vec<Trip>) -> bool
+    ensures { result ≡ true → Covered rom.now keys.now 328 }
+{
+    if trips.len() != 328 { return false; }
+    let mut i = 0;
+    while i < 328 {
+        let t = trips[i];
+        if !t.hit || t.event as usize != 175 + i { return false; }
+        if !coast(rom.clone(), keys.clone(), t) { return false; }
+        i += 1;
+    }
+    true
 }
