@@ -21,6 +21,28 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### Has September 1982 reached you yet?
+
+[BridgeReport.checked](BridgeReport.antt) takes the original
+[finish](SkyFinish.antt) and [light](GlowReport.antt) to a proposed
+[receiver 45 light years away](BRIDGEVIEW.md). It checks the
+window, resolution of the nominal centres, propagation delay
+and a conditional error bound for individually registered counts.
+The date, location, room, spectral fractions and instrument
+assumptions are inputs. The [replay with diffraction](replay/BRIDGE.md)
+is a separate numerical test on seven races.
+
+All 1,244 build inputs matched. Inventory SHA-256 was
+`064f701fc5bdfedd0756209b88ee4cd00f6dce93355c6b52384372aa2fb603bf`.
+The build took 892 s. The full checker accepted all paths in
+308 s and the cartridge check proved `screen` in 415 s. The
+checks ran concurrently. A clean native run checked 1,156 modules and 166,628
+declarations in 71.50 s. The isolated check rejected 24 changes,
+including a smaller aperture, a narrower window, a reversed sky
+component and a different counting threshold. The replay rejected
+13 altered records, including a changed last picture. The restored
+versions passed.
+
 ### Can Todd borrow a black hole?
 
 [BorrowReport.checked](BorrowReport.antt) takes the existing

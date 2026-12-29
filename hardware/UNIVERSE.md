@@ -75,7 +75,7 @@ and two flashes](RELAY.md) bring the limiting mass down to about
 and BH3 both fit that experiment. The watch says 5.51. The TV says
 5.57. Disqualified.
 
-[A telescope looking back at 1982](BORROW.md#can-we-borrow-the-light-from-1982)
+[A telescope looking back at Bridgeview in 1982](BRIDGEVIEW.md)
 would count as evidence if it recovered a real **stopped** 5.51.
 It could also recover a beautifully sharp 5.51 from a race that
 later finished in 5.57. We'd still have to ask for the next picture.

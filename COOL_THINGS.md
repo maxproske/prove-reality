@@ -19,6 +19,7 @@
 - [How fast do I have to drive past the Atari?](#how-fast-do-i-have-to-drive-past-the-atari)
 - [Where do I park the Atari near a black hole?](#where-do-i-park-the-atari-near-a-black-hole)
 - [Can I get a genuine 5.51 after the finish?](#can-i-get-a-genuine-551-after-the-finish)
+- [Can I call someone who hasn't seen 1982 yet?](#can-i-call-someone-who-hasnt-seen-1982-yet)
 - [How many bits away is 5.51?](#how-many-bits-away-is-551)
 - [Can I win by exactly zero?](#can-i-win-by-exactly-zero)
 - [Could Todd get a 5.51 by accident?](#could-todd-get-a-551-by-accident)
@@ -359,6 +360,40 @@ There is one small problem with the photograph. Under the
 [photon budget](hardware/PHOTONS.md), a 4 mm pupil has at most
 **12 chances in a billion** of collecting a single score photon
 from that scan.
+
+## Can I call someone who hasn't seen 1982 yet?
+
+I found Todd's town on the [other half of the scoreboard](https://atariage.com/magazines/magazine_page.php?CurrentPage=5&MagazineID=23).
+Activision printed it next to his 5.51 in the spring of 1983.
+
+Suppose I get one instantaneous phone call in December 2026.
+
+> Hi, is this Gamma Cephei? Could you point a telescope at
+> Bridgeview, Illinois? I'm looking for a television. Whatever
+> you do, keep recording after the car crosses the line.
+
+At a spot I picked **45 light years away**, the light from
+[September 1, 1982](hardware/BRIDGEVIEW.md#what-year-do-i-book)
+would arrive on **September 1–2, 2027**. That's the date on
+the record. I don't know when Todd actually played, so I picked
+a direction that's above the horizon in Bridgeview all day.
+
+My [telescope](hardware/BRIDGEVIEW.md) would span **4,300 times
+the distance from Earth to the Sun**. By the time light from
+the start of the race reaches the rim, light from the finish
+has been at the centre for nearly seven minutes.
+
+I tried it on the Atari we simulated. The telescope saw **5.51**.
+One picture later it saw 5.54. After the car crossed the line,
+**all 193 complete pictures said 5.57**.
+
+If they need one more day to build it, they can move one light
+day farther away. That'll cost another **39 million kilometres
+of telescope**. If they send the tape back at the speed of
+light, I can watch it here in **2072**.
+
+There's a cheaper part of the experiment I can't check. Did
+the TV face a window?
 
 ## How many bits away is 5.51?
 

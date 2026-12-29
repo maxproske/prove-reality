@@ -98,6 +98,10 @@ requires spin in this experiment. The picture still says 5.57.
 
 ## Can we borrow the light from 1982?
 
+[I picked a spot near Gamma Cephei](BRIDGEVIEW.md) for an observer
+who gets a little advance notice. The extra year of travel and the
+angle of the TV both change the size of the telescope.
+
 Suppose a TV actually showed a settled result, the light escaped and
 44 Julian years have elapsed in the source frame. These are thought
 experiment inputs. We know of no recording recovered this way.
