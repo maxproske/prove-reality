@@ -20,6 +20,7 @@
 - [Where do I park the Atari near a black hole?](#where-do-i-park-the-atari-near-a-black-hole)
 - [Can I get a genuine 5.51 after the finish?](#can-i-get-a-genuine-551-after-the-finish)
 - [How many bits away is 5.51?](#how-many-bits-away-is-551)
+- [Can I win by exactly zero?](#can-i-win-by-exactly-zero)
 - [Which of these four 5.51s won?](#which-of-these-four-551s-won)
 - [Can I win by playing one nanosecond backwards?](#can-i-win-by-playing-one-nanosecond-backwards)
 - [How many Ataris would I need at the Big Bang?](#how-many-ataris-would-i-need-at-the-big-bang)
@@ -339,6 +340,11 @@ Send just the watch the other way around a spinning hole. On
 the third meeting it reads 5.51, without either clock needing
 a support. The TV is unimpressed. It still reads 5.57.
 
+If the watch and the Atari [exchange light instead of meeting](hardware/RELAY.md),
+I can get away with a little over **8.36 solar masses**. No spin
+required. The two tracks are at least 10,000 km apart. The seven
+on the TV survives this experiment too.
+
 ## Can I get a genuine 5.51 after the finish?
 
 At 18,000 km, I can receive an entire 5.51 after the car crosses
@@ -372,6 +378,21 @@ Which other finishes work? The game [adds exactly 0.0334 seconds per turn](proof
 **During the race, one bit can do much more.** In one [checked run](BITFLIPS.md#check-the-three-examples), flipping a distance bit moved the car 512 units forward. It crossed in 165 turns and the clock counted normally to 5.5110. In another, a bit stuck low in the hidden clock digits gave the same time over 167 turns. In a third, a flip took a tenth off a run that would have ended at 5.61.
 
 The [fault checks](specs/Faults.antt#L18-L75) establish what can end up in RAM. I wanted to know what you'd see on the TV.
+
+## Can I win by exactly zero?
+
+Shift once and coast. The car normally finishes in 14.66.
+Give [one bit of distance](hardware/HUMAN.md) the wrong value.
+At 5.4776 the car is still 60 units short. On the next turn
+it travels **60**. Dragster stops the clock at **5.5110**.
+
+The [two-chip replay](hardware/replay/SPEED.md) checks the next
+120 pictures against an independent emulator. Every picture says
+5.51. Every one belongs to the stopped car.
+
+With reliable RAM, there's a cheaper optical trick. Take
+[75.51 seconds](hardware/GLARE.md#one-piece-of-glass) and let
+the leading seven wash itself out with its own light.
 
 ## Which of these four 5.51s won?
 

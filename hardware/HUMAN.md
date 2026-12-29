@@ -97,6 +97,11 @@ or measured those optics on a TV.
 
 ## Check the runs
 
+The [two-chip replay](replay/SPEED.md) independently checks all six
+finishes from power-up. It compares each stopped picture with an
+emulator before any light is moved. To check the timed proof and
+the optical experiments, use the commands below.
+
 Use the [pinned Gopher2600 checkout](replay/README.md#reproduce-it),
 a local copy of the original cartridge and the [built checker](../PROOF.md#running-it).
 Run from the project root.

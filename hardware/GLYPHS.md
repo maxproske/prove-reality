@@ -5,6 +5,11 @@ a one, erase nine ink positions and add twelve. All the other
 positions must stay put. The figures count differences **after**
 classifying each position as ink or paper.
 
+[A passive optical route](FIBRE.md) does it in exactly 21 positions
+if some light can be lost. Keeping all the light takes more room.
+Each position samples a patch of the picture. We have no count of
+the individual phosphor grains inside it.
+
 ## Check your copy
 
     od -An -v -tu1 "$ROM" | bazel-bin/dragster glyphs

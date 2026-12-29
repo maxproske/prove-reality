@@ -2,6 +2,31 @@
 
 **The sampled proof is complete.** For the original NTSC cartridge, every qualifying number the receiver decodes is the completed, non-disqualified lane's own time, at least 5.57.
 
+## How much of the universe do we have to change?
+
+[Start here](hardware/UNIVERSE.md). The same car has to cross the
+line and stay eligible. A running clock fails. A spectator's watch
+fails. We keep separate scores for what the game stores and what
+the viewer receives after the finish.
+
+- [x] [Take the Atari into free fall](hardware/BORROW.md) and
+  [find the lightest black hole for a two-flash experiment](hardware/RELAY.md).
+  Both clock experiments leave the seven on the TV.
+- [x] [Keep the original 5.57](hardware/FIBRE.md) and redirect its
+  light. Count the minimum positions with and without light loss.
+- [x] [Drive slower](hardware/GLYPHS.md#can-i-save-work-by-driving-slower)
+  to cut 21 changed decisions to nine. Or [take 75.51 seconds](hardware/GLARE.md)
+  and spread the light of a single digit across its cell.
+- [x] [Stop exactly on the line at 5.5110](hardware/HUMAN.md) after
+  one transient distance error. Check [328 possible moments](hardware/WINDOW.md)
+  and separately vary the player's timing.
+- [x] [Replay all six held-control races](hardware/replay/SPEED.md) from
+  reset on simulated chips. Compare 120 complete stopped pictures apiece.
+- [ ] Measure light loss and spill around the leading seven on a real
+  CRT. Test every position in the next digit as well as the blank.
+- [ ] Measure the timing and charge sensitivity of a real 6532 before
+  putting odds on an accidental 5.51.
+
 ## Checked by Rattle
 
 - [x] Prove [5.57 is possible and nobody can beat it](PROOF.md#whats-proved) in the CPU model.
