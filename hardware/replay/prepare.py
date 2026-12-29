@@ -32,6 +32,28 @@ with open('tia.h', 'w') as f:
 # VCC as a gate. Set it before settling and choose one reproducible startup.
 source = (cpu / 'netlist_sim.c').read_text()
 assert source.count('return state;') == 1
+if hashlib.sha256(source.encode()).hexdigest() == '19d1e30504fb13c27d79f8c8f01df5d080b30b621a60a548b1b84c614d7caed2':
+    # This region contains every node value consulted by recalcNodeList.
+    # Each group member is read alongside both its pulls. The stock
+    # build compiles the original functions with no instrumentation.
+    start = source.index('static inline group_value\naddNodeToGroup(')
+    end = source.index('void\nrecalcNodeList(', start)
+    assert source[start:end].count('get_nodes_value(state, ') == 3
+    source = source[:start] + '''
+#ifdef REPLAY_MEMO
+#define OBSERVED_SOLVER 1
+static bitmap_t consulted[42];
+static inline BOOL observe(state_t *state, nodenum_t n) {
+    set_bitmap(consulted, n, 1);
+    return get_nodes_value(state, n);
+}
+#define get_nodes_value observe
+#endif
+''' + source[start:end] + '''
+#ifdef REPLAY_MEMO
+#undef get_nodes_value
+#endif
+''' + source[end:]
 Path('solver.c').write_text(source.replace('return state;', '''
     if (nodes == 2660) {
         unsigned x = 2;

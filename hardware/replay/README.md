@@ -14,6 +14,13 @@ against the cartridge font before it looks at either car's RAM.
 The first car finishes on picture 508 with no disqualification.
 [The proof](../../PROOF.md) explains why the distinction matters.
 
+## Check a 5.51 that stays put
+
+There is a [different drive](../HUMAN.md) that stops exactly on the
+line if a single distance bit changes. The unaltered control takes
+14.66. [Replay both](SPEED.md) from reset and compare 120 complete
+redraws after each finish. Neither car uses the recording above.
+
 ## Reproduce it
 
 Use a new, empty output directory with at least 2 GB free. You'll need
@@ -31,6 +38,9 @@ sources, starts at $F800 and needs no game or controller tape.
 For the game, pass absolute paths. The second argument is this repository's root.
 
     bash /project/hardware/replay/run.sh /rom /project /perfect6502 /Sim2600 /Gopher2600
+
+Set `REPLAY_FAST=1` to use the [local switch cache](SPEED.md#what-gets-reused).
+The default still runs every solve. Both paths produce the same files.
 
 The script builds the solver locally. The [controller tape](../../tools/timing.sh)
 and cartridge are the gameplay inputs. The Gopher2600 frames are for

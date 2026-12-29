@@ -12,6 +12,8 @@ import (
 	"github.com/jetsetilly/gopher2600/hardware/riot/ports/plugging"
 	"github.com/jetsetilly/gopher2600/hardware/television"
 	"os"
+	"strconv"
+	"strings"
 )
 
 func check(e error) {
@@ -23,9 +25,34 @@ func check(e error) {
 type row struct{ left, fire, reset bool }
 
 func main() {
-	upset := len(os.Args) == 5 && os.Args[4] == "--upset"
-	if len(os.Args) != 4 && !upset {
-		panic("expected cartridge, keys, output and optional --upset")
+	if len(os.Args) < 4 {
+		panic("expected cartridge, keys and output directory")
+	}
+	var upset, settled, coast, line bool
+	event, count := 295, false
+	for _, flag := range os.Args[4:] {
+		switch {
+		case strings.HasPrefix(flag, "--event=") && !count:
+			n, err := strconv.Atoi(strings.TrimPrefix(flag, "--event="))
+			check(err)
+			if n < 175 || n > 502 {
+				panic("event must be a loop visit from 175 to 502")
+			}
+			event, count = n, true
+		case flag == "--line" && !line:
+			line = true
+		case flag == "--coast" && !coast:
+			coast = true
+		case flag == "--upset" && !upset:
+			upset = true
+		case flag == "--settled" && !settled:
+			settled = true
+		default:
+			panic("unknown or repeated option")
+		}
+	}
+	if count && !line {
+		panic("--event requires --line")
 	}
 	f, e := os.Open(os.Args[2])
 	check(e)
@@ -36,13 +63,35 @@ func main() {
 		var k int
 		_, err := fmt.Sscan(s.Text(), &k)
 		check(err)
+		if k < 0 || k > 7 {
+			panic("expected only reset, left and fire")
+		}
 		rows = append(rows, row{k&2 != 0, k&4 != 0, k&1 != 0})
 	}
-	if len(rows) != 508 {
+	if line {
+		if !coast || !settled || upset || len(rows) != 1172 {
+			panic("--line needs --coast --settled and the 1172 held keys")
+		}
+	} else if coast {
+		if !settled || upset || len(rows) < 684 || len(rows) > 5000 {
+			panic("--coast needs --settled, no upset and 684 to 5000 keys")
+		}
+	} else if len(rows) != 508 {
 		panic("508 keys required")
 	}
 	check(s.Err())
-	rows = append(rows, row{}, row{}, row{})
+	first, last, limit := 176, 508, 6000000
+	if line {
+		first, last, limit = 493, 623, 8100000
+	} else if coast {
+		first, last, limit = len(rows)-131, len(rows)-1, len(rows)*13000
+	} else if settled {
+		first, last, limit = 490, 700, 11000000
+	}
+	// Release both controls after the tape ends.
+	if len(rows) <= last {
+		rows = append(rows, make([]row, last+1-len(rows))...)
+	}
 	tv, e := television.NewTelevision("NTSC")
 	check(e)
 	defer tv.End()
@@ -67,7 +116,7 @@ func main() {
 	send(plugging.PortPanel, ports.PanelSetPlayer0Pro, true)
 	send(plugging.PortPanel, ports.PanelSetPlayer1Pro, true)
 	var image [262 * 228]byte
-	pass := 0
+	pass, instructions := 0, 0
 	tick := func(cpu bool) error {
 		signal := tv.GetLastSignal()
 		if !signal.VBlank && signal.Index >= 0 && signal.Index < len(image) {
@@ -75,8 +124,21 @@ func main() {
 		}
 		return nil
 	}
-	for steps := 0; steps < 6000000; steps++ {
+	for steps := 0; steps < limit; steps++ {
 		if v.CPU.RdyFlg && v.CPU.PC.Value() == 0xf016 {
+			if count && (pass == event || pass == 502 || pass == 503 || pass == 623) {
+				fmt.Fprintln(os.Stderr, "boundary", pass, instructions)
+			}
+			if line && pass == event {
+				ram := v.Mem.RAM.RAM
+				if ram[58] >= 64 || ram[82] != 0 || ram[84] != 0 || ram[13] != 0 {
+					panic("expected a running car with distance bit 14 clear")
+				}
+				if pass == 295 && (ram[58] != 8 || ram[66] != 160) {
+					panic("expected 2208 units on the two-gear run")
+				}
+				ram[58] ^= 64
+			}
 			if upset && pass == 295 {
 				ram := v.Mem.RAM.RAM
 				if ram[58] != 13 || ram[66] != 60 || ram[82] != 0 || ram[84] != 0 {
@@ -90,10 +152,16 @@ func main() {
 					panic("expected a clean finish")
 				}
 			}
-			if pass >= 176 {
+			if settled && pass >= first {
+				// At the loop boundary RAM may already be ahead of the picture.
+				ram := v.Mem.RAM.RAM
+				fmt.Printf("%d %02x%02x%02x %d %d %d %d\n", pass,
+					ram[51], ram[53], ram[55], ram[82], 256*int(ram[58])+int(ram[66]), ram[84], ram[13])
+			}
+			if pass >= first {
 				check(os.WriteFile(fmt.Sprintf("%s/%03d.bin", os.Args[3], pass), image[:], 0600))
 			}
-			if pass == 508 {
+			if pass == last {
 				return
 			}
 			image = [262 * 228]byte{}
@@ -102,10 +170,14 @@ func main() {
 			send(plugging.PortPanel, ports.PanelReset, r.reset)
 			level := ports.DataStickFalse
 			if r.left {
-				level = ports.DataStickTrue
+				// DataStickTrue toggles. These rows are held levels.
+				level = ports.DataStickSet
 			}
 			send(plugging.PortLeft, ports.Left, level)
 			send(plugging.PortLeft, ports.Fire, r.fire)
+		}
+		if v.CPU.RdyFlg {
+			instructions++
 		}
 		check(v.Step(tick))
 	}

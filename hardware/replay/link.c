@@ -56,7 +56,8 @@ static nodenum_t db[] = {PAD_DB0, PAD_DB1, PAD_DB2, PAD_DB3,
                          PAD_DB4, PAD_DB5, PAD_DB6, PAD_DB7};
 #include "perfect6502.c"
 #include <assert.h>
-static unsigned char ram[128], cart[2048], keys[509];
+static unsigned char ram[128], cart[2048], keys[5000];
+static int final_frame = 508;
 static int loads, anchors, last_load, min_gap, wraps, collisions;
 static int ticks, edge = 1024, divider = 1024, frame, ins, waits, active;
 #if REPLAY_MIX
@@ -67,7 +68,7 @@ static int readByte(int a) {
     return cart[a & 2047];
   if ((a & 640) == 128)
     return ram[a & 127];
-  assert(frame <= 508);
+  assert(frame <= final_frame);
   switch (a) {
   case 0x284: {
     // RIOT is a behavioral timer model, including its post-underflow read.
@@ -121,8 +122,19 @@ int main(int argc, char **argv) {
   int upset = argc == 3 && !strcmp(argv[2], "--upset"), struck = 0;
   int pocket = argc == 3 && !strcmp(argv[2], "--pocket");
   int probe = argc == 4 && !strcmp(argv[2], "--reset-delay");
-  assert(argc == 2 || argc == 3 || probe);
+  int line = argc == 4 && !strcmp(argv[2], "--line");
+  int drive = line || (argc == 4 && !strcmp(argv[2], "--drive"));
+  assert(argc == 2 || argc == 3 || probe || drive);
   int delay = 0, stores = 0;
+  int count = 508;
+  if (drive) {
+    char *end;
+    long n = strtol(argv[3], &end, 10);
+    if (end == argv[3] || *end || n < 684 || n > 5000 || (line && n != 1172))
+      return 2;
+    count = (int)n;
+    final_frame = line ? 623 : count - 1;
+  }
   if (probe) {
     char *end;
     long n = strtol(argv[3], &end, 10);
@@ -143,17 +155,17 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 128; i++)
       ram[i] = (unsigned char)(17 * i + 41);
   } else {
-    for (int i = 0; i < 508; i++)
+    for (int i = 0; i < count; i++)
       assert(scanf("%hhu", &keys[i]) == 1);
   }
   pu[769] = 1;
   init();
   fprintf(stderr, "TIA initialized\n");
   void *cpu = poweron();
-  FILE *boot = probe || pocket ? NULL : fopen("boot.bin", "wb");
-  assert(probe || pocket || boot);
+  FILE *boot = probe || pocket || drive ? NULL : fopen("boot.bin", "wb");
+  assert(probe || pocket || drive || boot);
   int last = rd(PH0), nc = 0, addr = 0, w = 0, d = 0, sync = 0, stall = 0,
-      limit = pocket ? 2000000 : 10290865, fires = 0;
+      limit = drive ? 100000000 : pocket ? 2000000 : 10290865, fires = 0;
   int report = 0;
   for (int i = 0;; i++) {
     set(CLK2, isNodeHigh(cpu, 421));
@@ -218,6 +230,14 @@ int main(int argc, char **argv) {
           fprintf(stderr, "ticks %d active %d frames %d fires %d\n", ticks,
                   active, frame, fires);
         }
+#ifdef REPLAY_BENCH_TICKS
+        // Only speed.sh builds a prefix run. It cannot certify a finish.
+        if (line && ticks == REPLAY_BENCH_TICKS) {
+          printf("stop %d %d %d %d %d %d %d %d\n", ticks, active, frame,
+                 fires, ins, waits, addr, d);
+          return 0;
+        }
+#endif
         if (ticks == limit)
           break;
       }
@@ -225,6 +245,23 @@ int main(int argc, char **argv) {
         addr = readAddressBus(cpu);
         w = !readRW(cpu);
         sync = isNodeHigh(cpu, 539);
+        if (drive && sync && !w && addr == 0xf016) {
+          // Count real SYNCs, with WSYNC waits excluded. A row at TOP
+          // describes RAM after the picture which has just been drawn.
+          if (frame == 295 || frame >= final_frame - 130)
+            printf("top %d %02x%02x%02x %d %d %d %d ins %d tick %d\n",
+                   frame, ram[51], ram[53], ram[55], ram[82],
+                   256 * ram[58] + ram[66], ram[84], ram[13], ins, ticks);
+          if (line && frame == 295) {
+            assert(!struck && ram[58] == 8 && ram[66] == 160);
+            assert(!ram[82] && !ram[84] && !ram[13]);
+            ram[58] ^= 64;
+            struck++;
+            printf("line %d tick %d distance %d\n", frame, ticks, 256 * ram[58] + ram[66]);
+          }
+          if (frame == final_frame)
+            break;
+        }
         if (upset && sync && !w && addr == 0xf016 && (frame == 295 || frame >= 502)) {
           printf("top %d tick %d ins %d active %d waits %d distance %d\n",
                  frame, ticks, ins, active, waits, 256 * ram[58] + ram[66]);
@@ -317,7 +354,7 @@ int main(int argc, char **argv) {
                      frame, ticks, ram[51], ram[53], ram[55], ram[82],
                      256 * ram[58] + ram[66], ram[84], ram[52], ram[54],
                      ram[56], ram[83], 256 * ram[59] + ram[67], ram[85]);
-            assert(frame <= 508);
+            assert(frame <= final_frame);
             set(I4, !(keys[frame] & 4));
           }
         } else {
@@ -364,7 +401,7 @@ int main(int argc, char **argv) {
       }
       prior_latch = isNodeHigh(s, 1482);
     }
-    if (!probe && !pocket && (ticks >= 10249500 || ticks <= 5000)) {
+    if (!probe && !pocket && !drive && (ticks >= 10249500 || ticks <= 5000)) {
       static FILE *nodes;
       if (!nodes)
         nodes = fopen("nodes.bin", "wb");
@@ -382,7 +419,7 @@ int main(int argc, char **argv) {
       assert(addr == (pocket ? 0xf800 : 0xf000));
     if (probe && i >= 7000)
       return 5;
-    if (!pocket && i == 31000) {
+    if (!pocket && !drive && i == 31000) {
       assert(fclose(boot) == 0);
       fprintf(stderr, "reset capture complete\n");
     }
@@ -417,6 +454,11 @@ int main(int argc, char **argv) {
   // transaction ended immediately before that opcode fetch.
   unsigned at = readAddressBus(cpu);
   assert(at == 0xf016 && readRW(cpu) && isNodeHigh(cpu, 539));
+  if (drive) {
+    assert(frame == final_frame && struck == line && ticks < limit);
+    assert(!ram[13] && !ram[84] && ram[82] == 1 && ram[58] == 97);
+    return 0;
+  }
   if (gold) {
     unsigned char row[] = {at,         at >> 8,     cart[at & 2047],
                            2,          readSP(cpu), readA(cpu),

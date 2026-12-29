@@ -27,7 +27,12 @@ if [[ $meter == 1 && -n $flag ]]; then
     echo "The mixer benchmark uses the intact race. Set just one replay option." >&2
     exit 2
 fi
-cc -O3 -Wno-macro-redefined -DREPLAY_MIX="$meter" -I"$cpu" -I. solver.c "$src/link.c" -o link
+case ${REPLAY_FAST:-0} in
+    0) solver=(solver.c) ;;
+    1) solver=(-flto "$src/memo.c") ;;
+    *) echo "REPLAY_FAST must be 0 or 1" >&2; exit 2 ;;
+esac
+cc -O3 -Wno-macro-redefined -DREPLAY_MIX="$meter" -I"$cpu" -I. "${solver[@]}" "$src/link.c" -o link
 printf '#!/bin/sh\ntail -n 508\n' >inputs.sh
 chmod +x inputs.sh
 bash "$project/tools/timing.sh" "$rom" ./inputs.sh >keys
