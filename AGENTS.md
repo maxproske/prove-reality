@@ -1,3 +1,10 @@
+# Human-only README
+
+Only humans may edit the root `README.md`. All agents and subagents must
+treat it as read-only, including for typo fixes, link updates and formatting.
+Exclude it from bulk edits and preserve any human changes in progress.
+If it needs an update, flag it for the maintainer.
+
 # Ember swarms for Dragster
 
 When the user authorizes parallel work, use Ember for small questions whose
