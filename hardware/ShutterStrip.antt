@@ -1,0 +1,107 @@
+-- A focal-plane curtain may start exposing each point at a
+-- different time. Work on the first line, in ns per colour clock.
+from RattleGenerated.Prelude use ℕ, ◌≡◌, ◌⊎◌, inl, inr, ◌<◌, ◌≤◌ as ◌≤ℕ◌
+from Prim.Native.Nat use suc
+from std.Path use ap
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, 𝟘, whole, ◌+◌, ◌-◌, ◌*◌, ◌≤◌, ◌≤±◌,
+  atom, lin, of_≡, to_≡, square, ◌&◌, ◌✕◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.BeamScan use col, Address, raster
+from Rattle.dragster.crate.proofs.BeamGun use exit-energy
+from Rattle.dragster.crate.proofs.BeamCurrent use drive, current
+from Rattle.dragster.crate.proofs.BeamExposure use Exposure, Level, studio
+from Rattle.dragster.crate.proofs.GlowFrame use Patch, at, launch, Schedule
+from Rattle.dragster.crate.proofs.ShutterPass use Flash, Same
+from Rattle.dragster.crate.proofs.ShutterOrder use Ahead
+from reals.Field.Size use whole_mono, whole-suc
+
+pub record Point : Type 0 where
+  pub j : ℕ
+  pub y : ℕ
+  pub i : ℕ
+  pub valid : Address j y i
+
+abbrev pub column : Point → ℕ
+column x = col x.j x.i
+
+abbrev pub get : Patch → Point → ℝ
+get m x = m x.j x.y x.i x.valid
+
+abbrev pub close : Patch → ℝ → Patch
+close L w j y i a = L j y i a + w
+
+abbrev pub strip : ℕ → (e : Exposure) → Schedule e → Patch → ℝ → Point → Flash
+strip q e h L w x =
+  let t = launch q x.j x.y x.i in
+  record {
+    drive = e x.j x.y x.i x.valid;
+    delay = h.delay x.j x.y x.i x.valid;
+    schedule = h.elapsed x.j x.y x.i x.valid;
+    T = get L x - t;
+    U = get L x + w - t;
+  }
+
+abbrev pub Matched : (Point → Flash) → Stream → ℕ → Type 1
+Matched f s q = (x y : Point) →
+  Level s q x.j x.y x.i ≡ Level s q y.j y.y y.i → Same (f x) (f y)
+
+pub nominal : (s : Stream) (q : ℕ) (base : ℝ) (offset : base ≤± whole 84)
+  (h : Schedule (studio s q base offset)) (L : Patch) (w : ℝ) → 𝟘 ≤ w →
+  Matched (strip q (studio s q base offset) h L w) s q
+nominal s q base offset h L w pos x y eq =
+  let energy = λ (z : ℝ). exit-energy * current (drive z) in
+  (to_≡ (lin tt (reify atom) unfold follows in tt),
+   lin pos (reify atom) unfold follows in tt,
+   λ t time. lin (square (drive (Level s q x.j x.y x.i))) (reify atom) unfold follows in tt,
+   λ t time. ap energy eq)
+
+abbrev pub Before : Point → Point → Type 0
+Before x y = (x.y ≡ 0) × (y.y ≡ 0) × (column x < column y)
+
+abbrev pub Order : (Point → Flash) → Type 0
+Order f = ((x y : Point) → Before x y → Ahead (f x) (f y)) ⊎
+  ((x y : Point) → Before x y → Ahead (f y) (f x))
+
+abbrev pub gap : Point → Point → ℝ
+gap x y = whole (column y) - whole (column x)
+
+pub separate : (x y : Point) → column x < column y → whole 1 ≤ gap x y
+separate x y h =
+  lin (whole_mono ℝ (suc (column x)) (column y) h & of_≡ (whole-suc {R = ℝ} (column x)))
+    (reify atom) unfold follows in tt
+
+-- Timing at the glass, including any optical path correction.
+abbrev pub Sweep : Patch → Type 0
+Sweep L =
+  ((x y : Point) → Before x y → get L y - get L x ≤ whole 177 * gap x y) ⊎
+  ((x y : Point) → Before x y → whole 382 * gap x y ≤ get L y - get L x)
+
+pub order : (q : ℕ) (e : Exposure) (h : Schedule e) (L : Patch) (w : ℝ) →
+  3649 ≤ℕ q → Sweep L → Order (strip q e h L w)
+order q e h L w after sweep =
+  let r = λ (x : Point). of_≡ (raster 𝟘 𝟘 q x.j x.y x.i after x.valid).0 in
+  let row = λ (x : Point) (h : x.y ≡ 0). of_≡ (ap (whole {R = ℝ}) h) in
+  elim sweep [
+    inl front ↦ inl (λ x y k. lin (r x & r y & row x k.0 & row y k.1 & front x y k & separate x y k.2)
+      (reify atom) unfold follows in tt)
+  | inr back ↦ inr (λ x y k. lin (r x & r y & row x k.0 & row y k.1 & back x y k & separate x y k.2)
+      (reify atom) unfold follows in tt) ]
+
+pub global : (t : ℝ) → Sweep (at t)
+global t = inl (λ x y k. lin (separate x y k.2) (reify atom) unfold follows in tt)
+
+-- Also allow independent ±1 ns registration errors per position.
+abbrev pub curtain : ℝ → ℝ → Patch → Patch
+curtain start step err j y i a = start + step * whole (col j i) + err j y i a
+
+pub travel : (start step : ℝ) (err : Patch) →
+  ((step ≤ whole 175) ⊎ (whole 384 ≤ step)) → ((x : Point) → get err x ≤± whole 1) →
+  Sweep (curtain start step err)
+travel start step err slope small =
+  elim slope [
+    inl h ↦ inl (λ x y k. let d = separate x y k.2 in
+      lin (small x & small y & d & h & h ✕ d) (reify atom) unfold follows in tt)
+  | inr h ↦ inr (λ x y k. let d = separate x y k.2 in
+      lin (small x & small y & d & h & h ✕ d) (reify atom) unfold follows in tt) ]

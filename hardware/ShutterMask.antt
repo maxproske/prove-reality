@@ -1,0 +1,44 @@
+-- A binary sensor whose response to these six positions is
+-- monotone, with either polarity. It need not have a linear film
+-- curve or any particular threshold. Equal light gives equal bits.
+from std.Bool use Bool, true, false
+from std.Logic use ◌⊎◌, inl, inr
+from std.Path use ◌≡◌
+from Rattle.dragster.crate.proofs.RealTime use ℝ_field, ◌≤◌
+from Rattle.dragster.crate.proofs.ShutterPass use Flash, Same
+from Rattle.dragster.crate.proofs.ShutterOrder use Ahead, Darker, light, no-valley
+
+abbrev pub Row : Flash → Flash → Flash → Flash → Type 0
+Row a b c d = Ahead a b × Ahead b c × Ahead c d
+
+abbrev pub Pass : Flash → Flash → Flash → Flash → Type 1
+Pass a b c d = Same a b × Same d c × (Row a b c d ⊎ Row d c b a)
+
+pub valley : (a b c d : Flash) → Pass a b c d → Darker b a → Darker c d → ⊥
+valley a b c d h l r =
+  elim h.2 [
+    inl p ↦ no-valley a b c d h.0 h.1 p.0 p.1 p.2 l r
+  | inr p ↦ no-valley d c b a h.1 h.0 p.0 p.1 p.2 r l ]
+
+abbrev pub Sensor : {I : Type 0} → (I → Flash) → (I → Bool) → Type 0
+Sensor {I} f s =
+  ((x y : I) → light (f x) ≤ light (f y) → s x ≡ true → s y ≡ true) ⊎
+  ((x y : I) → light (f x) ≤ light (f y) → s x ≡ false → s y ≡ false)
+
+abbrev pub Pattern : Bool → Bool → Bool → Bool → Bool → Bool → Type 0
+Pattern a b c d e f =
+  (a ≡ true) × (b ≡ false) × (c ≡ false) × (d ≡ true) × (e ≡ true) × (f ≡ false)
+
+-- Two overlapping quartets. The first excludes bright foreground,
+-- the other dark foreground. Reversing scan order doesn't help.
+pub impossible : {I : Type 0} (u : I → Flash) (s : I → Bool) (a b c d e f : I) →
+  Pass (u a) (u b) (u c) (u d) → Pass (u c) (u d) (u e) (u f) → Sensor u s →
+  Pattern (s a) (s b) (s c) (s d) (s e) (s f) → ⊥
+impossible u s a b c d e f left right sense picture =
+  elim sense [
+    inl up ↦ valley (u a) (u b) (u c) (u d) left
+      (λ k. grind_qf only (up a b k picture.0,picture.1))
+      (λ k. grind_qf only (up d c k picture.3,picture.2))
+  | inr down ↦ valley (u c) (u d) (u e) (u f) right
+      (λ k. grind_qf only (down c d k picture.2,picture.3))
+      (λ k. grind_qf only (down f e k picture.5,picture.4)) ]

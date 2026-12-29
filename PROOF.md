@@ -98,6 +98,8 @@ Suppose you find a number on the screen. How do you know it belongs to a car tha
 
 [PhotoAudit](hardware/PhotoAudit.antt) uses two positions in the decimal-point cell to [calibrate a photograph](hardware/PHOTO.md). The `photo` command takes 320 measured intensities in raster order. Supplying the cartridge as well makes it check all 320 positions. [The font check](hardware/GLYPHS.md) explains how much difference this makes. Neither command inspects the finish flag.
 
+[ShutterReport](hardware/ShutterReport.antt) drops the requirement that the shutter catch the whole scan. [A moving curtain](hardware/SHUTTER.md) can leave parts of the clock unreadable. Under the stated exposure and film assumptions it still cannot make the full shape of a one out of a final seven.
+
 **Why this covers more than one simulated run.** [FinishScreen.checked](hardware/FinishScreen.antt) constructs a solution for every choice of raw inputs, initial machine state and delay. [CpuBoard.prior](hardware/CpuBoard.antt) proves that feeding any solution of the joint equations back into the construction recovers every node at every sample. [FinishScreen.every](hardware/FinishScreen.antt) therefore applies to all solutions, including different internal choices. The winning replay above establishes attainability in the CPU model. The universal display bound uses no replay.
 
 **What zero means.** The [ledger](hardware/LEDGER.md) tracks 41 groups of hardware premises formerly supplied to [cold-television](hardware/Broadcast.antt). None remain as caller obligations. Its seven cartridge obligations come from [the cartridge check](src/scope.rt) and its CPU certificate comes from [the instruction check](driver/src/lib.rt). The switch, timing and receiver rules still define the model.

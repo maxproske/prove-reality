@@ -12,8 +12,8 @@ classifying each position as ink or paper.
 Require `glyphs: proved`. This is a separate result from `screen`.
 [The checker](../src/lettering.rt) reads the supplied cartridge.
 [The specification](../specs/Lettering.antt) describes the
-measurements, including six reference positions for a shutter
-experiment. No font file is needed.
+measurements, including the two tests of six positions in
+[the shutter experiment](SHUTTER.md). No font file is needed.
 
 [TypeDistance](TypeDistance.antt) checks the triangle inequality
 for arbitrary masks. A position lost from A to C must be lost

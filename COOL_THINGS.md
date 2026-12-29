@@ -7,6 +7,7 @@
 - [The decimal point can save 35 million electrons](#the-decimal-point-can-save-35-million-electrons)
 - [Can one electron overtake another on the way to the screen?](#can-one-electron-overtake-another-on-the-way-to-the-screen)
 - [The decimal point calibrates its own photograph](#the-decimal-point-calibrates-its-own-photograph)
+- [Can I cheat by turning the camera sideways?](#can-i-cheat-by-turning-the-camera-sideways)
 - [How many bits away is 5.51?](#how-many-bits-away-is-551)
 
 ## The CPU asked the fire button for its next instruction
@@ -152,6 +153,18 @@ Give [the reader](hardware/PHOTO.md) a row of digits as 320 shades of grey. You 
 I tried it on [both lanes of a race](hardware/replay/README.md), using the digital levels as the shades of grey. Every one of the 549 numeric clocks passed. That includes four perfectly good pictures of **5.51**.
 
 I also gave it a 5.57 with **one** wrong pixel. The quick reader said 5.51. Give it the cartridge as well and it objects. [A convincing one costs 21 pixels](hardware/GLYPHS.md). You have to erase nine parts of the seven and put twelve more in exactly the right places.
+
+## Can I cheat by turning the camera sideways?
+
+*Proved for one pass of the beam and a moving shutter*
+
+A camera you could buy in 1982 could expose each point on the film for 1/4000 of a second. It took about **fourteen times that long** for the shutter to get across the frame.
+
+I tried aiming [a model of that shutter](hardware/SHUTTER.md) at the number 5.57. Pick any exposure time, trigger it at any instant, turn the camera through any angle about the lens axis. Can I get all 320 positions of a 5.51?
+
+Six patches of **empty space** in the seven rule it out. They're the same colour. To turn them into the corresponding parts of a one, the shutter would have to make two of the flashes dimmer than their neighbours on both sides. At least one neighbour is already fading or has less time left to shine. Even reversing the film polarity doesn't help.
+
+That still leaves the problem of taking a picture across several scans, especially when the digits are changing.
 
 ## How many bits away is 5.51?
 

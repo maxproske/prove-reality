@@ -21,6 +21,31 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### Can a moving shutter turn a seven into a one?
+
+[ShutterReport](ShutterReport.antt) gives both a successful one-bit
+photograph and a [partial-exposure test](SHUTTER.md). Any roll angle,
+trigger phase or shutter duration works for the exclusion. Six paper
+positions suffice. A 1/4000 s exposure cannot catch impacts on both
+end rows of the same column. Afterglow can still reach the film.
+The argument assumes a single beam pass, matched power at repeated
+levels, resolved spots and a common monotone response.
+
+All 984 inputs matched. Inventory SHA-256 was
+`aa825a26992ab3dff93a78df5e1b9d0756293ead34fae566fee18c434a6e5d0b`.
+The uncached native check accepted 165,345 declarations in 1,011
+modules in 45.22 s. It rejected 52 changes including a missing shape
+constraint, a polarity reversal, wider timing errors, a 1 ns
+increase in the claimed overlap bound and a 1 ns reduction of the
+guaranteed global exposure. The restored version passed. Targeted
+Rattle checks rejected both moving a reference and dropping the
+second six-position check. Stock Rattle passed in 664 s, then
+`all paths accepted` in 308 s and `screen: proved` in 420 s.
+The original passed the new `glyphs` check. Seven negative cartridge
+controls failed. The unrelated byte change, 27 reader cases, 320
+single-position changes and 549 replay clocks gave the same results
+as before.
+
 ### What can a photograph prove?
 
 [PhotoAudit](PhotoAudit.antt) recovers all 320 positions from a
