@@ -1,0 +1,72 @@
+-- Work with the actual car bytes, not a decoded two-place crop.
+-- In particular, check distance and disqualification on every
+-- instruction boundary through the end of the verification period.
+from RattleGenerated.Prelude use
+  List, ℕ, true, inl, inr, refl, ◌≤◌, ◌<◌, ◌≡◌, ◌+◌, ◌*◌, ◌%◌, ◌/◌, ◌⊎◌
+from std.Path use sym, subst, ◌∙◌
+from Rattle.cpu.specs.Step use pins13, run
+from Rattle.cpu.types use Cpu
+from Rattle.dragster.types use frame-Car as Car, ntsc-Trip as Trip
+from Rattle.dragster.specs.Coast use Coast, Landed, Still, Held, offset, Ready
+from Rattle.dragster.specs.Ntsc use Board, board, reset_cpu, initial
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.specs.Bound use Recorded, time
+from Rattle.dragster.crate.proofs.Clock use bcd, Ticks, recorded, ticks-read
+from Rattle.dragster.crate.proofs.TwinRun use distance, cartridge
+
+abbrev pub after : Cpu → Board → ℕ → Board
+after c d i = (run Board (pins13 Board board) i c d).1
+
+abbrev pub lane : Board → Car
+lane d = car d.ram 0
+
+abbrev pub Frozen : ℕ → ℕ → Board → Type 0
+Frozen k r d =
+  (d.ram 13 ≡ 0) × ((lane d).off ≡ 1) × ((lane d).out ≡ 0) ×
+  (distance d ≡ 24832 + r) × ((lane d).far ≡ 97) × ((lane d).part ≡ r) ×
+  (time (lane d) ≡ 334 * k) × (167 ≤ k → Recorded (lane d))
+
+abbrev pub Clock : Trip → ℕ → Type 0
+Clock t k = (334 * k < 1000000) × (t.high ≡ bcd (334 * k / 10000)) ×
+  (t.mid ≡ bcd (334 * k / 100 % 100)) × (t.low ≡ bcd (334 * k % 100)) × (t.part < 256)
+
+pub at-rest : (d : Board) (t : Trip) (k : ℕ) → Clock t k → Held t d → Frozen k t.part d
+at-rest d t k clock held =
+  let ticks : Ticks k (lane d) =
+        (clock.0,omega only (clock.0,clock.1,held.5),omega only (clock.2,held.6),
+         omega only (clock.3,held.7)) in
+  (held.0,omega only held.1,omega only held.2,omega only (held.3,held.4),
+   omega only held.3,omega only (held.4,clock.4),(ticks-read k (lane d) ticks).3,
+   recorded k (lane d) ticks)
+
+pub standing : (t : Trip) (c : Cpu) (d : Board) → Landed t c d → Still t c d t.tail →
+  (i : ℕ) → i ≤ t.tail → Held t (after c d i)
+standing t c d won still i le =
+  let cases : (i ≡ 0) ⊎ (0 < i) = omega only in
+  elim cases [
+    inl zero ↦ subst (λ j. Held t (after c d j)) (sym zero) won.5
+  | inr pos ↦ still i pos le ]
+
+pub finish : (rom keys : List ℕ) (t : Trip) (k : ℕ) (a : Coast rom keys t) → Clock t k →
+  let f = a.4.4.4 in
+  ((i : ℕ) → i ≤ t.tail → Frozen k t.part (after f.0 f.1 i)) ×
+  Frozen k t.part f.5.1 × (f.5.1.beam.pass ≡ t.finish + 120)
+finish rom keys t k a clock =
+  let f = a.4.4.4 in
+  (λ i le. at-rest (after f.0 f.1 i) t k clock (standing t f.0 f.1 f.3 f.4 i le),
+   at-rest f.5.1 t k clock f.5.3.3,f.5.3.1)
+
+pub same : (rom keys : List ℕ) (t : Trip) (a : Coast rom keys t) →
+  let b = a.4 in let c = b.4 in let d = c.4 in let e = d.5 in
+  (b.1.rom ≡ rom) × (c.1.rom ≡ rom) × (d.1.rom ≡ rom) × (e.1.rom ≡ rom)
+same rom keys t a =
+  let b = a.4 in let c = b.4 in let d = c.4 in let e = d.5 in
+  let first = cartridge t.start reset_cpu (initial rom keys) b.0 b.1 b.2.0 b.2.1 in
+  let kept : (offset t.hit b.1).rom ≡ b.1.rom = grind_qf in
+  let next = cartridge t.approach b.0 (offset t.hit b.1) c.0 c.1 c.2.0 c.2.1 ∙ kept ∙ first in
+  let last = cartridge t.crossing c.0 c.1 d.0 d.1 d.2.0 d.2.1 ∙ next in
+  (first,next,last,cartridge t.tail d.0 d.1 e.0 e.1 e.2.0 e.2.1 ∙ last)
+
+pub gain : (t : Trip) (c : Cpu) (d : Board) → Ready t c d →
+  (distance (offset true d) ≡ distance d + 16384) × ((offset true d).beam ≡ d.beam)
+gain t c d h = (omega only h.8,refl)

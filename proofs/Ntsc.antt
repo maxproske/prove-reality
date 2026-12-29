@@ -17,6 +17,8 @@ from Rattle.cpu.types use Cpu
 from Rattle.dragster.specs.Riot use writes_tim64t, intim64
 from RattleGenerated.Prelude use ◌-◌, ◌≢◌, ◌&&◌
 from Rattle.dragster.crate.proofs.Tape use more
+from Rattle.dragster.specs.Coast use Ready, offset, Short, Landed, Later, Segment, Held
+from Rattle.dragster.crate.needs use ntsc-shift-returns-goal, ntsc-linger-loop-i-preserved-goal, ntsc-coast-returns-goal
 from Rattle.dragster.crate.needs use ntsc-strike-returns-goal, ntsc-shorter-returns-goal, ntsc-sprint-returns-goal, ntsc-go-loop-i-preserved-goal, ntsc-impl-Bus-for-Board-write-returns-goal
 
 -- A write to the list of RAM is the write that specs/Atari.antt makes to its function.
@@ -187,3 +189,77 @@ aligned-write b a v old live noreset other =
 pub no-collision : (b : Beam) → Grid b → b.phase % 4 ≡ 3 →
   (k : ℕ) → b.now ≢ b.due + 256 * k
 no-collision b old slot k equal = absurd (omega only (old.1, slot, equal))
+
+-- The additional witness uses the same CPU and timed board. Only
+-- the named branch can affect RAM at the intervention boundary.
+pub ntsc-shift-returns {𝓁} : ntsc-shift-returns-goal {𝓁}
+ntsc-shift-returns known =
+  elim known.if-hit.branch [
+    inl way ↦
+      let old = known.fields_of-d.ram in
+      let ram : (λ (k : ℕ). get_or known.if-hit.d-ram k 0)
+          ≡ written (λ k. get_or old k 0) 58 (bit_xor (get_or old 58 0) 64) =
+        fun_ext (λ k. grind (elements, lengths, get_or-set_same, get_or-set-ne, get_elem?-eq-get_or,
+          way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value, way.d-ram-is,
+          way.deref-v.ensures.value, way.element-value.is, known.invariant_of-d)) in
+      grind (ram, known.end-d, known.fields_of-d.is, way.if-hit.is)
+  | inr way ↦ grind (known.end-d, known.fields_of-d.is, way.d-ram-is, way.if-hit.is) ]
+
+-- Keep all earlier observations and add the one just made.
+pub ntsc-linger-loop-i-preserved {𝓁} : ntsc-linger-loop-i-preserved-goal {𝓁}
+ntsc-linger-loop-i-preserved known =
+  let had = known.loop-i.invariant in
+  let stepped : step Board (pins13 Board board) known.loop-i.cpu known.loop-i.pins
+      ≡ (known.borrow-step_6507-2.new, known.borrow-step_6507.new, Some known.in-Some.field-0) =
+    grind (known.step_6507.ensures.value, known.in-Some.is) in
+  let next = more Board (pins13 Board board) known.loop-i.i known.args.cpu.old known.args.pins.old
+        known.loop-i.cpu known.loop-i.pins had.1.0 had.1.1
+        known.borrow-step_6507-2.new known.borrow-step_6507.new known.in-Some.field-0 stepped in
+  let on : suc known.loop-i.i ≡ known.i.result = omega only known.i.is in
+  let ran = subst (λ m. run Board (pins13 Board board) m known.args.cpu.old known.args.pins.old
+        ≡ (known.borrow-step_6507-2.new, known.borrow-step_6507.new, Some next.0)) on next.1 in
+  let stopped = subst (Held known.args.t) (sym known.fields_of-pins.is)
+        (known.held.ensures.value known.if-not-held.is) in
+  let bus = λ (m : ℕ). (run Board (pins13 Board board) m known.args.cpu.old known.args.pins.old).1 in
+  let now : Held known.args.t (bus known.i.result) =
+        subst (Held known.args.t) (sym (ap (λ r. r.1) ran)) stopped in
+  ( omega only (known.loop-i-test.is, known.i.is), (next.0,ran)
+  , λ j pos le.
+      let cases : (j ≤ known.loop-i.i) ⊎ (j ≡ known.i.result) = omega only (le,on) in
+      elim cases [
+        inl earlier ↦ had.2 j pos earlier
+      | inr last ↦ subst (λ m. Held known.args.t (bus m)) (sym last) now ] )
+
+pub ntsc-coast-returns {𝓁} : ntsc-coast-returns-goal {𝓁}
+ntsc-coast-returns known accepted =
+  let t = known.args.t in
+  let went = known.go.ensures.value known.if-not-go.is in
+  let empty : known.new.result ≡ [] = grind in
+  let blank : known.new-2.result ≡ [] = grind in
+  let clear : known.new-3.result ≡ [] = grind in
+  let start = blank-board known.args.rom known.args.keys known.vec!from_zero-ram.result
+        known.new.result known.new-2.result known.new-3.result known.new-4.result
+        known.vec!from_zero-ram.ensures.elements empty blank clear (grind only known.new-4.ensures.value) in
+  let hit = known.ready.ensures.value known.if-not-ready.is in
+  let changed : known.borrow-shift.new ≡ offset t.hit known.borrow-go-2.new =
+        known.shift.ensures.value ∙ ap (offset t.hit) (sym known.fields_of-pins.is) in
+  let near = known.go-2.ensures.value known.if-not-go-2.is in
+  let short = known.short.ensures.value known.if-not-short.is in
+  let won = known.go-3.ensures.value known.if-not-go-3.is in
+  let stopped = known.landed.ensures.value known.if-not-landed.is in
+  let stable = known.linger.ensures.value known.if-not-linger.is in
+  ( grind (known.len.ensures.value, known.if-len-ne2048.is)
+  , grind (elements, get_elem?-eq-get_or, known.element-value.is, known.deref.ensures.value, known.if-deref-ne0.is)
+  , grind (elements, get_elem?-eq-get_or, known.element-value-2.is, known.deref-else-deref-ne0.ensures.value, known.if-deref-ne240.is)
+  , known.program.ensures.value known.if-not-program.is
+  , (known.borrow-go.new,known.borrow-go-2.new,
+     subst (λ b. Segment t.start reset_cpu b known.borrow-go.new known.borrow-go-2.new) start went,
+     subst (Ready t known.borrow-go.new) (sym known.fields_of-pins.is) hit,
+    (known.borrow-go-3.new,known.borrow-go-4.new,
+     subst (λ b. Segment t.approach known.borrow-go.new b known.borrow-go-3.new known.borrow-go-4.new) changed near,
+     subst (Short t known.borrow-go-3.new) (sym known.fields_of-pins-2.is) short,
+     (known.borrow-go-5.new,known.borrow-go-6.new,won,
+      subst (Landed t known.borrow-go-5.new) (sym known.fields_of-pins-3.is) stopped,stable.1,
+      (known.borrow-linger.new,known.borrow-linger-2.new,stable.0,
+       subst (Later t known.borrow-linger.new) (sym known.fields_of-pins-4.is)
+         (known.later.ensures.value accepted))))))

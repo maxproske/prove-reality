@@ -1,0 +1,105 @@
+-- One digit is in the relay. All other addresses pass unchanged.
+-- Choose cell 1 for the 6.51 drive or cell 3 for the 5.61 drive.
+from RattleGenerated.Prelude use
+  ℕ, List, Bool, true, false, eqb, cond, inl, inr, refl, ◌⊎◌, ◌≡◌,
+  ◌<◌, ◌/◌, ◌%◌, ◌*◌, ◌+◌
+from Prim.Native.Nat use zero, suc
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.types use frame-Car as Car
+from Rattle.dragster.specs.Bound use Recorded, time
+from Rattle.dragster.specs.Lettering use Prices, ink, rotate, spot
+from Rattle.dragster.crate.proofs.RealTime use ℝ, ℝ_field, ◌+◌ as ◌+ᵣ◌, ◌*◌ as ◌*ᵣ◌
+from Rattle.dragster.crate.proofs.Point use decimal
+from Rattle.dragster.crate.proofs.TubeGrid use Grid, face, centre
+from Rattle.dragster.crate.proofs.BeamScan use Address
+from Rattle.dragster.crate.proofs.GlowFrame use Patch
+from Rattle.dragster.crate.proofs.SplitLight use mix
+from Rattle.dragster.crate.proofs.PriceImage use target
+from Rattle.dragster.crate.proofs.PrismLight use Valid, conserved
+
+abbrev pub Through : ℕ → Car → Type 0
+Through m c = ((m ≡ 1) × (time c ≡ 65130)) ⊎ ((m ≡ 3) × (time c ≡ 56112))
+
+abbrev pub Pick : List ℕ → ℕ → Car → Type 0
+Pick rom m c = (j y i : ℕ) →
+  (eqb j m ≡ true → (face rom c j y i ≡ ink rom 6 y i) × (target rom c j y i ≡ ink rom 5 y i)) ×
+  (eqb j m ≡ false → face rom c j y i ≡ target rom c j y i)
+
+abbrev pub Words : ℕ → Car → Type 0
+Words m c = ((m ≡ 1) × (c.high ≡ 6) × (c.mid ≡ 81)) ⊎
+            ((m ≡ 3) × (c.high ≡ 5) × (c.mid ≡ 97))
+
+pub pick : (rom : List ℕ) (m : ℕ) (c : Car) → Recorded c → Words m c → Pick rom m c
+pick rom m c h halves zero y i =
+  (λ e. absurd (grind only (halves,e)),λ e. grind_qf only halves)
+pick rom m c h halves (suc zero) y i =
+  (λ e. (grind_qf only (halves,e),refl),λ e. grind_qf only (halves,e))
+pick rom m c h halves (suc (suc zero)) y i =
+  (λ e. absurd (grind only (halves,e)),λ e. centre rom c h y i ∙ sym (decimal 81 false y i omega))
+pick rom m c h halves (suc (suc (suc zero))) y i =
+  (λ e. (grind_qf only (halves,e),refl),λ e. grind_qf only (halves,e))
+pick rom m c h halves (suc (suc (suc (suc p)))) y i =
+  (λ e. absurd (grind only (halves,e)),λ e. grind_qf only halves)
+
+-- Total even outside the square. The ROM check proves the two
+-- addresses are in range, so the row wrap is inactive.
+abbrev pub row : ℕ → ℕ
+row k = k / 8 % 8
+
+abbrev pub cell : (j k : ℕ) → j < 5 → Address j (row k) (k % 8)
+cell j k bound = (bound,omega,omega)
+
+abbrev pub sample : Patch → (j : ℕ) → j < 5 → ℕ → ℝ
+sample n j h k = n j (row k) (k % 8) (cell j k h)
+
+abbrev pub flow : ℝ → ℝ → (ℕ → ℝ) → ℕ → ℝ
+flow a b f k = mix a b (f (rotate k)) (f (rotate (rotate k)))
+
+abbrev pub prism : ℕ → ℝ → ℝ → Patch → Patch
+prism m a b n j y i d =
+  cond (eqb j m) (flow a b (sample n j d.0) (8 * y + i)) (n j y i d)
+
+abbrev pub Scene : (Bool → ℝ → Type 0) → Grid → Patch → Type 0
+Scene S f n = (j y i : ℕ) (d : Address j y i) → S (f j y i) (n j y i d)
+
+pub image : (rom : List ℕ) (m : ℕ) (c : Car) (a b : ℝ) (n : Patch)
+  (S T : Bool → ℝ → Type 0) → Recorded c → Through m c → Prices rom →
+  Valid S T a b → Scene S (face rom c) n → Scene T (target rom c) (prism m a b n)
+image rom m c a b n S T done end pr rule source j y i d =
+  let p = pick rom m c done (omega only (end,done.0.0,done.0.1,done.1.0,done.1.1,done.2.0,done.2.1)) in
+  let cases : (eqb j m ≡ true) ⊎ (eqb j m ≡ false) = grind_qf in
+  let k = 8 * y + i in let u = rotate k in let v = rotate u in
+  let light = sample n j d.0 in
+  let target-site = λ (flag : Bool). T (target rom c j y i)
+        (cond flag (mix a b (light u) (light v)) (n j y i d)) in
+  elim cases [
+    inl inside ↦
+      let one = λ (r : ℕ) (ok : r < 64).
+            let l = (p j (row r) (r % 8)).0 inside in
+            let up : row r ≡ r / 8 = omega only ok in
+            subst (λ z. S z (light r)) (l.0 ∙ ap (λ f. ink rom 6 f (r % 8)) up)
+              (source j (row r) (r % 8) (cell j r d.0)) in
+      let pair = (pr.6 k (omega only (d.1,d.2))).5 in
+      let eq : ink rom 5 y i ≡ spot rom 5 k =
+            let h : y ≡ k / 8 = omega only d.2 in let l : i ≡ k % 8 = omega only d.2 in
+            ap (λ f. ink rom 5 f i) h ∙ ap (ink rom 5 (k / 8)) l in
+      let same = ((p j y i).0 inside).1 ∙ eq ∙ pair.3 in
+      subst target-site (sym inside)
+        (subst (λ flag. T flag (mix a b (light u) (light v))) (sym same)
+          (rule.1 (spot rom 6 u) (spot rom 6 v) _ _ (one u pair.0) (one v pair.1)))
+  | inr outside ↦ subst target-site (sym outside)
+      (subst (λ flag. T flag (n j y i d)) ((p j y i).1 outside) (rule.0 _ _ (source j y i d))) ]
+
+-- A three-cycle is its own return map after three steps. At a
+-- stationary position this equality counts the same site three
+-- times. Neither a stationary site nor a cycle can donate twice.
+abbrev pub total : (ℕ → ℝ) → ℕ → ℝ
+total f k = f k +ᵣ f (rotate k) +ᵣ f (rotate (rotate k))
+
+pub energy : (rom : List ℕ) → Prices rom → (a b : ℝ) (f : ℕ → ℝ) (k : ℕ) → k < 64 →
+  total (flow a b f) k ≡ (a +ᵣ b) *ᵣ total f k
+energy rom pr a b f k inside =
+  let u = rotate k in let v = rotate u in
+  let h = (pr.6 k inside).5.2 in
+  let r = λ (w : ℕ). mix a b (f u) (f v) +ᵣ mix a b (f v) (f w) +ᵣ mix a b (f w) (f (rotate w)) in
+  ap r h ∙ conserved a b (f k) (f u) (f v)

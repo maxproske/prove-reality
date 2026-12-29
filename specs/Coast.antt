@@ -1,0 +1,67 @@
+-- A timed race. Read the controller in the existing NTSC board.
+-- Stop just short, cross, and require a fixed result at EVERY
+-- instruction for at least another 120 visits of the display loop.
+from RattleGenerated.Prelude use
+  List, ℕ, Bool, true, Some, cond, bit_xor, length, ◌<◌, ◌≤◌, ◌≡◌, ◌+◌, ◌*◌
+from native.List use get_or
+from Rattle.cpu.specs.Step use pins13, run
+from Rattle.cpu.types use Cpu
+from Rattle.dragster.specs.Atari use written
+from Rattle.dragster.specs.Ntsc use Board, board, initial, reset_cpu
+from Rattle.dragster.specs.Video use Band, Font, Program
+from Rattle.dragster.types use ntsc-Trip as Trip
+
+abbrev pub Ready : Trip → Cpu → Board → Type 0
+Ready t c d =
+  (c.pc ≡ 0xF016) × (d.beam.pass ≡ t.event) × (d.ram 13 ≡ 0) ×
+  (d.ram 58 < 64) × (d.ram 82 ≡ 0) × (d.ram 84 ≡ 0) ×
+  (d.marks.cross ≡ 0) × (d.marks.stopped ≡ 0) ×
+  (bit_xor (d.ram 58) 64 ≡ d.ram 58 + 64) ×
+  (t.hit ≡ true → t.event ≡ 295 → (d.ram 58 ≡ 8) × (d.ram 66 ≡ 160) ×
+    (d.ram 51 ≡ 2) × (d.ram 53 ≡ 3) × (d.ram 55 ≡ 0x74))
+
+abbrev pub offset : Bool → Board → Board
+offset hit d = cond hit (record d { ram = written d.ram 58 (bit_xor (d.ram 58) 64) }) d
+
+abbrev pub Short : Trip → Cpu → Board → Type 0
+Short t c d =
+  (c.pc ≡ 0xF016) × (d.beam.pass + 1 ≡ t.finish) ×
+  (d.ram 13 ≡ 0) × (d.ram 82 ≡ 0) × (d.ram 84 ≡ 0) × (d.ram 58 < 97) ×
+  (d.marks.cross ≡ 0) × (d.marks.stopped ≡ 0) ×
+  (d.ram 64 ≡ t.speed) × (d.ram 58 * 256 + d.ram 66 + t.speed ≡ 24832 + t.part) ×
+  (t.hit ≡ true → (d.ram 51 ≡ 5) × (d.ram 53 ≡ 0x47) × (d.ram 55 ≡ 0x76))
+
+abbrev pub Held : Trip → Board → Type 0
+Held t d = (d.ram 13 ≡ 0) × (d.ram 82 ≡ 1) × (d.ram 84 ≡ 0) ×
+  (d.ram 58 ≡ 97) × (d.ram 66 ≡ t.part) ×
+  (d.ram 51 ≡ t.high) × (d.ram 53 ≡ t.mid) × (d.ram 55 ≡ t.low)
+
+abbrev pub Landed : Trip → Cpu → Board → Type 0
+Landed t c d =
+  (c.pc ≡ 0xF016) × (d.beam.pass ≡ t.finish) ×
+  (0 < d.marks.cross) × (d.marks.cross < d.marks.stopped) ×
+  (d.marks.stopped ≤ d.beam.now) × Held t d
+
+abbrev pub Still : Trip → Cpu → Board → ℕ → Type 0
+Still t c d n = (i : ℕ) → 0 < i → i ≤ n →
+  Held t (run Board (pins13 Board board) i c d).1
+
+abbrev pub Later : Trip → Cpu → Board → Type 0
+Later t c d =
+  (c.pc ≡ 0xF016) × (d.beam.pass ≡ t.finish + 120) × (d.beam.now < 100000000) ×
+  Held t d × Font d.rom ×
+  (t.hit ≡ true → (t.finish ≡ 503) × (t.high ≡ 5) × (t.mid ≡ 0x51) × (t.low ≡ 0x10) ×
+    (t.part ≡ 0) × (t.speed ≡ 60) × (length d.early ≡ 0) ×
+    Band true true d.landed d.rom × Band true true d.window d.rom)
+
+abbrev pub Segment : ℕ → Cpu → Board → Cpu → Board → Type 0
+Segment n c d e b = (k : ℕ) × (run Board (pins13 Board board) n c d ≡ (e,b,Some k))
+
+abbrev pub Coast : List ℕ → List ℕ → Trip → Type 0
+Coast rom keys t =
+  (length rom ≡ 2048) × (get_or rom 2044 0 ≡ 0) × (get_or rom 2045 0 ≡ 240) × Program rom ×
+  ((a : Cpu) × (b : Board) × Segment t.start reset_cpu (initial rom keys) a b × Ready t a b ×
+   ((c : Cpu) × (d : Board) × Segment t.approach a (offset t.hit b) c d × Short t c d ×
+    ((e : Cpu) × (f : Board) × Segment t.crossing c d e f × Landed t e f ×
+     Still t e f t.tail ×
+     ((g : Cpu) × (h : Board) × Segment t.tail e f g h × Later t g h))))

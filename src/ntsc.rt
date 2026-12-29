@@ -304,3 +304,123 @@ pub fn shorter(rom: Vec<u8>, keys: Vec<u8>) -> bool
     if !go(&mut cpu, &mut pins, 1044821) { return false; }
     arrived(&cpu, &pins.bus)
 }
+
+/// The phase lengths are instruction counts. The pass numbers, last
+/// speed, position and four-place time are independently checked.
+#[derive(Clone, Copy)]
+pub struct Trip {
+    pub start: u32,
+    pub approach: u32,
+    pub crossing: u32,
+    pub tail: u32,
+    pub event: u16,
+    pub finish: u16,
+    pub speed: u8,
+    pub part: u8,
+    pub high: u8,
+    pub mid: u8,
+    pub low: u8,
+    pub hit: bool,
+}
+
+ghost { from Rattle.dragster.specs.Coast use Ready as CoastReady, offset, Short, Held, Landed, Still, Later, Segment, Coast };
+
+#[total]
+fn ready(t: Trip, c: &Cpu, d: &Board) -> bool
+    ensures { result ≡ true → CoastReady t c.now d.now }
+{
+    c.pc == 0xF016 && d.beam.pass == t.event && d.ram[13] == 0 &&
+        d.ram[58] < 64 && d.ram[82] == 0 && d.ram[84] == 0 &&
+        d.marks.cross == 0 && d.marks.stopped == 0 &&
+        (d.ram[58] ^ 64) as u32 == d.ram[58] as u32 + 64 &&
+        (!t.hit || t.event != 295 || (d.ram[58] == 8 && d.ram[66] == 160 &&
+            d.ram[51] == 2 && d.ram[53] == 3 && d.ram[55] == 0x74))
+}
+
+#[total]
+fn shift(hit: bool, d: &mut Board)
+    ensures { d.new ≡ offset hit d.old }
+{
+    if hit {
+        let v = d.ram[58];
+        d.ram[58] = v ^ 64;
+    }
+}
+
+#[total]
+fn short(t: Trip, c: &Cpu, d: &Board) -> bool
+    ensures { result ≡ true → Short t c.now d.now }
+{
+    c.pc == 0xF016 && d.beam.pass as u32 + 1 == t.finish as u32 &&
+        d.ram[13] == 0 && d.ram[82] == 0 && d.ram[84] == 0 && d.ram[58] < 97 &&
+        d.marks.cross == 0 && d.marks.stopped == 0 && d.ram[64] == t.speed &&
+        d.ram[58] as u32 * 256 + d.ram[66] as u32 + t.speed as u32 == 24832 + t.part as u32 &&
+        (!t.hit || (d.ram[51] == 5 && d.ram[53] == 0x47 && d.ram[55] == 0x76))
+}
+
+#[total]
+fn held(t: Trip, d: &Board) -> bool
+    ensures { result ≡ true → Held t d.now }
+{
+    d.ram[13] == 0 && d.ram[82] == 1 && d.ram[84] == 0 && d.ram[58] == 97 &&
+        d.ram[66] == t.part && d.ram[51] == t.high && d.ram[53] == t.mid && d.ram[55] == t.low
+}
+
+#[total]
+fn landed(t: Trip, c: &Cpu, d: &Board) -> bool
+    ensures { result ≡ true → Landed t c.now d.now }
+{
+    c.pc == 0xF016 && d.beam.pass == t.finish && d.marks.cross > 0 &&
+        d.marks.cross < d.marks.stopped && d.marks.stopped <= d.beam.now && held(t, d)
+}
+
+#[total]
+fn linger(t: Trip, cpu: &mut Cpu, pins: &mut Pins13<Board>) -> bool
+    ensures { result ≡ true → Segment t.tail cpu.old pins.old cpu.new pins.new × Still t cpu.old pins.old t.tail }
+{
+    let mut i = 0;
+    while i < t.tail {
+        match step_6507(cpu, pins) {
+            Some(_) => {}
+            None => return false,
+        }
+        if !held(t, &pins.bus) { return false; }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+fn later(t: Trip, c: &Cpu, d: &Board) -> bool
+    ensures { result ≡ true → Later t c.now d.now }
+{
+    c.pc == 0xF016 && d.beam.pass as u32 == t.finish as u32 + 120 &&
+        d.beam.now < 100000000 && held(t, d) && font(&d.rom) &&
+        (!t.hit || (t.finish == 503 && t.high == 5 && t.mid == 0x51 && t.low == 0x10 &&
+            t.part == 0 && t.speed == 60 && d.early.len() == 0 &&
+            band(true, true, &d.landed, &d.rom) && band(true, true, &d.window, &d.rom)))
+}
+
+#[total]
+pub fn coast(rom: Vec<u8>, keys: Vec<u8>, t: Trip) -> bool
+    ensures { result ≡ true → Coast rom keys t }
+{
+    if rom.len() != 2048 || rom[2044] != 0 || rom[2045] != 240 { return false; }
+    if !program(&rom) { return false; }
+    let mut cpu = Cpu { pc: 0xF000, a: 0, x: 0, y: 0, s: 253,
+        carry: false, zero: false, irq_off: true, decimal: false, overflow: false, negative: false };
+    let beam = Beam { now: 0, phase: 0, hold: false, due: 1024, loaded: false, pass: 0 };
+    let marks = Marks { armed: false, go: 0, launch: 0, moved: 0, cross: 0, stopped: 0 };
+    let ram: Vec<u8> = vec![0; 128];
+    let mut pins = Pins13 { bus: Board { rom, keys, ram, beam, marks,
+        log: Vec::new(), early: Vec::new(), landed: Vec::new(), window: Vec::new() } };
+    if !go(&mut cpu, &mut pins, t.start) { return false; }
+    if !ready(t, &cpu, &pins.bus) { return false; }
+    shift(t.hit, &mut pins.bus);
+    if !go(&mut cpu, &mut pins, t.approach) { return false; }
+    if !short(t, &cpu, &pins.bus) { return false; }
+    if !go(&mut cpu, &mut pins, t.crossing) { return false; }
+    if !landed(t, &cpu, &pins.bus) { return false; }
+    if !linger(t, &mut cpu, &mut pins) { return false; }
+    later(t, &cpu, &pins.bus)
+}

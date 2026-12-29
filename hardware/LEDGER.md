@@ -21,6 +21,25 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### How close can Todd come to the line?
+
+[Exactly on it](HUMAN.md). [CoastReport.checked](CoastReport.antt)
+plays the same controls twice. A single change to the distance at
+pass 295 turns 14.6626 into 5.5110. The second car stops at 24,832
+and stays there for another 602,398 instructions. On a different
+drive with reliable memory, 6.5130 needs just [nine optical
+changes](GLYPHS.md#can-i-do-it-with-the-light-already-there).
+[PrismReport](PrismReport.antt) checks the result from the light
+emerging through the glass.
+
+The integrated check accepted all paths and proved `screen`. All
+1,201 build inputs matched. Inventory SHA-256 was
+`9c4cd414d517ac9b9ddd5969a1f7ea63b9e51acbf2e566cc205a9978e1723421`.
+The isolated proof check rejected fifteen changes to the finish,
+band, wiring and detector. The executable accepted the six drives.
+Gopher2600 independently reproduced all 120 stopped pictures on
+each one. This includes the control with the same switch settings.
+
 ### How much of a stopped picture has to change?
 
 [CheapScreen](CheapScreen.antt) joins the existing clock, lettering
