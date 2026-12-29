@@ -21,6 +21,7 @@
 - [Can I get a genuine 5.51 after the finish?](#can-i-get-a-genuine-551-after-the-finish)
 - [How many bits away is 5.51?](#how-many-bits-away-is-551)
 - [Can I win by exactly zero?](#can-i-win-by-exactly-zero)
+- [Could Todd get a 5.51 by accident?](#could-todd-get-a-551-by-accident)
 - [Which of these four 5.51s won?](#which-of-these-four-551s-won)
 - [Can I win by playing one nanosecond backwards?](#can-i-win-by-playing-one-nanosecond-backwards)
 - [How many Ataris would I need at the Big Bang?](#how-many-ataris-would-i-need-at-the-big-bang)
@@ -393,6 +394,36 @@ The [two-chip replay](hardware/replay/SPEED.md) checks the next
 With reliable RAM, there's a cheaper optical trick. Take
 [75.51 seconds](hardware/GLARE.md#one-piece-of-glass) and let
 the leading seven wash itself out with its own light.
+
+## Could Todd get a 5.51 by accident?
+
+I gave Todd one random bit flip for free. The odds of hitting
+[the distance bit](#can-i-win-by-exactly-zero) at one of the
+times I checked were about **1 in 1,948**.
+
+Pick one of the Atari's 1,024 RAM bits and one of 624 visits to
+the game loop, both uniformly at random. I want bit 6 of `$BA`,
+the high byte of the car's distance. [All 328 visits from 175
+through 502 work](hardware/WINDOW.md). That's 328 ways out of
+638,976 to get this particular finish. The car stops at 5.5110
+and the next 120 pictures all say 5.51.
+
+Now Todd has to supply his own cosmic ray.
+
+I borrowed [a neutron measurement from a different memory chip](hardware/RAYS.md#how-much-radiation).
+At the model's sea-level rate, the [chance of getting that one
+flip and no others](hardware/WINDOW.md#could-this-happen-by-accident)
+is about **1 in 21.27 quadrillion** per attempt.
+Give Todd a million tries and he's up to **1 in 21.27 billion**.
+At 10.4 seconds per recording, back to back, the average wait
+is **seven billion years**. The real Atari's error rate is unknown.
+
+What if I turn up the radiation? In this model the [best setting](hardware/CoastOdds.antt)
+gives me one flip **on average** per recording. Only 37% of
+recordings actually get one. The rest get none or too many.
+Even here I win about once in 5,295 tries.
+
+I should have taken the free one.
 
 ## Which of these four 5.51s won?
 
