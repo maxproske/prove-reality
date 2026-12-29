@@ -32,6 +32,8 @@ timing and order of the impacts when you drive past the TV.
 with the actual crossing write in a timed run.
 [The black hole](BLACKHOLE.md) lets the driver come back
 and compare clocks with the Atari in person.
+[The radiation calculation](RAYS.md) reuses the photon counting
+proof for faults over 1,658,880 possible bit and time pairs.
 
 [The proof cartridge](../tools/pocket/README.md) puts a checker
 for the minimum on the Atari. [PocketReceipt.framed](PocketReceipt.antt)

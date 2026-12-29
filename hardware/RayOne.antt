@@ -1,0 +1,95 @@
+-- Reuse the photon counter's probability space for memory faults.
+-- Exactly one event in an allowed slot. Two in the same slot
+-- count as two even if the bit returns to its old value.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use ℕ, [], ◌∷◌, ◌≡◌, Bool, true, false, cond, refl, ◌≤◌ as ◌≤ℕ◌
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, ℝ_archimedean, ℝ_complete, 𝟘, neg, exp,
+  ◌*◌, ◌+◌, ◌≤◌, atom, lin, of_≡, to_≡, multiple, ◌&◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.PhotonArray use
+  Sensor, Reader, Probability, zero-prob, integrate, future, tail
+unfoldable from Rattle.dragster.crate.proofs.PhotonArray use expected, silent
+from Rattle.dragster.crate.proofs.PhotonMean use cost, law
+from Rattle.dragster.crate.proofs.PhotonLaw use zero-count, poisson
+from Rattle.dragster.crate.proofs.PhotonFinite use finish
+from Rattle.dragster.crate.proofs.PhotonExact use flat, exact
+from reals.Field.Sequence use Converges-unique
+unfoldable from reals.Analysis.Series use factorial, divided
+unfoldable from reals.Field.Sum use sum
+from std.Path use ◌∙◌, ap
+
+abbrev pub Mask : Type 0
+Mask = ℕ → Bool
+
+abbrev pub skip : Mask → Mask
+skip good i = good (suc i)
+
+abbrev pub no : Probability
+no = (𝟘,zero-prob)
+
+unfoldable pub win : Mask → Reader
+win good [] = no
+win good (zero ∷ xs) = win (skip good) xs
+win good (suc zero ∷ xs) = cond (good 0) (silent xs) no
+win good (suc (suc i) ∷ xs) = no
+
+pub once : (x : ℝ) → poisson x 1 ≡ exp (neg x) * x
+unfolding factorial divided
+once x = to_≡ (lin tt (reify atom) unfold follows in tt)
+
+pub first : (x : ℝ) (pos : 𝟘 ≤ x) (f : ℕ → Probability) →
+  ((i : ℕ) → (f (suc (suc i))).0 ≡ 𝟘) →
+  (integrate x pos f).0 ≡ exp (neg x) * ((f 0).0 + x * (f 1).0)
+unfolding sum
+first x pos f off =
+  let g = λ (k : ℕ). (f k).0 in
+  let v = cost x g in
+  let proof = law x g pos (λ i. (f i).1) in
+  let last : (k : ℕ) → 2 ≤ℕ k → v k ≡ 𝟘 = zeroes in
+  let total : sum v 2 ≡ exp (neg x) * ((f 0).0 + x * (f 1).0) =
+    to_≡ (lin (multiple (g 0) (of_≡ (zero-count x).0) & multiple (g 1) (of_≡ (once x)))
+      (reify atom) unfold follows in tt) in
+  Converges-unique _ _ _ proof (finish _ _ _ total last)
+  where
+    zeroes : (k : ℕ) → 2 ≤ℕ k → poisson x k * (f k).0 ≡ 𝟘
+    zeroes zero h = absurd (omega only h)
+    zeroes (suc zero) h = absurd (omega only h)
+    zeroes (suc (suc k)) h =
+      to_≡ (lin (multiple (poisson x (suc (suc k))) (of_≡ (off k))) (reify atom) unfold follows in tt)
+
+abbrev pub take : Bool → ℝ → ℝ
+take b x = cond b x 𝟘
+
+abbrev pub total : Sensor → ℕ → ℝ
+total v n = sum (λ i. (v i).0) n
+
+pub if-one : (v : Sensor) (n : ℕ) (good : Mask) →
+  (expected v n (future (win good) 1)).0 ≡ take (good 0) (exp (neg (total v n)))
+unfolding win
+if-one v n good = cases (good 0) refl
+  where
+    cases : (b : Bool) → good 0 ≡ b →
+      (expected v n (future (win good) 1)).0 ≡ take b (exp (neg (total v n)))
+    cases true hit =
+      let eq = ap (λ b. λ xs. cond b (silent xs) no) hit in
+      ap (λ f. (expected v n f).0) eq ∙ exact v n
+    cases false no-hit = flat v n (future (win good) 1) 𝟘
+      (λ xs. ap (λ b. (cond b (silent xs) no).0) no-hit)
+
+pub split : (b : Bool) (x y : ℝ) → x * take b y ≡ take b x * y
+split true x y = refl
+split false x y = to_≡ (lin tt (reify atom) unfold follows in tt)
+
+pub recurse : (v : Sensor) (n : ℕ) (good : Mask) →
+  (expected v (suc n) (win good)).0 ≡ exp (neg (v 0).0) *
+    ((expected (tail v) n (win (skip good))).0 +
+      take (good 0) (v 0).0 * exp (neg (total (tail v) n)))
+unfolding expected win
+recurse v n good =
+  let x = (v 0).0 in
+  let f = λ (k : ℕ). expected (tail v) n (future (win good) k) in
+  let more = first x (v 0).1 f
+    (λ i. flat (tail v) n (future (win good) (suc (suc i))) 𝟘 (λ xs. refl)) in
+  let paid = ap (λ z. x * z) (if-one (tail v) n good) ∙ split (good 0) x _ in
+  more ∙ ap (λ z. exp (neg x) * ((f 0).0 + z)) paid

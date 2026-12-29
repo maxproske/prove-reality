@@ -1,0 +1,103 @@
+-- Same per-cell, per-picture means, opposite extremes. All events
+-- can be disjoint or every event can be shared, with binary counts.
+from RattleGenerated.Prelude use ℕ, inl, inr, ◌⊎◌, false, cond, ◌∷◌, ◌≡◌, ◌≢◌, ◌<◌
+from Prim.Native.Nat use zero, suc
+from std.Path use ap, sym, ◌∙◌, refl
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, ℝ_archimedean, ℝ_complete, 𝟘, 𝟙, whole, ◌*◌, ◌≤◌, atom, lin, of_≡, to_≡, multiple, ◌&◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.PhotonArray use Sensor
+unfoldable from Rattle.dragster.crate.proofs.PhotonArray use blank
+from Rattle.dragster.crate.proofs.PhotonJoint use Counts, Price, drop, decision
+unfoldable from Rattle.dragster.crate.proofs.PhotonJoint use observe
+from Rattle.dragster.crate.proofs.PhotonNoise use Law, cost, limit
+from Rattle.dragster.crate.proofs.PhotonRain use used, rain, hit, yes, no, prices, present
+from Rattle.dragster.crate.proofs.PhotonFinite use spot
+unfoldable from Rattle.dragster.crate.proofs.RayOne use win
+from Rattle.dragster.crate.proofs.RayMask use uniform, uniform-total
+from Rattle.dragster.crate.proofs.RayLimit use possible
+from Rattle.dragster.crate.proofs.PhotonArray use silent
+from Rattle.dragster.crate.proofs.RayOne use no as refused
+from Rattle.dragster.crate.proofs.RayHit use spike, target, forward
+from Rattle.dragster.crate.proofs.RayLimit use read, spent, binary, pay
+from reals.Field.Sequence use Converges-unique
+
+pub empty : (g : Counts) (n k : ℕ) → ((i : ℕ) → i < n → g i k ≡ 0) →
+  observe g n k ≡ blank n
+unfolding blank observe
+empty g zero k h = refl
+empty g (suc n) k h =
+  ap (λ a. a ∷ observe (drop g) n k) (h 0 omega) ∙
+    ap (λ s. 0 ∷ s) (empty (drop g) n k (λ i t. h (suc i) (omega only t)))
+
+pub only : (g : Counts) (n k j : ℕ) → j < n → g j k ≡ 1 →
+  ((i : ℕ) → i ≢ j → g i k ≡ 0) → observe g n k ≡ spike j n
+unfolding observe
+only g zero k j lt ok rest = absurd (omega only lt)
+only g (suc n) k zero lt ok rest =
+  ap (λ a. a ∷ observe (drop g) n k) ok ∙
+    ap (λ s. 1 ∷ s) (empty (drop g) n k (λ i t. rest (suc i) omega))
+only g (suc n) k (suc j) lt ok rest =
+  ap (λ a. a ∷ observe (drop g) n k) (rest 0 omega) ∙
+    ap (λ s. 0 ∷ s) (only (drop g) n k j (omega only lt) ok (λ i ne. rest (suc i) (omega only ne)))
+
+pub missed : (g : Counts) (n j k : ℕ) → j < n → g j k ≡ 0 →
+  (decision g n (win (target j)) k).0 ≡ 𝟘
+missed g n j k lt off =
+  elim (binary (observe g n k) (target j)) [
+    inl none ↦ none
+  | inr on ↦ absurd (omega only (sym (read g n j k lt) ∙ spent _ _ on,off)) ]
+
+pub full : (v : Sensor) (n j : ℕ) (h : used v n ≤ 𝟙) → j < n →
+  pay (rain v n h) hit n j ≡ (v j).0
+full v n j h lt =
+  let p = rain v n h in let f = decision hit n (win (target j)) in
+  let right = only hit n j j lt (yes j) (λ i e. no i j (omega only e)) in
+  let got : (f j).0 ≡ 𝟙 =
+    ap (λ w. (win (target j) w).0) right ∙ forward (target j) n j lt (grind_qf) in
+  let on : cost p f j ≡ (v j).0 =
+    to_≡ (lin (multiple (p.mass j) (of_≡ got) & of_≡ (present v n j lt)) (reify atom) unfold follows in tt) in
+  Converges-unique _ _ _ (limit p f) (spot (cost p f) j _ on (λ k e.
+    to_≡ (lin (multiple (p.mass k) (of_≡ (missed hit n j k lt (no j k e))))
+      (reify atom) unfold follows in tt)))
+
+abbrev pub together : Counts
+together i k = hit 0 k
+
+reject : (n j : ℕ) → 0 < j → (decision together (suc n) (win (target j)) 0).0 ≡ 𝟘
+unfolding win observe
+reject n j pos =
+  let rest = observe (drop together) n 0 in
+  let off : target j 0 ≡ false = grind_qf only pos in
+  ap (λ b. (cond b (silent rest) refused).0) off
+
+pub never : (p : Law) (n j : ℕ) → 0 < j → j < n → pay p together n j ≡ 𝟘
+never p zero j pos lt = absurd (omega only lt)
+never p (suc n) j pos lt =
+  let f = decision together (suc n) (win (target j)) in
+  let bad : (k : ℕ) → (f k).0 ≡ 𝟘 = λ k.
+    let c : (k ≡ 0) ⊎ (k ≢ 0) = omega in
+    elim c [
+      inl eq ↦ ap (λ x. (f x).0) eq ∙ reject n j pos
+    | inr ne ↦ missed together (suc n) j k lt (no 0 k ne) ] in
+  let off = λ (k : ℕ). to_≡ {x = cost p f k} {y = 𝟘}
+    (lin (multiple (p.mass k) (of_≡ (bad k))) (reify atom) unfold follows in tt) in
+  Converges-unique _ _ _ (limit p f) (spot (cost p f) 0 𝟘 (off 0) (λ k e. off k))
+
+abbrev pub Same : (x : ℝ) → 𝟘 ≤ x → ℕ → ℕ → Type 1
+Same x h n j =
+  let v = uniform x h in
+  ((p : Law) (g : Counts) → Price p g v n → pay p g n j ≤ x) ×
+  ((p : Law) × Price p hit v n × Price p together v n ×
+    (pay p hit n j ≡ x) × (pay p together n j ≡ 𝟘))
+
+pub sharp : (x : ℝ) (h : 𝟘 ≤ x) (n j : ℕ) →
+  0 < j → j < n → whole n * x ≤ 𝟙 → Same x h n j
+sharp x h n j pos lt small =
+  let v = uniform x h in
+  let ok : used v n ≤ 𝟙 =
+    lin (small & of_≡ (uniform-total x h n)) (reify atom) unfold follows in tt in
+  let joint = prices v n ok in
+  (λ p g valid. possible p g n j x lt (valid j lt),
+   (rain v n ok,joint,λ i t. joint 0 (omega only (pos,lt)),full v n j ok lt,
+   never (rain v n ok) n j pos lt))

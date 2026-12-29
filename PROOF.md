@@ -145,6 +145,8 @@ In the [timed replay](RIOT.md) the car crosses **5.540539 seconds after countdow
 
 One flipped or stuck RAM bit can leave a car over the line with 5.51 on the clock and no disqualification. After a normal finish, exactly three clock readings are one bit away from 5.51. [The proof and replays](BITFLIPS.md) cover 5.71, 7.51 and 25.51. This is a separate result about a faulty console and says nothing about the disputed record.
 
+[RayReport](hardware/RayReport.antt) calculates [the chance of one specified RAM upset](hardware/RAYS.md) given a model for the radiation field and the memory. On the 1,620-picture tape the [sweep](BITFLIPS.md#which-bit-when) found 345 times when changing one distance bit led to a checked 5.51. The calculation for picture 1400 picks just one of them.
+
 ## Running it
 
 You need x86-64 Linux with AVX2 (an emulated container on an Apple Silicon Mac works, that's what I used), Bazel 9.3.1, and Rattle at commit `3237c1496bb7566637d2bacf51c67d8c984d4e56` checked out next to this repo as `../rattle`, with its compiler at `../rattle/rattle/build/rattle`.

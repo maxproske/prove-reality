@@ -20,6 +20,7 @@
 - [Where do I park the Atari near a black hole?](#where-do-i-park-the-atari-near-a-black-hole)
 - [Can I get a genuine 5.51 after the finish?](#can-i-get-a-genuine-551-after-the-finish)
 - [How many bits away is 5.51?](#how-many-bits-away-is-551)
+- [How many Ataris would I need at the Big Bang?](#how-many-ataris-would-i-need-at-the-big-bang)
 
 ## Can the Atari check the proof before the car finishes?
 
@@ -364,3 +365,23 @@ Which other finishes work? The game [adds exactly 0.0334 seconds per turn](proof
 **During the race, one bit can do much more.** In one [checked run](BITFLIPS.md#check-the-three-examples), flipping a distance bit moved the car 512 units forward. It crossed in 165 turns and the clock counted normally to 5.5110. In another, a bit stuck low in the hidden clock digits gave the same time over 167 turns. In a third, a flip took a tenth off a run that would have ended at 5.61.
 
 The [fault checks](specs/Faults.antt#L18-L75) establish what can end up in RAM. They leave open what a faulty console would draw on a TV and whether anything like this ever happened.
+
+## How many Ataris would I need at the Big Bang?
+
+Assume they all come with a 13.8 billion year warranty, a
+27-second tape on repeat and the radiation exposure of New York
+City at sea level.
+
+I want a cosmic ray to move the car forward by 512 units on
+picture 1400. At that instant [exactly one of the 1,024
+bits](BITFLIPS.md#which-bit-when) got me the finish I wanted.
+I also want every other bit to behave itself for the rest of
+the tape.
+
+With 299 Ataris my chances are just under half. **Number 300
+gets me over the line.**
+
+I borrowed a number from a neutron experiment on a different
+memory chip. I can get [a second answer of 18](hardware/RAYS.md)
+while agreeing exactly with the measurement I borrowed. That's
+how much a single measurement can leave open.

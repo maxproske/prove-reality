@@ -48,7 +48,8 @@ How much of the rest of reality would I have to prove?
 - [ ] Let Todd know the state of every transistor ahead of time and change his mind about shifting partway through a CPU cycle.
 - [ ] Give him the fastest Atari you could buy within manufacturing tolerances. Put it in the freezer if it helps.
 - [ ] Find the smallest defect that'll give you a 5.51 and still let you play all your other games without noticing anything's wrong.
-- [ ] Get an actual number for the odds of a cosmic ray moving the car 512 units on frame 1400.
+- [x] [How many Ataris](hardware/RAYS.md) would it take to get even odds for one specified RAM upset over the age of the universe? Check the sensitivity to the energy spectrum and correlations.
+- [ ] Get an actual number for the odds of a cosmic ray moving the car 512 units on frame 1400. Measure the 6532 response over energy and time within a write. A measurement of another memory at one energy [leaves very different rates possible](hardware/RAYS.md#what-measurement-would-settle-it).
 
 ### Level 3 - Have the Atari check my work
 

@@ -20,6 +20,34 @@ After the [normal build](PROOF.md#running-it), set `ROM` to your cartridge dump.
 
 The [driver](src/witness.rt) supplies the bit, timing and inputs. The [proved checkers](src/fault.rt) replay the processor and verify the result. The checkers certify the specified bit, instruction counts and lane. The explanations above describe these particular runs.
 
+## Which bit, when?
+
+I ran two intersecting sweeps of the same 1,620-picture recording.
+At picture 1400, I tried every bit in the 128 bytes of RAM. **One of
+1,024 worked.** It was bit 1 of $BA. Then I held the address and bit
+fixed and tried every picture boundary, including power-on.
+
+**345 worked**, in 24 separate stretches from picture 1123 through
+1607. All left player one at 5.51 on picture 1610. Even the longest
+stretch, 1123 through 1331 inclusive, ends before the original
+example. The next opportunity is picture 1350.
+
+    out=$(mktemp -d)
+    uv run --no-project python -B tools/strikes.py "$ROM" "$bin" one
+    uv run --no-project python -B tools/strikes.py "$ROM" "$bin" bits > "$out/bits"
+    uv run --no-project python -B tools/strikes.py "$ROM" "$bin" time > "$out/time"
+
+[The script](tools/strikes.py) checks the file identities and asks
+the usual checker about each case. It distinguishes a miss on this
+tape from a failure to reach the next picture, and stops on a refused
+proof. The positive answers each have their own CPU check. The
+picture labels and counts are replay results. A different play or
+a different instant within the same picture could change the answer.
+
+[How often could this happen?](hardware/RAYS.md) gives a conditional
+probability for the original bit and picture. The real hardware
+response is still unknown.
+
 ## After the finish, exactly which clocks are one bit from 5.51?
 
 [Recorded](specs/Bound.antt) is part of the normal cartridge proof. Every eligible nonblank finish is an exact multiple of 0.0334 seconds. Flipping one bit anywhere in its three stored clock bytes can give the visible bytes 05 51 **if and only if** the original clock is one of these three.

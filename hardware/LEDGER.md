@@ -21,6 +21,27 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### How many Ataris would it take?
+
+[RayReport](RayReport.antt) links the special RAM bit to the
+[clean single-event calculation](RAYS.md), including two response
+curves, arbitrary dependence at fixed means, optimal uniform
+intensity and repeated independent recordings. The verified
+`Flipped` result uses 5,839,841 and 882,141 instructions.
+[Two sweeps](../tools/strikes.py) gave 1 of 1,024 positive results
+at picture 1400 and 345 of 1,620 for bit 1 of $BA. The rest were
+misses on this tape. None timed out or returned a refused proof.
+
+All 1,161 inputs matched. Inventory SHA-256 was
+`f90e27e22ca8ff287d42d47fd79721de1520fcfe20433ebd15daddb292f1eb97`.
+The uncached native check covered 169,162 declarations in 1,192
+modules in 52.45 s. Two proposed controls changing million-step
+run lengths ran into a resource limit. I replaced those with
+a wrong unpacking and a wrong player. All 61 final controls
+failed on their proof obligations and the originals passed.
+Stock build 780 s, CPU check 329 s (`all paths accepted`),
+screen check 435 s (`screen: proved`).
+
 ### Does the small rules proof speed up the whole screen check?
 
 Three hyperfine runs of `dragster screen` on the pinned cartridge.
