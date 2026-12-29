@@ -16,7 +16,8 @@ follows that energy through a phosphor and an exposure.
 digits and blanks on a supplied cartridge. [The shutter test](SHUTTER.md)
 also covers partial exposures and moving curtains.
 [The pupil calculation](PUPIL.md) integrates the light admitted
-through a finite opening as the beam moves.
+through a finite opening as the beam moves. [Counting photons](PHOTONS.md)
+gives distances at which even the best reader will get the digit wrong.
 
 The generated proofs use pinned local copies of
 [Visual6502](https://github.com/trebonian/visual6502/tree/d8ecc129b34e0eaf320e0400fcf33329475bdb1e)

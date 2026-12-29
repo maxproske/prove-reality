@@ -1,0 +1,69 @@
+-- Permit arbitrary spatial and temporal dependence. A sample
+-- is an index in a discrete law. Each sample supplies a whole
+-- array of counts, possibly sharing the same noise source.
+from RattleGenerated.Prelude use ℕ
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, ℝ_archimedean, ℝ_complete, 𝟘, 𝟙, whole, ◌*◌, ◌+◌, ◌≤◌,
+  atom, lin, of_≡, to_≡, ◌&◌, ◌✕◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.PhotonArray use Probability
+from Rattle.dragster.crate.proofs.PhotonLaw use convergence
+from reals.Field.Sum use sum, sum_mono, sum-add
+from reals.Field.Sequence use
+  Converges, Cauchy, Cauchy-of_Converges, Converges-lim, lim, Converges-unique,
+  Converges-le, Converges-add
+from reals.Analysis.InfiniteSum use comparison_test
+from std.Path use ◌≡◌, fun_ext, subst, ◌∙◌
+
+pub record Law : Type 1 where
+  pub mass : ℕ → ℝ
+  pub positive : (k : ℕ) → 𝟘 ≤ mass k
+  pub total : Converges (sum mass) 𝟙
+
+abbrev pub Gamble : Type 1
+Gamble = ℕ → Probability
+
+abbrev pub cost : Law → Gamble → ℕ → ℝ
+cost p f k = p.mass k * (f k).0
+
+abbrev pub Moment : Law → (ℕ → ℕ) → ℝ → Type 0
+Moment p g x = Converges (sum (λ k. p.mass k * whole (g k))) x
+
+pub finite : (p : Law) (f : Gamble) → Cauchy (sum (cost p f))
+finite p f = comparison_test (cost p f) p.mass 0
+  (λ k h. lin (p.positive k ✕ (f k).1) (reify atom) unfold follows in tt)
+  (Cauchy-of_Converges _ _ p.total)
+
+abbrev pub average : Law → Gamble → ℝ
+average p f = lim (sum (cost p f)) (finite p f)
+
+pub limit : (p : Law) (f : Gamble) → Converges (sum (cost p f)) (average p f)
+limit p f = Converges-lim _ (finite p f)
+
+pub constant : (p : Law) (a : Probability) → average p (λ _. a) ≡ a.0
+constant p a =
+  let h = λ (_ : ℕ). a in
+  let eq : cost p h ≡ (λ k. a.0 * p.mass k) = fun_ext λ k.
+    to_≡ (lin tt (reify atom) unfold follows in tt) in
+  let t = subst (λ g. Converges (sum g) (average p h)) eq (limit p h) in
+  Converges-unique _ _ _ t (convergence p.mass a.0 𝟙 p.total)
+    ∙ to_≡ (lin tt (reify atom) unfold follows in tt)
+
+-- Changing a single count to zero can affect a bounded decision
+-- by at most one. Charge the cost of doing so to its mean.
+pub compare : (p : Law) (f h : Gamble) (g : ℕ → ℕ) (x : ℝ) → Moment p g x →
+  ((k : ℕ) → (f k).0 ≤ (h k).0 + whole (g k)) → average p f ≤ average p h + x
+compare p f h g x moment bound =
+  let diff = λ (k : ℕ). p.mass k * whole (g k) in
+  Converges-le _ _ _ _ (limit p f) (Converges-add _ _ _ _ (limit p h) moment)
+    λ n.
+      let le = sum_mono (cost p f) (λ k. cost p h k + diff k) n
+        (λ k t. lin (p.positive k ✕ bound k) (reify atom) unfold follows in tt) in
+      lin (le & of_≡ (sum-add (cost p h) diff n)) (reify atom) unfold follows in tt
+
+pub lower : (p : Law) (f g : Gamble) (c : ℝ) →
+  ((k : ℕ) → c * (f k).0 ≤ (g k).0) → c * average p f ≤ average p g
+lower p f g c h =
+  let below = convergence (cost p f) c _ (limit p f) in
+  Converges-le _ _ _ _ below (limit p g) λ n.
+    sum_mono _ _ n λ k t. lin (p.positive k ✕ h k) (reify atom) unfold follows in tt

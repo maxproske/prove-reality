@@ -9,6 +9,7 @@
 - [The decimal point calibrates its own photograph](#the-decimal-point-calibrates-its-own-photograph)
 - [Can I cheat by turning the camera sideways?](#can-i-cheat-by-turning-the-camera-sideways)
 - [Can I see the decimal point from the Moon?](#can-i-see-the-decimal-point-from-the-moon)
+- [What if I leave the TV on for a year?](#what-if-i-leave-the-tv-on-for-a-year)
 - [How many bits away is 5.51?](#how-many-bits-away-is-551)
 
 ## The CPU asked the fire button for its next instruction
@@ -178,6 +179,18 @@ Between **686 and 3,114 photons' worth** in one scan at the nominal settings. Th
 Now move the couch to the Moon. As long as I can measure the energy arriving from each position with the same relative precision, I can turn up the gain and feed the **exact same 320 integers** to the photograph reader. That works at any greater distance too.
 
 There's an obvious problem. How do I measure a trillionth of a photon?
+
+## What if I leave the TV on for a year?
+
+*Proved for a 4 mm opening at the average distance to the Moon*
+
+Give the observer a separate counter for each of the 320 positions on the clock. Perfect detection. No clouds, no glare, no horizon. The TV never switches off and you get 60 scans a second for 365 days.
+
+**There's at least a 95% chance you get zero photons from the score all year.** I can even let all the counters conspire with each other. [The proof](hardware/PHOTONS.md) only needs the mean count at each position and the fact that a photon counter can't go off half a time.
+
+I can tell you in advance which two videos I might play. If I pick one by flipping a fair coin, the best program you can write to identify it from those 605 billion measurements will get it wrong at least 47.5% of the time.
+
+Back on Earth, there's a simple trick for telling a seven from a one. Put the nine places the seven has ink and the one doesn't on one counter. Put the twelve places where it's the other way round on a second counter. Compare photons per spot. Three metres away, with known polarity and independent Poisson counts, the chance of error with a perfect detector is at most **one in 10⁸⁰**. That's assuming I can get the light into the right counter.
 
 ## How many bits away is 5.51?
 

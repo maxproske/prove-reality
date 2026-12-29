@@ -102,6 +102,8 @@ Suppose you find a number on the screen. How do you know it belongs to a car tha
 
 [PupilReport](hardware/PupilReport.antt) follows the light into [a circular opening three metres away](hardware/PUPIL.md). For any greater distance it supplies bounds on the energy arriving from each of the 320 positions and an ideal detector that recovers the same photograph.
 
+[PhotonReport](hardware/PhotonReport.antt) replaces precision measurements with [counts of individual photons](hardware/PHOTONS.md). An independent Poisson model gives a test for two digits on the couch. Bounds on mean counts alone limit any reader of the full score at great distances, even across many scans.
+
 **Why this covers more than one simulated run.** [FinishScreen.checked](hardware/FinishScreen.antt) constructs a solution for every choice of raw inputs, initial machine state and delay. [CpuBoard.prior](hardware/CpuBoard.antt) proves that feeding any solution of the joint equations back into the construction recovers every node at every sample. [FinishScreen.every](hardware/FinishScreen.antt) therefore applies to all solutions, including different internal choices. The winning replay above establishes attainability in the CPU model. The universal display bound uses no replay.
 
 **What zero means.** The [ledger](hardware/LEDGER.md) tracks 41 groups of hardware premises formerly supplied to [cold-television](hardware/Broadcast.antt). None remain as caller obligations. Its seven cartridge obligations come from [the cartridge check](src/scope.rt) and its CPU certificate comes from [the instruction check](driver/src/lib.rt). The switch, timing and receiver rules still define the model.

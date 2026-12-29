@@ -1,0 +1,82 @@
+-- Controls for the joint distribution. A coin toss remains a
+-- coin toss. The exact chance of a blank plate depends only on
+-- the sum of the means, including for nonuniform illumination.
+from RattleGenerated.Prelude use ℕ, List, [], ◌∷◌
+from Prim.Native.Nat use zero, suc
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, ℝ_archimedean, ℝ_complete, 𝟘, 𝟙, rat, ◌//◌, exp, neg,
+  ◌*◌, ◌+◌, ◌-◌, ◌≤◌, atom, lin, of_≡, to_≡, multiple, ◌&◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.PhotonLaw use poisson, normalized, convergence, zero-count
+from Rattle.dragster.crate.proofs.PhotonMean use Test, cost, law, dark, upper
+from Rattle.dragster.crate.proofs.PhotonArray use
+  Probability, Reader, Sensor, tail, integrate, complement, future, error
+unfoldable from Rattle.dragster.crate.proofs.PhotonArray use expected, silent
+from reals.Field.Sum use sum
+from reals.Field.Sequence use Converges, Converges-unique
+from reals.Analysis.Exp use exp-zero, exp-add
+from reals.Field.CompleteField use ◌^◌
+from std.Path use ◌≡◌, refl, ap, sym, subst, fun_ext, ◌∙◌
+
+pub unchanged : (x : ℝ) (h : 𝟘 ≤ x) (v : ℕ → Probability) (c : ℝ) →
+  ((n : ℕ) → (v n).0 ≡ c) → (integrate x h v).0 ≡ c
+unchanged x h v c eq =
+  let f = λ (i : ℕ). (v i).0 in
+  let same : cost x f ≡ (λ n. c * poisson x n) = fun_ext λ n.
+    to_≡ (lin (multiple (poisson x n) (of_≡ (eq n))) (reify atom) unfold follows in tt) in
+  let a = subst (λ g. Converges (sum g) (integrate x h v).0) same
+    (law x f h (λ k. (v k).1)) in
+  Converges-unique _ _ _ a (convergence (poisson x) c 𝟙 (normalized x))
+    ∙ to_≡ (lin tt (reify atom) unfold follows in tt)
+
+pub flat : (v : Sensor) (n : ℕ) (f : Reader) (c : ℝ) →
+  ((w : List ℕ) → (f w).0 ≡ c) → (expected v n f).0 ≡ c
+unfolding expected
+flat v zero f c h = h []
+flat v (suc n) f c h =
+  unchanged (v 0).0 (v 0).1 (λ i. expected (tail v) n (future f i)) c
+    (λ i. flat (tail v) n (future f i) c (λ w. h (i ∷ w)))
+
+pub flip-coin : Reader
+flip-coin w = (rat (1 // 2),lin tt (reify atom) unfold follows in tt)
+
+pub heads : (v w : Sensor) (n : ℕ) → error v w n flip-coin ≡ rat (1 // 2)
+unfolding flip-coin
+heads v w n =
+  let half : ℝ = rat (1 // 2) in
+  let a = flat v n flip-coin half (λ s. to_≡ (lin tt (reify atom) unfold follows in tt)) in
+  let b = flat w n (complement flip-coin) half (λ s. to_≡ (lin tt (reify atom) unfold follows in tt)) in
+  to_≡ (lin (of_≡ a & of_≡ b) (reify atom) unfold follows in tt)
+
+pub cover : (v : ℕ → Probability) → ((k : ℕ) → (v (suc k)).0 ≡ 𝟘) →
+  (i : ℕ) → (v i).0 ≤ (v 0).0 * 𝟘 ^ i
+cover v rest zero = lin tt (reify atom) unfold follows in tt
+cover v rest (suc k) = lin (of_≡ (rest k)) (reify atom) unfold follows in tt
+
+pub head : (x : ℝ) (h : 𝟘 ≤ x) (v : ℕ → Probability) →
+  ((k : ℕ) → (v (suc k)).0 ≡ 𝟘) → (integrate x h v).0 ≡ exp (neg x) * (v 0).0
+head x h v rest =
+  let f = λ (n : ℕ). (v n).0 in let good : Test f = λ k. (v k).1 in
+  let low = dark x f h good in
+  let hi = upper x f h good (v 0).0 𝟘 (cover v rest) in
+  let eq = ap exp (to_≡ {x = x * (𝟘 - 𝟙)} {y = neg x} (lin tt (reify atom) unfold follows in tt)) in
+  to_≡ (lin (low & hi & multiple (v 0).0 (of_≡ (zero-count x).0) &
+    multiple (v 0).0 (of_≡ eq)) (reify atom) unfold follows in tt)
+
+pub shift : (f : ℕ → ℝ) (n : ℕ) → sum f (suc n) ≡ f 0 + sum (λ i. f (suc i)) n
+unfolding sum
+shift f zero = to_≡ (lin tt (reify atom) unfold follows in tt)
+shift f (suc n) = to_≡ (lin (of_≡ (shift f n)) (reify atom) unfold follows in tt)
+
+pub exact : (v : Sensor) (n : ℕ) →
+  (expected v n silent).0 ≡ exp (neg (sum (λ i. (v i).0) n))
+unfolding expected silent sum
+exact v zero =
+  sym (ap exp (to_≡ {y = 𝟘} (lin tt (reify atom) unfold follows in tt)) ∙ exp-zero)
+exact v (suc n) =
+  let r = v 0 in let a = λ (k : ℕ). expected (tail v) n (future silent k) in
+  let first = head r.0 r.1 a (λ k. flat (tail v) n (future silent (suc k)) 𝟘 (λ s. refl)) in
+  let more = exact (tail v) n in
+  let eq : neg (sum (λ i. (v i).0) (suc n)) ≡ neg r.0 + neg (sum (λ i. (v (suc i)).0) n) =
+    to_≡ (lin (of_≡ (shift (λ i. (v i).0) n)) (reify atom) unfold follows in tt) in
+  first ∙ ap (λ x. exp (neg r.0) * x) more ∙ sym (ap exp eq ∙ exp-add _ _)

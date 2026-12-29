@@ -111,6 +111,8 @@ This assumes a separate measurement of each position with that
 precision. It says nothing about whether any telescope can do it.
 A real pupil also diffracts light. A real counter can receive zero
 photons. Neither problem goes away when you turn up the gain.
+The [photon experiment](PHOTONS.md) counts individual detections
+and proves how long the score can remain invisible.
 
 [PupilReport.checked](PupilReport.antt) attaches this experiment
 to every qualifying score, with the original lane, finish and car.

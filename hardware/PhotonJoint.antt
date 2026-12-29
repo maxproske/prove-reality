@@ -1,0 +1,89 @@
+-- No distributional assumption on a pixel. No independence
+-- between pixels, colours, frames or the two counts in a test.
+from RattleGenerated.Prelude use ℕ, List, [], ◌∷◌, ◌<◌
+from Prim.Native.Nat use zero, suc
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, ℝ_archimedean, ℝ_complete, 𝟙, rat, ◌//◌, whole,
+  ◌*◌, ◌+◌, ◌-◌, ◌≤◌, atom, lin, of_≡, multiple, ◌&◌, ◌✕◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.PhotonArray use Reader, Sensor, Below, tail, future, zeroes, complement
+unfoldable from Rattle.dragster.crate.proofs.PhotonArray use blank, silent
+from Rattle.dragster.crate.proofs.PhotonNoise use Law, Moment, Gamble, average, constant, compare, lower
+from reals.Field.Size use whole-suc, whole_mono
+
+-- First index is position, second index is outcome.
+abbrev pub Counts : Type 0
+Counts = ℕ → ℕ → ℕ
+
+abbrev pub drop : Counts → Counts
+drop g i = g (suc i)
+
+unfoldable pub observe : Counts → ℕ → ℕ → List ℕ
+observe g zero k = []
+observe g (suc n) k = g 0 k ∷ observe (drop g) n k
+
+abbrev pub Price : Law → Counts → Sensor → ℕ → Type 0
+Price p g v n = (i : ℕ) → i < n → Moment p (g i) (v i).0
+
+abbrev pub decision : Counts → ℕ → Reader → Gamble
+decision g n f k = f (observe g n k)
+
+pub change : (f : Reader) (w : List ℕ) (k : ℕ) →
+  (f (0 ∷ w)).0 ≤ (f (k ∷ w)).0 + whole k
+change f w zero = lin tt (reify atom) unfold follows in tt
+change f w (suc k) =
+  lin ((f (0 ∷ w)).1 & (f (suc k ∷ w)).1 & whole_mono ℝ 1 (suc k) omega)
+    (reify atom) unfold follows in tt
+
+pub miss : (p : Law) (g : Counts) (v : Sensor) (n : ℕ) (u : ℝ) → Price p g v n →
+  Below v n u → (f : Reader) → (f (blank n)).0 ≤ average p (decision g n f) + whole n * u
+unfolding blank observe
+miss p g v zero u h b f =
+  lin (of_≡ (constant p (f []))) (reify atom) unfold follows in tt
+miss p g v (suc n) u h b f =
+  let inner = miss p (drop g) (tail v) n u (λ i a. h (suc i) (omega only a))
+    (λ i a. b (suc i) (omega only a)) (future f 0) in
+  let first = compare p (decision (drop g) n (future f 0)) (decision g (suc n) f)
+    (g 0) _ (h 0 omega) (λ k. change f (observe (drop g) n k) (g 0 k)) in
+  lin (inner & first & b 0 omega & multiple u (of_≡ (whole-suc {R = ℝ} n)))
+    (reify atom) unfold follows in tt
+
+pub cons : (f : Reader) (z w : List ℕ) →
+  (f (0 ∷ z)).0 * (silent w).0 ≤ (f (0 ∷ w)).0 → (i : ℕ) →
+  (f (0 ∷ z)).0 * (silent (i ∷ w)).0 ≤ (f (i ∷ w)).0
+unfolding silent
+cons f z w h zero = h
+cons f z w h (suc j) = lin (f (suc j ∷ w)).1 (reify atom) unfold follows in tt
+
+pub respect : (g : Counts) (n : ℕ) (f : Reader) (k : ℕ) →
+  (f (blank n)).0 * (decision g n silent k).0 ≤ (decision g n f k).0
+unfolding observe blank silent
+respect g zero f k = lin tt (reify atom) unfold follows in tt
+respect g (suc n) f k =
+  cons f (blank n) (observe (drop g) n k) (respect (drop g) n (future f 0) k) (g 0 k)
+
+pub inherit-risk : (p : Law) (g : Counts) (n : ℕ) (l : ℝ) →
+  𝟙 - l ≤ average p (decision g n silent) → (f : Reader) →
+  (𝟙 - l) * (f (blank n)).0 ≤ average p (decision g n f)
+inherit-risk p g n l h f =
+  let t = lower p (decision g n silent) (decision g n f) (f (blank n)).0 (respect g n f) in
+  lin (t & h ✕ (f (blank n)).1.0) (reify atom) unfold follows in tt
+
+abbrev pub General : Sensor → Sensor → ℕ → ℝ → Type 1
+General v w n l =
+  (p q : Law) (a b : Counts) → Price p a v n → Price q b w n →
+  (𝟙 - l ≤ average p (decision a n silent)) ×
+  (𝟙 - l ≤ average q (decision b n silent)) ×
+  ((f : Reader) → rat (1 // 2) * (𝟙 - l) ≤ rat (1 // 2) *
+    (average p (decision a n f) + average q (decision b n (complement f))))
+
+pub bound : (v w : Sensor) (n : ℕ) (u l : ℝ) → Below v n u → Below w n u →
+  whole n * u ≤ l → General v w n l
+bound v w n u l x y low p q a b h k =
+  let i = miss p a v n u h x in let j = miss q b w n u k y in
+  let s : 𝟙 - l ≤ average p (decision a n silent) =
+    lin (i silent & of_≡ (zeroes n) & low) (reify atom) unfold follows in tt in
+  let t : 𝟙 - l ≤ average q (decision b n silent) =
+    lin (j silent & of_≡ (zeroes n) & low) (reify atom) unfold follows in tt in
+  (s,t,λ f. lin (inherit-risk p a n l s f & inherit-risk q b n l t (complement f))
+    (reify atom) unfold follows in tt)

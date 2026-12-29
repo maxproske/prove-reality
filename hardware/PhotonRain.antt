@@ -1,0 +1,79 @@
+-- The lower bound on the chance of darkness is sharp when
+-- only the means are known. Put at most one photon in the
+-- entire film. Its location is outcome i. Outcome n is empty.
+from RattleGenerated.Prelude use
+  ℕ, true, false, ltb, eqb, cond, ◌≡◌, ◌≢◌, ◌<◌, inl, inr, ◌⊎◌
+from Prim.Native.Nat use suc
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, ℝ_archimedean, ℝ_complete, 𝟘, 𝟙, whole, ◌*◌, ◌-◌,
+  ◌≤◌, atom, lin, of_≡, to_≡, ◌&◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.PhotonArray use Sensor
+from Rattle.dragster.crate.proofs.PhotonNoise use Law
+from Rattle.dragster.crate.proofs.PhotonJoint use Counts, Price
+from Rattle.dragster.crate.proofs.PhotonFinite use prefix, finish, spot
+from reals.Field.Sum use sum
+from reals.Field.Sequence use Converges
+from std.Path use ap, ◌∙◌
+
+abbrev pub used : Sensor → ℕ → ℝ
+used v n = sum (λ i. (v i).0) n
+
+abbrev pub weight : Sensor → ℕ → ℕ → ℝ
+weight v n i = cond (ltb i n) (v i).0 (cond (eqb i n) (𝟙 - used v n) 𝟘)
+
+pub present : (v : Sensor) (n i : ℕ) → i < n → weight v n i ≡ (v i).0
+present v n i h =
+  let k : ltb i n ≡ true = grind only h in
+  ap (λ b. cond b (v i).0 (cond (eqb i n) (𝟙 - used v n) 𝟘)) k
+
+pub absent : (v : Sensor) (n : ℕ) → weight v n n ≡ 𝟙 - used v n
+absent v n =
+  let a : ltb n n ≡ false = grind only in
+  let b : eqb n n ≡ true = grind only in
+  ap (λ k. cond k (v n).0 (cond (eqb n n) (𝟙 - used v n) 𝟘)) a ∙
+    ap (λ k. cond k (𝟙 - used v n) 𝟘) b
+
+pub unused : (v : Sensor) (n i : ℕ) → n < i → weight v n i ≡ 𝟘
+unused v n i h =
+  let a : ltb i n ≡ false = grind only h in
+  let b : eqb i n ≡ false = grind only h in
+  ap (λ k. cond k (v i).0 (cond (eqb i n) (𝟙 - used v n) 𝟘)) a ∙
+    ap (λ k. cond k (𝟙 - used v n) 𝟘) b
+
+pub nonnegative : (v : Sensor) (n : ℕ) → used v n ≤ 𝟙 → (i : ℕ) → 𝟘 ≤ weight v n i
+nonnegative v n h i =
+  let cases : (i < n) ⊎ ((i ≡ n) ⊎ (n < i)) = omega only in
+  elim cases [
+    inl a ↦ lin (of_≡ (present v n i a) & (v i).1) (reify atom) unfold follows in tt
+  | inr (inl a) ↦ lin (of_≡ (ap (weight v n) a ∙ absent v n) & h) (reify atom) unfold follows in tt
+  | inr (inr a) ↦ lin (of_≡ (unused v n i a)) (reify atom) unfold follows in tt ]
+
+pub total : (v : Sensor) (n : ℕ) → Converges (sum (weight v n)) 𝟙
+unfolding sum
+total v n =
+  let partial = prefix (weight v n) (λ i. (v i).0) n (present v n) in
+  finish (weight v n) (suc n) 𝟙
+    (to_≡ (lin (of_≡ partial & of_≡ (absent v n)) (reify atom) unfold follows in tt))
+    (λ i h. unused v n i (omega only h))
+
+abbrev pub rain : (v : Sensor) (n : ℕ) → used v n ≤ 𝟙 → Law
+rain v n h = record { mass = weight v n; positive = nonnegative v n h; total = total v n }
+
+abbrev pub hit : Counts
+hit i k = cond (eqb i k) 1 0
+
+pub yes : (i : ℕ) → hit i i ≡ 1
+yes i = grind only
+
+pub no : (i k : ℕ) → k ≢ i → hit i k ≡ 0
+no i k h = grind only h
+
+pub prices : (v : Sensor) (n : ℕ) (h : used v n ≤ 𝟙) → Price (rain v n h) hit v n
+prices v n h i t =
+  let f = λ (k : ℕ). weight v n k * whole (hit i k) in
+  let at = ap (λ a. weight v n i * whole a) (yes i) in
+  spot f i (v i).0 (to_≡ (lin (of_≡ at & of_≡ (present v n i t)) (reify atom) unfold follows in tt))
+    (λ k e.
+      let a = ap (λ z. weight v n k * whole z) (no i k e) in
+      to_≡ (lin (of_≡ a) (reify atom) unfold follows in tt))

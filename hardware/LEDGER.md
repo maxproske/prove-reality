@@ -21,6 +21,34 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### Can I see the score if I watch for a year from the Moon?
+
+[PhotonReport](PhotonReport.antt) compares two last digits and
+also gives a reader [the entire score film](PHOTONS.md). With
+independent Poisson counters, known polarity and separate spots,
+the 7 vs 1 test has error at most 10⁻⁸⁰ at three metres with unit
+efficiency. The test patterns use both colours from the ball cell.
+An actual qualifying display ending in either digit can take its
+place in the experiment.
+
+At 384,400 km even 605,491,200,000 positions have at least a 95%
+chance of complete darkness. The bound on any randomized reader
+also holds with arbitrary correlations and only the given means.
+[PhotonSharp](PhotonSharp.antt) constructs a joint law attaining
+the darkness bound for any list of means summing to at most one.
+
+All 1,024 source inputs matched. Inventory SHA-256 was
+`c0a6e3e05a8c827c69467cdcfc174d2f61e48e2606ec964210db717c17cf5b30`.
+An uncached native run checked 165,676 declarations in 1,051
+modules in 46.23 s. All 51 negative controls failed, including
+a rate of 194 in the four-case exponential estimate, a swapped
+mask, rejecting a zero count on a blank plate, an omitted coordinate,
+reducing required efficiency, a 367-day year, and a 1 mm reduction
+in the distance for the 20 km guarantee. Restoring the modules
+passed. The stock build took 662 s, the CPU check 306 s
+(`all paths accepted`) and the screen check 418 s
+(`screen: proved`).
+
 ### How many photons get to the couch?
 
 [PupilReport](PupilReport.antt) follows every permitted path

@@ -1,0 +1,83 @@
+-- Independent Poisson totals in two disjoint collections of
+-- positions. An observer may use both counts and arbitrary
+-- randomization, including when no photon is detected.
+from Prim.Native.Nat use ℕ
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, ℝ_archimedean, ℝ_complete, 𝟘, 𝟙, exp, neg, In, rat, ◌//◌,
+  ◌*◌, ◌+◌, ◌-◌, ◌≤◌, atom, lin, to_≡, of_≡, multiple, ◌&◌, ◌✕◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.PhotonLaw use poisson, positive, zero-count
+from Rattle.dragster.crate.proofs.PhotonMean use Test, mean, bounds, dark, upper
+from reals.Field.CompleteField use ◌^◌
+from reals.Analysis.Exp use exp-add, exp_mono, exp_lower
+from std.Path use ◌≡◌, ap, ◌∙◌
+
+pub record Means : Type 1 where
+  pub x : ℝ
+  pub y : ℝ
+  pub first : 𝟘 ≤ x
+  pub second : 𝟘 ≤ y
+
+abbrev pub Rule : Type 1
+Rule = ℕ → ℕ → ℝ
+
+abbrev pub Allowed : Rule → Type 0
+Allowed f = (i : ℕ) → Test (f i)
+
+abbrev pub row : Means → (f : Rule) → Allowed f → ℕ → ℝ
+row m f h i = mean m.y (f i) m.second (h i)
+
+pub valid : (m : Means) (f : Rule) (h : Allowed f) → Test (row m f h)
+valid m f h i = bounds m.y (f i) m.second (h i)
+
+abbrev pub risk : Means → (f : Rule) → Allowed f → ℝ
+risk m f h = mean m.x (row m f h) m.first (valid m f h)
+
+pub range : (m : Means) (f : Rule) (h : Allowed f) → In 𝟘 𝟙 (risk m f h)
+range m f h = bounds m.x (row m f h) m.first (valid m f h)
+
+abbrev pub rate : Means → ℝ → ℝ → ℝ
+rate m r s = m.x * (r - 𝟙) + m.y * (s - 𝟙)
+
+pub bound : (m : Means) (f : Rule) (h : Allowed f) (r s : ℝ) →
+  ((i j : ℕ) → f i j ≤ r ^ i * s ^ j) → risk m f h ≤ exp (rate m r s)
+bound m f h r s cover =
+  let a = m.x * (r - 𝟙) in let b = m.y * (s - 𝟙) in
+  let inner = λ (i : ℕ). upper m.y (f i) m.second (h i) (r ^ i) s (cover i) in
+  let outer = upper m.x (row m f h) m.first (valid m f h) (exp b) r
+    (λ i. lin (inner i) (reify atom) unfold follows in tt) in
+  lin (outer & of_≡ (exp-add a b)) (reify atom) unfold follows in tt
+
+pub none : (m : Means) → poisson m.x 0 * poisson m.y 0 ≡ exp (neg (m.x + m.y))
+none m =
+  let eq : neg (m.x + m.y) ≡ neg m.x + neg m.y = to_≡ (lin tt (reify atom) unfold follows in tt) in
+  let t = ap exp eq ∙ exp-add _ _ in
+  to_≡ (lin (of_≡ t & multiple (poisson m.y 0) (of_≡ (zero-count m.x).0) &
+    multiple (exp (neg m.x)) (of_≡ (zero-count m.y).0)) (reify atom) unfold follows in tt)
+
+pub missed : (m : Means) (f : Rule) (h : Allowed f) (u : ℝ) → m.x + m.y ≤ u →
+  exp (neg u) * f 0 0 ≤ risk m f h
+missed m f h u small =
+  let low = exp_mono (neg u) (neg (m.x + m.y)) (lin small (reify atom) unfold follows in tt) in
+  let a = dark m.x (row m f h) m.first (valid m f h) in
+  let b = dark m.y (f 0) m.second (h 0) in
+  lin (a & positive m.x m.first 0 ✕ b & multiple (f 0 0) (of_≡ (none m)) &
+    low ✕ (h 0 0).0) (reify atom) unfold follows in tt
+
+abbrev pub flip : Rule → Rule
+flip f i j = 𝟙 - f i j
+
+pub other : (f : Rule) → Allowed f → Allowed (flip f)
+other f h i j = lin (h i j) (reify atom) unfold follows in tt
+
+abbrev pub error : Means → Means → (f : Rule) → Allowed f → ℝ
+error a b f h = rat (1 // 2) * (risk a f h + risk b (flip f) (other f h))
+
+-- The same observed zero-zero pair must receive the same verdict.
+pub obstruction : (a b : Means) (u : ℝ) → a.x + a.y ≤ u → b.x + b.y ≤ u →
+  (f : Rule) (h : Allowed f) →
+  (rat (1 // 2) * exp (neg u) ≤ error a b f h) ×
+  (rat (1 // 2) * (𝟙 - u) ≤ error a b f h)
+obstruction a b u i j f h =
+  lin (missed a f h u i & missed b (flip f) (other f h) u j & exp_lower (neg u))
+    (reify atom) unfold follows in tt

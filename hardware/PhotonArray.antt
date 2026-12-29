@@ -1,0 +1,102 @@
+-- A finite array of independent counters. The count range at
+-- every position is unbounded. Randomized decisions may use the
+-- entire list at once, in raster order.
+from RattleGenerated.Prelude use ℕ, List, [], ◌∷◌, ◌<◌
+from Prim.Native.Nat use zero, suc
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, ℝ_archimedean, ℝ_complete, 𝟘, 𝟙, whole, rat, ◌//◌,
+  exp, exp_nonneg, neg, In, ◌+◌, ◌*◌, ◌-◌, ◌≤◌, atom, lin, of_≡, to_≡, multiple, ◌&◌, ◌✕◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.PhotonLaw use poisson, zero-count
+from Rattle.dragster.crate.proofs.PhotonMean use Test, mean, bounds, dark
+from reals.Field.Size use whole-suc
+from reals.Analysis.Exp use exp_mono, exp-zero, exp-add, exp_lower
+from std.Path use ◌≡◌, refl, ap, ◌∙◌
+
+abbrev pub Probability : Type 1
+Probability = (p : ℝ) × In 𝟘 𝟙 p
+
+abbrev pub Sensor : Type 1
+Sensor = ℕ → (x : ℝ) × (𝟘 ≤ x)
+
+abbrev pub Reader : Type 1
+Reader = List ℕ → Probability
+
+pub dual : (p : Probability) → In 𝟘 𝟙 (𝟙 - p.0)
+dual p = lin p.1 (reify atom) unfold follows in tt
+
+abbrev pub complement : Reader → Reader
+complement f w = (𝟙 - (f w).0,dual (f w))
+
+abbrev pub future : Reader → ℕ → Reader
+future f k w = f (k ∷ w)
+
+abbrev pub integrate : (x : ℝ) → 𝟘 ≤ x → (ℕ → Probability) → Probability
+integrate x h v =
+  let cost = λ (i : ℕ). (v i).0 in
+  let ok : Test cost = λ i. (v i).1 in
+  (mean x cost h ok,bounds x cost h ok)
+
+abbrev pub tail : Sensor → Sensor
+tail v i = v (suc i)
+
+unfoldable pub expected : Sensor → ℕ → Reader → Probability
+expected v zero f = f []
+expected v (suc n) f =
+  integrate (v 0).0 (v 0).1 (λ k. expected (tail v) n (future f k))
+
+unfoldable pub blank : ℕ → List ℕ
+blank zero = []
+blank (suc n) = 0 ∷ blank n
+
+pub zero-prob : In (𝟘 {R = ℝ}) 𝟙 𝟘
+zero-prob = lin tt (reify atom) unfold follows in tt
+
+pub certain : In (𝟘 {R = ℝ}) 𝟙 𝟙
+certain = lin tt (reify atom) unfold follows in tt
+
+unfoldable pub silent : Reader
+silent [] = (𝟙,certain)
+silent (zero ∷ xs) = silent xs
+silent (suc n ∷ xs) = (𝟘,zero-prob)
+
+pub zeroes : (n : ℕ) → (silent (blank n)).0 ≡ 𝟙
+unfolding silent blank
+zeroes zero = refl
+zeroes (suc n) = zeroes n
+
+abbrev pub Below : Sensor → ℕ → ℝ → Type 0
+Below v n b = (i : ℕ) → i < n → (v i).0 ≤ b
+
+pub factor : (n : ℕ) (b : ℝ) →
+  exp (neg (whole (suc n) * b)) ≡ exp (neg b) * exp (neg (whole n * b))
+factor n b =
+  let eq : neg (whole (suc n) * b) ≡ neg b + neg (whole n * b) =
+    to_≡ (lin (multiple b (of_≡ (whole-suc {R = ℝ} n))) (reify atom) unfold follows in tt) in
+  ap exp eq ∙ exp-add _ _
+
+pub miss : (v : Sensor) (n : ℕ) (b : ℝ) → Below v n b → (f : Reader) →
+  exp (neg (whole n * b)) * (f (blank n)).0 ≤ (expected v n f).0
+unfolding expected blank
+miss v zero b h f =
+  let eq : neg (whole 0 * b) ≡ 𝟘 = to_≡ (lin tt (reify atom) unfold follows in tt) in
+  lin (multiple (f []).0 (of_≡ (ap exp eq ∙ exp-zero))) (reify atom) unfold follows in tt
+miss v (suc n) b h f =
+  let r = v 0 in let w = λ (k : ℕ). expected (tail v) n (future f k) in
+  let low = dark r.0 (λ k. (w k).0) r.1 (λ k. (w k).1) in
+  let inner = miss (tail v) n b (λ i t. h (suc i) (omega only t)) (future f 0) in
+  let cmp = exp_mono (neg b) (neg r.0) (lin (h 0 omega) (reify atom) unfold follows in tt) in
+  let reach : exp (neg b) ≤ poisson r.0 0 =
+    lin (cmp & of_≡ (zero-count r.0).0) (reify atom) unfold follows in tt in
+  let light = (f (0 ∷ blank n)).0 in
+  lin (low & reach ✕ (w 0).1.0 & exp_nonneg (neg b) ✕ inner &
+    multiple light (of_≡ (factor n b))) (reify atom) unfold follows in tt
+
+abbrev pub error : Sensor → Sensor → ℕ → Reader → ℝ
+error v w n f = rat (1 // 2) * ((expected v n f).0 + (expected w n (complement f)).0)
+
+pub bound : (v w : Sensor) (n : ℕ) (b : ℝ) → Below v n b → Below w n b → (f : Reader) →
+  (rat (1 // 2) * exp (neg (whole n * b)) ≤ error v w n f) ×
+  (rat (1 // 2) * (𝟙 - whole n * b) ≤ error v w n f)
+bound v w n b h k f = lin (miss v n b h f & miss w n b k (complement f) &
+  exp_lower (neg (whole n * b))) (reify atom) unfold follows in tt
