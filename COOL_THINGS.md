@@ -1,5 +1,6 @@
 # Cool things
 
+- [Can the Atari check the proof before the car finishes?](#can-the-atari-check-the-proof-before-the-car-finishes)
 - [What if I let you switch cars every turn?](#what-if-i-let-you-switch-cars-every-turn)
 - [The CPU asked the fire button for its next instruction](#the-cpu-asked-the-fire-button-for-its-next-instruction)
 - [How does the Atari write a one by turning a switch off?](#how-does-the-atari-write-a-one-by-turning-a-switch-off)
@@ -19,6 +20,25 @@
 - [Where do I park the Atari near a black hole?](#where-do-i-park-the-atari-near-a-black-hole)
 - [Can I get a genuine 5.51 after the finish?](#can-i-get-a-genuine-551-after-the-finish)
 - [How many bits away is 5.51?](#how-many-bits-away-is-551)
+
+## Can the Atari check the proof before the car finishes?
+
+**Yes. It has about four seconds to spare.**
+
+I gave a simulated Atari a cartridge with ten numbers on it
+and asked it to check my work. It has 128 bytes of RAM. It
+used 96 of them to rule out every faster driver, then drove
+one car across the line in the rules.
+
+At the nominal clock it takes **1.49 seconds** to reach the
+verdict. Then it spends the rest of eternity printing its
+receipt. More of the cartridge is devoted to drawing the
+answer than to proving it.
+
+Rattle [checked the checker](tools/pocket/README.md#how-do-i-know-the-atari-did-the-work)
+from the reset vector, including every write in every future
+frame. You can [run the cartridge](tools/pocket/README.md#run-it-on-the-atari)
+without owning the game.
 
 ## What if I let you switch cars every turn?
 

@@ -24,7 +24,11 @@ Use clean source checkouts at these revisions.
 - [Sim2600](https://github.com/gregjames/Sim2600/tree/af3bc453e253172503967ffb826377517b95a62a)
 - [Gopher2600](https://github.com/JetSetIlly/Gopher2600/tree/b0ed48a385d1148fb77b982c275ddb648f63a86e)
 
-Pass absolute paths. The second argument is this repository's root.
+For the standalone [proof cartridge](../../tools/pocket/README.md#make-it-fail),
+use its separate command. It uses these same three chip and emulator
+sources, starts at $F800 and needs no game or controller tape.
+
+For the game, pass absolute paths. The second argument is this repository's root.
 
     bash /project/hardware/replay/run.sh /rom /project /perfect6502 /Sim2600 /Gopher2600
 

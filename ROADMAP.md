@@ -53,8 +53,9 @@ How much of the rest of reality would I have to prove?
 ### Level 3 - Have the Atari check my work
 
 - [x] Prove [a small certificate checker](tools/pocket/README.md) establishes the 167-turn minimum for every start and input tape.
-- [ ] Put a proof checker on a cartridge and have the Atari check the proof that it can't beat 5.57.
-- [ ] Prove the Atari checked it properly.
+- [x] Put the proof on [a 2 KiB cartridge](tools/pocket/README.md#run-it-on-the-atari) and run it with both chips simulated at the switch level.
+- [x] [Prove the 6507 checked it properly](hardware/PocketVerdict.antt) and [keeps printing the right answer](hardware/PocketReceipt.antt).
+- [ ] Try the same image on a physical console. Check the first stable frame and the time to the verdict.
 
 ### Level 4 - How much of the player can I get rid of?
 

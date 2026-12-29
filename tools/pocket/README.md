@@ -96,3 +96,133 @@ witness on those bytes to prove that 5.57 occurs. To rerun the
 old exhaustive calculation as an independent check, use
 
     "$(bazel info bazel-bin)/dragster" search
+
+## Run it on the Atari
+
+The Atari can check why it can't go any faster **before the
+car could have finished**. The checker takes about 1.49 seconds
+at the nominal [clock rate](../../hardware/BEAM.md). The race
+clock would need 5.5778. The two clocks count different things.
+
+Build a standalone 2 KiB NTSC diagnostic in a new file.
+
+    uv run --no-project python -B tools/pocket/build.py proof.a26
+
+Open `proof.a26` as a standard 2K cartridge in an NTSC emulator.
+No controls are needed. There's no vertical sync while it's
+doing the math. Give the TV a moment to lock when it starts
+drawing. The screen should read
+
+    PROVED
+     5.57
+
+    166   24816
+    END   24832
+    167   24854
+
+The SHA-256 of this build is
+`89db96aad1b61292f884845117f9ea0822a1c401ef6be6313ee11d62ce36a1b9`.
+The cartridge contains an original [assembly program](check.s),
+the limits, a way to win and [three report pages](display.py).
+It needs no game dump. The first 707 bytes contain the computation
+and its data. Most of the rest goes to typesetting the answer.
+
+### What's the processor actually checking?
+
+At reset it clears all 128 bytes of RAM. It keeps two 48-byte
+columns in $80–$DF. It fills 254 columns, verifies the limits,
+then adds the 166 best speeds. If the sum even **ties** the
+finish line, the proof fails. Only then does it try to drive a
+car over the line following the ten-press route.
+
+| At the first fetch at $FB00 | Little-endian value |
+| --- | ---: |
+| $F0–$F1, upper bound | 24,816 |
+| $F2–$F3, winning distance | 24,854 |
+| $F4, accepted | 1 |
+
+The program only selects the page with those numbers if it
+accepted **and** both computed words match. Another passing
+pair gets “NEW PROOF”. A failed check gets “REFUSED”.
+
+### How do I know the Atari did the work?
+
+[Generate the hardware proof](../../hardware/README.md).
+[proof.py](proof.py) embeds every byte of the assembled image
+and proposes cut points using [hints.py](hints.py). A wrong
+guess makes a proof fail. No execution log is an input.
+
+1. [PocketBoot](../../hardware/PocketBoot.antt) runs the first
+   713 instructions from the reset vector with **any** RAM,
+   registers, flags and stream of replies from the rest of the
+   console. The indexed stores consume 38 peripheral reads.
+   Their contents don't matter.
+2. The kernel executes the [6507 spec](../../cpu/specs/Step.antt)
+   between consecutive checkpoints. It checks the PC, registers,
+   flags, all RAM, read index and ticks at each join.
+   [PocketBus](../../hardware/PocketBus.antt) shows that packing
+   RAM into one integer preserves the ordinary 13-pin Atari bus.
+3. [PocketColumn](../../hardware/PocketColumn.antt) reads the
+   table back **from that Atari's RAM** as the columns go by.
+   [PocketTurns](../../hardware/PocketTurns.antt) checks every
+   maximum and prefix sum and every state entering a turn of the
+   winning tape. After **651,857 instructions and 1,772,612 active
+   CPU clocks** the [verdict](../../hardware/PocketVerdict.antt)
+   supplies a safe table for the same proof of `Fastest 167`.
+4. [PocketPoster](../../hardware/PocketPoster.antt) gives a
+   separate drawing of the desired page, with a reader for the
+   small and large numerals. [PocketReceipt](../../hardware/PocketReceipt.antt)
+   relates the printed numbers to the actual words in RAM, the
+   limit on every shorter run and the distance of the winner.
+5. [PocketShow](../../hardware/PocketShow.antt) proves that
+   another 26 instructions set up the page. On **every** lap
+   through the display loop [a passive observer](../../hardware/PocketTap.antt)
+   sees the [required writes](../../hardware/PocketPaint.antt)
+   at their exact CPU cycles. That includes the mid-line switch
+   to the right half, every sync and blanking change, and the
+   wait at the end of each line. There are 4,054 instructions
+   and 12,711 active clocks per frame. Releasing each WSYNC at
+   the next line boundary gives 262 × 76 = 19,912 clocks.
+
+This proves execution of **this** certificate and program from
+the reset vector on the instruction model. The kernel supplies
+the general argument that the table covers every play. The Atari
+doesn't run the Rattle kernel or inspect a second cartridge.
+The numeric page is fixed artwork selected by the result.
+The proof reaches the writes to the video chip. The check below
+goes further on a particular simulated board. A test on a real
+console is still open.
+
+### Make it fail
+
+With the [pinned local sources](../../hardware/replay/README.md#reproduce-it),
+run the following in the project root. The output directory must
+not already exist. Omit the last argument to skip the linked
+switch replay.
+
+    bash tools/pocket/check.sh /tmp/pocket-test /perfect6502 /Gopher2600 /Sim2600
+
+This also produces `proof.png` from Gopher2600's NTSC colours.
+[The audit](audit.py) checks the emulator's intermediate
+numbers against the certificate and compares all 128 final
+bytes with a CPU switch replay. The independent
+CPU counts 1,772,621 clocks including reset and the report fetch.
+
+* Change the zero limit to one, or lower any of the other nine
+  by one. Each change fails before the addition.
+* Replace 111 by 126. The sum becomes 24,831 and still passes.
+  Try 127. The sum becomes 24,832. The checker refuses to certify
+  a win on turn 167 because turn 166 might suffice.
+* Move the first pull from turn 10 to turn 9. It still wins, by
+  20. Try turn 8 and it falls short at 23,396. Turn 11 blows
+  the engine with 892 on the odometer.
+
+The emulator comparison covers two full visible pictures on
+each of the three pages, 184,320 colour clocks. With the CPU
+and TIA switch models [wired together](../../hardware/replay/link.c)
+the unmodified program reaches the verdict with zero waits and
+identical RAM. The [pin check](board.py) starts at the first
+VSYNC write. All **681,892** colour clocks agreed including
+332,982 blank ones. That's eleven complete frames and the first
+24,796 clocks of the next, with no search for a favourable
+alignment.

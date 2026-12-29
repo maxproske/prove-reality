@@ -1,0 +1,81 @@
+-- The observer sees the ordinary Atari history, and leaves the
+-- processor's memory accesses and answers alone.
+from RattleGenerated.Prelude use ℕ, Some, refl, ◌≡◌, ◌+◌, ◌-◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use Bus, run
+from Rattle.dragster.crate.proofs.Tape use Maps, Same, run-same
+from Rattle.dragster.crate.proofs.Observe use Probe, probe, empty
+from Rattle.dragster.crate.proofs.PocketBus use Memory, bus, ram, rom, connect, same
+from Rattle.dragster.crate.proofs.PocketRun use Hit, Mark, fresh, Leg, next
+from Rattle.dragster.crate.proofs.PocketBoard use Setup, board
+from Rattle.dragster.crate.proofs.PocketPaint use Meter, ready, bump, put, scan
+
+abbrev pub Device : Type 0
+Device = Memory × Meter
+
+abbrev pub watch : (ℕ → ℕ) → (ℕ → ℕ) → Bus Device
+watch f w = record {
+  value = λ x a. (bus f w).value x.0 a;
+  after_read = λ x a. ((bus f w).after_read x.0 a,bump x.1);
+  after_write = λ x a v. ((bus f w).after_write x.0 a v,put x.1 a v);
+}
+
+abbrev compress : ℕ → Probe → Device
+compress i x = (ram x.console,scan i x.history)
+
+mapped : (f w : ℕ → ℕ) (i : ℕ) →
+  Maps Probe Device (probe (rom f) w) (watch f w) (compress i)
+mapped f w i =
+  let m = connect f w in
+  (λ x a. m.0 x.console a,
+   λ x a. ap (λ b. (b,bump (scan i x.history))) (m.1 x.console a),
+   λ x a v. ap (λ b. (b,put (scan i x.history) a v)) (m.2 x.console a v))
+
+pub passive : (f w : ℕ → ℕ) (n : ℕ) (c : Cpu) (d : Device) →
+  Same (λ x. x.0) (run Device (watch f w) n c d) (run Memory (bus f w) n c d.0)
+passive f w n c d =
+  run-same Device Memory (watch f w) (bus f w) (λ x. x.0)
+    (λ x a. refl,λ x a. refl,λ x a v. refl) n c d
+
+abbrev pub Trace : (ℕ → ℕ) → Mark → ℕ → ℕ → ℕ → Type 0
+Trace f s n i j = (q : Setup) →
+  let d = empty (board f q s.count) in
+  scan i (run Probe (probe (rom f) q.world) n s.cpu d).1.history ≡ ready j
+
+pub trace : (f : ℕ → ℕ) (s : Mark) (n i j : ℕ) → Hit f s →
+  ((w : ℕ → ℕ) (h : ℕ) → (run Device (watch f w) n s.cpu ((s.mem,h),ready i)).1.1 ≡ ready j) →
+  Trace f s n i j
+trace f s n i j here verified q =
+  let b = board f q s.count in
+  let w = q.world in
+  let h = q.console.heard + 38 in
+  let mem : ram b ≡ (s.mem,h) =
+    sym (same f w s.count (fresh q.cpu) q.console).1 ∙ ap (λ r. r.1) (here w q.cpu q.console) in
+  let runs = run-same Probe Device (probe (rom f) w) (watch f w) (compress i)
+    (mapped f w i) n s.cpu (empty b) in
+  ap (λ z. z.1) (sym runs.1) ∙
+    ap (λ x. (run Device (watch f w) n s.cpu (x,ready i)).1.1) mem ∙ verified w h
+
+abbrev pub Record : (ℕ → ℕ) → Mark → Mark → ℕ → ℕ → ℕ → ℕ → Type 0
+Record f s e n t i j = (w : ℕ → ℕ) (h : ℕ) →
+  run Device (watch f w) n s.cpu ((s.mem,h),ready i) ≡
+    (e.cpu,((e.mem,h),ready j),Some t)
+
+pub play : (f : ℕ → ℕ) (s e : Mark) (n t i j : ℕ) →
+  Hit f s → Record f s e n t i j → e.count ≡ s.count + n → e.ticks ≡ s.ticks + t →
+  Hit f e × Trace f s n i j
+play f s e n t i j here checked a b =
+  (next f s e here leg (omega only a) (omega only b),
+   trace f s n i j here (λ w h. ap (λ r. r.1.1) (checked w h)))
+  where
+    leg : Leg f s e
+    leg w h =
+      let r = passive f w n s.cpu ((s.mem,h),ready i) in
+      let ok = checked w h in
+      let cpu = r.0 ∙ ap (λ o. o.0) ok in
+      let mem = r.1 ∙ ap (λ o. o.1.0) ok in
+      let time = r.2 ∙ ap (λ o. o.2) ok in
+      let part : e.count - s.count ≡ n = omega only a in
+      let delta : e.ticks - s.ticks ≡ t = omega only b in
+      ap (λ k. run Memory (bus f w) k s.cpu (s.mem,h)) part ∙ grind_qf only (cpu,mem,time,delta)

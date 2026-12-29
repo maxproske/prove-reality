@@ -33,6 +33,11 @@ with the actual crossing write in a timed run.
 [The black hole](BLACKHOLE.md) lets the driver come back
 and compare clocks with the Atari in person.
 
+[The proof cartridge](../tools/pocket/README.md) puts a checker
+for the minimum on the Atari. [PocketReceipt.framed](PocketReceipt.antt)
+links the words it computes to the numbers the CPU writes to the
+playfield on every subsequent frame.
+
 The generated proofs use pinned local copies of
 [Visual6502](https://github.com/trebonian/visual6502/tree/d8ecc129b34e0eaf320e0400fcf33329475bdb1e)
 and [Sim2600](https://github.com/gregjames/Sim2600/tree/af3bc453e253172503967ffb826377517b95a62a).

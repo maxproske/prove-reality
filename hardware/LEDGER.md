@@ -21,6 +21,26 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### Can the Atari check its own proof?
+
+The [2K proof cartridge](../tools/pocket/README.md) checks the
+limits and drives a winning route. [PocketVerdict](PocketVerdict.antt)
+covers the CPU through entry to the display routine.
+[PocketReceipt](PocketReceipt.antt) checks the reading of the
+three pages under its display hypotheses. The separate linked
+CPU and TIA replay matched all 681,892 colour clocks including
+blanking. The game replay with the meter enabled also reproduced
+the earlier files byte for byte, including all 213,120 score samples.
+
+All 1,147 inputs matched. Inventory SHA-256 was
+`851c2a34231f31caba81cd75078b5a1370732e07c873a96edeea3050020c851a`.
+A native run with the proof cache disabled checked 169,023
+declarations in 1,177 modules in 54.60 s. 60 execution and
+48 display perturbations failed and both originals passed again.
+The board check refused 25 damaged observations. The stock build
+took 769 s, the CPU check 330 s (`all paths accepted`) and
+the screen check 410 s (`screen: proved`).
+
 ### A ten-number proof of the minimum
 
 [PocketProof.distance](../proofs/PocketProof.antt) permits a

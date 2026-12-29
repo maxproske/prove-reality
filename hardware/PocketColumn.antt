@@ -1,0 +1,59 @@
+-- Read the speed certificate back out of actual 6507 RAM.
+from RattleGenerated.Prelude use
+  ℕ, true, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.PocketRun use Mark
+from Rattle.dragster.crate.proofs.PocketRead use speed, col, entry, test
+from Rattle.dragster.crate.proofs.PocketBoard use Setup, Seen, seen, read
+from Rattle.dragster.crate.proofs.PocketBook use Book
+from Rattle.dragster.crate.proofs.PocketRule use Table, Safe, prev
+from Rattle.dragster.crate.proofs.PocketData use table, safe
+
+abbrev pub index : ℕ → ℕ
+index s = s / 2 + 127 * (s % 2)
+
+pub by-speed : (s : ℕ) → s ≤ 253 → (index s < 254) × (speed (index s) ≡ s)
+by-speed s top = (omega only top,omega only top)
+
+abbrev pub Report : (ℕ → ℕ) → Mark → Type 0
+Report f end = Book f 588 end
+
+abbrev pub snapshot : (f : ℕ → ℕ) (end : Mark) → Report f end → ℕ → Mark
+snapshot f end book s = (book.1 (index (s % 254)) (omega)).0
+
+abbrev pub observed : (f : ℕ → ℕ) (end : Mark) → Report f end → Setup → Table
+observed f end book q s k p = read f q (snapshot f end book s).count (48 + 8 * (k - 3) + p)
+
+column : (i : ℕ) → i < 254 →
+  (m : Mark) → test i m ≡ true → col m.mem (speed i) ≡ true
+column i small m checked = grind_qf only (small,checked)
+
+pub capture : (f : ℕ → ℕ) (end : Mark) (book : Report f end) (s : ℕ) → s ≤ 253 →
+  Seen f (snapshot f end book s) × (col (snapshot f end book s).mem s ≡ true)
+capture f end book s top =
+  let i = index (s % 254) in
+  let item = book.1 i (omega) in
+  let yes = column i (omega) item.0 item.2 in
+  let at : speed i ≡ s = (by-speed (s % 254) (omega)).1 ∙ omega only top in
+  (seen f item.0 item.1,ap (col item.0.mem) (sym at) ∙ yes)
+
+pub exact : (f : ℕ → ℕ) (end : Mark) (book : Report f end) (q : Setup) (s k p : ℕ) →
+  s ≤ 253 → 3 ≤ k → k ≤ 8 → p < 8 → observed f end book q s k p ≡ table s k p
+exact f end book q s k p top lo hi small =
+  let result = capture f end book s top in
+  (result.0 q).1 (48 + 8 * (k - 3) + p) (omega only (hi,small)) ∙
+    entry (snapshot f end book s).mem s k p result.1 lo hi small
+
+-- The table is a witness, never an oracle for a missing cell.
+-- For k = 3 the lower row is outside the window and pause ignores it.
+transfer : (a b : Table) → Safe a →
+  ((s k p : ℕ) → s ≤ 253 → 3 ≤ k → k ≤ 8 → p < 8 → b s k p ≡ a s k p) → Safe b
+transfer a b h same s k p top lo hi small =
+  let here = same s k p top lo hi small in
+  let older = same (s - 2) k (prev p) (omega only top) lo hi (omega) in
+  let lower : 4 ≤ k → b s (k - 1) (prev p) ≡ a s (k - 1) (prev p) =
+    λ high. same s (k - 1) (prev p) top (omega only high) (omega only hi) (omega) in
+  grind_qf only (h s k p top lo hi small,here,older,lower,lo)
+
+pub certificate : (f : ℕ → ℕ) (end : Mark) (book : Report f end) → (q : Setup) → Safe (observed f end book q)
+certificate f end book q = transfer table (observed f end book q) safe (exact f end book q)

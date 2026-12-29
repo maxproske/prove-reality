@@ -118,6 +118,7 @@ void *poweron(void) {
   return state;
 }
 int main(int argc, char **argv) {
+  int pocket = argc == 3 && !strcmp(argv[2], "--pocket");
   int probe = argc == 4 && !strcmp(argv[2], "--reset-delay");
   assert(argc == 2 || argc == 3 || probe);
   int delay = 0, stores = 0;
@@ -133,20 +134,26 @@ int main(int argc, char **argv) {
   const int first = (76 - phase) % 76;
   int prior_latch = 0;
   FILE *rom = fopen(argv[1], "rb"),
-       *gold = argc == 3 ? fopen(argv[2], "rb") : NULL,
+       *gold = argc == 3 && !pocket ? fopen(argv[2], "rb") : NULL,
        *output = probe ? NULL : fopen("dual.bin", "wb");
-  assert(rom && (argc != 3 || gold) && (probe || output) &&
+  assert(rom && (argc != 3 || pocket || gold) && (probe || output) &&
          fread(cart, 1, 2048, rom) == 2048 && fgetc(rom) == EOF);
-  for (int i = 0; i < 508; i++)
-    assert(scanf("%hhu", &keys[i]) == 1);
+  if (pocket) {
+    for (int i = 0; i < 128; i++)
+      ram[i] = (unsigned char)(17 * i + 41);
+  } else {
+    for (int i = 0; i < 508; i++)
+      assert(scanf("%hhu", &keys[i]) == 1);
+  }
   pu[769] = 1;
   init();
   fprintf(stderr, "TIA initialized\n");
   void *cpu = poweron();
-  FILE *boot = probe ? NULL : fopen("boot.bin", "wb");
-  assert(probe || boot);
+  FILE *boot = probe || pocket ? NULL : fopen("boot.bin", "wb");
+  assert(probe || pocket || boot);
   int last = rd(PH0), nc = 0, addr = 0, w = 0, d = 0, sync = 0, stall = 0,
-      limit = 10290865, fires = 0;
+      limit = pocket ? 2000000 : 10290865, fires = 0;
+  int report = 0;
   for (int i = 0;; i++) {
     set(CLK2, isNodeHigh(cpu, 421));
     if (!last)
@@ -217,6 +224,15 @@ int main(int argc, char **argv) {
         addr = readAddressBus(cpu);
         w = !readRW(cpu);
         sync = isNodeHigh(cpu, 539);
+        if (pocket && sync && !w && addr == 0xfb00) {
+          // First fetch of the diagnostic's report routine.
+          assert(!report && !frame);
+          FILE *result = fopen("report.ram", "wb");
+          assert(result && fwrite(ram, 1, sizeof(ram), result) == sizeof(ram));
+          assert(fclose(result) == 0);
+          printf("report %d instructions %d ticks %d waits\n", ins, ticks, waits);
+          report = 1;
+        }
         // Transfer address after PHI2 has fallen.
         if (!w)
           memory[addr] = readByte(addr & 8191);
@@ -256,9 +272,9 @@ int main(int argc, char **argv) {
         }
         if ((a & 640) == 128) {
           int k = a & 127;
-          if ((k == 13 && ram[k] == 1 && !d) || (k == 64 && !ram[k] && d) ||
+          if (!pocket && ((k == 13 && ram[k] == 1 && !d) || (k == 64 && !ram[k] && d) ||
               (k == 66 && !ram[k] && d) ||
-              (k == 58 && ram[k] < 97 && d >= 97) || (k == 82 && !ram[k] && d))
+              (k == 58 && ram[k] < 97 && d >= 97) || (k == 82 && !ram[k] && d)))
             printf("event %d %d %02x %02x %02x\n", frame, ticks, k + 128,
                    ram[k], d);
 #if REPLAY_MIX
@@ -272,6 +288,10 @@ int main(int argc, char **argv) {
           writeNodes(s, 8, db, d);
           if (a % 64 == 0 && (d & 2)) {
             frame++;
+            if (pocket) {
+              assert(report);
+              printf("page %d tick %d\n", frame, ticks);
+            }
             if (frame >= 176)
               printf("frame %d tick %d clock %02x%02x%02x off %d distance %d "
                      "dq %d other %02x%02x%02x off %d distance %d dq %d\n",
@@ -325,7 +345,7 @@ int main(int argc, char **argv) {
       }
       prior_latch = isNodeHigh(s, 1482);
     }
-    if (!probe && (ticks >= 10249500 || ticks <= 5000)) {
+    if (!probe && !pocket && (ticks >= 10249500 || ticks <= 5000)) {
       static FILE *nodes;
       if (!nodes)
         nodes = fopen("nodes.bin", "wb");
@@ -340,10 +360,10 @@ int main(int argc, char **argv) {
     if (nc > boot_end + 1)
       assert(isNodeHigh(cpu, rdy) == isNodeHigh(s, 769));
     if (i == 652 + 6 * delay)
-      assert(addr == 0xf000);
+      assert(addr == (pocket ? 0xf800 : 0xf000));
     if (probe && i >= 7000)
       return 5;
-    if (i == 31000) {
+    if (!pocket && i == 31000) {
       assert(fclose(boot) == 0);
       fprintf(stderr, "reset capture complete\n");
     }
@@ -351,11 +371,16 @@ int main(int argc, char **argv) {
     mix_sample();
 #endif
     last = ph;
-    if (nc > boot_end && rd(CLK0) && nc - boot_end >= 3550000) {
+    if (nc > boot_end && rd(CLK0) && (pocket ? frame >= 1 : nc - boot_end >= 3550000)) {
       int color = rd(COLCNT_T0) + 2 * rd(COLCNT_T1) + 4 * rd(COLCNT_T2) +
                   8 * rd(COLCNT_T3);
       fputc((rd(BL_lowCtrl) << 7) | (color << 3) | lum(), output);
     }
+  }
+  if (pocket) {
+    assert(report && frame >= 10);
+    assert(!ferror(output) && fclose(output) == 0);
+    return 0;
   }
 #if REPLAY_MIX
   mix_report();

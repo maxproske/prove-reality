@@ -24,6 +24,8 @@ How it gets there:
 3. [A ten-number certificate](tools/pocket/README.md) covers all 512 starts. Even a driver who can swap cars every turn falls 16 units short after 166 turns. One tape wins in 167, and 167 × 0.0334 = 5.5778. Rattle checks this at build time. `dragster search` still runs the independent [exhaustive search](src/search.rt).
 4. `src/met.rt` plays the 5.57 run on the 6507.
 
+The rules proof also fits on a [second 2 KiB cartridge](tools/pocket/README.md#run-it-on-the-atari). [PocketVerdict](hardware/PocketVerdict.antt) proves that the 6507 computes the certificate in step 3 and [PocketReceipt](hardware/PocketReceipt.antt) checks the numbers it sends to the TV. Steps 2 and 4 still require the original game and run on the host.
+
 The checkers are themselves proved, so a "yes" from them is a theorem about the bytes you fed in. No axioms and no holes.
 
 ### Can player inputs make the game execute code from RAM?

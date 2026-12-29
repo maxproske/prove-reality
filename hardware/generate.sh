@@ -109,6 +109,11 @@ modules+=(HoleTower HoleRay HoleLink HoleGlass HoleReport)
 modules+=(SoundGates SoundVolume SoundStrobe SoundMeter SoundLoad SoundRC SoundCap)
 modules+=(SoundSeries SoundSense SoundPickup SoundBoard SoundReport SoundDuet)
 modules+=(SoundPower SoundEnergy SoundTally SoundFilm SoundPrice)
+modules+=(PocketRam PocketBus PocketRun PocketRead PocketBook PocketBoard PocketColumn PocketTurns)
+modules+=(PocketImage PocketBlock0 PocketBlock1 PocketBlock2 PocketBlock3 PocketBlock4 PocketBlock5 PocketBlock6)
+modules+=(PocketAudit PocketVerdict)
+modules+=(PocketBoot)
+modules+=(PocketPoster PocketPaint PocketTap PocketShow PocketReceipt)
 modules+=(HighCold HighWarm IdbDriver IdbEdge IdbGate IdbLow)
 modules+=(IdbMachine IdbRun IdbSeed IdbStages IdbTiming IdbTransfer)
 modules+=(LowProbe LowQuiet ReadyClock ReadyFirst ReadySampler RunFlags)
@@ -123,6 +128,7 @@ for module in "${modules[@]}"; do
 done
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
+uv run --no-project python -B tools/pocket/proof.py "$temp"
 uv run --no-project python tools/branch-pla.py "$1" >"$temp/Pla.antt"
 uv run --no-project python tools/reset-vector.py "$1" >"$temp/ResetVector.antt"
 uv run --no-project python tools/reset-start.py "$1" >"$temp/ResetStart.antt"

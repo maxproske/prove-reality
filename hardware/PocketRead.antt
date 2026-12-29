@@ -1,0 +1,67 @@
+-- Observe the calculation as it happens. The meaning of a single
+-- turn is Rules.step and the meaning of a full prefix is Rules.run.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, Option, None, Some, List, [], false, true, eqb, ltb, cond, take,
+  ◌≡◌, ◌∷◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌&&◌
+from Rattle.dragster.specs.Rules use State, Input, run, step
+from Rattle.dragster.crate.proofs.Routes use start, ten
+from Rattle.dragster.crate.proofs.PocketData use table
+from Rattle.dragster.crate.proofs.PocketCheck use every, select
+from Rattle.dragster.crate.proofs.PocketSum use best, total
+from Rattle.dragster.crate.proofs.PocketRam use byte
+from Rattle.dragster.crate.proofs.PocketRun use Mark
+
+abbrev pub word : ℕ → ℕ → ℕ
+word x i = byte x i + 256 * byte x (i + 1)
+
+abbrev pub cell : ℕ → ℕ → ℕ → ℕ
+cell x k p = byte x (48 + 8 * (k - 3) + p)
+
+abbrev match : ℕ → ℕ → ℕ → ℕ → Bool
+match x s k p = eqb (cell x k p) (table s k p)
+
+abbrev row : ℕ → ℕ → ℕ → Bool
+row x s k = every (match x s k) 0 8
+
+abbrev pub col : ℕ → ℕ → Bool
+col x s = eqb (byte x 96) s && every (row x s) 3 6
+
+pub entry : (x s k p : ℕ) → col x s ≡ true → 3 ≤ k → k ≤ 8 → p < 8 →
+  cell x k p ≡ table s k p
+entry x s k p h lo hi small =
+  let rows : every (row x s) 3 6 ≡ true = grind_qf only h in
+  let one = select (row x s) 3 k 6 rows lo (omega only hi) in
+  grind_qf only (select (match x s k) 0 p 8 one (omega) small)
+
+abbrev pub sum : ℕ → ℕ → Bool
+sum x j = eqb (byte x 104) j && eqb (byte x 106) (best j 9) && eqb (word x 112) (total j)
+
+abbrev at : ℕ → List Input → Option State → Option State
+at zero xs o = o
+at (suc j) [] o = None
+at (suc j) (i ∷ xs) None = None
+at (suc j) (i ∷ xs) (Some s) = at j xs (step s i.0 i.1)
+
+abbrev compare : ℕ → Option State → Bool
+compare x None = false
+compare x (Some s) = eqb (byte x 96) s.speed && eqb (byte x 99) s.tach &&
+  eqb (byte x 101) s.frame && eqb (byte x 103) (cond s.clutch 1 0) && eqb (byte x 105) s.gear
+
+abbrev pub witness : ℕ → ℕ → Bool
+witness x j = eqb (byte x 104) j && compare x (at j ten (Some (start 6 9))) &&
+  eqb (word x 114) (run (take j ten) (start 6 9))
+
+abbrev pub done : Mark → Bool
+done m = eqb m.cpu.pc 0xfb00 && eqb (byte m.mem 116) 1 &&
+  eqb (word m.mem 112) (total 166) && eqb (word m.mem 114) (run ten (start 6 9))
+
+-- Even speeds 0, 2, ..., 252 then odd speeds 1, 3, ..., 253.
+abbrev pub speed : ℕ → ℕ
+speed i = 2 * (i % 127) + i / 127
+
+abbrev pub test : ℕ → Mark → Bool
+test i m =
+  cond (ltb i 254) (col m.mem (speed i))
+    (cond (ltb i 420) (sum m.mem (i - 254))
+      (cond (ltb i 587) (witness m.mem (i - 420)) (done m)))

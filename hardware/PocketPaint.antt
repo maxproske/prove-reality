@@ -1,0 +1,75 @@
+-- A bus observer for the proof cartridge. All writes must appear
+-- at the indicated CPU cycle of the line, including the WSYNC strobe.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, false, None, Some, [], ◌∷◌, cond, eqb, ltb,
+  ◌&&◌, ◌+◌, ◌-◌, ◌%◌, ◌/◌, ◌≡◌, ◌*◌, refl
+from Rattle.dragster.crate.proofs.PocketPoster use ink, field
+from Rattle.dragster.crate.proofs.Observe use History
+from Rattle.dragster.crate.proofs.Period use aligned
+
+abbrev pub Entry : Type 0
+Entry = ℕ × ℕ × ℕ
+
+-- Newest first. The first visible line also has to turn off blanking.
+abbrev pub draw : ℕ → List Entry
+draw y =
+  let i = (y - 40) / 4 in
+  let d = cond (eqb y 40) 6 0 in
+  (53 + d,15,field i 5) ∷ (44 + d,14,field i 4) ∷ (35 + d,13,field i 3) ∷
+  (28 + d,15,field i 2) ∷ (21 + d,14,field i 1) ∷ (14 + d,13,field i 0) ∷
+  (7 + d,8,ink i) ∷ cond (eqb y 40) [(3,1,0)] []
+
+abbrev pub expect : ℕ → List Entry
+expect y =
+  cond (eqb y 262) [(56,9,0xa0),(51,246,48),(42,245,0)]
+  (cond (eqb y 0) [(3,0,2)] (cond (eqb y 3) [(5,0,0)]
+    (cond (ltb y 40) [] (cond (ltb y 232) (draw y) (cond (eqb y 232) [(3,1,2)] [])))))
+
+abbrev pub budget : ℕ → ℕ
+budget y =
+  cond (eqb y 0) 6 (cond (ltb y 3) 3 (cond (eqb y 3) 10
+  (cond (ltb y 39) 8 (cond (eqb y 39) 14 (cond (eqb y 40) 67
+  (cond (ltb y 231) (cond (eqb (y % 4) 3) 70 61)
+  (cond (eqb y 231) 71 (cond (eqb y 261) 12 (cond (eqb y 262) 61 8)))))))))
+
+-- The payload of WSYNC is ignored by the TIA. Also check its value.
+abbrev pub strobe : ℕ → ℕ
+strobe y = cond (ltb y 3) 2 (cond (ltb y 40) 0
+  (cond (ltb y 231) (field ((y - 40) / 4) 5) 2))
+
+abbrev pub matches : List Entry → List Entry → Bool
+matches [] [] = true
+matches [] (e ∷ es) = false
+matches (e ∷ es) [] = false
+matches ((t,a,v) ∷ es) ((s,b,w) ∷ fs) = eqb t s && eqb a b && eqb v w && matches es fs
+
+pub record Meter : Type 0 where
+  pub row : ℕ
+  pub tick : ℕ
+  pub log : List Entry
+  pub ok : Bool
+
+abbrev pub ready : ℕ → Meter
+ready y = record { row = y; tick = 0; log = []; ok = true }
+
+abbrev pub bump : Meter → Meter
+bump m = record m { tick = m.tick + 1 }
+
+abbrev pub put : Meter → ℕ → ℕ → Meter
+put m a v =
+  let t = m.tick + 1 in
+  cond (eqb a 2)
+    (record { row = m.row + 1; tick = 0; log = [];
+      ok = m.ok && eqb t (budget m.row) && eqb (aligned t) 76 &&
+        eqb v (strobe m.row) && matches m.log (expect m.row) })
+    (record m { tick = t; log = (t,a,v) ∷ m.log })
+
+-- Index 262 is used separately for the setup writes before the first
+-- WSYNC. Its 61 clocks count from the verdict, at an unknown beam phase.
+abbrev pub scan : ℕ → History → Meter
+scan start [] = ready start
+scan start (None ∷ xs) = bump (scan start xs)
+scan start (Some (a,v) ∷ xs) = put (scan start xs) a v
+
+pub clocks : (262 * 76 ≡ 19912) × (19912 - 12711 ≡ 7201)
+clocks = (refl,refl)

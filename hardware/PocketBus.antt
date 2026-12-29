@@ -1,0 +1,70 @@
+-- Execute the actual 6507 specification. A fast representation of
+-- memory lets the kernel check the run in short instruction blocks.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, List, cond, refl, length, [], ◌∷◌, ◌+◌, ◌%◌, ◌||◌, ◌≡◌, ◌<◌
+from native.List use get_or
+from std.Path use ap, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use Bus, run, pins13
+from Rattle.dragster.specs.Atari use Atari, atari, in_ram, in_rom
+from Rattle.dragster.specs.Bound use ran, machine
+from Rattle.dragster.crate.proofs.Tape use Maps, Same, run-same, pins-map
+from Rattle.dragster.crate.proofs.PocketRam use pack, byte, put, get, store
+
+abbrev bytes : (ℕ → ℕ) → ℕ → ℕ → List ℕ
+bytes f i zero = []
+bytes f i (suc n) = (f i % 256) ∷ bytes f (i + 1) n
+
+size : (f : ℕ → ℕ) (i n : ℕ) → length (bytes f i n) ≡ n
+size f i zero = refl
+size f i (suc n) = ap suc (size f (i + 1) n)
+
+cell : (f : ℕ → ℕ) (i n j : ℕ) → j < n → get_or (bytes f i n) j 0 ≡ f (i + j) % 256
+cell f i zero j lt = absurd (omega only lt)
+cell f i (suc n) zero lt = grind_qf
+cell f i (suc n) (suc j) lt =
+  cell f (i + 1) n j (omega only lt) ∙ ap (λ k. f k % 256) (omega)
+
+abbrev pub rom : (ℕ → ℕ) → List ℕ
+rom f = bytes f 0 2048
+
+pub length-rom : (f : ℕ → ℕ) → length (rom f) ≡ 2048
+length-rom f = size f 0 2048
+
+pub read-rom : (f : ℕ → ℕ) (i : ℕ) → i < 2048 → get_or (rom f) i 0 ≡ f i % 256
+read-rom f i lt = cell f 0 2048 i lt ∙ ap (λ k. f k % 256) (omega)
+
+-- Preserve the index into the arbitrary stream of peripheral
+-- answers. Even a dummy read must advance it in both machines.
+abbrev pub Memory : Type 0
+Memory = ℕ × ℕ
+
+abbrev port : (ℕ → ℕ) → (ℕ → ℕ) → Bus Memory
+port f w = record {
+  value = λ b a. cond (in_rom a) (f (a % 2048) % 256)
+    (cond (in_ram a) (byte b.0 (a % 128)) (w b.1 % 256));
+  after_read = λ b a. cond (in_rom a || in_ram a) b (b.0,b.1 + 1);
+  after_write = λ b a v. cond (in_ram a) (put b.0 (a % 128) v,b.1) b;
+}
+
+abbrev pub bus : (ℕ → ℕ) → (ℕ → ℕ) → Bus Memory
+bus f w = pins13 Memory (port f w)
+
+abbrev pub ram : Atari → Memory
+ram b = (pack b.ram 128,b.heard)
+
+mapping : (f w : ℕ → ℕ) → Maps Atari Memory (atari (rom f) w) (port f w) ram
+mapping f w =
+  (λ b a. grind_qf only (read-rom f (a % 2048) (omega),get b.ram 128 (a % 128) (omega)),
+   λ b a. grind_qf,
+   λ b a v. grind_qf only (store b.ram 128 (a % 128) v (omega)))
+
+pub same : (f w : ℕ → ℕ) (n : ℕ) (c : Cpu) (b : Atari) →
+  Same ram (ran (rom f) w n c b) (run Memory (bus f w) n c (ram b))
+same f w n c b =
+  run-same Atari Memory (machine (rom f) w) (bus f w) ram
+    (pins-map Atari Memory (atari (rom f) w) (port f w) ram (mapping f w)) n c b
+
+pub connect : (f w : ℕ → ℕ) → Maps Atari Memory (machine (rom f) w) (bus f w) ram
+connect f w = pins-map Atari Memory (atari (rom f) w) (port f w) ram (mapping f w)

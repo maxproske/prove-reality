@@ -1,0 +1,50 @@
+-- Join exact executions of the CPU specification. Splitting the
+-- proof changes the size of a kernel job, never the machine state.
+from RattleGenerated.Prelude use
+  ℕ, Bool, Some, true, false, ◌*◌, ◌^◌, ◌+◌, ◌-◌, ◌≤◌, ◌≡◌
+from std.Path use ap, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.crate.proofs.PocketBus use Memory, bus, ram
+from Rattle.dragster.crate.proofs.Strip use join
+
+pub record Mark : Type 0 where
+  pub count : ℕ
+  pub ticks : ℕ
+  pub cpu : Cpu
+  pub mem : ℕ
+
+abbrev pub mark : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Bool → Bool → Bool → Bool → Bool → Bool → ℕ → Mark
+mark n t a x y s pc c z q d v m r = record {
+  count = n; ticks = t; mem = r;
+  cpu = record { a = a; x = x; y = y; s = s; pc = pc; carry = c; zero = z;
+    irq_off = q; decimal = d; overflow = v; negative = m }
+}
+
+-- By the first indexed phase lookup, the entire RAM has been
+-- overwritten and the last unknown register has just been loaded.
+abbrev pub start : Mark
+start = mark 713 2082 0 0 7 255 0xf857 false false true false false false (0xfe03 * 2 ^ 776)
+
+abbrev pub fresh : Cpu → Cpu
+fresh c = record c { pc = 0xf800 }
+
+abbrev pub Hit : (ℕ → ℕ) → Mark → Type 0
+Hit f s = (w : ℕ → ℕ) (c : Cpu) (b : Atari) →
+  run Memory (bus f w) s.count (fresh c) (ram b) ≡ (s.cpu,(s.mem,b.heard + 38),Some s.ticks)
+
+abbrev pub Leg : (ℕ → ℕ) → Mark → Mark → Type 0
+Leg f s t = (w : ℕ → ℕ) (h : ℕ) →
+  run Memory (bus f w) (t.count - s.count) s.cpu (s.mem,h) ≡
+    (t.cpu,(t.mem,h),Some (t.ticks - s.ticks))
+
+pub next : (f : ℕ → ℕ) (s t : Mark) → Hit f s → Leg f s t →
+  s.count ≤ t.count → s.ticks ≤ t.ticks → Hit f t
+next f s t here leg a d w c b =
+  let same = join {D = Memory} {bus = bus f w} s.count (t.count - s.count)
+    (here w c b) (leg w (b.heard + 38)) in
+  let num : t.count ≡ t.count - s.count + s.count = omega only a in
+  let time : s.ticks + (t.ticks - s.ticks) ≡ t.ticks = omega only d in
+  ap (λ n. run Memory (bus f w) n (fresh c) (ram b)) num ∙ same ∙
+    ap (λ k. (t.cpu,(t.mem,b.heard + 38),Some k)) time

@@ -1,0 +1,39 @@
+-- Pack the 128 RAM bytes into one natural for kernel execution.
+-- This is a representation of the normal Atari bus, with the
+-- same value after every read and write, including dummy cycles.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, bit_or, ltb, ◌+◌, ◌*◌, ◌^◌, ◌/◌, ◌%◌, ◌≡◌, ◌<◌, ◌&&◌
+from native.Bits use test_bit, test_bit-div-two-pow, test_bit-mod-two-pow,
+  test_bit-mul-two-pow, test_bit-bit_or, eq_of_test_bit-eq, zero-test_bit
+from Rattle.dragster.specs.Atari use written
+
+abbrev pub byte : ℕ → ℕ → ℕ
+byte x i = x / 2 ^ (8 * i) % 2 ^ 8
+
+abbrev pub put : ℕ → ℕ → ℕ → ℕ
+put x i v =
+  let lo = 8 * i in let hi = lo + 8 in
+  bit_or (bit_or (x % 2 ^ lo) ((v % 2 ^ 8) * 2 ^ lo)) (x / 2 ^ hi * 2 ^ hi)
+
+abbrev pub pack : (ℕ → ℕ) → ℕ → ℕ
+pack f zero = 0
+pack f (suc n) = bit_or (pack f n) ((f n % 2 ^ 8) * 2 ^ (8 * n))
+
+pub bit : (f : ℕ → ℕ) (n i : ℕ) →
+  test_bit (pack f n) i ≡ (ltb i (8 * n) && test_bit (f (i / 8)) (i % 8))
+bit f zero i = grind_qf only (zero-test_bit i)
+bit f (suc n) i =
+  rw (test_bit-bit_or,test_bit-mul-two-pow,test_bit-mod-two-pow,bit f n i) (grind_qf)
+
+pub get : (f : ℕ → ℕ) (n k : ℕ) → k < n → byte (pack f n) k ≡ f k % 2 ^ 8
+get f n k small =
+  eq_of_test_bit-eq _ _ λ i.
+    simp (test_bit-mod-two-pow,test_bit-div-two-pow,bit) (grind_qf only small)
+
+pub store : (f : ℕ → ℕ) (n k v : ℕ) → k < n →
+  pack (written f k v) n ≡ put (pack f n) k v
+store f n k v small =
+  eq_of_test_bit-eq _ _ λ i.
+    simp (test_bit-bit_or,test_bit-mul-two-pow,test_bit-mod-two-pow,test_bit-div-two-pow,bit)
+      (grind_qf only small)

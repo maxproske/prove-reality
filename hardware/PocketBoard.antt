@@ -1,0 +1,40 @@
+-- Recover every checkpoint on the ordinary Atari bus. The CPU
+-- starts at the reset vector. All other registers, flags, RAM
+-- contents and peripheral replies are arbitrary.
+from RattleGenerated.Prelude use ℕ, Some, ◌≡◌, ◌%◌, ◌+◌, ◌<◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.dragster.specs.Atari use Atari
+from Rattle.dragster.specs.Bound use ran
+from Rattle.dragster.crate.proofs.PocketRun use Mark, Hit, fresh
+from Rattle.dragster.crate.proofs.PocketBus use rom, ram, same
+from Rattle.dragster.crate.proofs.PocketRam use get, byte
+
+pub record Setup : Type 0 where
+  pub world : ℕ → ℕ
+  pub cpu : Cpu
+  pub console : Atari
+
+abbrev pub board : (ℕ → ℕ) → Setup → ℕ → Atari
+board f q n = (ran (rom f) q.world n (fresh q.cpu) q.console).1
+
+abbrev pub read : (ℕ → ℕ) → Setup → ℕ → ℕ → ℕ
+read f q n i = (board f q n).ram i % 256
+
+abbrev pub Seen : (ℕ → ℕ) → Mark → Type 0
+Seen f s = (q : Setup) →
+  (ran (rom f) q.world s.count (fresh q.cpu) q.console ≡ (s.cpu,board f q s.count,Some s.ticks)) ×
+  ((i : ℕ) → i < 128 → read f q s.count i ≡ byte s.mem i) ×
+  ((board f q s.count).heard ≡ q.console.heard + 38)
+
+pub seen : (f : ℕ → ℕ) (s : Mark) → Hit f s → Seen f s
+seen f s hit q =
+  let run = same f q.world s.count (fresh q.cpu) q.console in
+  let actual = hit q.world q.cpu q.console in
+  let cpu = sym run.0 ∙ ap (λ out. out.0) actual in
+  let mem : ram (board f q s.count) ≡ (s.mem,q.console.heard + 38) =
+    sym run.1 ∙ ap (λ out. out.1) actual in
+  let ticks = sym run.2 ∙ ap (λ out. out.2) actual in
+  (grind_qf only (cpu,ticks),
+   λ i small. sym (get (board f q s.count).ram 128 i small) ∙ ap (λ x. byte x.0 i) mem,
+   ap (λ x. x.1) mem)
