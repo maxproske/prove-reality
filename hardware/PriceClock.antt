@@ -1,0 +1,87 @@
+-- Charge for changes to the binary image, after the ball has
+-- calibrated polarity. The ball itself is already correct. The
+-- blank on the left costs just as much to change as any digit.
+from RattleGenerated.Prelude use
+  List, ℕ, inl, inr, ◌≡◌, ◌⊎◌, ◌≤◌, ◌<◌, ◌+◌, ◌/◌, ◌%◌
+from std.Path use subst, sym
+from Rattle.dragster.types use frame-Car as Car
+from Rattle.dragster.specs.Bound use Recorded, time
+from Rattle.dragster.specs.Video use tens_index
+from Rattle.dragster.specs.Lettering use
+  Tile, ink, eight, loss, strokes, distance, Lettering, Prices
+from Rattle.dragster.crate.proofs.TypeProbe use agree
+
+abbrev pub bill : List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+bill rom a b c d =
+  strokes rom a 10 + strokes rom b 5 + strokes rom c 5 + strokes rom d 1
+
+abbrev pub cost : List ℕ → Car → ℕ
+cost rom c = bill rom (tens_index c.high) (c.high % 16) (c.mid / 16) (c.mid % 16)
+
+pub none : (u : Tile) → distance u u ≡ 0
+none u =
+  let zero : ℕ → ℕ = λ i. 0 in
+  let self = λ (y i : ℕ). loss (u y i) (u y i) in
+  let h = agree (λ y. eight (self y)) zero
+        (λ y row. agree (self y) zero (λ i col. grind_qf)) in
+  omega only h
+
+pub change : (rom : List ℕ) → Lettering rom → Prices rom →
+  (bill rom 10 5 5 7 ≡ 21) × (bill rom 10 5 6 1 ≡ 9) × (bill rom 10 6 5 1 ≡ 9) ×
+  (bill rom 2 5 5 1 ≡ 25) × (bill rom 5 5 5 1 ≡ 27) × (bill rom 7 5 5 1 ≡ 20)
+change rom font p =
+  let a = none (ink rom 10) in let b = none (ink rom 5) in let d = none (ink rom 1) in
+  (omega only (a,b,font.3,font.4),omega only (a,b,d,p.1,p.2),omega only (a,b,d,p.1,p.2),
+   omega only (b,d,p.3),omega only (b,d,p.4),omega only (b,d,p.5))
+
+abbrev pub Near : Car → Type 0
+Near c = (time c ≡ 56112) ⊎ (time c ≡ 65130)
+
+-- All four digits have a budget of nine *together*. A non-blank
+-- tens position or the wrong hundredths alone costs at least 20.
+pub near : (rom : List ℕ) → Prices rom → (c : Car) → Recorded c →
+  cost rom c ≤ 9 → Near c
+near rom p c h small =
+  let pos : 0 < c.high = omega only (h.1.0,h.1.1,h.2.0,h.2.1,h.3) in
+  let a = p.0 (tens_index c.high) (grind only (pos,h.0.0)) in
+  let b = p.0 (c.high % 16) (omega only h.0.1) in
+  let d = p.0 (c.mid / 16) (omega only h.1.0) in
+  let e = p.0 (c.mid % 16) (omega only h.1.1) in
+  let blank : tens_index c.high ≡ 10 = grind only (a.0,small) in
+  let units : c.high / 16 ≡ 0 = grind only (blank,pos,h.0.0) in
+  let one : c.mid % 16 ≡ 1 = grind only (e.1,small) in
+  let left : (c.high % 16 ≡ 5) ⊎ (c.high % 16 ≡ 6) = grind only (b.3,small) in
+  let right : (c.mid / 16 ≡ 5) ⊎ (c.mid / 16 ≡ 6) = grind only (d.3,small) in
+  let single : (c.high % 16 ≡ 5) ⊎ (c.mid / 16 ≡ 5) = grind only (b.2,d.2,small) in
+  omega only (units,one,left,right,single,h.2.0,h.2.1,h.3,h.4)
+
+pub exact : (rom : List ℕ) → Lettering rom → Prices rom → (c : Car) → Recorded c →
+  Near c → cost rom c ≡ 9
+exact rom font p c h n =
+  let same = change rom font p in
+  let words : ((c.high ≡ 5) × (c.mid ≡ 97)) ⊎ ((c.high ≡ 6) × (c.mid ≡ 81)) =
+    omega only (n,h.0.0,h.0.1,h.1.0,h.1.1,h.2.0,h.2.1) in
+  let claim = λ (a b : ℕ). bill rom (tens_index a) (a % 16) (b / 16) (b % 16) ≡ 9 in
+  elim words [
+    inl w ↦ subst (claim c.high) (sym w.1) (subst (λ a. claim a 97) (sym w.0) same.1)
+  | inr w ↦ subst (claim c.high) (sym w.1) (subst (λ a. claim a 81) (sym w.0) same.2) ]
+
+abbrev pub Cheapest : List ℕ → Car → Type 0
+Cheapest rom c = (9 ≤ cost rom c) × (cost rom c ≡ 9 → Near c) × (Near c → cost rom c ≡ 9)
+
+pub floor : (rom : List ℕ) → Lettering rom → Prices rom → (c : Car) → Recorded c → Cheapest rom c
+floor rom font p c h =
+  let up = near rom p c h in let down = exact rom font p c h in
+  (grind only (λ (s : cost rom c ≤ 9). down (up s)),λ e. up (omega only e),down)
+
+-- Which finishes would work if only the tens cell changed?
+abbrev pub Suffix : Car → Type 0
+Suffix c = (c.high % 16 ≡ 5) × (c.mid ≡ 81)
+
+abbrev pub Three : Car → Type 0
+Three c = (time c ≡ 255176) ⊎ (time c ≡ 555108) ⊎ (time c ≡ 755174)
+
+pub suffix : (c : Car) → Recorded c → (Suffix c → Three c) × (Three c → Suffix c)
+suffix c h =
+  (λ q. omega only (q.0,q.1,h.0.0,h.2.0,h.2.1,h.3,h.4),
+   λ t. omega only (t,h.0.0,h.0.1,h.1.0,h.1.1,h.2.0,h.2.1))

@@ -1,0 +1,94 @@
+-- How cheap can a reflection be? In a bright-paper scene under a
+-- fixed calibration it can erase ink, but it cannot write any.
+from RattleGenerated.Prelude use
+  List, ℕ, true, false, refl, inl, inr, ◌≡◌, ◌<◌, ◌≤◌, ◌%◌, ◌/◌, ◌*◌, ◌+◌, ◌⊎◌
+from std.Path use sym, subst, ◌∙◌
+from Rattle.dragster.types use frame-Car as Car
+from Rattle.dragster.specs.Bound use Recorded, time
+from Rattle.dragster.specs.Lettering use
+  Lettering, Prices, Tile, ink, eight, removed, loss
+from Rattle.dragster.crate.proofs.TypeProbe use agree
+from Rattle.dragster.crate.proofs.TubeGrid use Grid, face, Each
+from Rattle.dragster.crate.proofs.PriceClock use
+  Suffix, Three, suffix, bill, change, cost
+from Rattle.dragster.crate.proofs.PriceImage use target, Complete, receipt, edits
+from Rattle.dragster.specs.Video use tens_index
+
+abbrev pub Contains : Tile → Tile → Type 0
+Contains u v = (y i : ℕ) → y < 8 → i < 8 → v y i ≡ true → u y i ≡ true
+
+pub erased : (u v : Tile) → Contains u v → removed v u ≡ 0
+erased u v h =
+  let nil : ℕ → ℕ = λ i. 0 in
+  let line = λ (y i : ℕ). loss (v y i) (u y i) in
+  agree (λ y. eight (line y)) nil
+    (λ y r. agree (line y) nil (λ i s. grind only (h y i r s)))
+
+abbrev pub Only : Grid → Grid → Type 0
+Only f g = Each (λ j y i. g j y i ≡ true → f j y i ≡ true)
+
+pub restrict : (rom : List ℕ) → Prices rom → (c : Car) → Recorded c →
+  Only (face rom c) (target rom c) → Suffix c
+restrict rom pr c done h =
+  let u = pr.0 (c.high % 16) (omega only done.0.1) in
+  let d = pr.0 (c.mid / 16) (omega only done.1.0) in
+  let e = pr.0 (c.mid % 16) (omega only done.1.1) in
+  let a = erased (ink rom (c.high % 16)) (ink rom 5) (λ y i. h 1 y i omega) in
+  let b = erased (ink rom (c.mid / 16)) (ink rom 5) (λ y i. h 3 y i omega) in
+  let k = erased (ink rom (c.mid % 16)) (ink rom 1) (λ y i. h 4 y i omega) in
+  let l : c.mid / 16 ≡ 5 = grind only (d.4,b) in
+  let r : c.mid % 16 ≡ 1 = grind only (e.5,k) in
+  (grind only (u.4,a),omega only (l,r))
+
+abbrev pub Leading : Car → Type 0
+Leading c = (c.high ≡ 37) ⊎ (c.high ≡ 85) ⊎ (c.high ≡ 117)
+
+pub leading : (c : Car) → Recorded c → Suffix c → Leading c
+leading c h s = omega only ((suffix c h).0 s,h.0.0,h.0.1,h.1.0,h.1.1,h.2.0,h.2.1)
+
+pub price : (rom : List ℕ) → Lettering rom → Prices rom → (c : Car) → Recorded c →
+  Suffix c → (20 ≤ cost rom c) × (cost rom c ≡ 20 → time c ≡ 755174)
+price rom font p c h s =
+  let digits = change rom font p in
+  let exact : (x : ℕ) → c.high ≡ x →
+        cost rom c ≡ bill rom (tens_index x) (x % 16) 5 1 =
+        λ x h. subst (λ k. cost rom c ≡ bill rom (tens_index k) (k % 16) 5 1) h
+          (subst (λ m. bill rom (tens_index c.high) (c.high % 16) (m / 16) (m % 16) ≡
+            bill rom (tens_index c.high) (c.high % 16) 5 1) (sym s.1) refl) in
+  elim (leading c h s) [
+    inl two ↦ let n = exact 37 two ∙ digits.3 in (omega only n,λ e. absurd (omega only (n,e)))
+  | inr (inl five) ↦ let n = exact 85 five ∙ digits.4 in (omega only n,λ e. absurd (omega only (n,e)))
+  | inr (inr seven) ↦ (omega only (exact 117 seven ∙ digits.5),
+        λ e. omega only (seven,s.1,h.2.0,h.2.1,h.4)) ]
+
+abbrev pub Minimum : List ℕ → Car → Type 0
+Minimum rom c = (g : Grid) → Complete rom c g → Only (face rom c) g →
+  Three c × (20 ≤ edits (face rom c) g) × (edits (face rom c) g ≡ 20 → time c ≡ 755174)
+
+pub minimum : (rom : List ℕ) → Lettering rom → Prices rom → (c : Car) → Recorded c → Minimum rom c
+minimum rom font p c h g full only =
+
+  let s = restrict rom p c h
+        (λ j y i t r k v. only j y i t r k (full j y i t r k ∙ v)) in
+  let a = price rom font p c h s in
+  ((suffix c h).0 s,subst (λ n. 20 ≤ n) (sym (receipt rom c g h full)) a.0,
+   λ e. a.1 (sym (receipt rom c g h full) ∙ e))
+
+-- There is room for a round spot. None of the three digits
+-- reaches either extreme column, including on the top row.
+abbrev pub Edge : Tile → ℕ → ℕ → Type 0
+Edge f y i = (i ≡ 0 → f y i ≡ false) × (i ≡ 7 → f y i ≡ false)
+
+pub edge : (rom : List ℕ) → Prices rom → (c : Car) → Leading c →
+  (y i : ℕ) → y < 8 → i < 8 → Edge (face rom c 0) y i
+edge rom p c h y i low col =
+  let k = 8 * y + i in
+  let u : k / 8 ≡ y = omega only col in let v : k % 8 ≡ i = omega only col in
+  let f = p.6 k (omega only (low,col)) in
+  let result = λ (a : ℕ). Edge (ink rom (tens_index a)) y i in
+  let cast = λ (a : ℕ) (x : Edge (ink rom a) (k / 8) (k % 8)).
+        subst (Edge (ink rom a) y) v (subst (λ r. Edge (ink rom a) r (k % 8)) u x) in
+  elim h [
+    inl two ↦ subst result (sym two) (cast 2 f.2)
+  | inr (inl five) ↦ subst result (sym five) (cast 5 f.3)
+  | inr (inr seven) ↦ subst result (sym seven) (cast 7 f.4) ]

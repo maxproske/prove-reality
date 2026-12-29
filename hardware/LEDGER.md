@@ -21,6 +21,22 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### How much of a stopped picture has to change?
+
+[CheapScreen](CheapScreen.antt) joins the existing clock, lettering
+and light models. The least cost is nine binary positions. If only
+extra light is available under a fixed detector, the least cost is
+20. A [single reflection](GLARE.md) can erase a leading seven from
+75.51. Both readers check all 320 positions, including the blank.
+
+The integrated check accepted all paths and proved `screen`. All
+1,192 build inputs matched. Inventory SHA-256 was
+`1bc57959a76baa5eb0038eb2a9b65fc7836e6ca90f373e9478c381603e003452`.
+The proof check rejected eleven changes to the prices, clock,
+geometry, transmission and readers. The `prices` executable rejected
+incomplete and zero input and changed glyphs. Restoring the original
+passed both `glyphs` and `prices`.
+
 ### Can Todd travel with the Atari?
 
 [SkyFinish.checked](SkyFinish.antt) joins the clock and telescope
