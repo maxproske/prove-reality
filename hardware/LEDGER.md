@@ -21,6 +21,27 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### How does the Atari write a one by turning off a switch?
+
+[ChargeBlock](ChargeBlock.antt) proves the packed search and the
+electrical guard agree in both directions. In one [recording](ISLANDS.md)
+all 1,731 matches for the four-terminal chain occurred during
+577 right rotates. [RotateMemory](RotateMemory.antt) follows the
+incoming carry through the switch network to the top bit of a RAM
+cell for either value of that flag. It assumes the control window,
+the address strobe and a valid electrical history.
+
+All 1,056 inputs matched. Inventory SHA-256 was
+`5e1dfc9dd6c2f54756e8e0bde38d707628287dbe5b14a6e44dec0bafe7f646dd`.
+An uncached native run checked 165,959 declarations in 1,083 modules
+in 46.28 s. All 43 mutations were rejected, including dropping
+a boundary check, shifting the wrong bit across a gap, testing the
+wrong side's previous level, reversing a control gate, changing
+a storage node and using the wrong RAM bit. The restored sources
+passed. The stock build took 693 s, the CPU check 329 s
+(`all paths accepted`) and the screen check 447 s
+(`screen: proved`).
+
 ### How big a telescope would I need on the Moon?
 
 [AiryWave](AiryWave.antt) adds real and imaginary amplitudes across

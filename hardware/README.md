@@ -5,6 +5,8 @@ The [proof ledger](LEDGER.md) tracks the open premises of
 [NEXT.md](NEXT.md) lists what to do next.
 The [charge-sharing proof](CHARGE.md) gives a separate, conditional
 route from continuous voltages to the same result.
+[The floating bit](ISLANDS.md) follows one such decision from
+the carry flag through the ALU to an actual RAM write.
 [The raster proof](RASTER.md) retains the 320 original scalar levels
 for every selected score. [The beam proof](BEAM.md) gives a
 relativistic trajectory to each position on a model CRT.

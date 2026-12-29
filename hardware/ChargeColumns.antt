@@ -1,0 +1,85 @@
+-- Bit-sliced queries on arbitrary natural-number columns. Each bit
+-- answers one two-sample question. No disjointness or trace validity
+-- assumption is required for this computation.
+from RattleGenerated.Prelude use
+  ℕ, List, Bool, cond, [], bit_and, bit_or, ◌^◌, ◌-◌, ◌∷◌,
+  ◌≡◌, ◌<◌
+from native.Bits use
+  test_bit, bit_not, digit_laws, zero-test_bit, test_bit-bit_or,
+  test_bit-cond
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use Edges, inside, escape, leak
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.PrechargeLoads use row
+from Rattle.dragster.crate.proofs.ChargeLane use front, back, sideA, sideB
+from Rattle.dragster.crate.proofs.ChargeSearch use sites, test
+from Rattle.dragster.crate.proofs.ChargePatterns use
+  request, union-correct, pairA, pairB, tripleA, tripleB, four
+
+abbrev pub Columns : Type 0
+Columns = ℕ → ℕ
+
+abbrev pub frame : Columns → ℕ → Wire
+frame x i n = test_bit (x n) i
+
+abbrev outside : Columns → List ℕ → Edges → ℕ
+outside x s [] = 0
+outside x s (e ∷ es) = bit_or (cond (inside e.1 s) 0 (x e.0)) (outside x s es)
+
+abbrev exits : Columns → List ℕ → List ℕ → ℕ
+exits x s [] = 0
+exits x s (j ∷ js) = bit_or (outside x s (switches j).0) (exits x s js)
+
+edge : (x : Columns) (i : ℕ) (s : List ℕ) (es : Edges) →
+  test_bit (outside x s es) i ≡ escape (frame x i) s es
+edge x i s [] = zero-test_bit i
+edge x i s (e ∷ es) =
+  rw (test_bit-bit_or,test_bit-cond,zero-test_bit,edge x i s es)
+
+region : (x : Columns) (i : ℕ) (s js : List ℕ) →
+  test_bit (exits x s js) i ≡ leak switches (frame x i) s js
+region x i s [] = zero-test_bit i
+region x i s (j ∷ js) =
+  rw (test_bit-bit_or,edge x i s (switches j).0,region x i s js)
+
+abbrev need : ℕ → Bool → ℕ → ℕ
+need k b z = cond b z (2 ^ k - 1)
+
+abbrev polarity : ℕ → Bool → ℕ → ℕ
+polarity k b z = cond b z (bit_not k z)
+
+abbrev gates : ℕ → Wire → Columns → ℕ → ℕ
+gates k q x m =
+  bit_and (polarity k (q 1060) (x 1060))
+    (bit_and (need k (front q m) (polarity k (q 549) (x 549)))
+             (need k (back q m) (polarity k (q 859) (x 859))))
+
+abbrev old : ℕ → Wire → Columns → ℕ → ℕ
+old k q v m =
+  let r = row m in
+  bit_and (cond (sideB q m) (2 ^ k - 1) (cond (sideA q m) (bit_not k (v r.0)) 0))
+    (bit_and (need k (front q m) (v r.1)) (need k (back q m) (v r.2)))
+
+abbrev pub mask : ℕ → Wire → Columns → Columns → ℕ → ℕ
+mask k q v w m =
+  let s = sites q m in
+  bit_and (bit_and (gates k q w m) (old k q v m))
+    (bit_not k (bit_or (w 943) (exits w s s)))
+
+pub one : (k i : ℕ) (q : Wire) (v w : Columns) (m : ℕ) → i < k →
+  test_bit (mask k q v w m) i ≡ request q (frame v i) (frame w i) m
+one k i q v w m lt =
+  let s = sites q m in
+  simp digit_laws (grind_qf only (lt,region w i s s))
+
+abbrev pub scan : ℕ → Columns → Columns → ℕ → ℕ
+scan k v w m =
+  let f = λ (q : Wire). mask k q v w m in
+  bit_or (bit_or (bit_or (bit_or (f pairA) (f pairB)) (f tripleA)) (f tripleB)) (f four)
+
+pub exact : (k i : ℕ) (v w : Columns) (m : ℕ) → i < k →
+  test_bit (scan k v w m) i ≡ test (frame v i) (frame w i) m
+exact k i v w m lt =
+  let get = λ (q : Wire). one k i q v w m lt in
+  simp test_bit-bit_or (grind_qf only (get pairA,get pairB,get tripleA,get tripleB,get four,
+    union-correct (frame v i) (frame w i) m))

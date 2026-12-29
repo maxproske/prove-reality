@@ -1,0 +1,87 @@
+-- No walk search at query time. Check at most four incident lists.
+-- A and B have different storage rules. Crossing the two buses can
+-- give either triple or the whole lane, in addition to the two pairs.
+from RattleGenerated.Prelude use
+  ℕ, List, Bool, true, false, not, eqb, [], refl,
+  ◌∷◌, ◌≡◌, ◌&&◌, ◌||◌
+from std.Path use sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.engine.specs.Law use precharge
+from Rattle.physical.specs.Lemmas.CpuConduction use inside, leak
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.PrechargeLoads use row, left, group
+from Rattle.dragster.crate.proofs.ChargeLane use
+  Row, Island, Active, front, back, sideA, sideB, reached, connected, pins
+from Rattle.dragster.crate.proofs.ChargeControl use Guard
+from Rattle.dragster.crate.proofs.ChargeBoundary use boundary, contains
+
+abbrev mark : Bool → ℕ → List ℕ → List ℕ
+mark true i xs = i ∷ xs
+mark false i xs = xs
+
+marked : (t : Bool) (i j : ℕ) (xs : List ℕ) →
+  inside j (mark t i xs) ≡ ((eqb j i && t) || inside j xs)
+marked true i j xs = grind_qf
+marked false i j xs = grind_qf
+
+abbrev pub sites : Wire → ℕ → List ℕ
+sites w m =
+  let r = row m in
+  mark (sideA w m) r.0 (mark (front w m) r.1 (mark (back w m) r.2 (mark (sideB w m) r.3 [])))
+
+index : (w : Wire) (m j : ℕ) →
+  let r = row m in inside j (sites w m) ≡
+  ((eqb j r.0 && sideA w m) || (eqb j r.1 && front w m) ||
+   (eqb j r.2 && back w m) || (eqb j r.3 && sideB w m))
+index w m j =
+  let r = row m in
+  let b = mark (sideB w m) r.3 [] in
+  let d = mark (back w m) r.2 b in let s = mark (front w m) r.1 d in
+  grind_qf only (marked (sideA w m) r.0 j s,marked (front w m) r.1 j d,
+    marked (back w m) r.2 j b,marked (sideB w m) r.3 j [])
+
+pub live : (w : Wire) (m j : ℕ) → inside j (sites w m) ≡ true → Active w m j
+live w m j h =
+  let r = row m in
+  let bits : ((eqb j r.0 && sideA w m) || (eqb j r.1 && front w m) ||
+              (eqb j r.2 && back w m) || (eqb j r.3 && sideB w m)) ≡ true = sym (index w m j) ∙ h in
+  grind only bits
+
+pub found : (w : Wire) (m j : ℕ) → Active w m j → inside j (sites w m) ≡ true
+found w m j h = grind only (index w m j,h)
+
+member : (x l : Bool) (r : Row) (j : ℕ) →
+  inside j (group x l r) ≡
+  (((eqb j r.0 || eqb j r.1) && (x || l)) || ((eqb j r.2 || eqb j r.3) && (x || not l)))
+member true _ r j = grind_qf
+member false true r j = grind_qf
+member false false r j = grind_qf
+
+pub isolated : (w : Wire) (m : ℕ) → precharge m ≡ true →
+  leak switches w (sites w m) (sites w m) ≡ false → Island w m
+isolated w m bus off j path =
+  let here : inside m (sites w m) ≡ true = grind_qf only (index w m m,pins m bus) in
+  let kept = contains switches w m (sites w m) here off j path in
+  grind_qf only (member (w 1060) (left m) (row m) j,index w m j,kept)
+
+pub closed : (w : Wire) (m : ℕ) → precharge m ≡ true → Island w m →
+  leak switches w (sites w m) (sites w m) ≡ false
+closed w m bus island =
+  boundary switches w m (sites w m)
+    (λ j h. reached w m bus j (live w m j h))
+    (λ j p. found w m j (connected w m bus m ([],refl) island j p))
+
+abbrev pub test : Wire → Wire → ℕ → Bool
+test v w m =
+  let r = row m in let s = sites w m in
+  not (w 943) && ((sideA w m && not (v r.0)) || sideB w m) &&
+  (not (front w m) || v r.1) && (not (back w m) || v r.2) && not (leak switches w s s)
+
+pub sound : (v w : Wire) (m : ℕ) → precharge m ≡ true →
+  test v w m ≡ true → Guard v w m
+sound v w m bus h =
+  (grind_qf only h,bus,isolated w m bus (grind_qf only h),grind_qf only h,
+   (λ on. grind_qf only (h,on),λ on. grind_qf only (h,on)))
+
+pub complete : (v w : Wire) (m : ℕ) → Guard v w m → test v w m ≡ true
+complete v w m g = grind_qf only (g.0,g.3,g.4.0,g.4.1,closed w m g.1 g.2)

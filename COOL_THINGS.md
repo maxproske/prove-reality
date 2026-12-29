@@ -1,6 +1,7 @@
 # Cool things
 
 - [The CPU asked the fire button for its next instruction](#the-cpu-asked-the-fire-button-for-its-next-instruction)
+- [How does the Atari write a one by turning a switch off?](#how-does-the-atari-write-a-one-by-turning-a-switch-off)
 - [How long does a zero take to become a one and then forget?](#how-long-does-a-zero-take-to-become-a-one-and-then-forget)
 - [Can you make Dragster run your own code?](#can-you-make-dragster-run-your-own-code)
 - [The decimal point is a ball](#the-decimal-point-is-a-ball)
@@ -58,6 +59,24 @@ That's [an open electrical question](hardware/NEXT.md#seven-physical-questions).
 The fire button supplies just one bit. For both new peripheral reads, the simulation kept the data pins at their original values and stopped at the fetch. We know which device the CPU selected in this experiment. We don't know what byte a physical Atari would see or what it would execute next.
 
 The [5.57 proof](PROOF.md#from-the-cartridge-to-the-screen) uses the priority rule. To apply it to real chips, we need to know whether the bus holds enough charge for both nodes to read high here.
+
+## How does the Atari write a one by turning a switch off?
+
+I went looking for other times the CPU relied on two wires sharing
+charge. In 92 million samples, I found exactly **1,731** times
+it used an entire four-wire chain. Every one was on the same bit
+during the same kind of instruction.
+
+A right rotate moves the carry flag into the top of a byte. For
+a zero, the CPU turns on a switch to ground. For a one, **it leaves
+the switch off**. The two buses are already charged. The four
+wires connect to each other and float.
+
+[The proof follows the bit into RAM](hardware/ISLANDS.md).
+I checked the recording the other way round too. I went looking
+for the instruction, found 577 rotates of that kind with the
+carry set, and predicted exactly which three samples each one
+would use. All 1,731 matched.
 
 ## How long does a zero take to become a one and then forget?
 

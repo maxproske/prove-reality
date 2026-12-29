@@ -1,0 +1,60 @@
+-- The status register keeps the incoming carry up to and including
+-- the operand read. No constraint on the intervening result bits.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, true, false, not, [], refl, inl, inr, ◌≡◌, ◌∷◌, ◌+◌, ◌<◌
+from std.Path use subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.InputShift use Edge
+from Rattle.dragster.crate.proofs.KeeperCore use
+  Dc, separate, isolated, pull-up as up, pull-down as down
+
+abbrev Copy : Wire → Type 0
+Copy v = v 1051 ≡ not (v 32)
+
+capture : (v w : Wire) → Dc v w → w 943 ≡ true → Copy w
+capture v w d phi =
+  let low : w 32 ≡ true → w 1051 ≡ false = λ bit.
+    down v w 1051 [ 31,558 ] d refl refl (phi,(bit,refl)) in
+  let high : w 32 ≡ false → w 1051 ≡ true = λ bit.
+    up v w 1051 31 [ 31 ] [ 1051,31 ] d refl refl refl (phi,refl) refl refl
+      (grind_qf only bit) in
+  grind_qf only (low,high)
+
+abbrev pub Feedback : Wire → Wire → Type 0
+Feedback v w = w 943 ≡ false → (v 89 ≡ true) × (w 710 ≡ true) ×
+  (w 507 ≡ false) × (w 954 ≡ false) × (w 253 ≡ false)
+
+keep : (v w : Wire) → Edge v w → Copy v → Feedback v w → Copy w × (w 32 ≡ v 32)
+keep v w step old loop =
+  let d : Dc v w = λ i ok. (step i ok).0 in
+  elim (either (w 943)) [
+    inl high ↦
+      (capture v w d high,
+       isolated v w 32 (d 32 refl) refl refl refl refl (grind_qf only (separate v w d high)))
+  | inr off ↦
+      let h = loop off in let k = (step 1051 refl).1 in
+      let l : v 1051 ≡ false → w 1051 ≡ false = λ bit. k.0 bit (h.0,refl) (off,refl) in
+      let u : v 1051 ≡ true → w 1051 ≡ true = λ bit. k.1.1.1.1.0 bit (h.0,refl) (off,refl) in
+      let gate = up v w 279 279 [] [ 279 ] d refl refl refl refl refl refl (grind_qf only h) in
+      let low : w 1051 ≡ true → w 32 ≡ false = λ bit.
+        down v w 32 [ 1082,455,558 ] d refl refl (h.1,(bit,(gate,refl))) in
+      let high : w 1051 ≡ false → w 32 ≡ true = λ bit.
+        up v w 32 1082 [ 1082 ] [ 32,1082,367,1692 ] d refl refl refl
+          (h.1,refl) refl refl (grind_qf only (h,bit)) in
+      (grind_qf only (low,high),grind_qf only (low,high,old,l,u)) ]
+
+abbrev pub Before : Pads → ℕ → Type 0
+Before p n = (p 0 943 ≡ true) × ((i : ℕ) → i < n → Feedback (p i) (p (i + 1)))
+
+pub preserved : (p : Pads) (n : ℕ) → Dc (p 0) (p 0) →
+  ((i : ℕ) → Edge (p i) (p (i + 1))) → Before p n →
+  Copy (p n) × (p n 32 ≡ p 0 32)
+preserved p zero d steps h = (capture (p 0) (p 0) d h.0,refl)
+preserved p (suc n) d steps h =
+  let old = preserved p n d steps (h.0,λ i lt. h.1 i (omega only lt)) in
+  let now = keep (p n) (p (n + 1)) (steps n) old.0 (h.1 n omega) in
+  subst (λ j. Copy (p j) × (p j 32 ≡ p 0 32)) (let e : n + 1 ≡ suc n = omega in e)
+    (now.0,now.1 ∙ old.1)

@@ -1,0 +1,117 @@
+-- Project the window directly out of the electrical history. Retain
+-- the latched bit in the addressed RIOT cell until the next write.
+from RattleGenerated.Prelude use
+  ℕ, List, true, inl, inr, cond, ◌≡◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from std.Path use ap, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.crate.proofs.KeeperCore use Dc
+from Rattle.dragster.crate.proofs.KeeperAcquire use Compact, post, recover-step
+from Rattle.dragster.crate.proofs.InputShift use Edge, any
+from Rattle.dragster.crate.proofs.InputPhase use late
+from Rattle.dragster.crate.proofs.ReleaseClock use recognized, effective
+from Rattle.dragster.crate.proofs.ChargeSense use Signals, Physics
+from Rattle.dragster.crate.proofs.ChargeWindow use Limits
+from Rattle.dragster.crate.proofs.ChargeLayout use Caps
+from Rattle.dragster.crate.proofs.ChargeCircuit use Electrical
+from Rattle.dragster.crate.proofs.RotateFlag use Before, preserved
+from Rattle.dragster.crate.proofs.RotateSequence use Read as Flags, Output, Result, deliver
+from Rattle.dragster.crate.proofs.BoardSocket use Board
+from Rattle.dragster.crate.proofs.MemoryBoard use
+  Installed, Receive, select, write, Gap, Filled
+
+digital : (h : Limits) (c : Caps) (f : ℕ → Signals h) (p : Pads) (r : ℕ) →
+  Electrical h c f p r → (i : ℕ) → r + 36 ≤ i →
+  Compact (late p r (i - 1)) (p (i - 1)) (p i)
+digital h c f p r law i le =
+  elim (either (recognized p r)) [
+    inl full ↦ (law.3 full i).1 (omega only le)
+  | inr first ↦ (law.2 first i).1 le ]
+
+state : (h : Limits) (c : Caps) (f : ℕ → Signals h) (p : Pads) (r : ℕ) →
+  Electrical h c f p r → (i : ℕ) → r + 36 ≤ i → Dc (p i) (p i)
+state h c f p r law i le =
+  post (late p r (i - 1)) (p (i - 1)) (p i) (digital h c f p r law i le)
+
+pub step : (h : Limits) (c : Caps) (f : ℕ → Signals h) (p : Pads) (r : ℕ) →
+  Electrical h c f p r → (i : ℕ) → r + 103 ≤ i →
+  Edge (p i) (p (i + 1)) × Physics h c (f (i + 1)) (p i) (p (i + 1))
+step h c f p r law i le =
+  let k = i + 1 in let v = p (k - 1) in let w = p k in let flip = late p r (k - 1) in
+  let old = state h c f p r law (k - 1) (omega only le) in
+  let legs = recover-step flip v w old (digital h c f p r law k (omega only le)) in
+  let edge : Edge v w = elim (either flip) [
+    inl yes_ ↦ legs.1 yes_
+  | inr quiet ↦ any v w (legs.0 quiet) ] in
+  let physics : Physics h c (f k) v w = elim (either (recognized p r)) [
+    inl full ↦ (law.3 full k).2 (omega only le)
+  | inr first ↦ (law.2 first k).2 (omega only le) ] in
+  subst (λ j. Edge (p j) w × Physics h c (f k) (p j) w) (let e : k - 1 ≡ i = omega in e)
+    (edge,physics)
+
+abbrev pub window : Pads → ℕ → Pads
+window p a i = p (a + i)
+
+pub every : (h : Limits) (c : Caps) (f : ℕ → Signals h) (p : Pads) (r a : ℕ) →
+  Electrical h c f p r → r + 103 ≤ a → Flags (window p a) → Output (window p a) →
+  Result (window p a)
+every h c f p r a law le flags out =
+  let x = window p a in
+  let run : (i : ℕ) → Edge (x i) (x (i + 1)) × Physics h c (f (a + i + 1)) (x i) (x (i + 1)) =
+    λ i. subst (λ j. Edge (x i) (p j) × Physics h c (f (a + i + 1)) (x i) (p j))
+      (let e : a + i + 1 ≡ a + (i + 1) = omega in e) (step h c f p r law (a + i) (omega only le)) in
+  deliver h c (λ i. f (a + i + 1)) x law.0 law.1
+    (state h c f p r law (a + 0) (omega only le))
+    (λ i. (run i).0) (λ i. (run i).1) flags out
+
+pub stored : (rom : List ℕ) (p : Pads) (a cell : ℕ) (ram : Installed rom p) →
+  Result (window p a) → cell < 128 → write p (a + 12) cell ≡ true →
+  ram.0 (a + 12 + 1) cell 7 ≡ p (a + 0) 32
+stored rom p a cell ram result small hit =
+  ram.1 (a + 12) cell 7 small omega ∙
+  ap (λ b. cond b (p (a + 12) 1349) (ram.0 (a + 12) cell 7)) hit ∙ result.3
+
+-- The top-level Board uses contacts, so it doesn't require the whole
+-- memory state. An accepted later read still has to return this bit.
+pub readback : (rom : List ℕ) (tv p : Pads) (r a cell i : ℕ) →
+  Board rom tv p r → Result (window p a) → r + 103 ≤ a →
+  cell < 128 → write p (a + 12) cell ≡ true → a + 12 < i → Gap p cell (a + 12) i →
+  Receive p i → select (p i) cell ≡ true → Filled p (effective p r + 42) i →
+  p i 1349 ≡ p (a + 0) 32
+readback rom tv p r a cell i board result le small hit later gap bus chosen full =
+  let start : effective p r + 42 ≤ a + 12 = grind only le in
+  board.3.1 i cell 7 small omega bus chosen full (a + 12) start later hit gap ∙ result.3
+
+-- Accept the control window starting at the opcode fetch. This fixes
+-- neither the old byte, the incoming carry nor a future RAM value.
+abbrev pub Controls : Pads → ℕ → Type 0
+Controls p k = Before (window p k) 18 ×
+  Flags (window p (k + 18)) × Output (window p (k + 18))
+
+abbrev pub Transfer : Pads → ℕ → Type 0
+Transfer p k =
+  Result (window p (k + 18)) × (p (k + 18 + 0) 32 ≡ p k 32) ×
+  (p (k + 30) 1349 ≡ p k 32)
+
+pub rotate : (h : Limits) (c : Caps) (f : ℕ → Signals h) (p : Pads) (r k : ℕ) →
+  Electrical h c f p r → r + 103 ≤ k → Controls p k → Transfer p k
+rotate h c f p r k law le pins =
+  let run = window p k in
+  let legs : (i : ℕ) → Edge (run i) (run (i + 1)) = λ i.
+    subst (λ j. Edge (run i) (p j)) (let e : k + i + 1 ≡ k + (i + 1) = omega in e)
+      (step h c f p r law (k + i) (omega only le)).0 in
+  let first = preserved run 18 (state h c f p r law (k + 0) (omega only le)) legs pins.0 in
+  let out = every h c f p r (k + 18) law (omega only le) pins.1 pins.2 in
+  let carry : p (k + 18 + 0) 32 ≡ p k 32 =
+    ap (λ j. p j 32) (let e : k + 18 + 0 ≡ k + 18 = omega in e) ∙ first.1 ∙
+    ap (λ j. p j 32) (let e : k + 0 ≡ k = omega in e) in
+  (out,carry,ap (λ j. p j 1349) (let e : k + 30 ≡ k + 18 + 12 = omega in e) ∙ out.3 ∙ carry)
+
+pub committed : (rom : List ℕ) (p : Pads) (k cell : ℕ) (ram : Installed rom p) →
+  Transfer p k → cell < 128 → write p (k + 30) cell ≡ true →
+  ram.0 (k + 31) cell 7 ≡ p k 32
+committed rom p k cell ram result small hit =
+  let time : k + 30 ≡ k + 18 + 12 = omega in
+  let strobe = subst (λ j. write p j cell ≡ true) time hit in
+  ap (λ j. ram.0 j cell 7) (let e : k + 31 ≡ k + 18 + 12 + 1 = omega in e) ∙
+  stored rom p (k + 18) cell ram result.0 small strobe ∙ result.1

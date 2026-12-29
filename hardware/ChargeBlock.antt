@@ -1,0 +1,77 @@
+-- There are only 61 samples in the first 64-bit word of the saved
+-- history. Close that gap and carry a predecessor across every block.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, cond, eqb, bit_or, ◌*◌, ◌^◌, ◌-◌, ◌+◌, ◌/◌, ◌%◌,
+  ◌≡◌, ◌<◌, ◌≤◌
+from native.Bits use test_bit, digit_laws, test_bit-div-two-pow,
+  test_bit-mul-two-pow, test_bit-mod-two-pow, test_bit-bit_or
+from std.Path use sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.engine.specs.Law use precharge
+from Rattle.dragster.crate.proofs.PrechargeLoads use row
+from Rattle.dragster.crate.proofs.ChargeLane use Active
+from Rattle.dragster.crate.proofs.ChargeSearch use test, sound, complete
+from Rattle.dragster.crate.proofs.ChargeColumns use Columns, frame, scan, exact
+from Rattle.dragster.crate.proofs.ChargeControl use SameControls, Guard, force
+from Rattle.dragster.crate.proofs.ChargeSense use Signals, Physics
+from Rattle.dragster.crate.proofs.ChargeWindow use Limits, Rated
+from Rattle.dragster.crate.proofs.ChargeLayout use Caps, Layout
+
+abbrev pub close : ℕ → ℕ
+close x = bit_or (x % 2 ^ 61) (x / 2 ^ 64 * 2 ^ 61)
+
+pub prefix : (x i : ℕ) → i < 61 → test_bit (close x) i ≡ test_bit x i
+prefix x i lt =
+  rw (test_bit-bit_or,test_bit-mod-two-pow,test_bit-mul-two-pow) (grind only lt)
+
+pub suffix : (x i : ℕ) → 61 ≤ i → test_bit (close x) i ≡ test_bit x (i + 3)
+suffix x i le =
+  let loc : 64 + (i - 61) ≡ i + 3 = omega only le in
+  rw (test_bit-bit_or,test_bit-mod-two-pow,test_bit-mul-two-pow,test_bit-div-two-pow)
+    (grind only (loc,le))
+
+abbrev pub previous : Wire → Columns → ℕ → Wire
+previous carry x i = cond (eqb i 0) carry (frame x (i - 1))
+
+abbrev pub shift : Wire → Columns → Columns
+shift carry x j = bit_or (x j * 2) (cond (carry j) 1 0)
+
+pub before : (carry : Wire) (x : Columns) (i j : ℕ) →
+  frame (shift carry x) i j ≡ previous carry x i j
+before carry x i j =
+  simp digit_laws (grind only (at-pin (eqb i 0) carry (frame x (i - 1)) j))
+  where
+    at-pin : (b : Bool) (p q : Wire) (n : ℕ) → cond b p q n ≡ cond b (p n) (q n)
+    at-pin true p q n = grind_qf
+    at-pin false p q n = grind_qf
+
+abbrev pub block : ℕ → Wire → Columns → ℕ → ℕ
+block k carry x m = scan k (shift carry x) x m
+
+pub correct : (k i : ℕ) (carry : Wire) (x : Columns) (m : ℕ) → i < k →
+  test_bit (block k carry x m) i ≡ test (previous carry x i) (frame x i) m
+correct k i carry x m lt =
+  let r = row m in
+  exact k i (shift carry x) x m lt ∙ grind_qf only
+    (before carry x i r.0,before carry x i r.1,before carry x i r.2)
+
+pub no-miss : (k i : ℕ) (carry : Wire) (x : Columns) (m : ℕ) → i < k →
+  Guard (previous carry x i) (frame x i) m → test_bit (block k carry x m) i ≡ true
+no-miss k i carry x m lt g = correct k i carry x m lt ∙ complete (previous carry x i) (frame x i) m g
+
+pub no-extra : (k i : ℕ) (carry : Wire) (x : Columns) (m : ℕ) → i < k →
+  precharge m ≡ true → test_bit (block k carry x m) i ≡ true →
+  Guard (previous carry x i) (frame x i) m
+no-extra k i carry x m lt bus hit = sound (previous carry x i) (frame x i) m bus (sym (correct k i carry x m lt) ∙ hit)
+
+-- Any admissible analogue continuation with the same controls must
+-- report high on all the connected nodes selected by the bit mask.
+pub result : (k i : ℕ) (carry : Wire) (x : Columns) (m j : ℕ) →
+  i < k → precharge m ≡ true → test_bit (block k carry x m) i ≡ true →
+  Active (frame x i) m j →
+  (h : Limits) (c : Caps) (f : Signals h) (z : Wire) →
+  Rated h → Layout h c → Physics h c f (previous carry x i) z →
+  SameControls (frame x i) z → z j ≡ true
+result k i carry x m j lt bus hit active h c f z ok fit law same =
+  force h c f (previous carry x i) (frame x i) z ok fit law same m j
+    (no-extra k i carry x m lt bus hit) active

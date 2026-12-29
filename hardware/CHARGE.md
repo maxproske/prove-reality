@@ -39,6 +39,11 @@ label, so **both previous B values** count. The proof credits neither
 input with any initial charge. It uses the ordinary sampled rules for
 unanimous stored values and leaves the startup and drive laws intact.
 
+[A right rotate](ISLANDS.md) uses the whole four-wire chain to
+send a one to RAM. A zero takes a different route to ground.
+The proof follows both paths from the original carry flag
+through the output driver.
+
 ## What to measure
 
 Use consistent units. For example, V, fF and ns give fC for charge,

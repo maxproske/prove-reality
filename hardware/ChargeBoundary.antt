@@ -1,0 +1,53 @@
+-- Test a whole conducting component by looking only at its boundary.
+-- The reverse direction needs reachability of every member of the list.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, false, cond, eqb, [], refl, ◌∷◌, ◌≡◌, ◌||◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  Net, Joined, Walk, Edges, inside, on, escape, leak, enclosed
+
+lit : (w : Wire) (j : ℕ) (es : Edges) (b : Bool) → b ≡ true → on w j es b ≡ true
+lit w j [] b h = h
+lit w j (e ∷ es) b h =
+  lit w j es (cond (eqb j e.1) (b || w e.0) b) (grind_qf only h)
+
+blocked : (w : Wire) (s : List ℕ) (es : Edges) (acc : ℕ → Bool) →
+  ((j : ℕ) → on w j es (acc j) ≡ true → inside j s ≡ true) →
+  escape w s es ≡ false
+blocked w s [] acc stay = refl
+blocked w s (e ∷ es) acc stay =
+  let next = λ (j : ℕ). cond (eqb j e.1) (acc j || w e.0) (acc j) in
+  let closed : w e.0 ≡ true → inside e.1 s ≡ true = λ h.
+    stay e.1 (lit w e.1 es (next e.1) (grind only h)) in
+  let rest = blocked w s es next stay in
+  grind_qf only (closed,rest)
+
+forward : (b : Net) (w : Wire) (m i j : ℕ) (xs : List ℕ) →
+  Walk b w m i xs → on w j (b i).0 false ≡ true → Joined b w m j
+forward b w m i j [] here edge =
+  ([ j ],(grind only (here,edge),refl))
+forward b w m i j (k ∷ xs) path edge =
+  let more = forward b w k i j xs path.1 edge in
+  (k ∷ more.0,(path.0,more.1))
+
+inside-out : (b : Net) (w : Wire) (m : ℕ) (s xs : List ℕ) →
+  ((j : ℕ) → Joined b w m j → inside j s ≡ true) →
+  ((j : ℕ) → inside j xs ≡ true → Joined b w m j) →
+  leak b w s xs ≡ false
+inside-out b w m s [] stay reach = refl
+inside-out b w m s (i ∷ xs) stay reach =
+  let path = reach i (grind only) in
+  let off = blocked w s (b i).0 (λ _. false)
+    (λ j edge. stay j (forward b w m i j path.0 path.1 edge)) in
+  let tail = inside-out b w m s xs stay (λ j h. reach j (grind_qf only h)) in
+  grind_qf only (off,tail)
+
+pub boundary : (b : Net) (w : Wire) (m : ℕ) (s : List ℕ) →
+  ((j : ℕ) → inside j s ≡ true → Joined b w m j) →
+  ((j : ℕ) → Joined b w m j → inside j s ≡ true) → leak b w s s ≡ false
+boundary b w m s reach stay = inside-out b w m s s stay reach
+
+pub contains : (b : Net) (w : Wire) (m : ℕ) (s : List ℕ) →
+  inside m s ≡ true → leak b w s s ≡ false →
+  (j : ℕ) → Joined b w m j → inside j s ≡ true
+contains b w m s here off j path = enclosed b w s m j path.0 off here path.1

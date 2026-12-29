@@ -1,0 +1,80 @@
+-- Five queries per lane. A gate at the disconnected end is a don't-care.
+-- Each query has a fixed set of edges, independent of the trace.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, eqb, not, cond, inl, inr, ◌≡◌, ◌&&◌, ◌||◌, ◌⊎◌
+from std.Path use ap, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.engine.specs.Law use precharge
+from Rattle.physical.specs.Lemmas.CpuConduction use leak
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.PrechargeLoads use row
+from Rattle.dragster.crate.proofs.ChargeLane use front, back, sideA, sideB
+from Rattle.dragster.crate.proofs.ChargeControl use Guard
+from Rattle.dragster.crate.proofs.ChargeSearch use sites, test, sound, complete
+
+abbrev pub pattern : Bool → Bool → Bool → Wire
+pattern a c b i = (eqb i 549 && a) || (eqb i 1060 && c) || (eqb i 859 && b)
+
+abbrev pub pairA : Wire
+pairA = pattern true false false
+abbrev pub pairB : Wire
+pairB = pattern false false true
+abbrev pub tripleA : Wire
+tripleA = pattern true true false
+abbrev pub tripleB : Wire
+tripleB = pattern false true true
+abbrev pub four : Wire
+four = pattern true true true
+
+abbrev matches : Bool → Bool → Bool
+matches x y = cond x y (not y)
+
+abbrev pub agrees : Wire → Wire → ℕ → Bool
+agrees q w m =
+  matches (q 1060) (w 1060) &&
+  (not (front q m) || matches (q 549) (w 549)) &&
+  (not (back q m) || matches (q 859) (w 859))
+
+abbrev pub request : Wire → Wire → Wire → ℕ → Bool
+request q v w m =
+  let r = row m in let s = sites q m in
+  agrees q w m && not (w 943) && ((sideA q m && not (v r.0)) || sideB q m) &&
+  (not (front q m) || v r.1) && (not (back q m) || v r.2) && not (leak switches w s s)
+
+pub flags : (q w : Wire) (m : ℕ) → agrees q w m ≡ true →
+  (front q m ≡ front w m) × (back q m ≡ back w m) ×
+  (sideA q m ≡ sideA w m) × (sideB q m ≡ sideB w m)
+flags q w m h = (grind_qf only h,grind_qf only h,grind_qf only h,grind_qf only h)
+
+pub same : (q w : Wire) (m : ℕ) → agrees q w m ≡ true → sites q m ≡ sites w m
+same q w m h =
+  let x = flags q w m h in
+  rw (x.2,x.3,x.0,x.1)
+
+pub select : (q v w : Wire) (m : ℕ) →
+  request q v w m ≡ (agrees q w m && test v w m)
+select q v w m =
+  let valid : agrees q w m ≡ true →
+        leak switches w (sites q m) (sites q m) ≡ leak switches w (sites w m) (sites w m) =
+      λ h. ap (λ s. leak switches w s s) (same q w m h) in
+  let branch : (agrees q w m ≡ true) ⊎ (agrees q w m ≡ false) = grind_qf in
+  elim branch [
+    inl ok ↦ let f = flags q w m ok in grind_qf only (ok,valid ok,f.0,f.1,f.2,f.3)
+  | inr miss ↦ grind_qf only miss ]
+
+pub eligible : (q v w : Wire) (m : ℕ) → precharge m ≡ true →
+  request q v w m ≡ true → Guard v w m
+eligible q v w m bus h = sound v w m bus (grind_qf only (select q v w m,h))
+
+abbrev pub union : (Wire → Bool) → Bool
+union f = f pairA || f pairB || f tripleA || f tripleB || f four
+
+pub union-correct : (v w : Wire) (m : ℕ) →
+  union (λ q. request q v w m) ≡ test v w m
+union-correct v w m =
+  let one : test v w m ≡ true → union (λ q. agrees q w m) ≡ true = λ h. grind_qf only h in
+  grind_qf only (one,select pairA v w m,select pairB v w m,select tripleA v w m,
+    select tripleB v w m,select four v w m)
+
+pub covers : (v w : Wire) (m : ℕ) → Guard v w m → union (λ q. request q v w m) ≡ true
+covers v w m g = union-correct v w m ∙ complete v w m g

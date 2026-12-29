@@ -1,0 +1,94 @@
+-- A window starts at the operand read. Three low samples compute
+-- the carry copy. Three high samples include the old-value write.
+-- The next low/high pair delivers the modified byte.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, inl, inr, ◌≡◌, ◌+◌, ◌||◌
+from std.Path use ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.KeeperCore use Dc, separate
+from Rattle.dragster.crate.proofs.InputShift use Edge
+from Rattle.dragster.crate.proofs.ChargeSense use Signals, Physics
+from Rattle.dragster.crate.proofs.ChargeWindow use Limits, Rated
+from Rattle.dragster.crate.proofs.ChargeLayout use Caps, Layout
+from Rattle.dragster.crate.proofs.ChargePatterns use request, four
+from Rattle.dragster.crate.proofs.RotateCarry use
+  Decode, save, hold, transfer, isolate, latch
+from Rattle.dragster.crate.proofs.RotateBus use Shift, Release, Ready, prepare, send
+from Rattle.dragster.crate.proofs.RotateOutput use sample, hold as keep, write
+
+abbrev pub Read : Pads → Type 0
+Read p =
+  (p 0 943 ≡ true) × (p 0 89 ≡ true) ×
+  (p 1 943 ≡ false) × (p 2 943 ≡ false) × (p 3 943 ≡ false) ×
+  (p 3 710 ≡ true) × (p 3 1008 ≡ true) × (p 3 1511 ≡ false) × (p 3 73 ≡ true) ×
+  (p 4 943 ≡ true) × (p 5 943 ≡ true) × Shift (p 6) × Decode (p 6) × (p 6 1258 ≡ true)
+
+abbrev pub Output : Pads → Type 0
+Output p =
+  (p 6 1156 ≡ false) × (p 7 1156 ≡ false) × (p 8 1156 ≡ false) ×
+  Release (p 7) × Release (p 8) × Release (p 9) × (p 9 710 ≡ true) ×
+  (p 10 943 ≡ true) × (p 11 943 ≡ true) × (p 12 943 ≡ true) × (p 12 1156 ≡ false)
+
+abbrev pub Steps : Pads → Type 0
+Steps p = (i : ℕ) → Edge (p i) (p (i + 1))
+
+dc : (p : Pads) → Steps p → (i : ℕ) → Dc (p i) (p (i + 1))
+dc p steps i j site = (steps i j site).0
+
+pub retain : (p : Pads) → Dc (p 0) (p 0) → Steps p → Read p → Ready (p 0 32) (p 6)
+retain p start steps h =
+  let d = dc p steps in
+  let copy = hold (p 2) (p 3) (steps 2) (inr h.3) h.4 ∙
+    hold (p 1) (p 2) (steps 1) (inr h.2) h.3 ∙
+    hold (p 0) (p 1) (steps 0) (inl h.1) h.2 ∙ save (p 0) (p 0) start h.0 in
+  let pass = transfer (p 2) (p 3) (d 2) h.5 h.6 h.7 h.8 in
+  let a = isolate (p 3) (p 4) (d 3) (separate (p 3) (p 4) (d 3) h.9) in
+  let b = isolate (p 4) (p 5) (d 4) (separate (p 4) (p 5) (d 4) h.10) in
+  let e = isolate (p 5) (p 6) (d 5) (separate (p 5) (p 6) (d 5) h.11.0) in
+  let out = latch (p 5) (p 6) (d 5) h.11.0 h.12 (e.1 ∙ b.1 ∙ a.1 ∙ pass.1) h.13 in
+  let carry = e.0 ∙ b.0 ∙ a.0 ∙ pass.0 ∙ copy in
+  prepare (p 5) (p 6) (p 0 32) (d 5) h.11 (grind_qf only (carry,out.0)) out.1
+
+-- The shared enable 129 drives the other seven lanes out of their
+-- four-terminal sets. Check both possible roots of each component.
+abbrev pub others : Wire → Wire → Bool
+others v w =
+  let hit = request four v w in
+  hit 54 || hit 1150 || hit 1287 || hit 1188 || hit 1405 || hit 166 || hit 1336 ||
+  hit 1108 || hit 991 || hit 1473 || hit 1302 || hit 892 || hit 1503 || hit 833
+
+pub except : (v w : Wire) → w 129 ≡ true → others v w ≡ false
+except v w on = grind_qf only on
+
+abbrev pub Bit : Bool → Wire → Wire → Type 0
+Bit c v w = (request four v w 1001 ≡ c) × (request four v w 493 ≡ c) ×
+  (others v w ≡ false) × (w 493 ≡ c)
+
+detail : (v w : Wire) (c : Bool) → w 129 ≡ true →
+  request four v w 1001 ≡ c → w 493 ≡ c → Bit c v w
+detail v w c on hit idb = (hit,grind_qf only hit,except v w on,idb)
+
+abbrev pub Result : Pads → Type 0
+Result p =
+  let c = p 0 32 in
+  Bit c (p 6) (p 7) × Bit c (p 7) (p 8) × Bit c (p 8) (p 9) × (p 12 1349 ≡ c)
+
+pub deliver : (h : Limits) (caps : Caps) (f : ℕ → Signals h) (p : Pads) →
+  Rated h → Layout h caps → Dc (p 0) (p 0) → Steps p →
+  ((i : ℕ) → Physics h caps (f i) (p i) (p (i + 1))) →
+  Read p → Output p → Result p
+deliver h caps f p ok fit start steps law r w =
+  let d = dc p steps in let c = p 0 32 in
+  let ready = retain p start steps r in
+  let a = send h caps (f 6) (p 6) (p 7) c ok fit (law 6) (steps 6) w.0 ready w.3 in
+  let b = send h caps (f 7) (p 7) (p 8) c ok fit (law 7) (steps 7) w.1 a.0 w.4 in
+  let e = send h caps (f 8) (p 8) (p 9) c ok fit (law 8) (steps 8) w.2 b.0 w.5 in
+  let cap = sample (p 8) (p 9) (d 8) w.6 in
+  let x = keep (p 9) (p 10) (d 9) w.7 cap.0 in
+  let y = keep (p 10) (p 11) (d 10) w.8 x.0 in
+  let z = keep (p 11) (p 12) (d 11) w.9 y.0 in
+  let pad = write (p 11) (p 12) (d 11) w.9 z.0 w.10 in
+  (detail (p 6) (p 7) c a.1 a.3 a.4,detail (p 7) (p 8) c b.1 b.3 b.4,
+   detail (p 8) (p 9) c e.1 e.3 e.4,
+   grind_qf only (pad.1,pad.2,z.1,y.1,x.1,cap.1,e.4))

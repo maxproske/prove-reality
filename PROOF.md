@@ -94,6 +94,8 @@ Suppose you find a number on the screen. How do you know it belongs to a car tha
 
 [ChargeCircuit](hardware/ChargeCircuit.antt) gives a second way into this proof. It replaces the CPU's decision about two floating wires sharing charge with [bounds on the electrical circuit](hardware/CHARGE.md). These are sufficient conditions to test on hardware.
 
+[RotateMemory](hardware/RotateMemory.antt) follows an incoming carry bit through [a right rotate](hardware/ISLANDS.md) to a RAM write under explicit timing and control conditions. It uses the voltage bounds for a one and a conducting path to ground for a zero.
+
 [BeamScan](hardware/BeamScan.antt) connects the same sample positions to the [electron gun and magnetic deflection](hardware/BEAM.md) of an example picture tube. It constructs paths to every position and bounds the landing error for imperfect fields. [BeamReport](hardware/BeamReport.antt) then integrates the current to [count the electrons in the decimal point](hardware/ELECTRONS.md). [GlowRead](hardware/GlowRead.antt) recovers the number from [the light at the glass](hardware/LIGHT.md) for a specified phosphor and shutter.
 
 [PhotoAudit](hardware/PhotoAudit.antt) uses two positions in the decimal-point cell to [calibrate a photograph](hardware/PHOTO.md). The `photo` command takes 320 measured intensities in raster order. Supplying the cartridge as well makes it check all 320 positions. [The font check](hardware/GLYPHS.md) explains how much difference this makes. Neither command inspects the finish flag.

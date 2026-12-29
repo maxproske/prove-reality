@@ -12,6 +12,7 @@
 - [x] Recover [all 320 score samples](hardware/RASTER.md) through the two-tap filter, even when the controls change at every sample.
 - [x] Discharge all [41 original hardware premise families](hardware/LEDGER.md) in the sampled theorem.
 - [x] Prove [when a precharged bus can drive the ALU inputs high](hardware/CHARGE.md) from time, current and capacitance bounds.
+- [x] Check all five [charge-sharing patterns](hardware/ISLANDS.md) with bit operations and follow one bit from the carry flag to a RAM write.
 
 ## What I'd do next
 

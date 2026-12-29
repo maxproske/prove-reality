@@ -1,0 +1,71 @@
+-- On a shift right, bit 7 has a different switch from bits 0..6.
+-- The zero has a path to ground. The one has NO driving path.
+from RattleGenerated.Prelude use
+  Bool, true, false, not, [], refl, inl, inr, ◌∷◌, ◌≡◌, ◌||◌
+from std.Path use ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.KeeperCore use Dc, pull-up as up, pull-down as down
+from Rattle.dragster.crate.proofs.InputShift use Edge
+from Rattle.dragster.crate.proofs.ChargeSense use Signals, Physics
+from Rattle.dragster.crate.proofs.ChargeWindow use Limits, Rated
+from Rattle.dragster.crate.proofs.ChargeLayout use Caps, Layout
+from Rattle.dragster.crate.proofs.ChargePatterns use request, eligible, four
+from Rattle.dragster.crate.proofs.ChargeControl use force
+from Rattle.dragster.crate.proofs.RotateCarry use steer, drive
+
+abbrev pub Free : Wire → Type 0
+Free w =
+  (w 140 || w 247 || w 283 || w 325 || w 437 || w 801 || w 863 || w 874 ||
+   w 984 || w 1042 || w 1068 || w 1186 || w 1263 || w 1331 || w 1698 || w 1700) ≡ false
+
+abbrev pub Shift : Wire → Type 0
+Shift w =
+  (w 943 ≡ true) × Free w × (w 549 ≡ false) × (w 859 ≡ false) ×
+  (w 362 ≡ true) × ((w 1666 || w 921 || w 59 || w 574) ≡ false)
+
+abbrev pub Release : Wire → Type 0
+Release w =
+  (w 943 ≡ false) × Free w × (w 549 ≡ true) × (w 1060 ≡ true) × (w 859 ≡ true)
+
+abbrev pub Ready : Bool → Wire → Type 0
+Ready c v = (v 1333 ≡ not c) × (v 512 ≡ false) × (v 1123 ≡ true) ×
+  (c ≡ true → (v 1001 ≡ true) × (v 493 ≡ true))
+
+pub prepare : (v w : Wire) (c : Bool) → Dc v w → Shift w →
+  w 1333 ≡ not c → w 512 ≡ false → Ready c w
+prepare v w c d h gate common =
+  let sr = up v w 1123 657 [ 304,657 ] [ 1123,304,657 ] d refl refl refl
+    (h.0,(h.4,refl)) refl refl (grind_qf only h.5) in
+  (gate,common,sr,λ bit.
+    let off : w 214 ≡ false = grind_qf only (steer v w d,gate,bit) in
+    (up v w 1001 657 [ 657 ] [ 1001,493,657 ] d refl refl refl (h.0,refl)
+       refl refl (grind_qf only (h,off)),
+     up v w 493 657 [ 657 ] [ 1001,493,657 ] d refl refl refl (h.0,refl)
+       refl refl (grind_qf only (h,off))))
+
+-- Each bit sent out of the ALU is available to SB. Only the top
+-- connection can be missing. In that case the whole chain is floating.
+pub send : (h : Limits) (caps : Caps) (f : Signals h) (v w : Wire) (c : Bool) →
+  Rated h → Layout h caps → Physics h caps f v w → Edge v w →
+  v 1156 ≡ false → Ready c v → Release w →
+  Ready c w × (w 129 ≡ true) × (w 214 ≡ not c) ×
+  (request four v w 1001 ≡ c) × (w 493 ≡ c)
+send h caps f v w c ok fit law step write old pins =
+  let d : Dc v w = λ i keep. (step i keep).0 in
+  let ctrl = drive v w step pins.0 write old.1 in
+  let gate = ctrl.2 ∙ old.0 in
+  let sr = (step 1123 refl).1.1.1.1.1.1.1.1.0 old.2 (write,refl) (pins.0,refl) in
+  let high : c ≡ true → request four v w 1001 ≡ true = λ bit.
+    grind_qf only (pins,gate,bit,old.3 bit) in
+  let low : c ≡ false → request four v w 1001 ≡ false = λ bit.
+    grind_qf only (pins,gate,bit) in
+  let charge : c ≡ true → (w 1001 ≡ true) × (w 493 ≡ true) = λ bit.
+    let g = eligible four v w 1001 refl (high bit) in
+    let a = force h caps f v w w ok fit law (λ _ _. refl) 1001 in
+    (a 1001 g (inr (inl (refl,grind_qf only pins.3))),
+     a 493 g (inr (inr (inl (refl,grind_qf only pins.3))))) in
+  let zero : c ≡ false → w 493 ≡ false = λ bit.
+    down v w 493 [ 1001,765,558 ] d refl refl
+      (pins.3,(grind_qf only (gate,bit),(sr,refl))) in
+  let one : c ≡ true → w 493 ≡ true = λ bit. (charge bit).1 in
+  ((ctrl.0 ∙ old.0,ctrl.1,sr,charge),ctrl.3,gate,grind_qf only (high,low),grind_qf only (one,zero))
