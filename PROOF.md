@@ -135,6 +135,8 @@ In the [timed replay](RIOT.md) the car crosses **5.540539 seconds after countdow
 
 [WatchTiming](hardware/WatchTiming.antt) uses those same writes to [time a moving watch](hardware/WATCH.md). [WatchEcho](hardware/WatchEcho.antt) shows how to [receive the earlier, running 5.51 after the crossing](hardware/ECHO.md) on synchronized clocks. No qualifying result changes.
 
+[HoleReport](hardware/HoleReport.antt) uses the same finish bound to [locate a circular orbit](hardware/BLACKHOLE.md) where both clocks can meet again. A separate pair of stationary clocks can time the same race using radial pulses.
+
 ## What if RAM fails?
 
 One flipped or stuck RAM bit can leave a car over the line with 5.51 on the clock and no disqualification. After a normal finish, exactly three clock readings are one bit away from 5.51. [The proof and replays](BITFLIPS.md) cover 5.71, 7.51 and 25.51. This is a separate result about a faulty console and says nothing about the disputed record.

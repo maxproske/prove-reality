@@ -129,3 +129,6 @@ at all from a moving vehicle are separate problems.
 
 The timed run actually draws 5.51 while the car is still racing.
 [Here's when that news gets to you](ECHO.md).
+
+To meet the stationary clock twice without firing an engine
+on the driver's watch, [put the Atari near a black hole](BLACKHOLE.md).

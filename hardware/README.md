@@ -28,6 +28,8 @@ of the pupil and compares it with every pair of positions.
 timing and order of the impacts when you drive past the TV.
 [The light delay](ECHO.md) compares reception of two scores
 with the actual crossing write in a timed run.
+[The black hole](BLACKHOLE.md) lets the driver come back
+and compare clocks with the Atari in person.
 
 The generated proofs use pinned local copies of
 [Visual6502](https://github.com/trebonian/visual6502/tree/d8ecc129b34e0eaf320e0400fcf33329475bdb1e)

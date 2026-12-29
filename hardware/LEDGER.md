@@ -21,6 +21,28 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### Where do I park the Atari near a black hole?
+
+[HoleOrbit](HoleOrbit.antt) solves the circular clock equations.
+[HoleLap](HoleLap.antt) rules out an earlier reunion.
+[HoleWell](HoleWell.antt) checks the radial potential and
+[HoleSupport](HoleSupport.antt) the cost of hovering.
+[HoleReport](HoleReport.antt) applies the radius bound and a
+separate [stationary pulse experiment](BLACKHOLE.md) to the
+same crossing and scan.
+
+All 1,097 inputs matched. Inventory SHA-256 was
+`74067e972da5fa32fe1ace838a2469fe5db28c7f2b9906fa4149ff1c6b0cda89`.
+An uncached native run checked 166,296 declarations in 1,124
+modules in 50.94 s. A perturbation of the nominal solar parameter
+survived the initial rounded interval. I added an independent
+product identity and tightened the interval. All 56 controls
+then failed, including a second revolution, nonzero radial
+derivative, wrong sign of the clock shift and removal of the
+logarithmic delay. The restored sources passed. The stock build
+took 715 s, the CPU check 341 s (`all paths accepted`)
+and the screen check 465 s (`screen: proved`).
+
 ### How fast do I have to drive past the Atari?
 
 [WatchLimit](WatchLimit.antt) and [WatchLight](WatchLight.antt)

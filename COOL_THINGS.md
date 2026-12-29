@@ -14,6 +14,7 @@
 - [What if I leave the TV on for a year?](#what-if-i-leave-the-tv-on-for-a-year)
 - [How big a telescope would I need?](#how-big-a-telescope-would-i-need)
 - [How fast do I have to drive past the Atari?](#how-fast-do-i-have-to-drive-past-the-atari)
+- [Where do I park the Atari near a black hole?](#where-do-i-park-the-atari-near-a-black-hole)
 - [Can I get a genuine 5.51 after the finish?](#can-i-get-a-genuine-551-after-the-finish)
 - [How many bits away is 5.51?](#how-many-bits-away-is-551)
 
@@ -259,6 +260,21 @@ glass as I go by, I'm at least **122,218 km away** when I see each flash.
 
 Alternatively, I can just drive towards it. The second flash
 has less distance to cover, so [3,247 km/s will do](hardware/WATCH.md).
+
+## Where do I park the Atari near a black hole?
+
+About **38,903 km from the centre**, assuming I can find one
+of the right mass.
+
+I fly past the TV as the race starts. At the first reunion,
+the Atari's clock says 5.57. Mine says 5.51. We can check
+them against each other right there in the living room.
+
+[The orbit is stable](hardware/BLACKHOLE.md). I'm in free fall.
+The living room has to withstand **4.94 million g**.
+
+I can fix that with a bigger black hole. At one g, the race
+takes most of a year.
 
 ## Can I get a genuine 5.51 after the finish?
 

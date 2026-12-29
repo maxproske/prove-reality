@@ -66,5 +66,6 @@ How much of the rest of reality would I have to prove?
 - [x] [How fast do I have to drive past the Atari](hardware/WATCH.md) for 5.57 seconds in the living room to take 5.51 seconds on my watch?
 - [x] Can I fly fast enough to see the [score drawn backwards](hardware/WATCH.md#can-you-watch-it-backwards)?
 - [x] How far away do I have to sit to [receive a genuine 5.51 after the car crosses the line](hardware/ECHO.md)?
-- [ ] Work out where to put the Atari relative to a black hole.
+- [x] Work out [where to put the Atari relative to a black hole](hardware/BLACKHOLE.md).
+- [x] Can we [keep both clocks stationary](hardware/BLACKHOLE.md#can-i-just-sit-still) and time the result with pulses of light?
 - [ ] Figure out what to do about the fact that it still says 5.57 on the TV.
