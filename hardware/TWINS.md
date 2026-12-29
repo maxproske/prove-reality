@@ -128,3 +128,29 @@ stopping point to tick 10,290,865. It takes 2,581,283 instructions,
 8,225,981 active clocks and 2,064,884 waits. These are observations
 on one pair of digital histories. The RAM is a software array.
 [A separate model](CELL.md) asks what could change that one cell.
+
+## How much wider does the photograph need to be?
+
+Hold the left edge fixed at visible column 15 and keep the same
+eight scanlines. The clock ends at visible column 54. Extend
+the crop to the right one column at a time.
+
+| Width | Differences on picture 504 | Differences on picture 505 |
+| ---: | ---: | ---: |
+| 40 | 0 | 0 |
+| 64 | 0 | 0 |
+| 65 | 6 | 6 |
+| 72 | 39 | 39 |
+
+**One well-chosen sample is enough.** On either picture, take
+visible column 79 on line 111, counting both coordinates from
+zero. The intact board has a nonzero colour code and the other
+has zero. That sample belongs to the indicator outside the
+clock. [The comparison](replay/twins.py) checks both simulators
+at all 576 positions in this wider strip on both pictures,
+including the visibility flags in the reference.
+
+The 65-column boundary is measured on these two recordings.
+Other tapes, alignments and faults could put the first difference
+somewhere else. The [synthetic tests](replay/test_twins.py)
+move differences while preserving their total count.

@@ -380,6 +380,11 @@ pictures the two boards agree at every one of the 640 samples
 in the clocks. [Even a perfect reader](hardware/TWINS.md) has
 to guess which first player has finished from that first crop.
 
+I tried widening the photograph to the right. At 64 columns
+I'm still guessing. At [column 65](hardware/TWINS.md#how-much-wider-does-the-photograph-need-to-be)
+I can tell from one sample. I finally photographed part of
+the gear display.
+
 ## Can I win by playing one nanosecond backwards?
 
 Put 150 femtocoulombs into the [memory cell](hardware/CELL.md)

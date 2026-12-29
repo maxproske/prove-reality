@@ -27,6 +27,25 @@ def read(directory):
     return data, rows
 
 
+def extended(picture, a, b, left, right):
+    """How many columns does it take to tell these recordings apart?"""
+    changed = []
+    for x in range(72):
+        for y in range(8):
+            i = SCORE + y * WIDTH + x
+            for data, ref in ((a, left), (b, right)):
+                if not ref[i] & 1 or data[i] != ref[i] >> 1:
+                    raise ValueError(f"indicator mismatch at {picture}, offset {x}, row {y}")
+            if a[i] != b[i]:
+                changed.append((x, y))
+    if len(changed) != 39 or changed[0] != (64, 1) or sum(x == 64 for x, _ in changed) != 6:
+        raise ValueError(f"unexpected first distinguishing column at {picture}")
+    sample = SCORE + WIDTH + 64
+    if a[sample] == 0 or b[sample] != 0:
+        raise ValueError(f"wrong polarity at {picture}")
+    print(f"{picture}: first 64 columns match, column 65 differs on six rows")
+
+
 def compare(intact, upset):
     if (intact / "keys").read_bytes() != (upset / "keys").read_bytes():
         raise ValueError("different controls")
@@ -40,9 +59,11 @@ def compare(intact, upset):
     for n, (old, new) in enumerate(zip(normal, broken)):
         p = 176 + n
         k = FIRST_FRAME + n * PERIOD
-        delta = changes(a[k:k+PERIOD], b[k:k+PERIOD])
+        first, second = a[k:k+PERIOD], b[k:k+PERIOD]
+        delta = changes(first, second)
         path = f"frames/{p:03d}.bin"
-        ref = changes((intact / path).read_bytes(), (upset / path).read_bytes())
+        left, right = (intact / path).read_bytes(), (upset / path).read_bytes()
+        ref = changes(left, right)
         if ref != delta:
             raise ValueError(f"changed locations differ across simulators at {p}")
         if delta:
@@ -58,7 +79,10 @@ def compare(intact, upset):
                 raise ValueError(f"unexpected difference count at {p}")
             if old[5:12:2] != ["055110", "0", "24424", "0"] or new[5:12:2] != ["055110", "1", "24936", "0"]:
                 raise ValueError(f"missing running/stopped pair at {p}")
+            if old[13] != ("054776" if p == 504 else "055110"):
+                raise ValueError(f"wrong second clock at {p}")
             print(f"{p}: both clocks match, {len(delta)} differences elsewhere")
+            extended(p, first, second, left, right)
     if affected != list(range(296, 509)) or total != 69264:
         raise ValueError("unexpected picture changes")
     print(f"{len(affected)} changed frames, {total} different samples, {sum(relevant.values())} in scores")
