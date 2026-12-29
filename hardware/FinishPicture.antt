@@ -1,0 +1,122 @@
+-- A qualifying number has one uninterrupted crossing in the actual
+-- instruction run. Conversely every clean recorded car at a reload
+-- has its own qualifying number, from that same crossing.
+from RattleGenerated.Prelude use
+  ℕ, List, Some, true, refl, inl, inr, ◌≡◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.engine.types use net-Net
+from Rattle.driver.specs use Exact, certify
+from Rattle.dragster.specs.Bound use time
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.crate.proofs.Continuous use Machine
+from Rattle.dragster.crate.proofs.Processor use Pads, pin
+from Rattle.dragster.crate.proofs.SocketBus use Ram, memory, samples
+from Rattle.dragster.crate.proofs.BoardNet use cut
+from Rattle.dragster.crate.proofs.ColdRun use running, registers
+from Rattle.dragster.crate.proofs.StartupMatch use initial as cold-state
+from Rattle.dragster.crate.proofs.ReleaseHistory use start, waits, index, screen-at, vector-at
+from Rattle.dragster.crate.proofs.InputStep use sampled
+from Rattle.dragster.crate.proofs.TimerWrites use reload
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.BoardSocket use Board
+from Rattle.dragster.crate.proofs.KeeperAcquire use Acquisition
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold, phase
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.Calibration use display
+from Rattle.dragster.crate.proofs.VoltageSignal use voltage
+from Rattle.dragster.crate.proofs.Filter use output
+from Rattle.dragster.crate.proofs.ReceiverTrim use gain, noise
+from Rattle.dragster.crate.proofs.RaceResult use lane, qualifies
+from Rattle.dragster.crate.proofs.ScreenIdentity use event
+from Rattle.dragster.crate.proofs.ScreenLane use Both, Only
+from Rattle.dragster.crate.proofs.ScreenTest use actual, select
+from Rattle.dragster.crate.proofs.FinishTurn use Finished
+from Rattle.dragster.crate.proofs.FinishVisits use Evidence, program, stamp
+from Rattle.dragster.crate.proofs.FinishHistory use History, Run, trace
+from Rattle.dragster.crate.proofs.FinishLaw use Cartridge, Race
+from Rattle.dragster.crate.proofs.FinishScreen use Screens, every as earlier
+from Rattle.dragster.crate.proofs.CpuBoard use television, processor, mounted
+
+abbrev pub Identified : (ℕ → ℕ) → (ℕ → ℕ) → Stream → Pads → Ram → ℕ → ℕ → ℕ → ℕ → Type 0
+Identified pc at s p m q t x v =
+  let f = car (memory p m t) x in
+  (x < 2) × (lane p m q ≡ x) × Only p m q t x × Finished f × (0 < f.off) ×
+  (display s q ≡ Some v) × (qualifies p m q t ≡ true) ×
+  (v ≡ time f / 100) × (557 ≤ v) × Evidence pc at p m t x f
+
+abbrev pub Pictures : (ℕ → ℕ) → (ℕ → ℕ) → Stream → Pads → Ram → Type 0
+Pictures pc at s p m =
+  ((q t v : ℕ) → display s q ≡ Some v → qualifies p m q t ≡ true →
+    Identified pc at s p m q t (lane p m q) v) ×
+  ((t x : ℕ) → reload (pin p t) ≡ true → x < 2 →
+    let f = car (memory p m t) x in Finished f →
+    (q : ℕ) × Identified pc at s p m q t x (time f / 100))
+
+pub pictures : (pc at : ℕ → ℕ) (s : Stream) (p : Pads) (m : Ram) →
+  History pc at p m → Both s p m → Pictures pc at s p m
+pictures pc at s p m old rows =
+  (λ q t v seen valid.
+    let h = actual s p m rows q t v seen valid in
+    let x = lane p m q in let f = car (memory p m t) x in
+    let done : Finished f = (h.1,h.2,h.4.0) in
+    (h.0,refl,h.3,done,h.4.1,seen,valid,h.4.2,h.4.3,
+     old t h.3.1.1 x h.0 done),
+   λ t x hit small done.
+    let h = rows.1 t x hit small done.0 done.1 in
+    let q = event h.0 h.1 in let ok = select p m q t x h.4.0.0 done.0 done.1 in
+    elim h.4.1 [
+      inl blank ↦ absurd (blank.3 done.2)
+    | inr number ↦
+        (q,(small,ok.1,h.4.0,done,number.1.1,number.0,ok.0,number.1.2,number.1.3,
+           old t hit x small done)) ])
+
+abbrev pub Channels : (ℕ → ℕ) → (ℕ → ℕ) → Pads → Pads → Ram → Type 0
+Channels pc at beam p m =
+  let a = voltage beam in
+  Pictures pc at a p m ×
+  ((e : Pads) → Pictures pc at (output a (gain e) (noise e)) p m)
+
+abbrev pub Conclusion : List ℕ → Machine → Pads → Pads → ℕ → Type 0
+Conclusion rom initial tv die delay =
+  Race initial tv die delay × Screens initial tv die delay × Run rom initial tv die delay Channels
+
+pub combine : (pc at : ℕ → ℕ) (beam p : Pads) (m : Ram) →
+  let a = voltage beam in History pc at p m → Both a p m →
+  ((e : Pads) → Both (output a (gain e) (noise e)) p m) → Channels pc at beam p m
+combine pc at beam p m old plain filtered =
+  let a = voltage beam in
+  (pictures pc at a p m old plain,
+    λ e. pictures pc at (output a (gain e) (noise e)) p m old (filtered e))
+
+assemble : (rom : List ℕ) (initial : Machine) (tv die : Pads) (delay : ℕ) →
+  Run rom initial tv die delay (λ pc at _. History pc at) →
+  Screens initial tv die delay → Run rom initial tv die delay Channels
+assemble rom initial tv die delay old screens =
+  let r = threshold tv + delay in let k = phase tv in let b = cut tv k in
+  let p = cut die k in let c = cut (sampled die r) k in
+  let t = start b p delay in let n = index b t in let beam = screen-at b n in
+  let raw = running (vector-at b p n) in let cpu = running (vector-at b c n) in
+  let d = cold-state initial (waits b t) beam in
+  let keys = samples cpu in let reset = registers (cpu 5) in
+  combine (program rom keys reset d) (stamp rom keys reset d) beam raw d.ram
+    old screens.0 (λ e. (screens.2 e).0)
+
+pub every : (rom : List ℕ) (net : net-Net) (ts : List ℕ) →
+  Cartridge rom → Exact net ts →
+  (initial : Machine) (tv die : Pads) (delay : ℕ) →
+  let r = threshold tv + delay in
+  Chip tv → Board rom tv die r → Acquisition die r → Conclusion rom initial tv die delay
+every rom net ts h proof initial tv die delay chip board law =
+  let plain = earlier rom net ts h proof initial tv die delay chip board law in
+  let old = trace rom h (certify net ts proof) initial tv die delay chip board law in
+  (plain.0,plain.1,assemble rom initial tv die delay old plain.1)
+
+pub checked : (rom : List ℕ) (net : net-Net) (ts : List ℕ) →
+  Cartridge rom → Exact net ts →
+  (initial : Machine) (b x : Pads) (delay : ℕ) →
+  let tv = television rom b x delay in let die = processor rom b x delay in
+  let r = threshold tv + delay in
+  Chip tv × Board rom tv die r × Acquisition die r × Conclusion rom initial tv die delay
+checked rom net ts h proof initial b x delay =
+  let tv = television rom b x delay in let die = processor rom b x delay in
+  let a = mounted rom b x delay in
+  (a.0,a.1,a.2,every rom net ts h proof initial tv die delay a.0 a.1 a.2)

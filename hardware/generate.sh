@@ -68,6 +68,7 @@ modules+=(CpuTrialLaw CpuTrialPrefix CpuTrusted CpuUnmask CpuWarmHigh CpuWarmLow
 modules+=(CpuWindow DataBoundary DataClock DataFeed DataGate DataInput)
 modules+=(DataLive DataOrder DataPins DataRows DataSocket FinishLaw)
 modules+=(FinishScreen ScreenAgreement ScreenIdentity ScreenLane ScreenRows ScreenSignal ScreenTest)
+modules+=(FinishHistory FinishPicture FinishStep FinishTrace FinishTurn FinishVisits)
 modules+=(HighCold HighWarm IdbDriver IdbEdge IdbGate IdbLow)
 modules+=(IdbMachine IdbRun IdbSeed IdbStages IdbTiming IdbTransfer)
 modules+=(LowProbe LowQuiet ReadyClock ReadyFirst ReadySampler RunFlags)

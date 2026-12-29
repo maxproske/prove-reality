@@ -21,7 +21,7 @@ from Rattle.dragster.crate.proofs.KeeperAcquire use Acquisition, recover
 from Rattle.dragster.crate.proofs.OscillatorPhase use threshold, phase, joint
 from Rattle.dragster.crate.proofs.ReleaseClock use effective
 from Rattle.dragster.crate.proofs.ReleaseHistory use start, index, waits, vector-at, screen-at
-from Rattle.dragster.crate.proofs.ReleaseScreen use receiver
+from Rattle.dragster.crate.proofs.ReleaseScreen use receiver, ReportFor
 from Rattle.dragster.crate.proofs.OneClock use channels
 from Rattle.dragster.crate.proofs.InputPower use power
 from Rattle.dragster.crate.proofs.InputStep use sampled, preserve
@@ -39,6 +39,27 @@ abbrev pub Channel : Machine → Pads → Pads → ℕ → Stream → Stream →
 Channel initial tv p t g z =
   Picture initial tv p t (output (voltage (screen-at tv (index tv t))) g z)
 
+-- Align the instruction catalogue and the raw histories before
+-- asking about any row, reload, or decoded value.
+pub aligned : (rom : List ℕ) → Cartridge rom → Certified →
+  (initial : Machine) (tv die : Pads) (delay : ℕ) →
+  let r = threshold tv + delay in let k = phase tv in let b = cut tv k in let p = cut die k in
+  let c = cut (sampled die r) k in let t = start b p delay in let n = index b t in
+  Chip tv → Board rom tv die r → Acquisition die r →
+  (g z : Stream) → ((a : Pads) → Signal a g z) →
+  Chip b × ReportFor rom initial b g z n (waits b t) (vector-at b c n)
+aligned rom h proof initial tv die delay chip board law g z allowed =
+  let r = threshold tv + delay in let q = sampled die r in let eq = preserve die r in
+  let card = subst (λ m. Contacts rom q (m + 42)) (sym (timing die q r eq))
+    (memory rom die q (effective die r + 42) eq board.3) in
+  let a = joint rom tv q delay board.0 (wiring tv die q eq board.1) (pulse die q r eq board.2)
+    (power die r (recover die r law)) card chip in
+  let k = phase tv in let b = cut tv k in let p = cut die k in let c = cut q k in
+  let report = channels rom h.5 h.1 h.2 (h.3,h.4) h.6 h.7 h.8 initial c b delay g z
+    a.0 a.1 a.2 a.3 a.4 proof a.5 allowed in
+  (a.5,subst (λ t. ReportFor rom initial b g z (index b t) (waits b t) (vector-at b c (index b t)))
+    (recognized-at b p c delay (suffix die q k eq)) report)
+
 pub measured : (rom : List ℕ) → Cartridge rom → Certified →
   (initial : Machine) (tv die : Pads) (delay : ℕ) →
   let r = threshold tv + delay in let k = phase tv in let b = cut tv k in let p = cut die k in
@@ -46,22 +67,16 @@ pub measured : (rom : List ℕ) → Cartridge rom → Certified →
   (g z : Stream) → ((a : Pads) → Signal a g z) → Channel initial b p (start b p delay) g z
 measured rom h proof initial tv die delay chip board law g z allowed =
   let r = threshold tv + delay in let q = sampled die r in let eq = preserve die r in
-  let card = subst (λ m. Contacts rom q (m + 42)) (sym (timing die q r eq))
-    (memory rom die q (effective die r + 42) eq board.3) in
-  let a = joint rom tv q delay board.0 (wiring tv die q eq board.1) (pulse die q r eq board.2)
-    (power die r (recover die r law)) card chip in
   let k = phase tv in let b = cut tv k in let p = cut die k in let c = cut q k in
-  let t = start b c delay in let n = index b t in let extra = waits b t in
+  let t = start b p delay in let n = index b t in let extra = waits b t in
   let beam = screen-at b n in let v = vector-at b c n in let cpu = running v in
   let m = (cold-state initial extra beam).ram in
-  let report = channels rom h.5 h.1 h.2 (h.3,h.4) h.6 h.7 h.8 initial c b delay g z
-    a.0 a.1 a.2 a.3 a.4 proof a.5 allowed in
-  let full = receiver rom initial b g z n extra v a.5 report in
+  let a = aligned rom h proof initial tv die delay chip board law g z allowed in
+  let full = receiver rom initial b g z n extra v a.0 a.1 in
   let rows = extract beam cpu g z m (elapsed (startup-waits extra) 67 + 13) full in
   let both = suffix die q k eq in let raw = running (vector-at b p n) in
   let same = reverse raw cpu (observed b p c n both) in
-  subst (λ t. Channel initial b p t g z) (recognized-at b p c delay both)
-    (transfer (output (voltage beam) g z) cpu raw m same rows)
+  transfer (output (voltage beam) g z) cpu raw m same rows
 
 pub direct : (rom : List ℕ) → Cartridge rom → Certified →
   (initial : Machine) (tv die : Pads) (delay : ℕ) →

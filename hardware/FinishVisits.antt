@@ -1,0 +1,123 @@
+-- Use the RAM reconstructed from the unmodified CPU writes at each
+-- picture boundary. The sampled CPU supplies the instruction times.
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+  ℕ, List, inl, inr, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌, ◌+◌, ◌*◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.types use frame-Game as Game, frame-Car as Car
+from Rattle.dragster.specs.Bound use TOP, DRAWN, vector, Wired, time
+from Rattle.dragster.specs.Frame use frame, view, mine, car
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.SocketBus use Ram, memory
+from Rattle.dragster.crate.proofs.Bound use slow
+from Rattle.dragster.crate.proofs.FrameCuts use section
+from Rattle.dragster.crate.proofs.VerticalSync use times
+from Rattle.dragster.crate.proofs.StripPins use strict
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.ColdRun use Airing, AtReload, running
+from Rattle.dragster.crate.proofs.InputObservations use Visible, ram-at
+from Rattle.dragster.crate.proofs.FinishLaw use Cartridge
+from Rattle.dragster.crate.proofs.FinishTrace use Chain, Origin, past, unique
+from Rattle.dragster.crate.proofs.FinishTurn use Finished, Same, clock
+
+abbrev pub program : List ℕ → Inputs → Cpu → Machine → ℕ → ℕ
+program rom keys c d i = (run Machine (bus rom keys) i c d).0.pc
+
+abbrev pub stamp : List ℕ → Inputs → Cpu → Machine → ℕ → ℕ
+stamp rom keys c d i = (run Machine (bus rom keys) i c d).1.beam.now
+
+abbrev pub snapshot : Pads → Ram → (ℕ → ℕ) → ℕ → Game
+snapshot p m at i = view (memory p m (at i))
+
+pub rows : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (v b p : Pads) (gain noise : Stream) →
+  let pc = program rom keys c d in let g = snapshot p d.ram (stamp rom keys c d) in
+  Cartridge rom → c.pc ≡ vector rom → Wired c →
+  Airing rom keys c d v b gain noise → Visible (running v) p →
+  Chain pc g
+rows rom keys c d v b p gain noise h reset wired air visible =
+  let r = λ (i : ℕ). run Machine (bus rom keys) i c d in
+  let pc = program rom keys c d in let at = stamp rom keys c d in let g = snapshot p d.ram at in
+  let val : (i : ℕ) → pc i ≡ TOP → view (r i).1.ram ≡ g i =
+    λ i top. ap view (air.8 i (omega only (air.2 i top)) ∙
+      ram-at (running v) p visible d.ram (at i)) in
+  (air.0,sym (val 1183 air.0) ∙ air.1,air.2,λ j k adjacent.
+    let portion = section rom keys c d h.2 h.1 h.8.0.2 reset wired
+      j k adjacent.0 adjacent.1 adjacent.2 in
+    let move = portion.5 adjacent.3 in
+    (move.0,sym (val k adjacent.2) ∙ move.1 ∙ ap (λ u. frame u move.0) (val j adjacent.1)))
+
+-- An instruction range drawing one picture and its last physical
+-- clock. These conditions uniquely select the picture for this reload.
+abbrev pub Draw : (ℕ → ℕ) → (ℕ → ℕ) → ℕ → ℕ → ℕ → Type 0
+Draw pc at t j n =
+  (j < n) × (pc j ≡ TOP) × (pc n ≡ DRAWN) × (at n ≡ t) ×
+  ((i : ℕ) → i ≤ n → pc i ≡ TOP → i ≤ j)
+
+abbrev pub Increasing : (ℕ → ℕ) → Type 0
+Increasing at = (i j : ℕ) → i < j → at i < at j
+
+pub same-draw : (pc at : ℕ → ℕ) (t j n k u : ℕ) →
+  Increasing at → Draw pc at t j n → Draw pc at t k u → (j ≡ k) × (n ≡ u)
+same-draw pc at t j n k u inc a b =
+  let eq : n ≡ u =
+    let cases : (n < u) ⊎ (u < n) ⊎ (n ≡ u) = omega in
+    elim cases [
+      inl lt ↦ absurd (omega only (inc n u lt,a.3,b.3))
+    | inr (inl gt) ↦ absurd (omega only (inc u n gt,a.3,b.3))
+    | inr (inr same) ↦ same ] in
+  (omega only (a.4 k (omega only (eq,b.0)) b.1,b.4 j (omega only (eq,a.0)) a.1),eq)
+
+pub select : (m : Ram) (x : ℕ) → x < 2 → mine (view m) x ≡ car m x
+select m x small =
+  let cases : (x ≡ 0) ⊎ (x ≡ 1) = omega only small in
+  elim cases [
+    inl a ↦ grind_qf only a
+  | inr b ↦ grind_qf only b ]
+
+-- x and f are selected from the physical RAM at the timer write.
+-- The two strict inequalities are in bus clocks, not picture counts.
+abbrev pub Evidence : (ℕ → ℕ) → (ℕ → ℕ) → Pads → Ram → ℕ → ℕ → Car → Type 0
+Evidence pc at p m t x f =
+  let g = snapshot p m at in
+  (j : ℕ) × (n : ℕ) × Draw pc at t j n × (mine (g j) x ≡ f) ×
+  (a : Origin pc g x j) ×
+  ((b : Origin pc g x j) → (a.0 ≡ b.0) × (a.1 ≡ b.1)) ×
+  (at a.0 < at a.1) × (at a.1 < t) × Same (mine (g a.1) x) f ×
+  (time f ≡ time (mine (g a.0) x) + 334) ×
+  ((u : ℕ) × (time f ≡ 334 * u) × (167 ≤ u)) ×
+  Chain pc g × Increasing at ×
+  ((k u : ℕ) → Draw pc at t k u → (j ≡ k) × (n ≡ u))
+
+pub history : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (v b p : Pads) (gain noise : Stream) →
+  Cartridge rom → Airing rom keys c d v b gain noise → Visible (running v) p →
+  (t : ℕ) → AtReload rom keys c d v b gain noise t →
+  (x : ℕ) → x < 2 → let f = car (memory p d.ram t) x in Finished f →
+  Evidence (program rom keys c d) (stamp rom keys c d) p d.ram t x f
+history rom keys c d v b p gain noise h air visible t found x small win =
+  let pc = program rom keys c d in let at = stamp rom keys c d in
+  let g = snapshot p d.ram at in let f = car (memory p d.ram t) x in
+  let picture = found.1 in let j = picture.4 in let n = picture.5 in
+  let chain = rows rom keys c d v b p gain noise h picture.0 picture.1 air visible in
+  let inc = strict rom keys c d (times rom keys c d h.5 picture.0 picture.1) in
+  let lt : j < n = grind_qf only (picture.6,picture.8,picture.9) in
+  let draw : Draw pc at t j n =
+    (lt,picture.8,picture.9,found.3,λ i le top. picture.10 i (omega only (le,picture.7)) top) in
+  let match-ram = sym (ap view (air.8 j (omega only (air.2 j picture.8)) ∙
+        ram-at (running v) p visible d.ram (at j))) ∙ sym found.5 ∙
+        ap view (found.4 ∙ ram-at (running v) p visible d.ram t) in
+  let car-at : mine (g j) x ≡ f =
+    ap (λ u. mine u x) match-ram ∙ select (memory p d.ram t) x small in
+  let old = past pc g (slow h.2) chain (suc j) j (omega) picture.8 in
+  let a = old.1 x small (subst Finished (sym car-at) win) in
+  let b-car = mine (g a.1) x in
+  let stable = subst (Same b-car) car-at (a.4 a.1 (omega) a.2 a.3.0.2).1 in
+  let same = sym (clock b-car f stable) in let last = a.3.5.9 in
+  (j,n,draw,car-at,a,unique pc g x j a,inc a.0 a.1 a.3.0.0,
+   omega only (inc a.1 n (omega only (a.2,lt)),found.3),
+   stable,same ∙ last.3,(last.0 + 1,same ∙ last.4,last.5),
+   chain,inc,λ k u. same-draw pc at t j n k u inc draw)

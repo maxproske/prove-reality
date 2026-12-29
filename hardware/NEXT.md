@@ -63,14 +63,14 @@ without establishing that a real chip can take that path.
    where those samples fall in the decoder's sync and contrast
    margins, or extend the decoder for the missing signals.
 
-## A stronger question about the same race
+## Audit the crossing
 
-[FinishScreen](FinishScreen.antt) identifies the same lane and reload
-in the direct and filtered pictures. A separate extension could trace
-the result back through consecutive visits to the picture loop, locate
-the exact turn that crossed the line and show that the timer and
-distance stayed fixed up to the displayed result. The current bound
-does not depend on that extension or on a recorded run.
+[FinishPicture](FinishPicture.antt) now locates the crossing between
+consecutive visits to the picture loop. Try to make two crossings
+explain one result, or interrupt the preserved time and distance
+with a reset. The proof compares loop visits. A finer question is
+which individual bus write in that turn first took the distance over
+the line and when its last clock byte reached RAM.
 
 ## Accepting a change
 

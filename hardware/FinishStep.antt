@@ -1,0 +1,158 @@
+-- Undo one picture of a clean, numeric finish. Reset, Select and
+-- countdown expiry cannot supply it. Exactly one of two things
+-- happened to this lane. Its result stayed put or it just crossed.
+from RattleGenerated.Prelude use
+  ℕ, refl, inl, inr, eqb, leb, ◌≡◌, ◌-◌, ◌<◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.types use frame-Car as Car, frame-Input as Input, frame-Game as Game
+from Rattle.dragster.specs.Frame use
+  active, counted, frame, mine, next_game, played, reset, resets, selected, stick, ticked,
+  before, zeroed
+from Rattle.dragster.crate.proofs.Car use drove, drove-out
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.crate.proofs.Kept use Kept, selected-shape, phase
+from Rattle.dragster.crate.proofs.Race use Fair
+from Rattle.dragster.crate.proofs.FinishTurn use
+  Finished, Same, Cross, identity, parked, distance, played as timed
+
+abbrev pub Turn : Game → Input → ℕ → ℕ → Car → Type 0
+Turn g i j x b =
+  let a = mine g x in
+  (b ≡ a) ⊎ ((x ≡ j) × (g.idle < 128) ×
+    (b ≡ drove g.wait g.game g.count g.chance i (stick i j) a))
+
+pub one : (g : Game) (i : Input) (j x : ℕ) → j < 2 → x < 2 →
+  Turn g i j x (mine (played g i j) x)
+one g i j x lane small =
+  elim (either (leb 128 g.idle)) [
+    inl asleep ↦ inl (grind_qf only asleep)
+  | inr awake ↦
+      let same : (x ≡ j) ⊎ ((x ≡ 0) × (j ≡ 1)) ⊎ ((x ≡ 1) × (j ≡ 0)) =
+        omega only (lane,small) in
+      elim same [
+        inl active ↦ inr (active,grind_qf only awake,grind_qf only (awake,active))
+      | inr (inl l) ↦ inl (grind_qf only (awake,l.0,l.1))
+      | inr (inr r) ↦ inl (grind_qf only (awake,r.0,r.1)) ] ]
+
+pub fair : (g : Game) (x : ℕ) → Kept g → x < 2 →
+  Fair g.wait g.idle (phase x g.count) (mine g x)
+fair g x k small =
+  let cases : (x ≡ 0) ⊎ (x ≡ 1) = omega only small in
+  let P = λ (j : ℕ). Fair g.wait g.idle (phase j g.count) (mine g j) in
+  elim cases [
+    inl zero ↦ subst P (sym zero) k.1.6
+  | inr one ↦ subst P (sym one) k.1.7 ]
+
+pub clean : (g : Game) (i : Input) (j x : ℕ) (b : Car) →
+  Turn g i j x b → b.out ≡ 0 → (mine g x).out ≡ 0
+clean g i j x b t h = elim t [
+    inl same ↦ sym (ap (λ a. a.out) same) ∙ h
+  | inr step ↦ drove-out g.wait g.game g.count g.chance i (stick i j) (mine g x)
+      (sym (ap (λ a. a.out) step.2) ∙ h) ]
+
+pub still : (g : Game) (i : Input) (j x : ℕ) (b : Car) →
+  Turn g i j x b → (mine g x).speed ≡ 0 → b.far ≡ (mine g x).far
+still g i j x b t stop = elim t [
+    inl same ↦ ap (λ a. a.far) same
+  | inr step ↦
+      let c = mine g x in let rest : (before g.wait c).far ≡ c.far = grind_qf only stop in
+      ap (λ a. a.far) step.2 ∙ distance g.wait g.game g.count g.chance i (stick i j) c ∙ rest ]
+
+pub blank : (g : Game) (i : Input) (j x : ℕ) (b : Car) →
+  Turn g i j x b → 0 < (mine g x).off → (mine g x).high ≡ 0xAA → Finished b → ⊥
+blank g i j x b t off aa finish =
+  let bad : b.high ≡ 0xAA = elim t [
+    inl same ↦ ap (λ a. a.high) same ∙ aa
+  | inr step ↦ ap (λ a. a.high)
+      (step.2 ∙ parked g.wait g.game g.count g.chance i (stick i j) (mine g x) off) ∙ aa ] in
+  omega only (bad,finish.2.0.0)
+
+-- Selecting a different game parks both cars with blank clocks.
+-- While waiting, a clean car has zero speed and has not moved.
+waiting : (g h : Game) (i : Input) (j x : ℕ) (b : Car) →
+  Kept g → x < 2 → 0 < g.wait → Turn h i j x b →
+  (mine h x).out ≡ (mine g x).out → (mine h x).speed ≡ (mine g x).speed →
+  (mine h x).far ≡ (mine g x).far → Finished b → ⊥
+waiting g h i j x b kept small wait t out speed far finish =
+  let ready = ((fair g x kept small).1 (sym out ∙ clean h i j x b t finish.0)).0 wait in
+  let same = still h i j x b t (speed ∙ ready.2) in
+  omega only (same,ready.3,far,finish.1)
+
+abbrev pub Cause : Game → ℕ → Car → Type 0
+Cause g x b =
+  let a = mine g x in
+  (Finished a × Same a b) ⊎
+  ((x ≡ active g) × (g.wait ≡ 0) × (g.idle < 128) × Cross a b)
+
+-- Ticking the frame counter cannot wake a sleeping game.
+awake : (g : Game) → Kept g → (ticked g).idle < 128 → g.idle < 128
+awake g k low = grind_qf only (k.1.4,low)
+
+running : (g : Game) (i : Input) (hold x : ℕ) (b : Car) →
+  let h = record (ticked g) { hold = hold } in
+  Kept g → x < 2 → g.wait ≡ 0 → Turn h i (active g) x b → Finished b → Cause g x b
+running g i hold x b k small wait t finish =
+  let a = mine g x in let h = record (ticked g) { hold = hold } in
+  let p = phase x g.count in
+  elim t [
+    inl same ↦ inl (subst Finished same finish,subst (Same a) (sym same) (identity a))
+  | inr step ↦
+      let f = λ (w : ℕ). drove w h.game h.count h.chance i (stick i (active g)) a in
+      let eq : b ≡ f 0 = step.2 ∙ ap f wait in
+      let live = awake g k step.1 in
+      let old = subst (λ w. Fair w g.idle p a) wait (fair g x k small) in
+      elim (timed h.game h.count h.chance i (stick i (active g)) g.idle p a old live
+        (subst Finished eq finish)) [
+        inl same ↦ inl (same.0,subst (Same a) (sym eq) same.1)
+      | inr leap ↦ inr (step.0,wait,live,subst (Cross a) (sym eq) leap) ] ]
+
+countdown : (g : Game) (i : Input) (hold x : ℕ) (b : Car) →
+  let h = record (ticked g) { hold = hold } in
+  Kept g → x < 2 → Turn (counted h) i (active g) x b → Finished b → Cause g x b
+countdown g i hold x b kept small t finish =
+  let h = record (ticked g) { hold = hold } in
+  let T = λ (z : Game). Turn z i (active g) x b in
+  elim (either (eqb g.wait 0)) [
+    inl go ↦
+      let eq : counted h ≡ h = grind_qf only go in
+      running g i hold x b kept small (grind_qf only go) (subst T eq t) finish
+  | inr wait ↦
+      let paused : 0 < g.wait = grind_qf only wait in
+      elim (either (eqb g.wait 1)) [
+        inl last ↦
+          let v = record h { wait = 0; one = zeroed g.one; two = zeroed g.two } in
+          let eq : counted h ≡ v = grind_qf only (wait,last) in
+          absurd (waiting g v i (active g) x b kept small paused (subst T eq t)
+                    grind_qf grind_qf grind_qf finish)
+      | inr more ↦
+          let v = record h { wait = g.wait - 1 } in
+          let eq : counted h ≡ v = grind_qf only (wait,more) in
+          absurd (waiting g v i (active g) x b kept small paused (subst T eq t)
+                    refl refl refl finish) ] ]
+
+parks : (g : Game) (x : ℕ) →
+  let c = mine (counted (next_game g)) x in (0 < c.off) × (c.high ≡ 0xAA)
+parks g x = (grind_qf,grind_qf)
+
+pub step : (g : Game) (i : Input) (x : ℕ) → Kept g → x < 2 →
+  let b = mine (frame g i) x in Finished b → Cause g x b
+step g i x kept small finish =
+  let b = mine (frame g i) x in let j = active g in
+  elim (either (resets g i j)) [
+    inl key ↦
+      let eq : frame g i ≡ reset (ticked g) = grind_qf only (key,kept.1.2) in
+      let short : b.far ≡ 0 = grind_qf only eq in
+      absurd (omega only (short,finish.1))
+  | inr go ↦
+      let s = selected (ticked g) i in
+      let eq : frame g i ≡ played (counted s) i j = grind_qf only go in
+      let T = λ (h : Game). Turn (counted h) i j x b in
+      let turn : T s = subst (Turn (counted s) i j x) (sym (ap (λ h. mine h x) eq))
+        (one (counted s) i j x omega small) in
+      elim (selected-shape (ticked g) i) [
+        inl fresh ↦
+          let h = next_game (ticked g) in
+          let result = subst T fresh turn in
+          let parked = parks (ticked g) x in
+          absurd (blank (counted h) i j x b result parked.0 parked.1 finish)
+      | inr same ↦ countdown g i same.0 x b kept small (subst T same.1 turn) finish ] ]

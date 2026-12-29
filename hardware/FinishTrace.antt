@@ -1,0 +1,123 @@
+-- Work backwards over consecutive TOP visits of this very machine.
+-- An infinite future wait never needs a successor picture.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, refl, inl, inr, ◌≡◌, ◌≢◌, ◌-◌, ◌<◌, ◌≤◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.types use frame-Game as Game, frame-Input as Input
+from Rattle.dragster.specs.Bound use TOP
+from Rattle.dragster.specs.Frame use frame, mine, active, power_on
+from Rattle.dragster.crate.proofs.Kept use Kept, Slow, kept-start, kept-frame
+from Rattle.dragster.crate.proofs.Provenance use last
+from Rattle.dragster.crate.proofs.FinishTurn use Finished, Same, Cross, identity, join
+from Rattle.dragster.crate.proofs.FinishStep use Cause, step
+
+abbrev pub Adjacent : (ℕ → ℕ) → ℕ → ℕ → Type 0
+Adjacent pc j k =
+  (j < k) × (pc j ≡ TOP) × (pc k ≡ TOP) ×
+  ((i : ℕ) → j < i → i < k → pc i ≢ TOP)
+
+abbrev pub Chain : (ℕ → ℕ) → (ℕ → Game) → Type 0
+Chain pc g =
+  (pc 1183 ≡ TOP) × (g 1183 ≡ power_on) ×
+  ((i : ℕ) → pc i ≡ TOP → 1183 ≤ i) ×
+  ((j k : ℕ) → Adjacent pc j k → (i : Input) × (g k ≡ frame (g j) i))
+
+abbrev pub Crossing : (ℕ → ℕ) → (ℕ → Game) → ℕ → ℕ → ℕ → Type 0
+Crossing pc g x j k =
+  Adjacent pc j k × ((i : Input) × (g k ≡ frame (g j) i)) ×
+  (x ≡ active (g j)) × ((g j).wait ≡ 0) × ((g j).idle < 128) ×
+  Cross (mine (g j) x) (mine (g k) x)
+
+abbrev pub Stayed : (ℕ → ℕ) → (ℕ → Game) → ℕ → ℕ → ℕ → Type 0
+Stayed pc g x k n =
+  (i : ℕ) → k ≤ i → i ≤ n → pc i ≡ TOP →
+  Finished (mine (g i) x) × Same (mine (g i) x) (mine (g n) x)
+
+abbrev pub Origin : (ℕ → ℕ) → (ℕ → Game) → ℕ → ℕ → Type 0
+Origin pc g x n =
+  (j : ℕ) × (k : ℕ) × (k ≤ n) × Crossing pc g x j k × Stayed pc g x k n
+
+pub earlier : (pc : ℕ → ℕ) (g : ℕ → Game) (k : ℕ) → Chain pc g →
+  1183 < k → pc k ≡ TOP → (j : ℕ) × Adjacent pc j k
+earlier pc g k h lt here =
+  let a = last pc TOP 1183 (k - 1) (omega only lt) h.0 in
+  (a.0,(omega only (a.1,lt),a.2,here,λ i low high visit.
+    omega only (low,a.3 i (omega only high) visit)))
+
+pub extend : (pc : ℕ → ℕ) (g : ℕ → Game) (x m n : ℕ) →
+  Adjacent pc m n → Finished (mine (g n) x) →
+  Same (mine (g m) x) (mine (g n) x) → Origin pc g x m → Origin pc g x n
+extend pc g x m n adj now fixed old =
+  let a = mine (g m) x in let b = mine (g n) x in
+  (old.0,old.1,omega only (old.2,adj.0),old.3,
+   λ i lo hi visit.
+     let cases : (i ≤ m) ⊎ ((m < i) × (i < n)) ⊎ (i ≡ n) = omega only hi in
+     elim cases [
+       inl before ↦
+         let h = old.4 i lo before visit in
+         (h.0,join (mine (g i) x) a b h.1 fixed)
+     | inr (inl gap) ↦ absurd (adj.3 i gap.0 gap.1 visit)
+     | inr (inr end) ↦ subst (λ j. Finished (mine (g j) x) × Same (mine (g j) x) b)
+         (sym end) (now,identity b) ])
+
+abbrev pub Past : (ℕ → ℕ) → (ℕ → Game) → ℕ → Type 0
+Past pc g n =
+  Kept (g n) × ((x : ℕ) → x < 2 → Finished (mine (g n) x) → Origin pc g x n)
+
+start : (pc : ℕ → ℕ) (g : ℕ → Game) → Chain pc g → Past pc g 1183
+start pc g h =
+  (subst Kept (sym h.1) kept-start,λ x small win.
+   let short : (mine (g 1183) x).far ≡ 0 = grind_qf only h.1 in
+   absurd (omega only (short,win.1)))
+
+advance : (pc : ℕ → ℕ) (g : ℕ → Game) (j k : ℕ) (i : Input) →
+  Slow → Adjacent pc j k → g k ≡ frame (g j) i → Past pc g j → Past pc g k
+advance pc g j k i slow adj eq history =
+  (subst Kept (sym eq) (kept-frame slow (g j) i history.0),λ x small win.
+   let b = mine (g k) x in let same = ap (λ v. mine v x) eq in
+   let result = step (g j) i x history.0 small (subst Finished same win) in
+   elim (subst (Cause (g j) x) (sym same) result) [
+     inl stayed ↦ extend pc g x j k adj win stayed.1 (history.1 x small stayed.0)
+   | inr leap ↦
+       (j,k,omega,(adj,(i,eq),leap.0,leap.1,leap.2,leap.3),
+        λ n lo hi at. subst (λ t. Finished (mine (g t) x) × Same (mine (g t) x) b)
+          (omega only (lo,hi)) (win,identity b)) ])
+
+pub past : (pc : ℕ → ℕ) (g : ℕ → Game) → Slow → Chain pc g →
+  (fuel n : ℕ) → n < fuel → pc n ≡ TOP → Past pc g n
+past pc g slow h zero n room visit = absurd (omega only room)
+past pc g slow h (suc fuel) n room visit =
+  let cases : (1183 ≡ n) ⊎ (1183 < n) = omega only (h.2 n visit) in
+  elim cases [
+    inl first ↦ subst (Past pc g) first (start pc g h)
+  | inr lt ↦
+      let m = earlier pc g n h lt visit in let next = h.3 m.0 n m.1 in
+      advance pc g m.0 n next.0 slow m.1 next.1
+        (past pc g slow h fuel m.0 (omega only (m.1.0,room)) m.1.1) ]
+
+-- Two crossings cannot account for the same uninterrupted result.
+-- If one is earlier, the other car state just before the later
+-- crossing would have to be on both sides of the finish line.
+order : (pc : ℕ → ℕ) (g : ℕ → Game) (x n : ℕ) (a b : Origin pc g x n) →
+  a.1 ≤ b.1
+order pc g x n a b =
+  let j = a.0 in let k = a.1 in let m = b.1 in let adj = a.3.0 in
+  let cases : (k ≤ m) ⊎ ((j < m) × (m < k)) ⊎ (m ≤ j) = omega in
+  elim cases [
+    inl first ↦ first
+  | inr (inl gap) ↦ absurd (adj.3 m gap.0 gap.1 b.3.0.2)
+  | inr (inr earlier) ↦
+      let over = b.4 j earlier (omega only (adj.0,a.2)) adj.1 in
+      absurd (omega only (over.0.1,a.3.5.2)) ]
+
+pub unique : (pc : ℕ → ℕ) (g : ℕ → Game) (x n : ℕ) (a b : Origin pc g x n) →
+  (a.0 ≡ b.0) × (a.1 ≡ b.1)
+unique pc g x n a b =
+  let eq : a.1 ≡ b.1 = omega only (order pc g x n a b,order pc g x n b a) in
+  let u = a.3.0 in let v = b.3.0 in
+  let cases : (a.0 < b.0) ⊎ (b.0 < a.0) ⊎ (a.0 ≡ b.0) = omega in
+  elim cases [
+    inl left ↦ absurd (u.3 b.0 left (omega only (eq,v.0)) v.1)
+  | inr (inl right) ↦ absurd (v.3 a.0 right (omega only (eq,u.0)) u.1)
+  | inr (inr same) ↦ (same,eq) ]

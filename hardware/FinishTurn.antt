@@ -1,0 +1,96 @@
+-- Pin down the actual turn which first put this car across the line.
+-- Keeping an already parked car and blanking the display are distinct.
+from RattleGenerated.Prelude use
+  ℕ, true, refl, inl, inr, ◌≡◌, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.types use frame-Car as Car, frame-Input as Input
+from Rattle.dragster.specs.Bound use Recorded, time
+from Rattle.dragster.specs.Frame use before, stopped, stops, clocked, high_sum, shifted, steered, engine
+from Rattle.dragster.crate.proofs.Car use drove, drove-out, turn-rest, steered-shape
+from Rattle.dragster.crate.proofs.Clock use Ticks, ticks-next, ticks-read
+from Rattle.dragster.crate.proofs.Race use Fair
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+
+abbrev pub Finished : Car → Type 0
+Finished c = (c.out ≡ 0) × (0x61 ≤ c.far) × Recorded c
+
+abbrev pub Same : Car → Car → Type 0
+Same a b = (a.far ≡ b.far) × (a.part ≡ b.part) ×
+  (a.high ≡ b.high) × (a.mid ≡ b.mid) × (a.low ≡ b.low) × (a.out ≡ b.out)
+
+pub identity : (c : Car) → Same c c
+identity c = (refl,refl,refl,refl,refl,refl)
+
+pub join : (a b c : Car) → Same a b → Same b c → Same a c
+join a b c h k = (h.0 ∙ k.0,h.1 ∙ k.1,h.2 ∙ k.2,h.3 ∙ k.3,h.4 ∙ k.4,h.5 ∙ k.5)
+
+pub clock : (a b : Car) → Same a b → time a ≡ time b
+clock a b h = grind_qf only (h.2,h.3,h.4)
+
+abbrev pub Cross : Car → Car → Type 0
+Cross a b =
+  (a.off ≡ 0) × (a.out ≡ 0) × (a.far ≤ 0x60) × (0 < a.speed) ×
+  (b ≡ stopped (before 0 a)) × (b.far ≡ 0x61) ×
+  (b.far * 256 + b.part ≡ a.far * 256 + a.part + a.speed) ×
+  (b.off ≡ 1) × Finished b ×
+  ((k : ℕ) × Ticks k a × Ticks (k + 1) b ×
+   (time b ≡ time a + 334) × (time b ≡ 334 * (k + 1)) × (167 ≤ k + 1))
+
+-- Steering and a gear change cannot add distance. This also handles
+-- a full clock and the countdown phase before the first timed turn.
+pub distance : (w game count chance : ℕ) (i : Input) (stick : ℕ) (a : Car) →
+  (drove w game count chance i stick a).far ≡ (before w a).far
+distance w game count chance i stick a =
+  let b = before w a in let v = shifted w stick (engine count i b) in
+  let go = steered game count chance stick v in
+  let shape = steered-shape game count chance stick v in
+  elim (either (stops w a)) [
+    inl off ↦ ap (λ c. c.far) (taken (stops w a) (stopped b) go off)
+  | inr on ↦ ap (λ c. c.far) (skipped (stops w a) (stopped b) go on ∙ shape.2)
+                ∙ (turn-rest w count stick i b).0 ]
+
+pub parked : (w game count chance : ℕ) (i : Input) (stick : ℕ) (a : Car) →
+  0 < a.off → drove w game count chance i stick a ≡ stopped a
+parked w game count chance i stick a off =
+  let b = before w a in let v = shifted w stick (engine count i b) in
+  let go = steered game count chance stick v in
+  let eq : b ≡ a = grind_qf only off in
+  taken (stops w a) (stopped b) go (grind_qf only off) ∙ ap stopped eq
+
+pub crossed : (idle p : ℕ) (a : Car) → Fair 0 idle p a → idle < 128 →
+  a.off ≡ 0 → a.out ≡ 0 → Finished (stopped (before 0 a)) → Cross a (stopped (before 0 a))
+crossed idle p a fair awake on clean finished =
+  let racing = ((fair.1 clean).1 refl).0 on in let h = racing.2 awake in
+  let k = h.0 in let b = stopped (before 0 a) in
+  let full : high_sum a < 256 = grind_qf only (on,racing.1,finished.1) in
+  let fast : 0 < a.speed = grind_qf only (on,racing.1,finished.1,full) in
+  let dist : b.far * 256 + b.part ≡ a.far * 256 + a.part + a.speed =
+    grind_qf only (on,full,fast,fair.0.2,fair.0.3,racing.1) in
+  let end : b.far ≡ 0x61 = omega only (dist,fair.0.2,fair.0.3,racing.1,finished.1) in
+  let inc = ticks-next k a h.1 full in
+  let high : b.high ≡ (clocked a).high = grind_qf only (on,full) in
+  let mid : b.mid ≡ (clocked a).mid = grind_qf only (on,full) in
+  let low : b.low ≡ (clocked a).low = grind_qf only (on,full) in
+  let next : Ticks (k + 1) b = (inc.0,high ∙ inc.1,mid ∙ inc.2,low ∙ inc.3) in
+  let now = (ticks-read (k + 1) b next).3 in let old = (ticks-read k a h.1).3 in
+  (on,clean,racing.1,fast,refl,end,dist,refl,finished,
+   (k,h.1,next,omega only (old,now),now,omega only (now,finished.2.3)))
+
+pub played : (game count chance : ℕ) (i : Input) (stick idle p : ℕ) (a : Car) →
+  let b = drove 0 game count chance i stick a in
+  Fair 0 idle p a → idle < 128 → Finished b →
+  (Finished a × Same a b) ⊎ Cross a b
+played game count chance i stick idle p a fair awake finish =
+  let b = before 0 a in let go = steered game count chance stick (shifted 0 stick (engine count i b)) in
+  let clean = drove-out 0 game count chance i stick a finish.0 in
+  let cases : (a.off ≡ 0) ⊎ (0 < a.off) = omega in
+  elim cases [
+    inl on ↦
+      let near = (((fair.1 clean).1 refl).0 on).1 in
+      let far : 0x61 ≤ b.far = omega only (distance 0 game count chance i stick a,finish.1) in
+      let stop : stops 0 a ≡ true = grind_qf only (on,near,far) in
+      let eq = taken (stops 0 a) (stopped b) go stop in
+      inr (subst (Cross a) (sym eq) (crossed idle p a fair awake on clean (subst Finished eq finish)))
+  | inr off ↦
+      let eq = parked 0 game count chance i stick a off in
+      inl (subst Finished eq finish,subst (Same a) (sym eq) (identity a)) ]

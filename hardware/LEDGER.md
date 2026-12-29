@@ -21,6 +21,53 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### Which turn crossed the line
+
+[FinishPicture.every](FinishPicture.antt) starts with the same chip,
+board and CPU equations as `FinishScreen.every`. Its `checked` form
+constructs both chips. For either lane, a qualified numeric reading
+now identifies a unique pair of consecutive visits to the main loop
+that account for the result. Every clean recorded finish at a timer
+reload also has such a reading. Both statements cover the direct
+signal and every receiver trim.
+
+* [FinishTurn.Cross](FinishTurn.antt) puts the car on opposite sides
+  of the line. It travels exactly its previous speed, stops with
+  distance high byte `$61` and advances the clock by 334 ten-thousandths
+  for a total of at least 167 ticks.
+* [FinishStep](FinishStep.antt) handles Reset, Select, sleep, the
+  countdown and the parked car. [FinishTrace](FinishTrace.antt)
+  works backwards from the picture. At each subsequent loop visit
+  through that picture, the two distance bytes, three clock bytes and
+  disqualification flag stay fixed. A new race can have a later
+  finish. There is no claim about transient writes between visits.
+* [FinishVisits.Evidence](FinishVisits.antt) uses the run's instruction
+  indices and strictly increasing bus times, with RAM reconstructed
+  from the original CPU pins. The crossing precedes the exact reload
+  for this draw. [FinishHistory](FinishHistory.antt) needs no future
+  instruction reaching the loop and no later VSYNC.
+
+The uncached native check accepted 163,026 declarations in 841 modules.
+It rejected 15 changes, including allowing any earlier draw instead
+of the exact reload, switching the active lane, omitting the first
+post-crossing visit, and changing the speed, tick or finish line.
+The restored files passed. The 891 generated build inputs matched
+before and after the stock run. Inventory SHA-256 was
+`1f6806aa97569532562e6d25f7086a95a70f22e6bfe92171941635b2d01e4600`.
+The build took 642 seconds. The CPU reported `all paths accepted`
+in 278 seconds and the cartridge reported `screen: proved` in 413.
+The checks ran together.
+
+The compiler tree matched all 59,151 source files and links at
+[Rattle 3237c14](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56).
+The prebuilt compiler had SHA-256
+`f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`.
+The source comparison does not establish binary provenance.
+The [two netlists](README.md) were clean at the listed revisions.
+The cartridge SHA-1 was `944c52de85464070a946813b050518977750e939`
+and the CPU certificate SHA-256 was
+`88a763778f9e863eb1df10da9ca5a0ae47b99e103a2e5646e68d5875a730d7b3`.
+
 ### Which lane owns the reading
 
 [FinishScreen.checked](FinishScreen.antt) and `every` extend the
