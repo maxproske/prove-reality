@@ -8,6 +8,8 @@ route from continuous voltages to the same result.
 [The raster proof](RASTER.md) retains the 320 original scalar levels
 for every selected score. [The beam proof](BEAM.md) gives a
 relativistic trajectory to each position on a model CRT.
+[The electron count](ELECTRONS.md) integrates the charge and
+energy delivered at those positions.
 
 The generated proofs use pinned local copies of
 [Visual6502](https://github.com/trebonian/visual6502/tree/d8ecc129b34e0eaf320e0400fcf33329475bdb1e)

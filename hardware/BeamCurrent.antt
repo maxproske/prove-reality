@@ -1,0 +1,89 @@
+-- A testable transfer curve for one short exposure of the gun.
+-- Grid overdrive is in volts, current in microamps, time in ns,
+-- charge in fC. Neither noise source need be constant or random.
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, 𝟘, whole, rat, In, ◌//◌, ◌*◌, ◌+◌, ◌-◌, ◌≤◌, ◌≤±◌,
+  Trace, fixed, atom, lin, square, to_≡, ◌&◌, ◌✕◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.RealArea use area, bounds
+from Rattle.dragster.crate.proofs.BeamWindow use gate
+from std.Path use ◌≡◌
+
+pub duration : 𝟘 ≤ gate
+duration = lin tt (reify atom) unfold follows in tt
+
+abbrev pub drive : ℝ → ℝ
+drive z = rat (1 // 8) * (z - whole 52)
+
+abbrev pub current : ℝ → ℝ
+current v = rat (1 // 2) * v * v
+
+abbrev pub standard : ℝ → ℝ
+standard z = gate * current (drive z)
+
+pub record Pulse : Type 1 where
+  pub volts : Trace gate
+  pub amps : Trace gate
+
+abbrev pub Gain : ℝ → ℝ → Type 0
+Gain v a = In (rat (995 // 1000) * current v) (rat (1005 // 1000) * current v) a
+
+abbrev pub Driven : ℝ → Pulse → Type 1
+Driven z p = (t : ℝ) → In 𝟘 gate t →
+  (p.volts.value t - drive z ≤± rat (1 // 100)) × Gain (p.volts.value t) (p.amps.value t)
+
+abbrev pub ideal : ℝ → Pulse
+ideal z = record { volts = fixed (drive z); amps = fixed (current (drive z)) }
+
+pub steady : (z : ℝ) → Driven z (ideal z)
+steady z t time = lin (square (drive z)) (reify atom) unfold follows in tt
+
+abbrev pub charge : Pulse → ℝ
+charge p = area duration p.amps
+
+pub exact : (z : ℝ) → charge (ideal z) ≡ standard z
+exact z =
+  let v = current (drive z) in
+  let h = bounds duration (ideal z).amps v v (λ u k. lin tt (reify atom) unfold follows in tt) in
+  to_≡ (lin h (reify atom) unfold follows in tt)
+
+pub response : (lo hi v a : ℝ) → 𝟘 ≤ lo → In lo hi v → Gain v a →
+  In (rat (995 // 1000) * current lo) (rat (1005 // 1000) * current hi) a
+response lo hi v a pos h gain =
+  let sign : 𝟘 ≤ v = lin (pos & h) (reify atom) unfold follows in tt in
+  let end : 𝟘 ≤ hi = lin (sign & h) (reify atom) unfold follows in tt in
+  lin (gain & h ✕ pos & h ✕ sign & h ✕ end) (reify atom) unfold follows in tt
+
+abbrev pub low : ℝ → ℝ
+low z = gate * (rat (995 // 1000) * current (drive z - rat (1 // 100)))
+
+abbrev pub high : ℝ → ℝ
+high z = gate * (rat (1005 // 1000) * current (drive z + rat (1 // 100)))
+
+pub window : (lo hi z : ℝ) (p : Pulse) →
+  whole 80 ≤ lo → In lo hi z → Driven z p → In (low lo) (high hi) (charge p)
+window lo hi z p pos band h =
+  let l = drive lo - rat (1 // 100) in let r = drive hi + rat (1 // 100) in
+  let b = bounds duration p.amps (rat (995 // 1000) * current l) (rat (1005 // 1000) * current r)
+    (λ t time. response l r (p.volts.value t) (p.amps.value t)
+      (lin pos (reify atom) unfold follows in tt)
+      (lin (band & (h t time).0) (reify atom) unfold follows in tt) (h t time).1) in
+  lin b (reify atom) unfold follows in tt
+
+-- One error budget for all five colours through every trim.
+abbrev pub Close : ℝ → ℝ → Type 0
+Close z q = In (rat (989 // 1000) * standard z) (rat (1011 // 1000) * standard z) q
+
+pub relative : (z : ℝ) (p : Pulse) → whole 80 ≤ z → Driven z p → Close z (charge p)
+relative z p pos h =
+  let b = window z z z p pos (lin tt (reify atom) unfold follows in tt) h in
+  lin (b & pos & pos ✕ pos) (reify atom) unfold follows in tt
+
+pub supply : (z : ℝ) → In (whole 80) (whole 161) z →
+  In (rat (1225 // 2)) (whole 9283) (standard z)
+supply z band = lin (band & band ✕ band) (reify atom) unfold follows in tt
+
+pub limits : (z : ℝ) (p : Pulse) → In (whole 80) (whole 161) z → Driven z p →
+  In (whole 605) (whole 9343) (charge p)
+limits z p band h =
+  lin (window (whole 80) (whole 161) z p (lin tt (reify atom) unfold follows in tt) band h) (reify atom) unfold follows in tt

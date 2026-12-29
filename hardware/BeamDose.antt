@@ -1,0 +1,94 @@
+-- Integrate one exposure, labelled by emission time. The time
+-- distribution of impacts on the phosphor can differ from the
+-- emission waveform. Transport conserves the energy of each ray.
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, In, 𝟘, whole, rat, ◌//◌, ◌*◌,
+  Trace, scale, atom, lin, of_≡, to_≡, multiple, ◌&◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.RealMotion use reciprocal, unit
+from Rattle.dragster.crate.proofs.RealArea use area, compare, times
+from Rattle.dragster.crate.proofs.BeamMotion use rest
+from Rattle.dragster.crate.proofs.BeamGun use exit-p, exit-energy
+from Rattle.dragster.crate.proofs.BeamFocus use Flies, Ray
+from Rattle.dragster.crate.proofs.BeamTube use Adjusted, nominal
+from Rattle.dragster.crate.proofs.BeamWindow use gate, Inside, plan, Received, lands
+from Rattle.dragster.crate.proofs.BeamCurrent use
+  Pulse, Driven, duration, charge, ideal, steady, limits, Close, relative
+from reals.Field.FieldLaws use ≤_antisymm
+from std.Path use ◌≡◌, ◌∙◌
+
+-- SI elementary charge, in femtocoulombs. A continuum flux
+-- gives a real-valued electron equivalent, not an integer count.
+abbrev pub electron : ℝ
+electron = rat (1602176634 // 10000000000000)
+
+abbrev pub count : ℝ → ℝ
+count q = q * whole 10000000000000 * reciprocal (whole 1602176634)
+
+pub conversion : (q : ℝ) → count q * electron ≡ q
+conversion q =
+  let id = unit (whole 1602176634) (lin tt (reify atom) unfold follows in tt) in
+  to_≡ (lin (multiple q (of_≡ id)) (reify atom) unfold follows in tt)
+
+pub record Packet : Type 1 where
+  pub pulse : Pulse
+  pub ray : (t : ℝ) → In 𝟘 gate t → Ray
+  pub power : Trace gate
+
+-- Each ray leaving in the window reaches the screen. Power is
+-- incident kinetic energy (pJ) per ns of emission, before losses.
+abbrev pub Aligned : (base y c : ℝ) → Inside base y c → Packet → Type 1
+Aligned base y c frame b = (t : ℝ) (time : In 𝟘 gate t) →
+  let r = b.ray t time in
+  Flies rest exit-energy exit-p r × Adjusted r (plan base y c t frame time).ideal ×
+  (b.power.value t ≡ r.straight.kinetic.value r.d * b.pulse.amps.value t)
+
+abbrev pub image : (base y c : ℝ) → Inside base y c → ℝ → Packet
+image base y c frame z = record {
+  pulse = ideal z;
+  ray = λ t time. (plan base y c t frame time).ideal;
+  power = scale exit-energy (ideal z).amps;
+}
+
+pub example : (base y c : ℝ) (frame : Inside base y c) (z : ℝ) →
+  let b = image base y c frame z in Driven z b.pulse × Aligned base y c frame b
+example base y c frame z =
+  (steady z,λ t time.
+    let p = plan base y c t frame time in
+    (p.flies,nominal _ _ p,
+     to_≡ (lin (multiple ((ideal z).amps.value t) (of_≡ p.exact.2)) (reify atom) unfold follows in tt)))
+
+abbrev pub dose : Packet → ℝ
+dose b = area duration b.power
+
+abbrev pub Reached : ℝ → ℝ → ℝ → Packet → Type 1
+Reached base y c b =
+  (t : ℝ) (time : In 𝟘 gate t) → Received base y c (b.ray t time)
+
+pub deliver : (base y c : ℝ) (frame : Inside base y c) (b : Packet) →
+  Aligned base y c frame b → Reached base y c b × (dose b ≡ exit-energy * charge b.pulse)
+deliver base y c frame b h =
+  let a : Reached base y c b =
+    λ t time. lands base y c t frame time (b.ray t time) (h t time).0 (h t time).1 in
+  let beam = scale exit-energy b.pulse.amps in
+  let law : (t : ℝ) → In 𝟘 gate t → b.power.value t ≡ beam.value t =
+    λ t time. to_≡ (lin (of_≡ (h t time).2 & multiple (b.pulse.amps.value t) (of_≡ (a t time).1))
+      (reify atom) unfold follows in tt) in
+  let same : dose b ≡ area duration beam =
+    ≤_antisymm _ _ (compare duration b.power beam (λ t time. lin (of_≡ (law t time)) (reify atom) unfold follows in tt))
+      (compare duration beam b.power (λ t time. lin (of_≡ (law t time)) (reify atom) unfold follows in tt)) in
+  (a,same ∙ times duration exit-energy b.pulse.amps)
+
+abbrev pub Measured : ℝ → Packet → Type 1
+Measured z b =
+  let q = charge b.pulse in
+  Close z q × (count q * electron ≡ q) × In (whole 605) (whole 9343) q ×
+  (dose b ≡ exit-energy * q) × In (whole 7728) (whole 119360) (dose b)
+
+pub measure : (base y c : ℝ) (frame : Inside base y c) (b : Packet) (z : ℝ) →
+  In (whole 80) (whole 161) z → Driven z b.pulse → Aligned base y c frame b →
+  Reached base y c b × Measured z b
+measure base y c frame b z band signal h =
+  let a = deliver base y c frame b h in let q = limits z b.pulse band signal in
+  (a.0,(relative z b.pulse band.0 signal,conversion (charge b.pulse),q,a.1,
+    lin (q & of_≡ a.1) (reify atom) unfold follows in tt))

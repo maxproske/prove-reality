@@ -1,0 +1,104 @@
+-- The decimal point is a two-by-three patch of the ball. Pair it
+-- with the two-by-three patch immediately to its left, in the same
+-- cell and on exactly the same scan lines.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, cond, List, ◌≡◌, ◌<◌, ◌≤◌ as ◌≤ℕ◌, ◌+◌ as ◌+ℕ◌
+from Prim.Native.Nat use zero, suc
+from std.Path use ap, subst, ◌∙◌
+from Rattle.dragster.types use frame-Car as Car
+from Rattle.dragster.specs.Bound use Recorded
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, In, whole, ◌*◌, ◌+◌, atom, lin, of_≡, to_≡, ◌&◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.TubeGrid use Paint, code, index, face, dot, centre, Printed
+from Rattle.dragster.crate.proofs.TubeContrast use Band, Raster
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.BeamScan use Address
+from Rattle.dragster.crate.proofs.BeamCurrent use charge, standard, low, high, window
+from Rattle.dragster.crate.proofs.BeamDose use Packet, count, dose
+from Rattle.dragster.crate.proofs.BeamGun use exit-energy
+from Rattle.dragster.crate.proofs.BeamExposure use Exposure, Incident, Drive, Nominal
+from reals.Field.Size use whole_mono
+
+-- Exactly these six positions are ink in a recorded ball cell.
+pub shape : (y i : ℕ) → y < 8 → i < 8 → dot y i ≡ true →
+  (5 ≤ℕ y) × (3 ≤ℕ i) × (i ≤ℕ 4)
+shape zero i row col h = grind only h
+shape (suc y) i row col h = grind only h
+
+abbrev pub x : Bool → ℕ → ℕ
+x ink i = cond ink 3 1 +ℕ i
+
+pub place : (ink : Bool) (y i : ℕ) → y < 3 → i < 2 → Address 2 (5 +ℕ y) (x ink i)
+place true y i row col = (omega,omega only row,omega only col)
+place false y i row col = (omega,omega only row,omega only col)
+
+pub mark : (rom : List ℕ) (c : Car) → Recorded c →
+  (ink : Bool) (y i : ℕ) → y < 3 → i < 2 → face rom c 2 (5 +ℕ y) (x ink i) ≡ ink
+mark rom c done true y i row col =
+  centre rom c done (5 +ℕ y) (x true i) ∙ grind only (row,col)
+mark rom c done false y i row col =
+  centre rom c done (5 +ℕ y) (x false i) ∙ grind only (row,col)
+
+abbrev pub Block : Type 1
+Block = (y i : ℕ) → y < 3 → i < 2 → ℝ
+
+abbrev pub six : Block → ℝ
+six f =
+  f 0 0 omega omega + f 0 1 omega omega +
+  f 1 0 omega omega + f 1 1 omega omega +
+  f 2 0 omega omega + f 2 1 omega omega
+
+pub sum : (f : Block) (l r : ℝ) →
+  ((y i : ℕ) (row : y < 3) (col : i < 2) → In l r (f y i row col)) →
+  In (whole 6 * l) (whole 6 * r) (six f)
+sum f l r h =
+  lin (h 0 0 omega omega & h 0 1 omega omega & h 1 0 omega omega & h 1 1 omega omega &
+    h 2 0 omega omega & h 2 1 omega omega) (reify atom) unfold follows in tt
+
+abbrev pub read : Exposure → Bool → (Packet → ℝ) → Block
+read e ink f y i row col = f (e 2 (5 +ℕ y) (x ink i) (place ink y i row col))
+
+abbrev pub total : Exposure → Bool → ℝ
+total e b = six (read e b (λ r. charge r.pulse))
+
+abbrev pub number : Exposure → Bool → ℝ
+number e b = count (total e b)
+
+abbrev pub impact : Exposure → Bool → ℝ
+impact e b = six (read e b dose)
+
+pub energy : (s : Stream) (q : ℕ) (base : ℝ) (e : Exposure) → Incident s q base e →
+  (b : Bool) → impact e b ≡ exit-energy * total e b
+energy s q base e h b =
+  let at = λ (y i : ℕ) (row : y < 3) (col : i < 2).
+    of_≡ (h 2 (5 +ℕ y) (x b i) (place b y i row col)).1.3 in
+  to_≡ (lin (at 0 0 omega omega & at 0 1 omega omega & at 1 0 omega omega & at 1 1 omega omega &
+    at 2 0 omega omega & at 2 1 omega omega) (reify atom) unfold follows in tt)
+
+pub region : (rom : List ℕ) (c : Car) (s : Stream) (q : ℕ) (p : Paint) (e : Exposure) →
+  Recorded c → Raster s q (face rom c) p → Drive s q e →
+  (b : Bool) (l r : ℕ) → 80 ≤ℕ l →
+  ((z : ℕ) → Band (code p b) z → (l ≤ℕ z) × (z ≤ℕ r)) →
+  In (whole 6 * low (whole l)) (whole 6 * high (whole r)) (total e b)
+region rom c s q p e done raster on b l r lo h =
+  sum (read e b (λ packet. charge packet.pulse)) (low (whole l)) (high (whole r))
+    λ y i row col.
+      let a = place b y i row col in let Y = 5 +ℕ y in let X = x b i in
+      let z = s (index q 2 Y X) in let eq = mark rom c done b y i row col in
+      let g = h z (subst (λ k. Band (code p k) z) eq (raster 2 Y X a.0 a.1 a.2)) in
+      window (whole l) (whole r) (whole z) (e 2 Y X a).pulse
+        (whole_mono ℝ 80 l lo) (whole_mono ℝ l z g.0,whole_mono ℝ z r g.1) (on 2 Y X a)
+
+pub direct : (rom : List ℕ) (c : Car) (s : Stream) (q : ℕ) (e : Exposure) →
+  Recorded c → (h : Printed s q (face rom c)) → Nominal s q e →
+  (b : Bool) → total e b ≡ whole 6 * standard (whole (code h.1 b))
+direct rom c s q e done h on b =
+  let v = standard (whole (code h.1 b)) in
+  let all = sum (read e b (λ r. charge r.pulse)) v v
+    (λ y i row col.
+      let a = place b y i row col in let Y = 5 +ℕ y in let X = x b i in
+      let eq = (h.2 2 Y X a.0 a.1 a.2).0 ∙ ap (code h.1) (mark rom c done b y i row col) in
+      let link = on 2 Y X a ∙ ap (λ z. standard (whole z)) eq in
+      lin (of_≡ link) (reify atom) unfold follows in tt) in
+  to_≡ (lin all (reify atom) unfold follows in tt)

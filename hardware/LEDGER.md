@@ -21,6 +21,24 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### How many electrons draw the time?
+
+[TubeLab](TubeLab.antt) connects the same CPU history, owner and
+finish to an experiment on any selected picture. At the [specified
+calibration](ELECTRONS.md), [BeamReport](BeamReport.antt) separates
+the six dot positions from the six next door by at least 35 million
+electron equivalents and 71 nJ. The integral covers the 100 ns gate
+at each position. A real tube needs its own current calibration.
+
+The clean build used 943 inputs. Inventory SHA-256 was
+`589b44964a87f34fd144d2c0eada0a53fa7a6757bd94262ba8f1ea0c547755d5`.
+The uncached native check accepted 164,998 declarations in 973 modules.
+It rejected 29 mutations including the current law, tolerances,
+position, palette direction, exposure duration, number of points,
+clock and lane. The restoration passed. Stock Rattle passed in
+659 s. The CPU checker returned `all paths accepted` in 305 s
+and the original cartridge returned `screen: proved` in 415 s.
+
 ### Can every electron get there?
 
 [BeamScan](BeamScan.antt) builds a [complete flight](BEAM.md) for

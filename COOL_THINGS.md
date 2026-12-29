@@ -120,6 +120,16 @@ By the time the CPU [writes the ball's enable register](hardware/DotStore.antt#L
 
 The last write arrives too late to draw anything in the score. That leaves [exactly six pixels](hardware/Spectrum.antt#L178-L191). Even a **blank** clock [turns the ball on once](proofs/Monitor.antt#L63-L66), on that same last line.
 
+## The decimal point can save 35 million electrons
+
+*Proved for an example CRT and a specified signal calibration*
+
+Find the six pixels above. Now move two columns to the left, still inside the space between the digits. Which patch gets more electrons?
+
+It depends on the palette. In three of the five possible palettes the Atari draws the dot by **turning the beam down**. In the other two it turns the beam up. In [the model tube](hardware/BEAM.md), either way, the difference between the patches is at least **35 million electron equivalents** in six 100 ns exposures. That's at least 71 nanojoules of beam energy. This holds even if you change the receiver settings at every sample.
+
+[The calculation](hardware/ELECTRONS.md) starts with the ball hardware and ends on the glass. It uses a chosen current curve. We haven't measured the beam of a 1982 television.
+
 ## How many bits away is 5.51?
 
 *Proved for stored clock values, with separate runs checked under RAM faults*

@@ -1,0 +1,95 @@
+-- End to end. The incoming digital picture fixes the drive codes.
+-- Provide one complete realization, and bound every realization
+-- meeting the steering, spot and grid requirements.
+from RattleGenerated.Prelude use ℕ, Bool, true, false, List, ◌≡◌
+from std.Path use ap, ◌∙◌
+from Rattle.engine.types use net-Net
+from Rattle.driver.specs use Exact
+from Rattle.dragster.types use frame-Car as Car
+from Rattle.dragster.specs.Bound use Recorded
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, whole, ◌*◌, ◌≤±◌, atom, lin, of_≡, ◌&◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.Continuous use Machine
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.ReceiverTrim use gain, noise
+from Rattle.dragster.crate.proofs.Filter use output
+from Rattle.dragster.crate.proofs.TubeGrid use Paint, face, Printed, code
+from Rattle.dragster.crate.proofs.TubeContrast use Raster
+from Rattle.dragster.crate.proofs.BeamExposure use
+  Exposure, Drive, Steered, Nominal, Incident, expose, studio, construct
+from Rattle.dragster.crate.proofs.BeamCurrent use standard
+from Rattle.dragster.crate.proofs.BeamDose use conversion
+from Rattle.dragster.crate.proofs.BeamMeter use total, energy, direct
+from Rattle.dragster.crate.proofs.BeamBudget use Enclosed, Cost, cost, Contrast, contrast
+from Rattle.dragster.crate.proofs.TubeLab use Question, Answer, Result, checked as test
+from Rattle.dragster.crate.proofs.FinishLaw use Cartridge
+from Rattle.dragster.crate.proofs.CpuBoard use television, processor
+
+-- Nominal direct drive, enclosed to one electron equivalent and
+-- one picojoule. The fifth case can occur only on the background.
+abbrev pub Price : ℕ → Exposure → Bool → Type 0
+Price z e b =
+  ((z ≡ 84) → Enclosed e b 29959243 29959244 61319 61320) ×
+  ((z ≡ 96) → Enclosed e b 56641694 56641695 115932 115933) ×
+  ((z ≡ 108) → Enclosed e b 91750183 91750184 187792 187793) ×
+  ((z ≡ 120) → Enclosed e b 135284709 135284710 276897 276898) ×
+  ((z ≡ 156) → Enclosed e b 316444510 316444511 647691 647692)
+
+pub price : (rom : List ℕ) (c : Car) (s : Stream) (q : ℕ) (base : ℝ) (e : Exposure) →
+  Recorded c → (h : Printed s q (face rom c)) → Nominal s q e → Incident s q base e →
+  (b : Bool) → Price (code h.1 b) e b
+price rom c s q base e done h flat incident b =
+  let k = of_≡ (conversion (total e b)) & of_≡ (energy s q base e incident b) in
+  let amount = direct rom c s q e done h flat b in
+  let value = λ (z : ℕ) (a : code h.1 b ≡ z).
+    of_≡ (amount ∙ ap (λ u. whole 6 * standard (whole u)) a) in
+  (λ a. lin (k & value 84 a) (reify atom) unfold follows in tt,
+   λ a. lin (k & value 96 a) (reify atom) unfold follows in tt,
+   λ a. lin (k & value 108 a) (reify atom) unfold follows in tt,
+   λ a. lin (k & value 120 a) (reify atom) unfold follows in tt,
+   λ a. lin (k & value 156 a) (reify atom) unfold follows in tt)
+
+abbrev pub Bill : Stream → ℕ → Paint → ℝ → Exposure → Type 1
+Bill s q p base e =
+  Incident s q base e × Cost p.ink e true × Cost p.paper e false × Contrast p e
+
+abbrev pub Channel : Stream → ℕ → Paint → Type 1
+Channel s q p =
+  ((base : ℝ) (offset : base ≤± whole 84) →
+    let e = studio s q base offset in
+    Drive s q e × Steered base e × Nominal s q e × Bill s q p base e) ×
+  ((base : ℝ) (e : Exposure) → Drive s q e → Steered base e → Bill s q p base e)
+
+pub bill : (rom : List ℕ) (c : Car) (s : Stream) (q : ℕ) (p : Paint) →
+  Recorded c → Raster s q (face rom c) p → Channel s q p
+bill rom c s q p done raster =
+  let any : (base : ℝ) (e : Exposure) → Drive s q e → Steered base e → Bill s q p base e =
+    λ base e drive steer.
+      let arrival = expose s q (face rom c) p base e raster drive steer in
+      let bound = cost rom c s q p base e done raster drive arrival in
+      (arrival,bound true,bound false,contrast rom c s q p base e done raster drive arrival) in
+  (λ base offset.
+    let d = construct s q base offset in
+    (d.0,d.1,d.2,any base (studio s q base offset) d.0 d.1),any)
+
+abbrev pub Report : Question
+Report rom c a q =
+  (h : Printed a q (face rom c)) × Channel a q h.1 ×
+  ((base : ℝ) (e : Exposure) → Nominal a q e → Steered base e → Drive a q e →
+    (b : Bool) → Price (code h.1 b) e b) ×
+  ((trim : Pads) → Channel (output a (gain trim) (noise trim)) q h.1)
+
+pub report : Answer Report
+report rom c a q done plate =
+  let show = bill rom c a q plate.0.1 done plate.1.0 in
+  (plate.0,show,
+   λ base e flat steer drive. price rom c a q base e done plate.0 flat (show.1 base e drive steer).0,
+   λ trim. bill rom c (output a (gain trim) (noise trim)) q plate.0.1 done (plate.2 trim).0.0)
+
+pub checked : (rom : List ℕ) (net : net-Net) (ts : List ℕ) →
+  Cartridge rom → Exact net ts → (initial : Machine) (b x : Pads) (delay : ℕ) →
+  Result Report rom initial (television rom b x delay) (processor rom b x delay) delay
+checked rom net ts tests cert initial b x delay =
+  (test Report report rom net ts tests cert initial b x delay).3

@@ -1,0 +1,109 @@
+-- A downstream proof about a recorded plate lifts to *the same*
+-- crossing, even when it quantifies over continuous trajectories.
+-- The exposure may use either path from the common terminal stream.
+from RattleGenerated.Prelude use ℕ, List, true, Some, ◌≡◌, ◌+◌, ◌/◌, ◌<◌
+from Rattle.engine.types use net-Net
+from Rattle.driver.specs use Exact
+from Rattle.dragster.types use frame-Car as Car
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.specs.Bound use Recorded, time
+from Rattle.dragster.crate.proofs.Continuous use Machine
+from Rattle.dragster.crate.proofs.Processor use Pads, pin
+from Rattle.dragster.crate.proofs.SocketBus use Ram, memory
+from Rattle.dragster.crate.proofs.TimerWrites use reload
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.VoltageSignal use voltage
+from Rattle.dragster.crate.proofs.Filter use output
+from Rattle.dragster.crate.proofs.ReceiverTrim use gain, noise
+from Rattle.dragster.crate.proofs.Calibration use display
+from Rattle.dragster.crate.proofs.RaceResult use lane, qualifies
+from Rattle.dragster.crate.proofs.FinishLaw use Cartridge
+from Rattle.dragster.crate.proofs.FinishHistory use Run
+from Rattle.dragster.crate.proofs.FinishTurn use Finished
+from Rattle.dragster.crate.proofs.TubeReader use Plate
+from Rattle.dragster.crate.proofs.TubePicture use Scene, Scenes, Channels, Conclusion, every as capture
+from Rattle.dragster.crate.proofs.ChargeWindow use Limits
+from Rattle.dragster.crate.proofs.ChargeLayout use Caps
+from Rattle.dragster.crate.proofs.ChargeSense use Signals
+from Rattle.dragster.crate.proofs.ChargeCircuit use Electrical, acquire
+from Rattle.dragster.crate.proofs.ChargeBench use bench
+from Rattle.dragster.crate.proofs.ChargeFixture use caps
+from Rattle.dragster.crate.proofs.ChargeWitness use traces, exhibit
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.BoardSocket use Board
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold, phase
+from Rattle.dragster.crate.proofs.BoardNet use cut
+from Rattle.dragster.crate.proofs.ReleaseHistory use screen-at, index, start
+from Rattle.dragster.crate.proofs.CpuBoard use television, processor, prior
+
+abbrev pub Question : Type 2
+Question = List ℕ → Car → Stream → ℕ → Type 1
+
+abbrev pub Answer : Question → Type 1
+Answer P = (rom : List ℕ) (c : Car) (a : Stream) (q : ℕ) →
+  Recorded c → Plate rom c a q → P rom c a q
+
+abbrev pub Reading : Question → List ℕ → Stream → Stream → Pads → Stream → Pads → Ram →
+  ℕ → ℕ → ℕ → ℕ → Type 1
+Reading P rom pc at b s p m q t x v =
+  Scene rom pc at b s p m q t x v × P rom (car (memory p m t) x) (voltage b) q
+
+abbrev pub Readings : Question → List ℕ → Stream → Stream → Pads → Stream → Pads → Ram → Type 1
+Readings P rom pc at b s p m =
+  ((q t v : ℕ) → display s q ≡ Some v → qualifies p m q t ≡ true →
+    Reading P rom pc at b s p m q t (lane p m q) v) ×
+  ((t x : ℕ) → reload (pin p t) ≡ true → x < 2 →
+    let f = car (memory p m t) x in Finished f →
+    (q : ℕ) × Reading P rom pc at b s p m q t x (time f / 100))
+
+pub apply : (P : Question) → Answer P → (rom : List ℕ) (pc at : Stream) (b : Pads)
+  (s : Stream) (p : Pads) (m : Ram) → Scenes rom pc at b s p m → Readings P rom pc at b s p m
+apply P proof rom pc at b s p m source =
+  let read : (q t x v : ℕ) → Scene rom pc at b s p m q t x v →
+        Reading P rom pc at b s p m q t x v =
+    λ q t x v item. (item,proof rom (car (memory p m t) x) (voltage b) q item.0.3.2 item.1) in
+  (λ q t v h ok. read q t (lane p m q) v (source.0 q t v h ok),
+   λ t x write side done. let hit = source.1 t x write side done in
+     (hit.0,read hit.0 t x _ hit.1))
+
+abbrev pub Both : Question → List ℕ → Stream → Stream → Pads → Pads → Ram → Type 1
+Both P rom pc at b p m = let a = voltage b in
+  Readings P rom pc at b a p m ×
+  ((e : Pads) → Readings P rom pc at b (output a (gain e) (noise e)) p m)
+
+pub see : (P : Question) → Answer P → (rom : List ℕ) (pc at : Stream) (b p : Pads) (m : Ram) →
+  Channels rom pc at b p m → Both P rom pc at b p m
+see P proof rom pc at b p m h =
+  (apply P proof rom pc at b (voltage b) p m h.1,
+   λ e. apply P proof rom pc at b (output (voltage b) (gain e) (noise e)) p m (h.2 e))
+
+abbrev pub Result : Question → List ℕ → Machine → Pads → Pads → ℕ → Type 1
+Result P rom initial tv die delay =
+  (television rom tv die delay ≡ tv) × (processor rom tv die delay ≡ die) ×
+  Conclusion rom initial tv die delay × Run rom initial tv die delay (Both P rom)
+
+pub every : (P : Question) → Answer P → (rom : List ℕ) (net : net-Net) (ts : List ℕ) →
+  Cartridge rom → Exact net ts →
+  (initial : Machine) (tv die : Pads) (delay : ℕ) →
+  (h : Limits) (c : Caps) (f : ℕ → Signals h) →
+  let r = threshold tv + delay in
+  Chip tv → Board rom tv die r → Electrical h c f die r →
+  Result P rom initial tv die delay
+every P proof rom net ts tests cert initial tv die delay h c f chip board law =
+  let a = acquire h c f die (threshold tv + delay) law in
+  let both = prior rom tv die delay board chip a in
+  let picture = capture rom net ts tests cert initial tv die delay chip board a in
+  let b = cut tv (phase tv) in let t = start b (cut die (phase tv)) delay in
+  (both.0,both.1,picture,see P proof rom _ _ (screen-at b (index b t)) _ _ picture.1)
+
+pub checked : (P : Question) → Answer P → (rom : List ℕ) (net : net-Net) (ts : List ℕ) →
+  Cartridge rom → Exact net ts → (initial : Machine) (b x : Pads) (delay : ℕ) →
+  let tv = television rom b x delay in let die = processor rom b x delay in
+  let r = threshold tv + delay in
+  Chip tv × Board rom tv die r × Electrical bench caps (traces die) die r ×
+  Result P rom initial tv die delay
+checked P proof rom net ts tests cert initial b x delay =
+  let tv = television rom b x delay in let die = processor rom b x delay in
+  let h = exhibit rom b x delay in
+  (h.0,h.1,h.2,every P proof rom net ts tests cert initial tv die delay
+    bench caps (traces die) h.0 h.1 h.2)
