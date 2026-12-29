@@ -21,6 +21,28 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### How many photons get to the couch?
+
+[PupilReport](PupilReport.antt) follows every permitted path
+inside the spot through [a circular pupil](PUPIL.md). At three
+metres the centre of the screen sends exactly 1/2,250,001 of
+its light through that aperture. The off-axis decimal point
+contributes 686 to 3,114 photon equivalents at the nominal
+settings. Travel takes 10.0069 to 10.019 ns. The ideal light
+meter can feed the photograph reader identical inputs at every
+distance above three metres by adjusting gain. This part treats
+light as continuously divisible.
+
+All 1,000 inputs matched between host and builder. Inventory SHA-256
+was `3a3167368f8f1be8d72c7125eac280403faba3d621c279236b2ffb0e40708ea0`.
+The uncached native check accepted 165,469 declarations in 1,027
+modules in 44.04 s. It rejected 47 changes including altered radial
+measure, projection, steering, brightness, travel time, contrast,
+detector gain and the one-count reduction of the upper bound.
+The restored version passed. Stock Rattle built in 664 s.
+The two independent runs gave `all paths accepted` in 308 s and
+`screen: proved` in 419 s.
+
 ### Can a moving shutter turn a seven into a one?
 
 [ShutterReport](ShutterReport.antt) gives both a successful one-bit

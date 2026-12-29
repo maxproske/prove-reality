@@ -8,6 +8,7 @@
 - [Can one electron overtake another on the way to the screen?](#can-one-electron-overtake-another-on-the-way-to-the-screen)
 - [The decimal point calibrates its own photograph](#the-decimal-point-calibrates-its-own-photograph)
 - [Can I cheat by turning the camera sideways?](#can-i-cheat-by-turning-the-camera-sideways)
+- [Can I see the decimal point from the Moon?](#can-i-see-the-decimal-point-from-the-moon)
 - [How many bits away is 5.51?](#how-many-bits-away-is-551)
 
 ## The CPU asked the fire button for its next instruction
@@ -165,6 +166,18 @@ I tried aiming [a model of that shutter](hardware/SHUTTER.md) at the number 5.57
 Six patches of **empty space** in the seven rule it out. They're the same colour. To turn them into the corresponding parts of a one, the shutter would have to make two of the flashes dimmer than their neighbours on both sides. At least one neighbour is already fading or has less time left to shine. Even reversing the film polarity doesn't help.
 
 That still leaves the problem of taking a picture across several scans, especially when the digits are changing.
+
+## Can I see the decimal point from the Moon?
+
+*Proved for a diffuse screen and an ideal light meter*
+
+At the centre of the TV, exactly **one part in 2,250,001** of the light coming off the screen goes through a 4 mm pupil on the couch three metres away. The decimal point is off to one side. I [integrated over the pupil as the beam moved](hardware/PUPIL.md) to see how much of the light from the dot gets through.
+
+Between **686 and 3,114 photons' worth** in one scan at the nominal settings. The fastest rays take just over ten nanoseconds to get there.
+
+Now move the couch to the Moon. As long as I can measure the energy arriving from each position with the same relative precision, I can turn up the gain and feed the **exact same 320 integers** to the photograph reader. That works at any greater distance too.
+
+There's an obvious problem. How do I measure a trillionth of a photon?
 
 ## How many bits away is 5.51?
 

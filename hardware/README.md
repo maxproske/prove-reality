@@ -15,6 +15,8 @@ follows that energy through a phosphor and an exposure.
 [the font checker](GLYPHS.md) measures all 121 ordered pairs of
 digits and blanks on a supplied cartridge. [The shutter test](SHUTTER.md)
 also covers partial exposures and moving curtains.
+[The pupil calculation](PUPIL.md) integrates the light admitted
+through a finite opening as the beam moves.
 
 The generated proofs use pinned local copies of
 [Visual6502](https://github.com/trebonian/visual6502/tree/d8ecc129b34e0eaf320e0400fcf33329475bdb1e)

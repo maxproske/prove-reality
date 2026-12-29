@@ -1,0 +1,59 @@
+-- Linear inequalities preserved by summation over an emission
+-- interval, addition of spectral components and a change of units.
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, ℝ_archimedean, ℝ_complete, 𝟘, 𝟙, In, ◌*◌, ◌≤◌, ◌+◌,
+  atom, lin, of_≡, ◌&◌, ◌✕◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.BeamWindow use gate
+from Rattle.dragster.crate.proofs.BeamCurrent use duration
+from Rattle.dragster.crate.proofs.PupilGeometry use Pupil, depth, far
+from Rattle.dragster.crate.proofs.PupilBounds use Gain
+from Rattle.dragster.crate.proofs.PupilSpot use Response
+from Rattle.dragster.crate.proofs.GlowSum use Samples
+from reals.Analysis.Continuous use Uniform-scale
+from reals.Analysis.Integral use ∫, ∫_mono
+from reals.Analysis.Limits use ∫-scale
+from reals.Analysis.Rules use Uniform-mul
+
+abbrev pub Flux : Pupil → ℝ → ℝ → Type 0
+Flux p n m = (𝟘 ≤ n) × (𝟘 ≤ m) × (depth p * m ≤ p.r * p.r * n) ×
+  (depth p * p.r * p.r * n ≤ far p * far p * m)
+
+pub sum : (p : Pupil) (n m i j : ℝ) → Flux p n m → Flux p i j → Flux p (n + i) (m + j)
+sum p n m i j h k = lin (h & k) (reify atom) unfold follows in tt
+
+pub scale : (p : Pupil) (n m a : ℝ) → Flux p n m → 𝟘 ≤ a → Flux p (a * n) (a * m)
+scale p n m a h k = lin (h ✕ k) (reify atom) unfold follows in tt
+
+pub sample : (p : Pupil) (g n : ℝ) → Gain p g → 𝟘 ≤ n → Flux p n (g * n)
+sample p g n h k = lin (k & h ✕ k) (reify atom) unfold follows in tt
+
+abbrev pub total : (f : ℝ → ℝ) → Samples f → ℝ
+total f h = ∫ 𝟘 gate f duration h
+
+pub compare : (f g : ℝ → ℝ) (u : Samples f) (v : Samples g) (a b : ℝ) →
+  ((t : ℝ) → In 𝟘 gate t → a * f t ≤ b * g t) → a * total f u ≤ b * total g v
+compare f g u v a b h =
+  let l = Uniform-scale 𝟘 gate a _ u in let r = Uniform-scale 𝟘 gate b _ v in
+  lin (∫_mono 𝟘 gate _ _ duration l r h & of_≡ (∫-scale 𝟘 gate a _ duration u l) &
+    of_≡ (∫-scale 𝟘 gate b _ duration v r)) (reify atom) unfold follows in tt
+
+pub positive : (f : ℝ → ℝ) (u : Samples f) →
+  ((t : ℝ) → In 𝟘 gate t → 𝟘 ≤ f t) → 𝟘 ≤ total f u
+positive f u h = lin (compare f f u u 𝟘 𝟙
+  (λ t k. lin (h t k) (reify atom) unfold follows in tt)) (reify atom) unfold follows in tt
+
+pub integrate : (p : Pupil) (f g : ℝ → ℝ) (u : Samples f) (v : Samples g) →
+  ((t : ℝ) → In 𝟘 gate t → Flux p (f t) (g t)) → Flux p (total f u) (total g v)
+integrate p f g u v h =
+  (positive f u (λ t k. (h t k).0),positive g v (λ t k. (h t k).1),
+   compare g f v u _ _ (λ t k. (h t k).2),compare f g u v _ _ (λ t k. (h t k).3))
+
+abbrev pub received : {p : Pupil} → Response p → (f : ℝ → ℝ) → Samples f → ℝ
+received r f u = total (λ t. r.value t * f t) (Uniform-mul 𝟘 gate _ _ duration r.smooth u)
+
+pub measure : (p : Pupil) (r : Response p) (f : ℝ → ℝ) (u : Samples f) →
+  ((t : ℝ) → In 𝟘 gate t → 𝟘 ≤ f t) → Flux p (total f u) (received r f u)
+measure p r f u h =
+  integrate p f _ u (Uniform-mul 𝟘 gate _ _ duration r.smooth u)
+    (λ t k. sample p (r.value t) (f t) (r.bound t k) (h t k))

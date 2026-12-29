@@ -1,0 +1,81 @@
+-- At every instant, follow a point of the excited spot. There
+-- is an explicit such path through the true impact points of the
+-- constructed tube. Positions are in mm, time in ns.
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, ℝ_archimedean, 𝟘, In, ◌-◌, ◌≤±◌, atom, lin, of_≡, ◌&◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.BeamWindow use
+  Inside, Cell, gate, Spot, plan, X, Y
+from Rattle.dragster.crate.proofs.BeamCurrent use duration
+from Rattle.dragster.crate.proofs.BeamDose use Packet, Reached, image
+from Rattle.dragster.crate.proofs.PupilGeometry use Pupil, Panel
+from Rattle.dragster.crate.proofs.PupilBounds use Gain, gain
+from Rattle.dragster.crate.proofs.PupilDisk use fraction
+from Rattle.dragster.crate.proofs.PupilMotion use move, factor-bound
+from reals.Analysis.Continuous use Uniform, Uniform-of_lipschitz
+from reals.Field.Strict use extend, extend_inside
+from std.Path use subst, sym
+
+pub record Track (b : Packet) : Type 1 where
+  pub x : ℝ → ℝ
+  pub y : ℝ → ℝ
+  pub follows-spot : (t : ℝ) (k : In 𝟘 gate t) → Spot (b.ray t k) (x t) (y t)
+  pub motion : (t u e : ℝ) → In 𝟘 gate t → In 𝟘 gate u → t - u ≤± e →
+    (x t - x u ≤± e) × (y t - y u ≤± e)
+
+pub exact : (base y c : ℝ) (frame : Inside base y c) (z t : ℝ) (k : In 𝟘 gate t) →
+  Spot ((image base y c frame z).ray t k) (X c t) (Y base y c t)
+exact base y c frame z t k =
+  let h = (plan base y c t frame k).exact in
+  lin (of_≡ h.0 & of_≡ h.1) (reify atom) unfold follows in tt
+
+pub speed : (base y c t u e : ℝ) → t - u ≤± e →
+  (X c t - X c u ≤± e) × (Y base y c t - Y base y c u ≤± e)
+speed base y c t u e h = lin h (reify atom) unfold follows in tt
+
+abbrev pub track : (base y c : ℝ) (frame : Inside base y c) (z : ℝ) →
+  Track (image base y c frame z)
+track base y c frame z = record {
+  x = X c;
+  y = Y base y c;
+  follows-spot = exact base y c frame z;
+  motion = λ t u e i j h. speed base y c t u e h;
+}
+
+pub glass : (base y c x z : ℝ) → Inside base y c → Cell base y c x z → Panel x z
+glass base y c x z frame inside = lin (frame & inside) (reify atom) unfold follows in tt
+
+abbrev pub Visible : {b : Packet} → Track b → Type 1
+Visible s = (t : ℝ) → In 𝟘 gate t → Panel (s.x t) (s.y t)
+
+pub covered : (base y c : ℝ) (b : Packet) (s : Track b) → Inside base y c →
+  Reached base y c b → Visible s
+covered base y c b s frame reached t k = glass base y c (s.x t) (s.y t) frame
+  ((reached t k).2 _ _ (s.follows-spot t k))
+
+pub record Response (p : Pupil) : Type 1 where
+  pub value : ℝ → ℝ
+  pub smooth : Uniform 𝟘 gate value
+  pub bound : (t : ℝ) → In 𝟘 gate t → Gain p (value t)
+
+abbrev pub see : {b : Packet} (p : Pupil) (s : Track b) → Visible s → ℝ → ℝ
+see p s h = extend 𝟘 gate duration (λ t k. fraction p (s.x t) (s.y t) (h t k))
+
+pub smooth : {b : Packet} (p : Pupil) (s : Track b) (h : Visible s) →
+  Uniform 𝟘 gate (see p s h)
+smooth p s h =
+  let hit = λ (t : ℝ) (k : In 𝟘 gate t).
+    extend_inside 𝟘 gate duration (λ u i. fraction p (s.x u) (s.y u) (h u i)) t k in
+  Uniform-of_lipschitz 𝟘 gate (factor-bound p) (see p s h) λ t u e i j d.
+    let a = s.motion t u e i j d in
+    lin (move p _ _ _ _ (h t i) (h u j) e a.0 a.1 & of_≡ (hit t i) & of_≡ (hit u j))
+      (reify atom) unfold follows in tt
+
+abbrev pub response : {b : Packet} (p : Pupil) (s : Track b) (h : Visible s) → Response p
+response p s h = record {
+  value = see p s h;
+  smooth = smooth p s h;
+  bound = λ t k. subst (Gain p)
+    (sym (extend_inside 𝟘 gate duration (λ u i. fraction p (s.x u) (s.y u) (h u i)) t k))
+    (gain p _ _ (h t k));
+}
