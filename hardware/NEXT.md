@@ -25,10 +25,10 @@ any differences preserve the relevant bus activity and picture.
 
 ## Seven physical questions
 
-Start with the CPU. In a local experiment, choosing a low level when
-nodes 54 and 1167 shared charge changed a stack write from `$01FE`
-to `$01FD`. After the subroutine returned, the next instruction
-fetch selected a peripheral instead of the cartridge. The alternative
+Start with the CPU. In [a charge-sharing experiment](../COOL_THINGS.md),
+choosing a low level when nodes 54 and 1167 shared charge moved a
+stack write from `$01FE` to `$01FD`. After the subroutine returned,
+the CPU fetched from the TIA's `INPT4` address. The alternative
 violates the model's priority rule. It shows why the rule matters,
 without establishing that a real chip can take that path.
 

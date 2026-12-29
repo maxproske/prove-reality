@@ -14,7 +14,7 @@
 
 1. **Get an independent audit.** Try to make the finish test miss a real score, accept a disqualified lane or attribute one player's digits to the other. Check that the construction covers every solution of the circuit equations.
 2. **Reproduce the result from a clean checkout.** Have someone else regenerate the circuit proofs from the pinned inputs and [run both checkers](hardware/README.md) with their own cartridge dump. Record the input hashes, tool versions and verdicts.
-3. **Test the CPU's electrical assumptions.** When two isolated wires connect, which voltage wins? In a model experiment, a different answer changed a stack write and later redirected an instruction fetch. Establish what a working 6507 can actually do.
+3. **Test the CPU's electrical assumptions.** When two isolated wires connect, which voltage wins? In a model experiment, a different answer [sent the CPU to the fire button for its next instruction](COOL_THINGS.md). Establish what a working 6507 can actually do.
 4. **Connect the model to physical consoles and receivers.** Bound the remaining timing and signal differences, then prove they preserve the result or widen the model where necessary.
 
 [Seven physical questions](hardware/NEXT.md) · [What you still have to trust](PROOF.md#what-you-still-have-to-trust) · [Back to the README](README.md)
