@@ -1,6 +1,7 @@
 # Cool things
 
 - [The CPU asked the fire button for its next instruction](#the-cpu-asked-the-fire-button-for-its-next-instruction)
+- [How long does a zero take to become a one and then forget?](#how-long-does-a-zero-take-to-become-a-one-and-then-forget)
 - [Can you make Dragster run your own code?](#can-you-make-dragster-run-your-own-code)
 - [The decimal point is a ball](#the-decimal-point-is-a-ball)
 - [How many bits away is 5.51?](#how-many-bits-away-is-551)
@@ -50,6 +51,36 @@ That's [an open electrical question](hardware/NEXT.md#seven-physical-questions).
 The fire button supplies just one bit. For both new peripheral reads, the simulation kept the data pins at their original values and stopped at the fetch. We know which device the CPU selected in this experiment. We don't know what byte a physical Atari would see or what it would execute next.
 
 The [5.57 proof](PROOF.md#from-the-cartridge-to-the-screen) uses the priority rule. To apply it to real chips, we need to know whether the bus holds enough charge for both nodes to read high here.
+
+## How long does a zero take to become a one and then forget?
+
+*Proved for a test circuit on the fire-button pair*
+
+Freeze the CPU with transistor t53 switched on. The two wires are
+connected to each other. Neither has a path to the power supply.
+How long can you leave it like that?
+
+Give the bus four times the capacitance of the empty input. Start it
+at 4 volts and let both wires leak. Put a perfect voltmeter on the
+input and call anything above 2 volts a one.
+
+| Time since connection | What the input reads |
+| --- | --- |
+| Through 490 picoseconds | Zero |
+| From 491 to 119,999,999 picoseconds | One |
+| From 120 to 150 microseconds | Zero again |
+
+We can [pin down both changes](hardware/ChargeThreshold.antt) to a
+picosecond each, including the second one, when the voltage falls
+short of 2 volts by an almost comically small amount. The proof
+checks the whole curve between readings. There are no other crossings
+in those 150 microseconds.
+
+So there's a reason to worry about running a CPU **too slowly**.
+Charge can leak away while you're waiting for the next clock edge.
+The [component values](hardware/CHARGE.md#how-long-does-a-bit-last)
+here are invented. We still need to measure the real thing before we
+can put a speed limit on an Atari.
 
 ## Can you make Dragster run your own code?
 

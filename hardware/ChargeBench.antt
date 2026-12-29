@@ -1,0 +1,94 @@
+-- A synthetic, leaky circuit for testing consistency and units.
+-- One unit is 10 fF, 1 V or 10 ns, hence 1 µA and 1 µS. None of
+-- these parameter choices is a measurement of the 6507.
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, ℝ_archimedean, ℝ_complete, 𝟘, 𝟙, neg, In, whole, rat,
+  ◌//◌, ◌*◌, ◌+◌, ◌-◌, ◌≤◌, Trace, fixed, scale, add,
+  atom, lin, of_≡, to_≡, multiple, ◌&◌, ◌✕◌, exp, exp_nonneg
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.ChargePath use Four, Each
+from Rattle.dragster.crate.proofs.ChargeFlow use Path, values
+from Rattle.dragster.crate.proofs.ChargeWindow use Limits, Rated, after
+from reals.Analysis.Deriv use identity, minus, scaled, after as compose
+from reals.Analysis.Exp use exp-zero, exp-neg, exp_lower, exp-≤-one, exp_deriv
+pub from Rattle.dragster.crate.proofs.RealRoot use positive as half
+from reals.Field.Strict use whole-suc-pos
+from std.Path use ap, ◌≡◌, ◌∙◌
+
+abbrev pub bench : Limits
+bench = record {
+  rail = whole 5; pre = whole 4; safe = rat (5 // 2); delta = rat (1 // 2);
+  small = 𝟙; large = whole 10; conductance = whole 10; leak = rat (1 // 1000);
+  rate = 𝟙; floor = rat (1 // 100); early = whole 9; late = whole 1000;
+}
+
+pub rated : Rated bench
+rated = record {
+  chargeable = lin tt (reify atom) unfold follows in tt;
+  threshold = lin tt (reify atom) unfold follows in tt;
+  loss = lin tt (reify atom) unfold follows in tt;
+  min = whole-suc-pos ℝ 0;
+  max = lin tt (reify atom) unfold follows in tt;
+  spread = half;
+  clock = lin tt (reify atom) unfold follows in tt;
+  decay = whole-suc-pos ℝ 0;
+  mix = lin tt (reify atom) unfold follows in tt;
+  base = lin tt (reify atom) unfold follows in tt;
+  heat = lin tt (reify atom) unfold follows in tt;
+  settle = after bench 9 (lin tt (reify atom) unfold follows in tt)
+    (lin tt (reify atom) unfold follows in tt) (lin tt (reify atom) unfold follows in tt);
+}
+
+-- Each capacitor loses the same voltage per unit time. The individual
+-- leakage currents are proportional to capacitance and are nonzero.
+abbrev pub drift : ℝ
+drift = rat (1 // 10000)
+
+pub range : (t : ℝ) → In 𝟘 bench.late t → In (neg (whole 20 * bench.late)) 𝟘 (neg (whole 20 * t))
+range t h = lin h (reify atom) unfold follows in tt
+
+abbrev pub decay : Trace bench.late
+decay = record {
+  value = λ t. exp (neg (whole 20 * t));
+  slope = λ t. exp (neg (whole 20 * t)) * neg (whole 20 * 𝟙);
+  smooth = compose (exp_deriv (neg (whole 20 * bench.late)) 𝟘) (minus (scaled (whole 20) identity))
+    range;
+}
+
+abbrev clock : Trace bench.late
+clock = record { value = λ t. t; slope = λ t. 𝟙; smooth = identity }
+
+-- m is the initial weighted mean, x the voltage at connection.
+abbrev pub curve : ℝ → ℝ → Trace bench.late
+curve m x = add (fixed m) (add (scale (x - m) decay) (scale (neg drift) clock))
+
+pub start : (m x : ℝ) → (curve m x).value 𝟘 ≡ x
+start m x =
+  let zero : neg (whole 20 * 𝟘) ≡ 𝟘 {R = ℝ} = to_≡ (lin tt (reify atom) unfold follows in tt) in
+  let one = ap exp zero ∙ exp-zero in
+  to_≡ (lin (multiple (x - m) (of_≡ one)) (reify atom) unfold follows in tt)
+
+-- Even an initially empty load stays between the rails. At early
+-- times the increase from sharing dominates the common voltage loss.
+pub rail : (m x : ℝ) → In 𝟙 bench.rail m → In 𝟘 bench.rail x →
+  (t : ℝ) → In 𝟘 bench.late t → In 𝟘 bench.rail ((curve m x).value t)
+rail m x mid end t time =
+  let y = whole 20 * t in let q = decay.value t in
+  let pos = exp_nonneg (neg y) in
+  let low = exp-≤-one (neg y) (lin time (reify atom) unfold follows in tt) in
+  let tangent : 𝟙 * q + y * q ≤ 𝟙 =
+    lin (exp_lower y ✕ pos & of_≡ (exp-neg y)) (reify atom) unfold follows in tt in
+  let loss : drift * t ≤ 𝟙 - q =
+    lin (tangent & low & low ✕ time.1) (reify atom) unfold follows in tt in
+  lin (loss & low ✕ mid & pos ✕ end & time.0) (reify atom) unfold follows in tt
+
+abbrev pub wave : ℝ → Four → Path bench.late
+wave m v = record {
+  left = curve m v.a; sb = curve m v.s; idb = curve m v.d; right = curve m v.b;
+}
+
+pub rails : (m : ℝ) (v : Four) → In 𝟙 bench.rail m → Each (In 𝟘 bench.rail) v →
+  (t : ℝ) → In 𝟘 bench.late t → Each (In 𝟘 bench.rail) (values (wave m v) t)
+rails m v mid end t time =
+  (rail m v.a mid end.0 t time,rail m v.s mid end.1 t time,
+   rail m v.d mid end.2 t time,rail m v.b mid end.3 t time)

@@ -1,0 +1,114 @@
+-- The new data bits cannot select their own experiment. Change any
+-- of the 32 at will, holding the other current pins fixed. The set
+-- of eligible groups and the connected subset are unchanged.
+from RattleGenerated.Prelude use
+  ℕ, List, Bool, true, false, not, cond, eqb, [], refl, inl, inr,
+  ◌∷◌, ◌≡◌, ◌&&◌, ◌||◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.engine.specs.Law use precharge, terminal
+from Rattle.physical.specs.Lemmas.CpuConduction use Walk, Joined, Edges, on, inside
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.OverflowGate use lookup
+from Rattle.dragster.crate.proofs.PrechargePhase use enabled, strobes
+from Rattle.dragster.crate.proofs.PrechargeLoads use row, component, group, left, check, each
+from Rattle.dragster.crate.proofs.ChargeLane use
+  Island, Active, Loaded, Charged, connected, front, back, sideA, sideB
+
+from Rattle.dragster.crate.proofs.ChargeSense use Physics, Signals, sample, pad
+from Rattle.dragster.crate.proofs.ChargeWindow use Limits, Rated
+from Rattle.dragster.crate.proofs.ChargeLayout use Caps, Layout, layout
+
+abbrev pub SameControls : Wire → Wire → Type 0
+SameControls w z = (j : ℕ) → terminal j ≡ false → w j ≡ z j
+
+abbrev other : Edges → Bool
+other [] = true
+other (e ∷ es) = not (terminal e.0) && other es
+
+abbrev quiet : ℕ → Bool
+quiet i = other (switches i).0
+
+abbrev verify : ℕ → Bool
+verify m = let r = row m in quiet r.0 && quiet r.1 && quiet r.2 && quiet r.3
+
+table : check verify strobes ≡ true
+table = refl
+
+clear : (w : Wire) (m : ℕ) → precharge m ≡ true → Island w m →
+  (j : ℕ) → Joined switches w m j → quiet j ≡ true
+clear w m hit closed j path =
+  let ok = lookup (λ n. verify n ≡ true) strobes (each verify strobes table)
+    m (sym (enabled m) ∙ hit) in
+  elim (connected w m hit m ([],refl) closed j path) [
+    inl a ↦ ap quiet a.0 ∙ (grind_qf only ok)
+  | inr (inl s) ↦ ap quiet s.0 ∙ (grind_qf only ok)
+  | inr (inr (inl d)) ↦ ap quiet d.0 ∙ (grind_qf only ok)
+  | inr (inr (inr b)) ↦ ap quiet b.0 ∙ (grind_qf only ok) ]
+
+equivalent : (w z : Wire) → SameControls w z → (j : ℕ) (es : Edges) (b : Bool) →
+  other es ≡ true → on w j es b ≡ on z j es b
+equivalent w z same j [] b ok = refl
+equivalent w z same j (e ∷ es) b ok =
+  let next = λ (x : Bool). cond (eqb j e.1) (b || x) b in
+  equivalent w z same j es (next (w e.0)) (grind_qf only ok) ∙
+    ap (λ x. on z j es (next x)) (same e.0 (grind_qf only ok))
+
+abbrev Clear : Wire → ℕ → Type 0
+Clear w m = (j : ℕ) → Joined switches w m j → quiet j ≡ true
+
+follow : (w z : Wire) → SameControls w z → (m j : ℕ) (xs : List ℕ) →
+  Clear w m → Walk switches z m j xs → Walk switches w m j xs
+follow w z same m j [] law path = path
+follow w z same m j (k ∷ xs) law path =
+  let edge = equivalent w z same k (switches m).0 false (law m ([],refl)) ∙ path.0 in
+  (edge,follow w z same k j xs (λ n walk. law n (k ∷ walk.0,(edge,walk.1))) path.1)
+
+pub island : (w z : Wire) → SameControls w z → (m : ℕ) → precharge m ≡ true →
+  Island w m → Island z m
+island w z same m hit closed j path =
+  let reach = follow w z same m j path.0 (clear w m hit closed) path.1 in
+  let eq : component w m ≡ component z m =
+    ap (λ x. group x (left m) (row m)) (same 1060 refl) in
+  sym (ap (inside j) eq) ∙ closed j (path.0,reach)
+
+pub flags : (w z : Wire) → SameControls w z → (m : ℕ) →
+  (front w m ≡ front z m) × (back w m ≡ back z m) ×
+  (sideA w m ≡ sideA z m) × (sideB w m ≡ sideB z m)
+flags w z same m =
+  let link = same 1060 refl in
+  (grind_qf only link,grind_qf only link,
+   grind_qf only (link,same 549 refl),grind_qf only (link,same 859 refl))
+
+abbrev pub Guard : Wire → Wire → ℕ → Type 0
+Guard v w m =
+  (w 943 ≡ false) × (precharge m ≡ true) × Island w m × Loaded v w m × Charged v w m
+
+pub unchanged : (v w z : Wire) → SameControls w z → (m : ℕ) → Guard v w m → Guard v z m
+unchanged v w z same m h =
+  let f = flags w z same m in
+  (sym (same 943 refl) ∙ h.0,h.1,island w z same m h.1 h.2,
+   elim h.3 [
+     inl a ↦ inl (sym f.2 ∙ a.0,a.1)
+   | inr b ↦ inr (sym f.3 ∙ b) ],
+   (λ on. h.4.0 (f.0 ∙ on),λ on. h.4.1 (f.1 ∙ on)))
+
+pub unchanged-pin : (w z : Wire) → SameControls w z → (m i : ℕ) → Active w m i → Active z m i
+unchanged-pin w z same m i position =
+  let f = flags w z same m in
+  elim position [
+    inl a ↦ inl (a.0,sym f.2 ∙ a.1)
+  | inr (inl s) ↦ inr (inl (s.0,sym f.0 ∙ s.1))
+  | inr (inr (inl d)) ↦ inr (inr (inl (d.0,sym f.1 ∙ d.1)))
+  | inr (inr (inr b)) ↦ inr (inr (inr (b.0,sym f.3 ∙ b.1))) ]
+
+-- Even an entirely different collection of analogue trajectories
+-- cannot make a second decision with these controls and old pins.
+pub force : (h : Limits) (c : Caps) (f : Signals h) (v w z : Wire) →
+  Rated h → Layout h c → Physics h c f v z → SameControls w z →
+  (m i : ℕ) → Guard v w m → Active w m i → z i ≡ true
+force h c f v w z ok fit law same m i guard active =
+  let g = unchanged v w z same m guard in
+  let r = row m in
+  sample h (layout c r) z m (pad z m (f r)) ok (fit m g.1)
+    (law g.0 m g.1 g.2 g.3 g.4) i (unchanged-pin w z same m i active)

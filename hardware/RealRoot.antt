@@ -1,0 +1,81 @@
+-- Locate a real threshold by contraction on a certified interval.
+-- Applying this to rising and falling edges only changes the sign
+-- of the scale. No excluded middle or zero test on reals is needed.
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, ℝ_archimedean, ℝ_complete, 𝟘, 𝟙, rat, ◌//◌,
+  In, ◌*◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌, Trace, Deriv, atom, lin, of_≡,
+  to_≡, multiple, ◌&◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from reals.Analysis.Deriv use
+  monotone, rises_at_most, narrow, identity, scaled, plus, minus, constant
+from reals.Analysis.InfiniteSum use Contracts, fixed_point, fixed_point_unique
+from reals.Field.FieldLaws use <_of_gap
+from reals.Field.Strict use pos_of_mul-pos, whole-suc-pos
+from reals.Field.Size use ≤_cases, ≤±_stable
+from reals.Field.Sequence use Converges-between
+from std.Path use ◌≡◌
+
+abbrev half : ℝ
+half = rat (1 // 2)
+
+pub positive : 𝟘 < half
+positive = pos_of_mul-pos (𝟙 + 𝟙) _ (lin tt (reify atom) unfold follows in tt)
+  (<_of_gap _ _ 𝟙 (whole-suc-pos ℝ 0) (lin tt (reify atom) unfold follows in tt))
+
+short : half < 𝟙
+short = <_of_gap _ _ half positive (lin tt (reify atom) unfold follows in tt)
+
+abbrev pub Root : ℝ → ℝ → (ℝ → ℝ) → ℝ → Type 1
+Root a b f target =
+  (t : ℝ) × In a b t × (f t ≡ target) ×
+  ((u : ℝ) → In a b u → f u ≡ target → u ≡ t)
+
+mod _ (a b : ℝ) (g dg : ℝ → ℝ) (smooth : Deriv a b g dg)
+  (speed : (x : ℝ) → In a b x → In 𝟘 half (dg x)) where
+
+  moves : (x y : ℝ) → In a b x → In a b y → x ≤ y →
+    (g x ≤ g y) × (g y - g x ≤ half * (y - x))
+  moves x y l r le =
+    let bound : (t : ℝ) → In x y t → In 𝟘 half (dg t) =
+      λ t h. speed t (lin (h & l & r) (reify atom) unfold follows in tt) in
+    (monotone smooth x y l r le (λ t h. (bound t h).0),
+     rises_at_most smooth half x y l r le (λ t h. (bound t h).1))
+
+  shrink : Contracts (In a b) g half
+  shrink x y d l r near = ≤_cases x y (≤±_stable _ _)
+    (λ le. lin (moves x y l r le & near & le) (reify atom) unfold follows in tt)
+    (λ ge. lin (moves y x r l ge & near & ge) (reify atom) unfold follows in tt)
+
+  map : a ≤ b → a ≤ g a → g b ≤ b → (t : ℝ) → In a b t → In a b (g t)
+  map le lo hi t h =
+    let l : In a b a = lin le (reify atom) unfold follows in tt in
+    let r : In a b b = lin le (reify atom) unfold follows in tt in
+    lin (lo & hi & (moves a t l h h.0).0 & (moves t b h r h.1).0)
+      (reify atom) unfold follows in tt
+
+-- step and undo are reciprocals. Positive step finds a rising edge,
+-- negative step a falling one.
+pub root : {stop : ℝ} (f : Trace stop) (target step undo a b : ℝ) →
+  step * undo ≡ 𝟙 → 𝟘 ≤ a → a ≤ b → b ≤ stop →
+  step * (f.value a - target) ≤ 𝟘 → 𝟘 ≤ step * (f.value b - target) →
+  ((x : ℝ) → In a b x → In half 𝟙 (step * f.slope x)) →
+  Root a b f.value target
+root f target step undo a b unit lo le hi left right speed =
+  let g = λ (x : ℝ). x - step * (f.value x - target) in
+  let dg = λ (x : ℝ). 𝟙 - step * (f.slope x - 𝟘) in
+  let smooth : Deriv a b g dg =
+    plus identity (minus (scaled step (plus (narrow a b lo hi f.smooth) (minus (constant target))))) in
+  let small : (x : ℝ) → In a b x → In 𝟘 half (dg x) =
+    λ x h. lin (speed x h) (reify atom) unfold follows in tt in
+  let into = map a b g dg smooth small le (lin left (reify atom) unfold follows in tt)
+               (lin right (reify atom) unfold follows in tt) in
+  let closer = shrink a b g dg smooth small in
+  let point = fixed_point (In a b) g half
+    (λ s y h limit. Converges-between s y limit 0 a b (λ n _. h n))
+    into short closer a (lin le (reify atom) unfold follows in tt) in
+  let t = point.0 in
+  (t,point.1,
+   to_≡ (lin (multiple undo (of_≡ point.2) & multiple (f.value t - target) (of_≡ unit))
+     (reify atom) unfold follows in tt),
+   λ u h hit. fixed_point_unique (In a b) g half short closer u t h point.1
+     (to_≡ (lin (multiple step (of_≡ hit)) (reify atom) unfold follows in tt)) point.2)

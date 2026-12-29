@@ -1,0 +1,121 @@
+-- Two local experiments on the actual pin numbers. These are load
+-- guards and differential circuits, not complete cold-boot traces.
+from RattleGenerated.Prelude use
+  true, false, cond, eqb, [], ◌∷◌, refl, inl, inr, ◌≡◌, ◌||◌, ◌⊎◌
+from std.Path use ap, subst
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use enclosed, Joined
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.PrechargeLoads use row, Loads
+from Rattle.dragster.crate.proofs.ChargeLane use
+  Island, Loaded, Charged, Active, locate, connected
+from Rattle.engine.specs.Law use terminal
+from Rattle.dragster.crate.proofs.ChargeSense use Physics, Pulse, pad, Signals
+from Rattle.dragster.crate.proofs.ChargeLayout use layout, Caps, Layout
+from Rattle.dragster.crate.proofs.ChargeWindow use Limits, Rated
+from Rattle.dragster.crate.proofs.ChargeControl use SameControls, force
+from Rattle.dragster.crate.proofs.ChargeBench use bench
+from Rattle.dragster.crate.proofs.ChargeFixture use signals, caps
+from Rattle.dragster.crate.proofs.ChargeWitness use pulse
+from Rattle.dragster.crate.proofs.ChargePair use pair-path
+from Rattle.dragster.crate.proofs.RealTime use ℝ, ℝ_field, whole
+from Rattle.dragster.crate.proofs.RealRoot use Root
+from Rattle.dragster.crate.proofs.ChargeThreshold use first, on, last, off as end, up, down
+
+abbrev pub previous : Wire
+previous n = eqb n 54
+
+-- Gate 549 alone connects SB0 (54) to ALUA0 (1167).
+abbrev pub pair : Wire
+pair n = eqb n 549 || eqb n 54 || eqb n 1167
+
+pub shut : Island pair 54
+shut j path =
+  let cut = enclosed switches pair [ 54,1167 ] 54 j path.0 refl refl path.1 in
+  let both : (eqb j 54 || eqb j 1167) ≡ true = grind_qf only cut in
+  grind_qf only both
+
+pub fired : Loaded previous pair 54 × Charged previous pair 54
+fired = (inl (refl,refl),(λ _. refl,λ bad. absurd (grind_qf only bad)))
+
+pub legal : Loads previous pair
+legal off m hit i root bounds old n edge load =
+  let h = locate previous pair m hit i root bounds old n edge load in
+  let bus : m ≡ 54 = grind only (old m root hit) in
+  let active : Active pair 54 i = subst (λ n. Active pair n i) bus h.3 in
+  elim active [
+    inl a ↦ ap pair a.0
+  | inr (inl s) ↦ ap pair s.0
+  | inr (inr (inl d)) ↦ absurd (grind_qf only d.1)
+  | inr (inr (inr b)) ↦ absurd (grind_qf only b.1) ]
+
+pub experiment : Physics bench caps (signals previous pair) previous pair ×
+  Pulse bench (layout caps (row 54)) pair 54 (pad pair 54 (signals previous pair (row 54)))
+experiment =
+  let law = pulse previous pair legal in
+  (law,law refl 54 refl shut fired.0 fired.1)
+
+-- A low decision cannot evade the experiment by changing the
+-- connectivity. Even changing all 32 data pins cannot do it.
+abbrev pub wrong : Wire
+wrong n = cond (terminal n) false (pair n)
+
+pub preserved : SameControls pair wrong
+preserved n other = grind_qf only other
+
+pub impossible : (h : Limits) (c : Caps) (f : Signals h) →
+  Rated h → Layout h c → Physics h c f previous wrong → ⊥
+impossible h c f ok fit law =
+  let bad : false ≡ true = force h c f previous pair wrong ok fit law preserved
+    54 1167 (refl,refl,shut,fired.0,fired.1) (inl (refl,refl)) in
+  grind_qf only bad
+
+-- The timing calculation uses this very load voltage, with a longer
+-- certified interval and a noiseless comparator.
+pub same : (t : ℝ) →
+  (pad pair 54 (signals previous pair (row 54))).left.value t ≡ pair-path.left.value t
+same t = refl
+
+pub times :
+  let input = (pad pair 54 (signals previous pair (row 54))).left.value in
+  Root first on input (whole 2) × Root last end input (whole 2)
+times = (up,down)
+
+-- With 1060 also closed, the right bus shares but ALUB0 does not.
+-- Merely being on the four-position list cannot force a high.
+abbrev pub mixed : Wire
+mixed n = pair n || eqb n 1060 || eqb n 1108
+
+pub three : Island mixed 54
+three j path =
+  let cut = enclosed switches mixed [ 54,1167,1108 ] 54 j path.0 refl refl path.1 in
+  grind_qf only cut
+
+pub outside : (mixed 977 ≡ false) × (Joined switches mixed 54 977 → ⊥)
+outside =
+  (refl,λ path.
+    let h = connected mixed 54 refl 54 ([],refl) three 977 path in
+    absurd (grind_qf only h))
+
+abbrev pub buses : Wire
+buses n = eqb n 54 || eqb n 1108
+
+pub two-buses : Loads buses mixed
+two-buses off m hit i root bounds old n edge load =
+  let h = locate buses mixed m hit i root bounds old n edge load in
+  let which : (m ≡ 54) ⊎ (m ≡ 1108) = grind only (old m root hit) in
+  let active : Active mixed 54 i = elim which [
+    inl sb ↦ subst (λ n. Active mixed n i) sb h.3
+  | inr idb ↦ subst (λ n. Active mixed n i) idb h.3 ] in
+  elim active [
+    inl a ↦ ap mixed a.0
+  | inr (inl s) ↦ ap mixed s.0
+  | inr (inr (inl d)) ↦ ap mixed d.0
+  | inr (inr (inr b)) ↦ absurd (grind_qf only b.1) ]
+
+pub disconnected :
+  Pulse bench (layout caps (row 54)) mixed 54 (pad mixed 54 (signals buses mixed (row 54))) ×
+  (mixed 977 ≡ false) × (Joined switches mixed 54 977 → ⊥)
+disconnected =
+  (pulse buses mixed two-buses refl 54 refl three (inl (refl,refl)) (λ _. refl,λ _. refl),
+   outside.0,outside.1)

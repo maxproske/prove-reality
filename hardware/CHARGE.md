@@ -112,3 +112,95 @@ a pass device can invalidate $g$. Coupled capacitances or a switching
 transient can exceed $L$. The proof covers individual sharing intervals.
 It does not derive the intervening drive phases, a clock frequency,
 or the behavior of a slowly powered whole Atari.
+
+## How long does a bit last?
+
+[ChargeExperiment](ChargeExperiment.antt) closes gate 549 between
+SB0 and ALUA0. Both the island and the precharge conditions are
+checked on the extracted switch graph. There are three controls.
+
+* A pair starting with a high bus and low input has a solution with
+  both sampled high. [ChargeControl](ChargeControl.antt) proves that
+  changing **any or all 32 current data pins**, keeping the other
+  pins and previous sample fixed, preserves eligibility and membership.
+  The proof follows paths of arbitrary length. No admissible curves,
+  comparator errors or sampling times can give a low on the loaded
+  input under those hypotheses.
+* With 1060 on too, IDB0 joins the island. ALUB0 can still read low.
+  The proof checks a pulse and proves there is no path to that input.
+* [ChargeWitness.exhibit](ChargeWitness.antt) supplies consistent
+  curves for **every** required experiment in the constructed chip
+  histories, for arbitrary external samples, cartridge and release delay.
+  It uses the digital result in this direction only. The forward proof
+  [ChargeCircuit.every](ChargeCircuit.antt) derives the decision for
+  every solution of the continuous model.
+
+### An example with units
+
+[ChargeBench](ChargeBench.antt) uses 10 fF, 1 V and 10 ns as base
+units. These choices make the current unit 1 µA, the conductance
+unit 1 µS and the charge unit 10 fC. Give each input 10 fF and each
+bus 40 fF. Take a 5 V rail, at least 4 V of precharge, at least 10 µS
+per active link, and at most 1 nA of external current in total.
+Set $S=2.5$ V and $d=0.5$ V. The conservative certificate covers
+**90 ns through 10 µs**, including a 2 V trip point with up to
+0.25 V of error.
+
+[Six solutions](ChargeProfiles.antt) cover both pairs, both triples
+and the full chain with either old A value. Each loses 100 pA for
+every 10 fF. The initial voltages and conductances vary with the
+case. [ChargeFixture](ChargeFixture.antt) chooses the curves from
+the switches and the old A bit. The pulses have separate time origins.
+The construction does not claim continuous operation through the
+unmodelled drive intervals between pulses.
+
+For the isolated pair, take 16 µS and initial voltages of 4 and 0 V.
+The weighted mean starts at 3.2 V. In volts, with $t$ in units of
+10 ns, the voltage of the initially empty input is
+
+$$V(t)=3.2(1-\exp(-20t))-t/10000.$$
+
+[ChargePair](ChargePair.antt) rechecks the equations and rails through
+150 µs. With an ideal 2 V comparator, there are exactly two crossings.
+
+| Direction | Enclosure in picoseconds |
+| --- | ---: |
+| Charging | 490 to 491 |
+| Leaking | 119,999,999 to 120,000,000 |
+
+[ChargeAge](ChargeAge.antt) bounds the exponential with a Taylor
+remainder near the first crossing and a geometric bound near the
+second. At exactly 120 µs the linear term leaves 2 V, and a strictly
+positive exponential still has to be subtracted. Rounding it to zero
+would give a false equality. [RealRoot](RealRoot.antt) constructs each
+time by a contraction on the indicated interval. [ChargeThreshold](ChargeThreshold.antt)
+proves uniqueness there and excludes all other times in the experiment.
+These are mathematical enclosures for the chosen components. They say
+nothing about picosecond accuracy in a physical measurement.
+
+## Which bit runs out of margin first?
+
+In a **different** experiment, suppose each extracted channel end
+contributes 10 fF and allow every terminal an independent relative
+error up to $e$. [ChargeTolerance](ChargeTolerance.antt) checks the
+counts on all eight lanes.
+
+| Terminal | ALUA | SB | IDB | ALUB |
+| --- | ---: | ---: | ---: | ---: |
+| Incident channel ends | 2 | 12 or 13 | 7 or 8 | 3 |
+
+Use $S=2.25$ V, $d=0.25$ V and an aperture of 220 ns through 10 µs.
+Keep the same 4 V precharge, rail, conductance and leakage bounds.
+For $e\ge 0$, all layouts in this box pass the sufficient test
+**if and only if** $e\le 1/9$. At the extreme, shrink every
+bus and enlarge every input. Only bit 5 has a seven-end IDB
+(node 1503). Together with its three-end input it requires
+
+$$4\cdot7(1-e)-2.5\,[7(1-e)+3(1+e)]=3-18e\ \geq\ 1.$$
+
+The right side is the charge lost by the last possible read in
+10 fC units. The proof checks all the other inequalities too, including
+the layout at equality. Beyond that point the test can fail. An actual
+bit error would require a separate argument. Counting connections
+ignores wire geometry, diffusion areas and gate capacitance. This is
+a sensitivity calculation. The chip's capacitances remain unknown.

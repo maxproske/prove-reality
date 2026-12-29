@@ -1,0 +1,62 @@
+-- For the consistency proof only. In each physical experiment all
+-- active pins really are selected by the original digital guard.
+from RattleGenerated.Prelude use
+  ℕ, true, false, eqb, cond, [], refl, inl, inr, ◌≡◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.engine.specs.Law use precharge
+from Rattle.physical.specs.Lemmas.CpuConduction use Joined, inside
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.PrechargeLoads use row, left, component, Loads
+from Rattle.dragster.crate.proofs.ChargeLane use
+  pins, step, append, Active, Island, Loaded, Charged, reached, connected, front, back
+
+pub return-path : (w : Wire) (m : ℕ) → precharge m ≡ true → (j : ℕ) →
+  Active w m j → Joined switches w j m
+return-path w m hit j active =
+  let r = row m in let ok = pins m hit in
+  let side : cond (left m) (eqb m r.1) (eqb m r.2) ≡ true = grind_qf only ok in
+  let sb : front w m ≡ true → Joined switches w r.1 m = λ live.
+    let cases : (m ≡ r.1) ⊎ ((m ≡ r.2) × (w 1060 ≡ true)) = grind only (side,live) in
+    elim cases [
+      inl here ↦ ([],sym here)
+    | inr other ↦ subst (Joined switches w r.1) (sym other.0)
+        (step w r.1 r.1 1060 r.2 ([],refl) other.1 (grind_qf only ok)) ] in
+  let idb : back w m ≡ true → Joined switches w r.2 m = λ live.
+    let cases : (m ≡ r.2) ⊎ ((m ≡ r.1) × (w 1060 ≡ true)) = grind only (side,live) in
+    elim cases [
+      inl here ↦ ([],sym here)
+    | inr other ↦ subst (Joined switches w r.2) (sym other.0)
+        (step w r.2 r.2 1060 r.1 ([],refl) other.1 (grind_qf only ok)) ] in
+  let start = λ (i : ℕ). Joined switches w i m in
+  elim active [
+    inl h ↦
+      let path = step w r.0 r.0 549 r.1 ([],refl) (grind_qf only h.1) (grind_qf only ok) in
+      subst start (sym h.0) (append w r.0 r.1 m path.0 path.1 (sb (grind_qf only h.1)))
+  | inr (inl h) ↦ subst start (sym h.0) (sb h.1)
+  | inr (inr (inl h)) ↦ subst start (sym h.0) (idb h.1)
+  | inr (inr (inr h)) ↦
+      let path = step w r.3 r.3 859 r.2 ([],refl) (grind_qf only h.1) (grind_qf only ok) in
+      subst start (sym h.0) (append w r.3 r.2 m path.0 path.1 (idb (grind_qf only h.1))) ]
+
+pub lit : (v w : Wire) → Loads v w → w 943 ≡ false → (m : ℕ) → precharge m ≡ true →
+  Island w m → Loaded v w m → Charged v w m → (i : ℕ) → Active w m i → w i ≡ true
+lit v w law off m hit island load old i active =
+  let ok = pins m hit in let r = row m in
+  let root = return-path w m hit i active in let out = reached w m hit i active in
+  let bounds : (j : ℕ) → Joined switches w i j → inside j (component w m) ≡ true =
+    λ j path. island j (append w m i j out.0 out.1 path) in
+  let prior : (j : ℕ) → Joined switches w i j → precharge j ≡ true → v j ≡ true =
+    λ j path trigger. elim (connected w m hit i root bounds j path) [
+      inl h ↦ absurd (grind_qf only (ok,trigger,ap precharge h.0))
+    | inr (inl h) ↦ ap v h.0 ∙ old.0 h.1
+    | inr (inr (inl h)) ↦ ap v h.0 ∙ old.1 h.1
+    | inr (inr (inr h)) ↦ absurd (grind_qf only (ok,trigger,ap precharge h.0)) ] in
+  let write = law off m hit i root bounds prior in
+  let along : (j : ℕ) → Active w m j → Joined switches w i j =
+    λ j pos. append w i m j root.0 root.1 (reached w m hit j pos) in
+  elim load [
+    inl l ↦ write r.0 (along r.0 (inl (refl,l.0)))
+      (inl (grind_qf only ok,grind_qf only l.0,l.1))
+  | inr h ↦ write r.3 (along r.3 (inr (inr (inr (refl,h)))))
+      (inr (grind_qf only ok,grind_qf only h)) ]

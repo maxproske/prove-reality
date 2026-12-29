@@ -1,0 +1,76 @@
+-- The same fixed component values and leakage budget work on every
+-- lane and for every guard, including an already high ALUA when B
+-- is the reason for testing. No recording or per-sample search.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, cond, ◌≡◌, ◌⊎◌, ◌&&◌, ◌||◌, not
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.engine.specs.Law use precharge
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.PrechargeLoads use row, left
+from Rattle.dragster.crate.proofs.ChargeLane use pins, Loaded
+from Rattle.dragster.crate.proofs.RealTime use ℝ, ℝ_field, 𝟙, whole, rat, ◌//◌, atom, lin
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.ChargePath use four
+from Rattle.dragster.crate.proofs.ChargeFlow use Path
+from Rattle.dragster.crate.proofs.ChargeLayout use Caps, Layout, Fit, layout, present, populate
+from Rattle.dragster.crate.proofs.ChargeSense use Signals, pad, fill
+from Rattle.dragster.crate.proofs.ChargeBench use bench, wave
+from Rattle.dragster.crate.proofs.ChargeProfiles use
+  Works, full, single, front-load, rear-load, retained, pair,
+  front-only, rear-only, both-front, both-rear, empty, remembered
+
+abbrev capacitance : Bool → ℝ
+capacitance bus = cond bus (whole 4) 𝟙
+
+abbrev pub caps : Caps
+caps i = capacitance (precharge i)
+
+pub sizes : (m : ℕ) → precharge m ≡ true → layout caps (row m) ≡ full
+sizes m hit =
+  let r = row m in let ok = pins m hit in
+  let a : precharge r.0 ≡ false = grind_qf only ok in
+  let s : precharge r.1 ≡ true = grind_qf only ok in
+  let d : precharge r.2 ≡ true = grind_qf only ok in
+  let b : precharge r.3 ≡ false = grind_qf only ok in
+  ap (λ e. four (capacitance e) (caps r.1) (caps r.2) (caps r.3)) a ∙
+  ap (λ e. four 𝟙 (capacitance e) (caps r.2) (caps r.3)) s ∙
+  ap (λ e. four 𝟙 (whole 4) (capacitance e) (caps r.3)) d ∙
+  ap (λ e. four 𝟙 (whole 4) (whole 4) (capacitance e)) b
+
+pub fit : Layout bench caps
+fit m hit = subst (Fit bench) (sym (sizes m hit)) (lin tt (reify atom) unfold follows in tt)
+
+-- With 1060 off, neither independent pair can affect the other.
+abbrev pub model : Bool → Bool → Bool → Bool → Path bench.late
+model false _ _ _ = wave pair single
+model true false _ _ = wave (whole 4) rear-load
+model true true false _ = wave (whole 4) front-load
+model true true true false = wave pair single
+model true true true true = wave (rat (39 // 10)) retained
+
+abbrev pub signals : Wire → Wire → Signals bench
+signals v w r = model (w 1060) (w 549) (w 859) (v r.0)
+
+abbrev Test : Bool → Bool → Bool → Bool → Bool → Type 1
+Test bridge side a b old =
+  let s = bridge || side in let d = bridge || not side in
+  (((s && a) ≡ true) × (old ≡ false)) ⊎ ((d && b) ≡ true) →
+  Works (populate full s d a b) (fill s d a b (model bridge a b old))
+
+cases : (bridge side a b old : Bool) → Test bridge side a b old
+cases false true true b old h = front-only
+cases false true false b old h = absurd (grind_qf only h)
+cases false false a true old h = rear-only
+cases false false a false old h = absurd (grind_qf only h)
+cases true side false false old h = absurd (grind_qf only h)
+cases true side false true old h = both-rear
+cases true side true false old h = both-front
+cases true side true true false h = empty
+cases true side true true true h = remembered
+
+pub works : (v w : Wire) (m : ℕ) → precharge m ≡ true → Loaded v w m →
+  let r = row m in
+  Works (present (layout caps r) w m) (pad w m (signals v w r))
+works v w m hit load =
+  subst (λ c. Works (present c w m) (pad w m (signals v w (row m)))) (sym (sizes m hit))
+    (cases (w 1060) (left m) (w 549) (w 859) (v (row m).0) load)

@@ -21,6 +21,29 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### How long can the CPU wait?
+
+[ChargeWitness.checked](ChargeWitness.antt) constructs continuous
+pulses satisfying the electrical conditions for every sampled solution
+with a [synthetic set of components](CHARGE.md#an-example-with-units).
+[ChargeControl.force](ChargeControl.antt) rules out escaping a test
+by changing the current data pins. [ChargeExperiment](ChargeExperiment.antt)
+checks a loaded pair, an impossible low read and a disconnected pin.
+[ChargeThreshold](ChargeThreshold.antt) constructs two real threshold
+times on that pair, each within a picosecond. [ChargeTolerance](ChargeTolerance.antt)
+separately finds the sharp error limit of a layout estimate.
+
+The uncached native check accepted 164,656 declarations in 942 modules.
+It rejected 25 mutations, including changing the load or gate, relaxing
+the error limit, moving either picosecond boundary and spending an
+extra time unit of charge. The restored files passed.
+
+All 912 generated inputs matched. Inventory SHA-256 was
+`9d7854380a5542f8af75047b867c0162125d738d870a7e8781a8d0e284d716f3`.
+The stock build took 666 seconds. The CPU reported `all paths accepted`
+in 303 seconds and the cartridge reported `screen: proved` in 415.
+The checks ran together.
+
 ### When can the CPU read a floating bit?
 
 [ChargeCircuit.every](ChargeCircuit.antt) replaces the sampled CPU's
