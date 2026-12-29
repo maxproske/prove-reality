@@ -107,3 +107,30 @@ Require `glyphs: proved` and `prices: proved`. The [specification](../specs/Lett
 tests every ordered digit pair including the blank, directional
 stroke costs, the empty edge columns and the opposite-quadrant
 condition. The two checks supplement the full `screen` run.
+
+## One piece of glass
+
+Even the quadrant pattern can go. Put an optical mixer over the
+entire tens cell. Leave the other 256 positions alone. A
+[light mixing rod](https://www.politesi.polimi.it/bitstream/10589/177845/1/PhD%20Thesis_Calisesi.pdf#page=102)
+illustrates the idea of spreading an uneven input over an exit
+face. Here is the specification the imagined device has to meet.
+
+Measure the mean light entering the 64 positions. Measure the
+*dimmest* output position against that mean. Keep the total light
+at or below the input total. [LightSpotGuide](LightSpotGuide.antt)
+allows any spatial variation meeting those tests.
+
+| Stopped display | Dimmest output for fixed reader | Dimmest output for direct camera |
+| --- | ---: | ---: |
+| 25.51, 55.51 or 75.51 | 45% | 85% |
+| 75.51 alone | 38% | 74% |
+
+The seven is the easiest because 44 of its 64 sites are already
+bright. With perfect mixing every site gets the mean. The register
+holds 75.5174 the whole time while both readers see a blank followed
+by **5.51**. [LightSpotReport.checked](LightSpotReport.antt) uses
+the existing recorded finish. [The replay](HUMAN.md#check-the-runs)
+checks all three drives at the listed settings. The percentages are
+sufficient specifications for the model. We have no measurement
+of a particular rod in front of a CRT.

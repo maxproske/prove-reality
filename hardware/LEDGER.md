@@ -21,6 +21,24 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### What if Todd moves a frame early?
+
+[CoastHands](CoastHands.antt) covers all 64 independent choices
+of two neighbouring frames for six contact changes. Both stopped
+results survive in each case. [FibreReport](FibreReport.antt)
+prices the [original seven](FIBRE.md) with and without light loss.
+[LightSpotReport](LightSpotReport.antt) permits an uneven optical
+mixer over one whole cell on the [three long drives](GLARE.md).
+
+All 1,227 build inputs matched. Inventory SHA-256 was
+`f582f7410a88a64033017b08f9c9c230d553ae1ccee84da7cfcc0a9a52846251`.
+The integrated check accepted all paths and proved `screen` and
+`hands`. The isolated check rejected 27 altered propositions and
+the executable refused 17 bad packets. The restored runs passed.
+The independent replay checked the three original recordings and
+six held-control drives, including the expected failure of the
+30-site device at 1% extra light.
+
 ### How precisely timed must the accident be?
 
 [CoastPulse.checked](CoastPulse.antt) connects a memory excursion

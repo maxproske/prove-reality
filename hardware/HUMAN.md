@@ -119,3 +119,23 @@ The timed board supplies the lane. This theorem takes the corresponding
 exposure and sheet as inputs. [PrismReport.checked](PrismReport.antt)
 is the separate extension of the existing transistor-to-TV result.
 The replay compares the actual clock strips independently.
+
+## Does he have to hit six perfect frames?
+
+Each of the six changes at 179, 179, 195, 205, 253 and 255 can
+happen one TV frame earlier, independently. That includes doing
+the two launch actions in either order. All **64** settings keep
+both finishes. Without the upset the same player gets 14.6626.
+With it at pass 295 the car stops exactly on the line at 5.5110.
+
+[CoastHands.choices](CoastHands.antt) proves there are no omitted
+combinations. The [checker](../src/ntsc.rt) builds the levels and
+replays both races from reset for each. Supply the original cartridge
+in the same decimal-byte format as the screen check.
+
+    od -An -v -tu1 "$ROM" | bazel-bin/dragster hands
+
+One frame is about 16.7 ms. This tests some timing latitude for an
+ordinary joystick. It gives no success rate for a person. The
+[328 possible upset times](WINDOW.md) use the original timing of the
+controls. We checked the two variations separately.

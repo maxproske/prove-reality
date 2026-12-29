@@ -1,0 +1,76 @@
+-- A lower bound for an arbitrary passive device. It may exchange
+-- light across the entire clock and choose any set of edited sites.
+-- Test a two-level exposure. B is a per-site ceiling, not an energy
+-- source. An unchanged site retains its exact input intensity.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, cond, not, refl, ◌≡◌, ◌<◌, ◌&&◌
+from std.Path use ap, ◌∙◌
+from Rattle.dragster.specs.Lettering use Tile, eight
+from Rattle.dragster.crate.proofs.TypeProbe use agree
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, 𝟘, 𝟙, whole, ◌+◌, ◌-◌, ◌*◌, ◌≤◌,
+  atom, lin, of_≡, to_≡, ◌&◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.FibreSites use unit, count, minus, Plan
+from Rattle.dragster.crate.proofs.FibreMeasure use Field, mark, plus, add, at-most, scale
+unfoldable from Rattle.dragster.crate.proofs.FibreMeasure use area
+
+abbrev pub Input : ℝ → ℝ → Tile → Field
+Input d b f y i = cond (f y i) d b
+
+abbrev pub Correct : ℝ → ℝ → ℝ → Bool → Bool → Bool → ℝ → Type 1
+Correct d b t f g a x =
+  (x ≤ b) × (g ≡ true → x ≤ t) × (g ≡ false → t ≤ x) × (a ≡ false → x ≡ cond f d b)
+
+abbrev pub Printed : ℝ → ℝ → ℝ → Tile → Tile → Tile → Field → Type 1
+Printed d b t f g a m = (y i : ℕ) → y < 8 → i < 8 →
+  Correct d b t (f y i) (g y i) (a y i) (m y i)
+
+abbrev pub Gap : ℝ → ℝ → ℝ → Type 0
+Gap d b t = (d + 𝟙 ≤ t) × (t + 𝟙 ≤ b)
+
+-- Each newly dark site costs b-d. Each newly bright site can pay
+-- at most b-d. The other affected sites can absorb at most t-d.
+pub point : (d b t : ℝ) → Gap d b t → (f g a : Bool) (x : ℝ) → Correct d b t f g a x →
+  x + (whole (unit (g && not f)) * (b - d) + whole (unit (f && not g)) * (t - d)) ≤
+  cond f d b + (whole (unit (f && not g)) * (b - d) + whole (unit a) * (t - d))
+point d b t h false false true x p = lin (h & p.0) (reify atom) unfold follows in tt
+point d b t h false false false x p = lin p.0 (reify atom) unfold follows in tt
+point d b t h false true true x p = lin (p.1 refl) (reify atom) unfold follows in tt
+point d b t h false true false x p = lin (h & p.1 refl & of_≡ (p.3 refl)) (reify atom) unfold follows in tt
+point d b t h true false true x p = lin p.0 (reify atom) unfold follows in tt
+point d b t h true false false x p = lin (h & p.2 refl & of_≡ (p.3 refl)) (reify atom) unfold follows in tt
+point d b t h true true true x p = lin (p.1 refl) (reify atom) unfold follows in tt
+point d b t h true true false x p = lin (of_≡ (p.3 refl)) (reify atom) unfold follows in tt
+
+pub tile : (d b t : ℝ) → Gap d b t → (f g a : Tile) (m : Field) → Printed d b t f g a m →
+  area m + whole (count (minus g f)) * (b - d) + whole (count (minus f g)) * (t - d) ≤
+  area (Input d b f) + whole (count (minus f g)) * (b - d) + whole (count a) * (t - d)
+tile d b t h f g a m done =
+  let n = Input d b f in let paid = minus g f in let freed = minus f g in
+  let w = mark paid (b - d) in let u = mark freed (t - d) in
+  let v = mark freed (b - d) in let q = mark a (t - d) in
+  let total = at-most (plus m (plus w u)) (plus n (plus v q))
+    (λ y i row col. point d b t h _ _ _ _ (done y i row col)) in
+  lin (total & of_≡ (add m (plus w u)) & of_≡ (add n (plus v q)) & of_≡ (add w u) &
+    of_≡ (add v q) & of_≡ (scale paid (b - d)) & of_≡ (scale freed (t - d)) &
+    of_≡ (scale freed (b - d)) & of_≡ (scale a (t - d))) (reify atom) unfold follows in tt
+
+pub same : (d b t : ℝ) → Gap d b t → (f a : Tile) (m : Field) → Printed d b t f f a m →
+  area m ≤ area (Input d b f) + whole (count a) * (t - d)
+same d b t h f a m done =
+  let zero : count (minus f f) ≡ 0 =
+    let u = λ (y i : ℕ). unit (minus f f y i) in
+    let v : ℕ → ℕ = λ _. 0 in
+    agree (λ y. eight (u y)) v (λ y r. agree (u y) v (λ i c. grind_qf)) in
+  let e : whole (count (minus f f)) * (t - d) ≡ 𝟘 =
+    ap (λ n. whole n * (t - d)) zero ∙ to_≡ (lin tt (reify atom) unfold follows in tt) in
+  lin (tile d b t h f f a m done & of_≡ e) (reify atom) unfold follows in tt
+
+pub last : (d b t : ℝ) → Gap d b t → (f g z a : Tile) (k : ℕ) → Plan f g z k →
+  (m : Field) → Printed d b t f g a m →
+  area m + whole 3 * (b - d) + whole 9 * (t - d) ≤ area (Input d b f) + whole (count a) * (t - d)
+last d b t h f g z a k p m done =
+  let u = ap (λ n. whole n * (b - d)) p.2 in let v = ap (λ n. whole n * (b - d)) p.1 in
+  let w = ap (λ n. whole n * (t - d)) p.1 in
+  lin (tile d b t h f g a m done & of_≡ u & of_≡ v & of_≡ w) (reify atom) unfold follows in tt
