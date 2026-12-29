@@ -1,27 +1,68 @@
 # Dragster proof ledger
 
-## 2 open hardware arguments in [cold-television](Broadcast.antt)
+## 1 open hardware argument in [cold-television](Broadcast.antt)
 
 | # | Open argument | What is still assumed |
 | ---: | --- | --- |
 | 1 | [CpuChip](KeeperAcquire.antt) | CPU settling, stored charge, keeper and bus priority rules, including release timing and separate input captures. |
-| 2 | [TiaChip](../tools/terminals.py) | The TIA obeys the generated switch, storage and tie rules on each raw sample. |
 
-The model leaves **2 of 41** explicit families, a reduction of
-39 of 41 (95.1%) from the signature at `19c28ce`. The count measures
+The model leaves **1 of 41** explicit families, a reduction of
+40 of 41 (97.6%) from the signature at `19c28ce`. The count measures
 only formal premises. It gives no estimate of the time remaining.
 **Seven physical questions remain**. The CPU and TIA laws require
 physical justification. The clock, wiring, reset, memory and receiver
 constructions must also correspond to the actual hardware. Constructing
-those five devices does not prove that correspondence.
+a device in the model cannot establish that physical correspondence.
 
 ### Next steps
 
 [NEXT.md](NEXT.md) has the ranked routes and acceptance procedure.
 
+### Constructing the video chip
+
+[TiaBoard.mounted](TiaBoard.antt) supplies the TIA switch law and all
+board connections for arbitrary raw sources and release delay. It
+uses no CPU law. The cold theorems now take only the CPU argument
+besides the eight checked obligations. The race, lane, timing and
+voltage conclusions are unchanged.
+
+* The generated equations are checked in both directions against
+  the 2,660 nodes and 4,535 switches. [TiaSolve](TiaSolve.antt)
+  uses the checked 108-step bound on propagation. Feedback through
+  horizontal sync and audio is handled separately.
+* [TiaHistory](TiaHistory.antt) tries the 13 feedback choices per
+  sample through sample 30. A valid prefix with settled audio phases
+  continues by induction. If that finite check fails, the total
+  [constructor](TiaTotal.antt) starts from the same external signals
+  with [internal audio charges](TiaAudio.antt) initialized as needed.
+  Neither branch tests a race, a CPU instruction or an infinite run.
+* [TiaAudioPulses.acquired](TiaAudioPulses.antt) proves the needed
+  audio property at sample 30 on every previously admitted joint run.
+  [TiaBoard.prior](TiaBoard.antt) recovers both chip histories at
+  **every node and sample**. `same-sources` and `before-release`
+  also recover them starting from the very same unmounted inputs,
+  including runs under the older latch rule. This covers both reset
+  orders and arbitrary extra delay.
+* The two trigger contacts and four paddle inputs are preserved as
+  wired. Peripheral bytes sampled by the CPU still range freely.
+  The proof does not identify those bytes with the TIA read drivers.
+
+A clean staged export matched all 714 stock inputs and the checker
+cards. The input manifest SHA-256 is
+`557d192ace30c3f019a2781997f7c2cf1af4e3e7d9da039766356e61de5f3bb6`.
+Negative controls included omitting node 2371, shortening the bound to
+107, shifting the join by a sample, reversing the fallback, changing an
+audio seed, swapping trigger contacts, shifting a read, substituting the
+unmounted CPU source and changing a lane in the final proof.
+The clean native check accepted 160,475 declarations in 688 modules.
+Stock Rattle built the same 714 inputs in 620 seconds. Using the
+original 2,048-byte cartridge, the 190-path checker returned
+`all paths accepted` in 310 seconds and the display checker returned
+`screen: proved` in 419 seconds.
+
 ### Joint release of TIA latches
 
-The two chip arguments remain. [TiaStorage.relax](TiaStorage.antt)
+At `d64fc46` both chip arguments remained. [TiaStorage.relax](TiaStorage.antt)
 shows that the new TIA rule admits **every** history admitted by the
 previous rule. Both members of each of the 121 reciprocal pairs use
 the same guard. If neither side was high at the previous sample,
@@ -59,7 +100,7 @@ display checker returned `screen: proved` in 478 seconds.
 The seven checked cartridge arguments are `Bound`, `Lift`, `Fastest 167`,
 `Stages × Kernel`, `Font`, `Program` and `Hardware`. The separate
 [total CPU checker](../driver/src/lib.rt) supplies the eighth checked
-argument [Certified](../driver/specs/Lib.antt). There are 10 outer
+argument [Certified](../driver/specs/Lib.antt). There are 9 outer
 proof inputs in all, with no extra nested hardware family. The two
 binaries must both accept. The three conditions on `i`, `n` and their
 program counters select a frame in the indexed theorem.
@@ -85,7 +126,12 @@ The identity of the dump, netlist extraction, physical interpretation
 of pins and samples, receiver model, checker toolchain, executable
 input and verdict reporting remain trusted.
 
-### Direct finish test, TIA storage and ALU loads
+### Earlier revisions
+
+The sections below describe the arguments at the time of each change.
+The table at the top records the current signature.
+
+#### Direct finish test, TIA storage and ALU loads
 
 This version keeps both open arguments. It changes three things.
 

@@ -22,7 +22,11 @@ modules+=(CpuLoopCells CpuLoopAlu CpuLoopFlag CpuLoopLatch CpuLoopState CpuLoopI
 modules+=(CpuLoopFetch CpuLoopWake CpuLoopStep CpuLoopTake CpuLoopExit CpuLoopWalk)
 modules+=(FrameCuts FrameSteps FramePins TimerWrites ReceiverEvent FrameRam StripRank StripPins StripLive)
 modules+=(TiaNetwork TiaFets TiaContacts TiaCircuit TiaScan TiaTopology TiaDrain TiaDC)
-modules+=(TiaLevels TiaFeedback TiaStorage TiaSites TiaTrigger)
+modules+=(TiaLevels TiaFeedback TiaStorage TiaSites)
+modules+=(TiaFormula TiaEquations TiaRows TiaReduction TiaPropagation)
+modules+=(TiaOrder TiaRanks TiaSolve TiaPrior TiaRealization TiaSocket TiaTrigger)
+modules+=(TiaAcyclic TiaAudio TiaOverlap TiaFlow TiaRebase TiaExternal TiaTotal)
+modules+=(TiaPrefix TiaAudioPulses TiaExtend TiaHistory TiaBoard)
 modules+=(TiaClock BoardNet ColdPins ColdEdges ColdOrigin)
 modules+=(OverflowPins OverflowNet OverflowWalk OverflowGate OverflowLaw Supply EnginePower ReleaseLatch ReleaseClock ReleaseBoard ReleaseHistory EarlyInputs ResetOpening ResetIdle EarlyLaunch)
 modules+=(EngineBneBoard EngineBneFixed EngineBneFold EngineBneMatch)
@@ -63,6 +67,7 @@ uv run --no-project python tools/graphics.py "$2" >"$temp/Graphics.antt"
 uv run --no-project python tools/terminals.py "$2" >"$temp/TiaNetwork.antt"
 uv run --no-project python tools/tia-fets.py "$2" >"$temp/TiaFets.antt"
 uv run --no-project python tools/tia-storage.py "$2" >"$temp/TiaSites.antt"
+uv run --no-project python tools/tia-constructor.py "$2" "$temp"
 uv run --no-project python tools/terminals.py "$2" registers >"$temp/RegisterNet.antt"
 uv run --no-project python tools/terminals.py "$2" ports >"$temp/PadNet.antt"
 uv run --no-project python tools/pads.py "$2" >"$temp/Pads.antt"

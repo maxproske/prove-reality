@@ -1,0 +1,124 @@
+-- All external histories are allowed. At startup choose safe audio
+-- clock plates. On each step choose a side of the PH0 register only
+-- when both sides discharged. No future sample or test of an output
+-- history is used to make either choice.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use ℕ, List, true, not, refl, ◌≡◌, ◌-◌, ◌+◌
+from std.Path use ap, sym, subst, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.TiaRows use Old, encode, decode
+from Rattle.dragster.crate.proofs.TiaPrior use seed, cold, previous, preserve
+from Rattle.dragster.crate.proofs.TiaLevels use recover, static
+from Rattle.dragster.crate.proofs.TiaAudio use Safe, initialize,
+  step as keep, fixed as unchanged, initial as start
+from Rattle.dragster.crate.proofs.TiaReduction use lift, direct
+from Rattle.dragster.crate.proofs.TiaRebase use arm, prepared, cold as prime, warm
+from Rattle.dragster.crate.proofs.TiaFlow use compute, settle, Armed, recover as restore
+from Rattle.dragster.crate.proofs.TiaSocket use
+  Pins, pins, outside, drive, socket, isolated, carry, reverse
+from Rattle.dragster.crate.proofs.TiaContacts use member
+from Rattle.dragster.crate.proofs.BoardNet use Wiring
+from Rattle.dragster.crate.proofs.TiaExternal use represent
+from Rattle.dragster.crate.proofs.TiaRealization use Accepted, run as scheduled
+from Rattle.dragster.crate.proofs.OscillatorPhase use Alternates
+
+abbrev pub next : Wire → Wire → Wire
+next u x = compute u (arm u x)
+
+abbrev pub charge : Wire → Wire
+charge x = initialize (arm x x)
+
+abbrev pub first : Wire → Wire
+first x = let y = charge x in compute (seed y) y
+
+same : (x y v : Wire) → Pins y v →
+  ((n : ℕ) → member n outside ≡ true → y n ≡ x n) → Pins x v
+same x y v h ext n pin =
+  let eq = ext n pin in
+  h n pin ∙ (let d : drive y v n ≡ drive x v n = grind_qf only eq in d)
+
+pub step : (q u x : Wire) → Safe u → Old q u →
+  let v = next u x in Old u v × Pins x v × Safe v
+step q u x ok prior =
+  let y = arm u x in let v = next u x in
+  let result = settle u y ok (prepared q u x prior) in
+  let law = direct u y v result.0 in
+  (decode u y v (previous q u y v prior law),
+   same x y v (pins u y v law) (λ n pin. grind_qf only pin),
+   result.1)
+
+pub fixed : (q u v : Wire) → Safe u → Old q u → Old u v → next u v ≡ v
+fixed q u v ok prior now =
+  let law = encode u v now in
+  let forward = warm q u v prior (lift u v v law) in
+  let safe = keep u v v ok (λ n. (law n).0) in
+  restore u (arm u v) v forward safe
+
+pub initial : (x : Wire) → let v = first x in Old v v × Pins x v × Safe v
+initial x =
+  let y = charge x in let u = seed y in let v = first x in
+  let valid : Armed u y = λ hold. (grind_qf only hold,grind_qf only hold) in
+  let result = settle u y (start (arm x x)) valid in
+  let law = direct u y v result.0 in
+  (static v (recover u v (decode u y v (cold y v law))),
+   same x y v (pins u y v law) (λ n pin. grind_qf only pin),
+   result.1)
+
+pub origin : (x : Wire) → Safe x → Old x x → first x ≡ x
+origin x ok law =
+  let y = arm x x in
+  let valid : Safe y = ok in
+  let kept = fun_ext (unchanged y valid) in
+  let first-law = preserve x (encode x x law) in
+  let charged = prime x (lift (seed x) x x first-law) in
+  ap (λ w. compute (seed w) w) kept ∙ restore (seed y) y x charged ok
+
+abbrev pub run : Pads → Pads
+run x zero = first (x 0)
+run x (suc t) = next (run x t) (x (suc t))
+
+pub history : (x : Pads) (t : ℕ) →
+  Old (run x (t - 1)) (run x t) × Pins (x t) (run x t) × Safe (run x t)
+history x zero = initial (x 0)
+history x (suc t) =
+  let h = history x t in
+  let a = step (run x (t - 1)) (run x t) (x (suc t)) h.2 h.0 in
+  let at : t ≡ suc t - 1 = omega in
+  (subst (λ i. Old (run x i) (run x (suc t))) at a.0,a.1,a.2)
+
+pub construct : (x : Pads) → Chip (run x)
+construct x t = (history x t).0
+
+pub levels : (x : Pads) (i : ℕ) → Pins (x i) (run x i)
+levels x i = (history x i).1
+
+pub oscillator : (x : Pads) → Alternates x → Alternates (run x)
+oscillator x osc i lo =
+  levels x (i + 1) 2461 refl ∙ osc i lo ∙ ap not (sym (levels x i 2461 refl))
+
+pub wiring : (x p : Pads) → let t = run x in
+  (Wiring t p → Wiring (socket x t) p) × (Wiring (socket x t) p → Wiring t p)
+wiring x p =
+  let t = run x in let s = isolated x t (levels x) in
+  (carry t (socket x t) p s,carry (socket x t) t p (reverse t (socket x t) s))
+
+identical : (b : Pads) → Safe (b 0) → Chip b → (t : ℕ) → run b t ≡ b t
+identical b ok law zero = origin (b 0) ok (law 0)
+identical b ok law (suc t) =
+  let prev = identical b ok law t in
+  let good = subst Safe prev (history b t).2 in
+  let at : t ≡ suc t - 1 = omega in
+  let now = subst (λ i. Old (b i) (b (suc t))) (sym at) (law (suc t)) in
+  ap (λ u. next u (b (suc t))) prev ∙
+    fixed (b (t - 1)) (b t) (b (suc t)) good (law t) now
+
+pub prior : (b : Pads) → Safe (b 0) → Chip b → run b ≡ b
+prior b ok law = fun_ext (identical b ok law)
+
+-- Every original schedule can use the resulting charges with exactly
+-- the external drives supplied by x, even at the six bidirectional pads.
+pub accepted : (order : List ℕ) (x : Pads) →
+  let z = socket x (run x) in Accepted order z × (scheduled order z ≡ run x)
+accepted order x = represent order x (run x) (construct x) (levels x)

@@ -1,0 +1,173 @@
+-- Exactly six raw TIA pads can be driven by a TIA transistor. Four
+-- are dump contacts. The high two bus bits are driven on reads only.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use ℕ, Bool, List, [], ◌∷◌, cond, eqb, not,
+  true, false, refl, ◌-◌, ◌+◌, ◌&&◌, ◌||◌, ◌≡◌, ◌⊎◌, inl, inr
+from std.Path use sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.TiaContacts use member
+from Rattle.dragster.crate.proofs.TiaRows use Old, encode
+from Rattle.dragster.crate.proofs.TiaPrior use seed
+from Rattle.dragster.crate.proofs.TiaRanks use rank, limit, sorted
+from Rattle.dragster.crate.proofs.TiaSolve use Settled, settle
+from Rattle.dragster.crate.proofs.TiaRealization use Accepted, run
+from Rattle.dragster.crate.proofs.BoardNet use Lead, transfer, traces, Wiring
+from Rattle.dragster.crate.proofs.InputBoard use Every, lookup
+
+abbrev pub outside : List ℕ
+outside = [ 21,52,64,124,403,436,646,876,955,1088,1093,1100,1144,
+  1156,1160,1174,1427,1577,1647,1824,1841,2079,2259,2333,2456,2461,2571 ]
+
+abbrev pub paddle : Wire
+paddle n = member n [ 403,876,2333,2456 ]
+
+abbrev pub selected : Wire → Bool
+selected v = v 955 && not (v 21 || v 1174 || v 1093)
+
+abbrev pub read : Wire → Bool
+read v = v 124 && v 646 && selected v
+
+abbrev pub write : Wire → Bool
+write v = not (v 646 || v 1174 || v 1093) && v 955 && not (v 21)
+
+abbrev pub drive : Wire → Wire → Wire
+drive x v n =
+  cond (paddle n) (not (v 727) && x n)
+  (cond (eqb n 1427 && read v) (v 22)
+  (cond (eqb n 2571 && read v) (v 1013) (x n)))
+
+abbrev pub Pins : Wire → Wire → Type 0
+Pins x v = (n : ℕ) → member n outside ≡ true → v n ≡ drive x v n
+
+abbrev Rows : (ℕ → Type 0) → List ℕ → Type 0
+Rows P [] = true ≡ true
+Rows P (n ∷ ns) = P n × Rows P ns
+
+index : (P : ℕ → Type 0) (ns : List ℕ) (n : ℕ) → Rows P ns → member n ns ≡ true → P n
+index P [] n pins hit = absurd (grind_qf only hit)
+index P (m ∷ ns) n pins hit =
+  let split : (m ≡ n) ⊎ (member n ns ≡ true) = grind_qf only hit in
+  elim split [
+    inl here ↦ subst P here pins.0
+  | inr rest ↦ index P ns n pins.1 rest ]
+
+pub pins : (u x v : Wire) → Settled u x v → Pins x v
+pins u x v h n inside =
+  let P = λ (m : ℕ). v m ≡ drive x v m in
+  let all : Rows P outside =
+    (h 21,(h 52,(h 64,(h 124,(h 403,(h 436,(h 646,(h 876,(h 955,
+    (h 1088,(h 1093,(h 1100,(h 1144,(h 1156,(h 1160,(h 1174,
+    (grind_qf only (h 1427,h 124,h 646,h 955,h 21,h 1174,h 1093),
+    (h 1577,(h 1647,(h 1824,(h 1841,(h 2079,(h 2259,(h 2333,(h 2456,
+    (h 2461,(grind_qf only (h 2571,h 124,h 646,h 955,h 21,h 1174,h 1093),
+    refl))))))))))))))))))))))))))) in
+  index P outside n all inside
+
+pub levels : (order : List ℕ) (x : Pads) → Accepted order x →
+  (t : ℕ) → Pins (x t) (run order x t)
+levels order x checks zero =
+  pins (seed (x 0)) (x 0) (run order x 0)
+    (settle rank limit sorted (seed (x 0)) (x 0) order checks.0)
+levels order x checks (suc t) =
+  let u = run order x t in
+  pins u (x (suc t)) (run order x (suc t))
+    (settle rank limit sorted u (x (suc t)) order (checks.1 t))
+
+-- On a VBLANK write the internal D7 latch supplies the new dump level.
+-- On every other sample it retains the previous level.
+pub dump : (q u v : Wire) → Old q u → Old u v →
+  v 727 ≡ cond (v 972) (v 1091) (u 727)
+dump q u v before now =
+  let prev = encode q u before in
+  let h = encode u v now in
+  grind_qf only ((prev 727).0,(prev 772).0,(prev 855).0,
+    (h 727).0,(h 772).0,(h 855).0,(h 836).0)
+
+pub reset : (b : Pads) → Chip b → (t : ℕ) →
+  b t 727 ≡ cond (b t 972) (b t 1091) (b (t - 1) 727)
+reset b h t = dump (b (t - 1 - 1)) (b (t - 1)) (b t) (h (t - 1)) (h t)
+
+abbrev pub socket : Pads → Pads → Pads
+socket x b t n = cond (member n outside) (x t n) (b t n)
+
+abbrev Stable : Pads → Pads → Type 0
+Stable a b = (i : ℕ) →
+  ((n : ℕ) → member n [ 403,876,2333,2456,1427,2571 ] ≡ false → a i n ≡ b i n) ×
+  (write (a i) ≡ true → (a i 1427 ≡ b i 1427) × (a i 2571 ≡ b i 2571))
+
+direction : (a b : Pads) → Stable a b → (i : ℕ) → write (a i) ≡ write (b i)
+direction a b same i =
+  let h = (same i).0 in
+  grind_qf only (h 646 refl,h 1174 refl,h 1093 refl,h 955 refl,h 21 refl)
+
+pub reverse : (a b : Pads) → Stable a b → Stable b a
+reverse a b same i =
+  (λ n h. sym ((same i).0 n h),
+   λ hit.
+     let p = (same i).1 (direction a b same i ∙ hit) in (sym p.0,sym p.1))
+
+pub isolated : (x b : Pads) → ((i : ℕ) → Pins (x i) (b i)) → Stable b (socket x b)
+isolated x b h i =
+  let a = b i in
+  let pins = h i in
+  let c = x i in
+  let free : (n : ℕ) → member n [ 403,876,2333,2456,1427,2571 ] ≡ false →
+      a n ≡ socket x b i n =
+    λ n same.
+      let split : (member n outside ≡ true) ⊎ (member n outside ≡ false) = grind_qf in
+      elim split [
+        inl ext ↦ pins n ext ∙ grind_qf only (same,ext)
+      | inr int ↦ grind_qf only int ] in
+  (free,λ w.
+    (pins 1427 refl ∙ grind_qf only w,pins 2571 refl ∙ grind_qf only w))
+
+pub carry : (a b cpu : Pads) → Stable a b → Wiring a cpu → Wiring b cpu
+carry a b cpu same law i n =
+  let h = (same i).0 in
+  let k = (same (i + 1)).0 in
+  let wr = direction a b same (i + 1) in
+  let P = λ (l : Lead). transfer a cpu i l → transfer b cpu i l in
+  let all : Every P traces =
+    ((λ q. q ∙ h 2229 refl),
+    ((λ q gt on hi. q gt on hi ∙ h 1756 refl),
+    ((λ q gt on hi. q gt on hi ∙ h 1756 refl),
+    ((λ q. q ∙ h 1123 refl),
+    ((λ q fall. q fall ∙ h 769 refl),
+    ((λ q. sym (k 124 refl) ∙ q),
+    ((λ q high low sw. sym (h 955 refl) ∙
+       q (h 124 refl ∙ high) (k 124 refl ∙ low) (h 646 refl ∙ sw) ∙ h 1756 refl),
+    ((λ q high low sw. sym (h 21 refl) ∙
+       q (h 124 refl ∙ high) (k 124 refl ∙ low) (h 646 refl ∙ sw) ∙ h 2229 refl),
+    ((λ q f w. sym (k 1824 refl) ∙ q f (wr ∙ w)),
+    ((λ q f w. sym (k 1088 refl) ∙ q f (wr ∙ w)),
+    ((λ q f w. sym (k 52 refl) ∙ q f (wr ∙ w)),
+    ((λ q f w. sym (k 1144 refl) ∙ q f (wr ∙ w)),
+    ((λ q f w. sym (k 2259 refl) ∙ q f (wr ∙ w)),
+    ((λ q f w. sym (k 1156 refl) ∙ q f (wr ∙ w)),
+    ((λ q f w. sym (k 1174 refl) ∙ q f w),
+    ((λ q f w. sym (k 1093 refl) ∙ q f w),
+    ((λ q f. sym (k 646 refl) ∙ q f),
+    ((λ q f w. sym (k 1160 refl) ∙ q f (wr ∙ w)),
+    ((λ q f w. sym (k 1577 refl) ∙ q f (wr ∙ w)),
+    ((λ q f w. sym (k 1841 refl) ∙ q f (wr ∙ w)),
+    ((λ q f w. sym (k 64 refl) ∙ q f (wr ∙ w)),
+    ((λ q f w. sym (k 2079 refl) ∙ q f (wr ∙ w)),
+    ((λ q f w. sym (k 1647 refl) ∙ q f (wr ∙ w)),
+    ((λ q f w. sym ((same (i + 1)).1 (wr ∙ w)).1 ∙ q f (wr ∙ w)),
+    ((λ q f w. sym ((same (i + 1)).1 (wr ∙ w)).0 ∙ q f (wr ∙ w)),
+    ((λ q. q),refl)))))))))))))))))))))))))) in
+  lookup P traces (λ q. q) all n (law i n)
+
+-- Keep the same internal CPU feedback contacts, including RDY and PH0.
+-- BoardNet only takes data on selected writes. BoardNet does not read the
+-- external values of these six pins while the TIA drives them.
+pub wiring : (order : List ℕ) (x cpu : Pads) → Accepted order x →
+  let b = run order x in
+  (Wiring b cpu → Wiring (socket x b) cpu) ×
+  (Wiring (socket x b) cpu → Wiring b cpu)
+wiring order x cpu checks =
+  let b = run order x in
+  let s = isolated x b (levels order x checks) in
+  (carry b (socket x b) cpu s,carry (socket x b) b cpu (reverse b (socket x b) s))

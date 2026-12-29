@@ -1,0 +1,163 @@
+-- A total TIA history for each pair of signal sources. Both the
+-- fallback and the startup choices are computed before the CPU law
+-- is used. The inverse uses that law only on the original CPU.
+from RattleGenerated.Prelude use
+  ℕ, List, true, false, not, refl, ◌≡◌, ◌+◌, ◌<◌, ◌&&◌
+from std.Path use ap, sym, subst, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.TiaSocket use Pins, socket as exposed, isolated, reverse, carry
+from Rattle.dragster.crate.proofs.TiaHistory use run, circuit, preserves
+from Rattle.dragster.crate.proofs.TiaAudioPulses use acquired
+from Rattle.dragster.crate.proofs.KeeperAcquire use Acquisition
+from Rattle.dragster.crate.proofs.TiaStorage use State
+from Rattle.dragster.crate.proofs.TiaSites use Physical, chip, original, previous
+from Rattle.dragster.crate.proofs.BoardEdge use put, idempotent
+from Rattle.dragster.crate.proofs.BoardOutput use video, clocked
+from Rattle.dragster.crate.proofs.Ready use pad-byte, pads
+from Rattle.dragster.crate.proofs.BoardInput use cpu
+from Rattle.dragster.crate.proofs.BoardPorts use peripheral, idle
+from Rattle.dragster.crate.proofs.SocketCells use attach, untouched, on-write, on-stall
+from Rattle.dragster.crate.proofs.ReleaseClock use effective
+from Rattle.dragster.crate.proofs.BoardNet use Lead, transfer, traces, Wiring
+from Rattle.dragster.crate.proofs.InputBoard use Every, lookup
+from Rattle.dragster.crate.proofs.BoardSocket use
+  Board, socket, connected as contacts, fixed, die, mounted as earlier, positive
+from Rattle.dragster.crate.proofs.OscillatorPhase use Alternates, threshold
+
+abbrev pub supply : Pads → Pads
+supply b i = put (put (b i) 1756 true) 2229 false
+
+pub rails : (v : Pads) → Chip v → supply v ≡ v
+rails v law = fun_ext (λ i.
+  idempotent (put (v i) 1756 true) (v i) 2229 false
+    (idempotent (v i) (v i) 1756 true refl (sym (law i 1756).0))
+    (sym (law i 2229).0))
+
+abbrev pub signals : Pads → Pads → Pads
+signals b p = video (supply b) p
+
+-- BoardOutput reads only the external pads and the rails. BoardInput
+-- reads the rails and the two solved outputs. Replacing the remaining
+-- internal nodes of the candidate does not affect any contact.
+pub routes : (rom : List ℕ) (b p v : Pads) (r : ℕ) → 0 < r →
+  Board rom (exposed (signals b p) (supply v)) (socket rom (supply v) p r) r
+routes rom b p v r start =
+  let raw = supply (exposed b v) in
+  let old = contacts rom raw p r start in
+  let a = video raw p in let c = socket rom a p r in
+  let t = exposed (signals b p) (supply v) in let q = socket rom (supply v) p r in
+  let wire : Wiring t q = λ i n.
+    let P = λ (l : Lead). transfer a c i l → transfer t q i l in
+    let rules : Every P traces =
+      ((λ x. x),((λ x. x),((λ x. x),((λ x. x),
+      ((λ x. x),((λ x. x),((λ x. x),((λ x. x),
+      ((λ x. x),((λ x. x),((λ x. x),((λ x. x),
+      ((λ x. x),((λ x. x),((λ x. x),((λ x. x),
+      ((λ x. x),((λ x. x),((λ x. x),((λ x. x),
+      ((λ x. x),((λ x. x),((λ x. x),((λ x. x),
+      ((λ x. x),((λ x. x),refl)))))))))))))))))))))))))) in
+    lookup P traces (λ x. x) rules n (old.1 i n) in
+  (old.0,wire,old.2,old.3)
+
+abbrev pub television : Pads → Pads → Pads
+television b p = run (signals b p) 30
+
+abbrev pub processor : List ℕ → Pads → Pads → ℕ → Pads
+processor rom b p delay =
+  let t = television b p in socket rom t p (threshold t + delay)
+
+wire : (rom : List ℕ) (b p t : Pads) (r : ℕ) → 0 < r →
+  Chip t → ((i : ℕ) → Pins (signals b p i) (t i)) → Board rom t (socket rom t p r) r
+wire rom b p t r start law pins =
+  let x = signals b p in let q = socket rom t p r in
+  let base = subst (λ y. Board rom (exposed x y) (socket rom y p r) r)
+    (rails t law) (routes rom b p t r start) in
+  let tick : Alternates t = λ i lo.
+    pins (i + 1) 2461 refl ∙ clocked (supply b) p i lo ∙ ap not (sym (pins i 2461 refl)) in
+  let s = isolated x t pins in
+  let tracks = carry (exposed x t) t q (reverse t (exposed x t) s) base.1 in
+  (tick,tracks,base.2,base.3)
+
+pub mounted : (rom : List ℕ) (b p : Pads) (delay : ℕ) →
+  let t = television b p in let q = processor rom b p delay in
+  Chip t × Board rom t q (threshold t + delay)
+mounted rom b p delay =
+  let t = television b p in let h = circuit (signals b p) 30 in
+  (h.0,wire rom b p t (threshold t + delay) (positive t delay) h.0 h.1)
+
+-- Retain both complete histories. The 30-sample timing result is
+-- derived from the original board, with no assumption on startup
+-- charge or an upper bound on the reset duration.
+pub prior : (rom : List ℕ) (b p : Pads) (delay : ℕ) →
+  let r = threshold b + delay in
+  Board rom b p r → Chip b → Acquisition p r →
+  (television b p ≡ b) × (processor rom b p delay ≡ p)
+prior rom b p delay board law cpu =
+  let r = threshold b + delay in
+  let same = fixed rom b p r (positive b delay) board in
+  let pins = ap (λ y. video y p) (rails b law) ∙ same.0 in
+  let last = acquired rom b p delay board law cpu in
+  let tv = ap (λ x. run x 30) pins ∙ preserves b 30 law last in
+  (tv,ap (λ y. socket rom y p (threshold y + delay)) tv ∙ same.1)
+
+pub controllers : (b p : Pads) (i : ℕ) →
+  let v = television b p i in
+  (v 436 ≡ b i 436) × (v 1100 ≡ b i 1100) ×
+  (v 876 ≡ (not (v 727) && b i 876)) × (v 403 ≡ (not (v 727) && b i 403)) ×
+  (v 2333 ≡ (not (v 727) && b i 2333)) × (v 2456 ≡ (not (v 727) && b i 2456))
+controllers b p i =
+  let pins = (circuit (signals b p) 30).1 i in
+  (pins 436 refl,pins 1100 refl,pins 876 refl,pins 403 refl,pins 2333 refl,pins 2456 refl)
+
+-- The CPU's sampled byte on a peripheral read remains its own input.
+-- No equivalence between that byte and the TIA read drivers is assumed.
+pub inputs : (rom : List ℕ) (b p : Pads) (delay i : ℕ) →
+  let q = processor rom b p delay in
+  (pads (q i) ≡ pads (p i)) × (q i 421 ≡ p i 421) × (q i 1156 ≡ p i 1156) ×
+  (peripheral (p i) ≡ true → pad-byte (q i) ≡ pad-byte (p i)) ×
+  (p i 1156 ≡ false → pad-byte (q i) ≡ pad-byte (p i)) ×
+  (q i 89 ≡ false → pad-byte (q i) ≡ pad-byte (p i))
+inputs rom b p delay i =
+  let t = television b p in let r = threshold t + delay in let c = cpu t p r in
+  let first = effective c r + 42 in let q = attach rom c first in
+  let byte : ((n : ℕ) → q i n ≡ c i n) → pad-byte (q i) ≡ pad-byte (p i) =
+    λ eq. ap pad-byte (λ u n. eq n u) in
+  (refl,refl,refl,
+   λ ext. byte (λ n. untouched rom c first i n (idle c first i ext)),
+   λ wr. byte (λ n. on-write rom c first i n wr),
+   λ wait. byte (λ n. on-stall rom c first i n wait))
+
+-- A caller of the earlier interface supplies two arbitrary wire
+-- histories before the contacts are mounted. The resulting physical
+-- streams themselves are valid inputs here and are fixed pointwise.
+pub restore : (rom : List ℕ) (b p : Pads) (delay : ℕ) →
+  let t = video b p in let q = die rom b p delay in
+  Physical t → Acquisition q (threshold t + delay) →
+  (television t q ≡ t) × (processor rom t q delay ≡ q)
+restore rom b p delay tv cpu-law =
+  let t = video b p in let q = die rom b p delay in
+  prior rom t q delay (earlier rom b p delay) (chip t tv) cpu-law
+
+-- Even the unmounted inputs can be reused verbatim. On a prior
+-- history the supply pads already agree with the board straps.
+pub same-sources : (rom : List ℕ) (b p : Pads) (delay : ℕ) →
+  let t = video b p in let q = die rom b p delay in
+  Physical t → Acquisition q (threshold t + delay) →
+  (television b p ≡ t) × (processor rom b p delay ≡ q)
+same-sources rom b p delay tv cpu-law =
+  let t = video b p in let q = die rom b p delay in let law = chip t tv in
+  let equal : supply b ≡ b = fun_ext (λ i.
+    idempotent (put (b i) 1756 true) (b i) 2229 false
+      (idempotent (b i) (b i) 1756 true refl (sym (law i 1756).0))
+      (sym (law i 2229).0)) in
+  let last = acquired rom t q delay (earlier rom b p delay) law cpu-law in
+  let id = ap (λ u. run (video u p) 30) equal ∙ preserves t 30 law last in
+  (id,ap (λ y. socket rom y p (threshold y + delay)) id)
+
+pub before-release : (rom : List ℕ) (b p : Pads) (delay : ℕ) →
+  let t = video b p in let q = die rom b p delay in
+  State original t → Acquisition q (threshold t + delay) →
+  (television b p ≡ t) × (processor rom b p delay ≡ q)
+before-release rom b p delay law =
+  same-sources rom b p delay (previous (video b p) law)

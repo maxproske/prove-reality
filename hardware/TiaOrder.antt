@@ -1,0 +1,87 @@
+-- Sufficient number of propagation rounds, checked from the actual
+-- dependency graph. Only vertices of rank zero can take a guessed bit.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use ℕ, Bool, true, false, eqb, ltb, refl,
+  ◌≡◌, ◌&&◌, ◌||◌, ◌≤◌, ◌<◌, ◌⊎◌, inl, inr
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.TiaFormula use
+  Formula, low, high, old, open-pin, here, inv, both, either, mux
+from Rattle.dragster.crate.proofs.TiaReduction use row
+from Rattle.dragster.crate.proofs.TiaPropagation use
+  Stage, step, ready, rounds
+
+abbrev pub before : (ℕ → ℕ) → ℕ → Formula → Bool
+before rank d low = true
+before rank d high = true
+before rank d (old _) = true
+before rank d (open-pin _) = true
+before rank d (here i) = ltb (rank i) d
+before rank d (inv a) = before rank d a
+before rank d (both a b) = before rank d a && before rank d b
+before rank d (either a b) = before rank d a && before rank d b
+before rank d (mux c a b) = before rank d c && before rank d a && before rank d b
+
+abbrev pub cut : (ℕ → ℕ) → Wire
+cut rank n = eqb (rank n) 0
+
+abbrev pub check : (ℕ → ℕ) → ℕ → ℕ → Bool
+check rank max n =
+  ltb (rank n) max && (cut rank n || before rank (rank n) (row n).0)
+
+abbrev pub Sorted : (ℕ → ℕ) → ℕ → Type 0
+Sorted rank max = (n : ℕ) → check rank max n ≡ true
+
+pub sufficient : (rank : ℕ → ℕ) (d : ℕ) (u x k v : Wire) (f : Formula) →
+  ((i : ℕ) → rank i < d → k i ≡ true) →
+  before rank d f ≡ true → ready u x k v f ≡ true
+sufficient rank d u x k v low lower ok = refl
+sufficient rank d u x k v high lower ok = refl
+sufficient rank d u x k v (old _) lower ok = refl
+sufficient rank d u x k v (open-pin _) lower ok = refl
+sufficient rank d u x k v (here i) lower ok = lower i (grind only ok)
+sufficient rank d u x k v (inv a) lower ok = sufficient rank d u x k v a lower ok
+sufficient rank d u x k v (both a b) lower ok =
+  let l = sufficient rank d u x k v a lower (grind_qf only ok) in
+  let r = sufficient rank d u x k v b lower (grind_qf only ok) in
+  grind_qf only (l,r)
+sufficient rank d u x k v (either a b) lower ok =
+  let l = sufficient rank d u x k v a lower (grind_qf only ok) in
+  let r = sufficient rank d u x k v b lower (grind_qf only ok) in
+  grind_qf only (l,r)
+sufficient rank d u x k v (mux c a b) lower ok =
+  let gate = sufficient rank d u x k v c lower (grind_qf only ok) in
+  let l = sufficient rank d u x k v a lower (grind_qf only ok) in
+  let r = sufficient rank d u x k v b lower (grind_qf only ok) in
+  grind_qf only (gate,l,r)
+
+round : (rank : ℕ → ℕ) (max : ℕ) → Sorted rank max →
+  (u x : Wire) (s : Stage) → ((n : ℕ) → cut rank n ≡ true → s.0 n ≡ true) →
+  (d n : ℕ) → rank n ≤ d → (rounds u x s d).0 n ≡ true
+round rank max sorted u x s first zero n le = first n (grind only le)
+round rank max sorted u x s first (suc d) n le =
+  let prior = rounds u x s d in
+  let lower : (i : ℕ) → rank i < rank n → prior.0 i ≡ true =
+    λ i lt. round rank max sorted u x s first d i (omega only (lt,le)) in
+  let split : (rank n ≤ d) ⊎ (d < rank n) = omega in
+  elim split [
+    inl done ↦
+      let was = round rank max sorted u x s first d n done in grind_qf only was
+  | inr current ↦
+      let not-cut : cut rank n ≡ false = grind only current in
+      let ok : before rank (rank n) (row n).0 ≡ true =
+        grind_qf only (not-cut,sorted n) in
+      let now = sufficient rank (rank n) u x prior.0 prior.1 (row n).0 lower ok in
+      grind_qf only now ]
+
+pub finish : (rank : ℕ → ℕ) (max : ℕ) → Sorted rank max → (u x : Wire)
+  (s : Stage) (n : ℕ) → (rounds u x (step u x s (cut rank)) max).0 n ≡ true
+finish rank max sorted u x s n =
+  let all : (m : ℕ) → cut rank m ≡ true → (step u x s (cut rank)).0 m ≡ true =
+    λ m hit. grind_qf only hit in
+  round rank max sorted u x (step u x s (cut rank)) all max n (grind only (sorted n))
+
+pub unmarked : (u x : Wire) (s : Stage) (t n : ℕ) →
+  s.2 n ≡ false → (rounds u x s t).2 n ≡ false
+unmarked u x s zero n h = h
+unmarked u x s (suc t) n h =
+  let prior = unmarked u x s t n h in grind_qf only prior

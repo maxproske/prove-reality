@@ -1,0 +1,143 @@
+-- Any accepted history reaches safe audio timing during acquisition.
+-- The two acquisition offsets are at most one and sixteen samples.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, List, Bool, cond, true, false, not, ◌&&◌, ◌||◌, ◌≡◌, ◌+◌, ◌-◌, ◌*◌,
+  ◌≤◌, ◌⊎◌, inl, inr
+from std.Path use subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip, suffix
+from Rattle.dragster.crate.proofs.TiaRows use encode
+from Rattle.dragster.crate.proofs.TiaSolve use Settled
+from Rattle.dragster.crate.proofs.TiaAudio use Safe, step
+from Rattle.dragster.crate.proofs.Tia use color, divider-low
+from Rattle.dragster.crate.proofs.TiaClock use Oscillator, step as gate
+from Rattle.dragster.crate.proofs.ColdPins use Quiet
+from Rattle.dragster.crate.proofs.ColdOrigin use begin, even, quiet, power as front
+from Rattle.dragster.crate.proofs.ColdEdges use oscillator
+from Rattle.dragster.crate.proofs.FreeClock use origin
+from Rattle.dragster.crate.proofs.BoardNet use Wiring, cut, suffix as board-suffix
+from Rattle.dragster.crate.proofs.EarlyInputs use linked
+from Rattle.dragster.crate.proofs.ColdRun use Pulse
+from Rattle.dragster.crate.proofs.OscillatorLimit use active
+from Rattle.dragster.crate.proofs.OscillatorPhase use Alternates, phase, threshold, clock
+from Rattle.dragster.crate.proofs.ReleaseClock use Power
+from Rattle.dragster.crate.proofs.InputStep use sampled, preserve
+from Rattle.dragster.crate.proofs.InputBoard use wiring, pulse
+from Rattle.dragster.crate.proofs.InputPower use power
+from Rattle.dragster.crate.proofs.KeeperAcquire use Acquisition, recover
+from Rattle.dragster.crate.proofs.BoardSocket use Board
+
+abbrev pub overlap : Wire → Bool
+overlap u = (u 1768 || u 2278) && (u 1692 || u 2082)
+
+pub transfer : (u x v : Wire) → Settled u x v →
+  (overlap v ≡ (not (v 2057) && overlap u)) ×
+  ((v 825 || v 1186) ≡ cond (v 693) (not (overlap v)) (u 825 || u 1186))
+transfer u x v h =
+  let decoded : ((v 755 || v 232) && (v 2602 || v 2238)) ≡ false =
+    grind_qf only (h 755,h 1010,h 1275,h 1478,h 2602,h 2238) in
+  (grind_qf only (decoded,h 1768,h 2278,h 1692,h 2082),
+   grind_qf only (h 825,h 1186,h 1745,h 1437))
+
+pub load : (u x v : Wire) → Settled u x v → v 2057 ≡ true → overlap v ≡ false
+load u x v h on = grind_qf only ((transfer u x v h).0,on)
+
+pub hold : (u x v : Wire) → Settled u x v → overlap u ≡ false → overlap v ≡ false
+hold u x v h clear = grind_qf only ((transfer u x v h).0,clear)
+
+pub acquire : (u x v : Wire) → Settled u x v → overlap v ≡ false → v 693 ≡ true → Safe v
+acquire u x v h clear on = (grind_qf only ((transfer u x v h).1,clear,on),clear)
+
+observed : (b : Pads) → Chip b → (i : ℕ) → Settled (b (i - 1)) (b i) (b i)
+observed b h i n = (encode (b (i - 1)) (b i) (h i) n).0
+
+later : (P : Wire → Type 0) → ((u x v : Wire) → P u → Settled u x v → P v) →
+  (b : Pads) → Chip b → (i t : ℕ) → i ≤ t → P (b i) → P (b t)
+later P next b h i zero lo initial = subst (λ j. P (b j)) (omega only lo) initial
+later P next b h i (suc t) lo initial =
+  let split : (i ≡ suc t) ⊎ (i ≤ t) = omega only lo in
+  elim split [
+    inl end ↦ subst (λ j. P (b j)) end initial
+  | inr past ↦
+      let old = later P next b h i t past initial in
+      next (b (suc t - 1)) (b (suc t)) (b (suc t))
+        (subst (λ j. P (b j)) omega old) (observed b h (suc t)) ]
+
+pub after : (b : Pads) → Chip b → (i t : ℕ) → i ≤ t → Safe (b i) → Safe (b t)
+after = later Safe step
+
+pub pulses : (b : Pads) → Chip b → (i j t : ℕ) → i ≤ j → j ≤ t →
+  b i 2057 ≡ true → b j 693 ≡ true → Safe (b t)
+pulses b h i j t first last on open-gate =
+  let start = load (b (i - 1)) (b i) (b i) (observed b h i) on in
+  let clear = later (λ v. overlap v ≡ false) (λ u x v prev h. hold u x v h prev)
+    b h i j first start in
+  after b h j t last (acquire (b (j - 1)) (b j) (b j) (observed b h j) clear open-gate)
+
+-- Each full oscillator period rotates the two bits by one position.
+turn : (b : Pads) → Chip b → Oscillator b → (n i : ℕ) → Quiet b n →
+  1 ≤ i → 3 + 2 * i ≤ n →
+  let u = b (1 + 2 * i) in let v = b (3 + 2 * i) in
+  (v 56 ≡ u 398) × (v 398 ≡ not (u 56)) × (u 2057 ≡ (u 56 && u 398)) ×
+  (v 693 ≡ (not (v 56) && not (v 398)))
+turn b h tick n i idle lo hi =
+  let u = b (1 + 2 * i) in let v = b (3 + 2 * i) in
+  let a = idle (1 + 2 * i) (omega only lo) (omega only hi) in
+  let m = idle (2 + 2 * i) (omega only lo) (omega only hi) in
+  let c = idle (3 + 2 * i) omega hi in
+  let g = gate b h tick i (λ on. absurd (grind_qf only (a,c,on))) in
+  let rot = color u (b (2 + 2 * i)) v
+    ((g.before.net.div,g.before.pin,a),g.top.div,g.pin,m,
+      (g.rise m).0,(g.rise m).1,(g.fall c).0,(g.fall c).1,(g.after.net.div,g.after.pin,c)) in
+  (rot.0,rot.1,(divider-low u (g.before.net.div,g.before.pin,a)).3,
+    (divider-low v (g.after.net.div,g.after.pin,c)).2)
+
+-- 10 is the only starting phase that needs the fifth turn. In that
+-- case the existing origin search gives at least two more quiet ticks.
+pub scanned : (b : Pads) → Chip b → Oscillator b → Quiet b (origin b + 12) → Safe (b 13)
+scanned b h tick idle =
+  let f = λ (i : ℕ). turn b h tick (origin b + 12) i idle in
+  let a = f 1 omega omega in let c = f 2 omega omega in
+  let d = f 3 omega omega in let e = f 4 omega omega in
+  let split : (b 3 2057 ≡ true) ⊎ (b 5 2057 ≡ true) ⊎ (b 7 2057 ≡ true) ⊎
+      ((b 3 56 ≡ true) × (b 3 398 ≡ false)) =
+    grind_qf only (a.0,a.1,a.2,c.0,c.1,c.2,d.2) in
+  elim split [
+    inl on ↦ pulses b h 3 7 13 omega omega on
+      (grind_qf only (on,a.2,a.0,a.1,c.0,c.1,c.3))
+  | inr (inl on) ↦ pulses b h 5 9 13 omega omega on
+      (grind_qf only (on,c.2,c.0,c.1,d.0,d.1,d.3))
+  | inr (inr (inl on)) ↦ pulses b h 7 11 13 omega omega on
+      (grind_qf only (on,d.2,d.0,d.1,e.0,e.1,e.3))
+  | inr (inr (inr last)) ↦
+      let extra : 13 ≤ origin b + 12 = grind only (last.0,last.1) in
+      let z = f 5 omega extra in
+      pulses b h 9 13 13 omega omega
+        (grind_qf only (last.0,last.1,a.0,a.1,c.0,c.1,d.0,d.1,e.2))
+        (grind_qf only (last.0,last.1,a.0,a.1,c.0,c.1,d.0,d.1,e.0,e.1,z.0,z.1,z.3)) ]
+
+pub running : (b p : Pads) (delay : ℕ) →
+  let r = threshold b + delay in
+  Alternates b → Wiring b p → Pulse p r → Power p r → Chip b → Safe (b 30)
+running b p delay tick tracks line cpu h =
+  let k = phase b in let u = cut b k in let v = cut p k in
+  let net = suffix b k h in let osc = clock b tick in
+  let board = board-suffix b p k tracks in
+  let drive = front p k (active p (threshold b + delay) cpu) in
+  let cable = linked u v net board drive in
+  let idle = quiet u v 0 net osc cable board drive (λ i lo hi.
+    line (k + i) (omega only lo) ∙ (grind only hi)) in
+  let j = begin u in
+  let found = scanned (cut u j) (suffix u j net) (oscillator u j (even u) osc) idle in
+  let a : k ≤ 1 = grind_qf in let c : j ≤ 16 = grind_qf in
+  after b h (k + (j + 13)) 30 (omega only (a,c)) found
+
+pub acquired : (rom : List ℕ) (b p : Pads) (delay : ℕ) →
+  let r = threshold b + delay in
+  Board rom b p r → Chip b → Acquisition p r → Safe (b 30)
+acquired rom b p delay board h cpu =
+  let r = threshold b + delay in let q = sampled p r in let eq = preserve p r in
+  running b q delay board.0 (wiring b p q eq board.1) (pulse p q r eq board.2)
+    (power p r (recover p r cpu)) h

@@ -1,0 +1,96 @@
+-- A gate propagation pass followed by optional individual feedback
+-- choices. Every choice is ignored if its output was already forced.
+from RattleGenerated.Prelude use ℕ, List, [], ◌∷◌, true, false, eqb,
+  ◌&&◌, ◌≡◌, ◌⊎◌, inl, inr, refl
+from std.Path use sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.TiaFormula use value
+from Rattle.dragster.crate.proofs.TiaEquations use System, row as original
+from Rattle.dragster.crate.proofs.TiaReduction use row, lift, direct, Reduced
+from Rattle.dragster.crate.proofs.TiaPropagation use
+  Stage, Sound, start, step, rounds, initial, advance, safe, fixed, copied, congruent
+from Rattle.dragster.crate.proofs.TiaOrder use cut, Sorted, finish, unmarked
+
+abbrev pub schedule : (ℕ → ℕ) → ℕ → Wire → Wire → List ℕ → Stage
+schedule rank depth u x [] = rounds u x (start x) depth
+schedule rank depth u x (n ∷ ns) =
+  let earlier = schedule rank depth u x ns in
+  rounds u x (step u x earlier (λ i. eqb i n && cut rank i)) depth
+
+abbrev pub solve : (ℕ → ℕ) → ℕ → Wire → Wire → List ℕ → Stage
+solve rank depth u x order =
+  let begin = schedule rank depth u x order in
+  rounds u x (step u x begin (cut rank)) depth
+
+sound : (rank : ℕ → ℕ) (depth : ℕ) (u x : Wire) (order : List ℕ) →
+  Sound u x (schedule rank depth u x order)
+sound rank depth u x [] = safe u x (start x) depth (initial u x)
+sound rank depth u x (n ∷ ns) =
+  let s = schedule rank depth u x ns in
+  let ask : Wire = λ i. eqb i n && cut rank i in
+  safe u x (step u x s ask) depth (advance u x s ask (sound rank depth u x ns))
+
+limitation : (rank : ℕ → ℕ) (depth : ℕ) (u x : Wire) (order : List ℕ) (n : ℕ) →
+  cut rank n ≡ false → (schedule rank depth u x order).2 n ≡ false
+limitation rank depth u x [] n clear = unmarked u x (start x) depth n refl
+limitation rank depth u x (i ∷ is) n clear =
+  let s = schedule rank depth u x is in
+  let ask : Wire = λ m. eqb m i && cut rank m in
+  let prior : s.2 n ≡ false = limitation rank depth u x is n clear in
+  unmarked u x (step u x s ask) depth n (grind_qf only (prior,clear))
+
+pub limited : (rank : ℕ → ℕ) (depth : ℕ) (u x : Wire) (order : List ℕ) (n : ℕ) →
+  cut rank n ≡ false → (solve rank depth u x order).2 n ≡ false
+limited rank depth u x order n clear =
+  let s = schedule rank depth u x order in
+  let prior : s.2 n ≡ false = limitation rank depth u x order n clear in
+  unmarked u x (step u x s (cut rank)) depth n (grind_qf only (prior,clear))
+
+copy : (rank : ℕ → ℕ) (depth : ℕ) (u x : Wire) (order : List ℕ) → System u x x →
+  (n : ℕ) → (schedule rank depth u x order).1 n ≡ x n
+copy rank depth u x [] law = copied u x (start x) depth law (λ n. refl)
+copy rank depth u x (n ∷ ns) law =
+  let s = schedule rank depth u x ns in
+  let ask : Wire = λ i. eqb i n && cut rank i in
+  copied u x (step u x s ask) depth law (fixed u x s ask law (copy rank depth u x ns law))
+
+pub retract : (rank : ℕ → ℕ) (depth : ℕ) (u x : Wire) (order : List ℕ) → System u x x →
+  (n : ℕ) → (solve rank depth u x order).1 n ≡ x n
+retract rank depth u x order law =
+  let s = schedule rank depth u x order in
+  copied u x (step u x s (cut rank)) depth law (fixed u x s (cut rank) law (copy rank depth u x order law))
+
+abbrev pub Feedback : Wire → Wire → Stage → Type 0
+Feedback u x s = (n : ℕ) → s.2 n ≡ true → s.1 n ≡ value u x s.1 (row n).0
+
+abbrev pub Settled : Wire → Wire → Wire → Type 0
+Settled u x v = (n : ℕ) → v n ≡ value u x v (original n).0
+
+computed : (rank : ℕ → ℕ) (depth : ℕ) → Sorted rank depth →
+  (u x : Wire) (order : List ℕ) →
+  let s = solve rank depth u x order in
+  Feedback u x s → Reduced u x s.1
+computed rank depth sorted u x order check n =
+  let old = schedule rank depth u x order in
+  let s = solve rank depth u x order in
+  let done : Sound u x s =
+    safe u x (step u x old (cut rank)) depth
+      (advance u x old (cut rank) (sound rank depth u x order)) in
+  let split : (s.2 n ≡ true) ⊎ (s.2 n ≡ false) = grind_qf in
+  elim split [
+    inl choice ↦ check n choice
+  | inr forced ↦
+      done s.1 (λ _ _. refl) n (finish rank depth sorted u x old n) forced ]
+
+pub settle : (rank : ℕ → ℕ) (depth : ℕ) → Sorted rank depth →
+  (u x : Wire) (order : List ℕ) →
+  let s = solve rank depth u x order in
+  Feedback u x s → Settled u x s.1
+settle rank depth sorted u x order check =
+  let s = solve rank depth u x order in
+  direct u x s.1 (computed rank depth sorted u x order check)
+
+pub consistent : (u x : Wire) (s : Stage) → System u x x →
+  ((n : ℕ) → s.1 n ≡ x n) → Feedback u x s
+consistent u x s law id n ask =
+  id n ∙ lift u x x law n ∙ sym (congruent u x s.1 x (row n).0 id)

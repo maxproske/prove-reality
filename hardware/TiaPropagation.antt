@@ -1,0 +1,133 @@
+-- Evaluate gates as soon as their outputs are forced. A disabled
+-- input can be ignored even before its voltage is available.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use ℕ, Bool, true, false, not, cond, refl,
+  ◌≡◌, ◌&&◌, ◌||◌, ◌⊎◌, inl, inr
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.TiaFormula use
+  Formula, low, high, old, open-pin, here, inv, both, either, mux, value
+from Rattle.dragster.crate.proofs.TiaEquations use System
+from Rattle.dragster.crate.proofs.TiaReduction use row, lift
+
+abbrev pub agrees : Wire → Wire → Wire → Type 0
+agrees k v w = (n : ℕ) → k n ≡ true → v n ≡ w n
+
+abbrev pub ready : Wire → Wire → Wire → Wire → Formula → Bool
+ready u x k v low = true
+ready u x k v high = true
+ready u x k v (old _) = true
+ready u x k v (open-pin _) = true
+ready u x k v (here n) = k n
+ready u x k v (inv a) = ready u x k v a
+ready u x k v (both a b) =
+  let l = ready u x k v a in let r = ready u x k v b in
+  (l && r) || (l && not (value u x v a)) || (r && not (value u x v b))
+ready u x k v (either a b) =
+  let l = ready u x k v a in let r = ready u x k v b in
+  (l && r) || (l && value u x v a) || (r && value u x v b)
+ready u x k v (mux c a b) =
+  let d = ready u x k v c in let l = ready u x k v a in let r = ready u x k v b in
+  (d && cond (value u x v c) l r) ||
+  (l && r && cond (value u x v a) (value u x v b) (not (value u x v b)))
+
+pub determined : (u x k v w : Wire) (e : Formula) → agrees k v w →
+  ready u x k v e ≡ true → value u x v e ≡ value u x w e
+determined u x k v w low h ok = refl
+determined u x k v w high h ok = refl
+determined u x k v w (old _) h ok = refl
+determined u x k v w (open-pin _) h ok = refl
+determined u x k v w (here n) h ok = h n ok
+determined u x k v w (inv a) h ok = ap not (determined u x k v w a h ok)
+determined u x k v w (both a b) h ok =
+  let l = determined u x k v w a h in let r = determined u x k v w b h in
+  grind_qf only (ok,l,r)
+determined u x k v w (either a b) h ok =
+  let l = determined u x k v w a h in let r = determined u x k v w b h in
+  grind_qf only (ok,l,r)
+determined u x k v w (mux c a b) h ok =
+  let d = determined u x k v w c h in
+  let l = determined u x k v w a h in let r = determined u x k v w b h in
+  grind_qf only (ok,d,l,r)
+
+pub all-ready : (u x v : Wire) (e : Formula) → ready u x (λ n. true) v e ≡ true
+all-ready u x v low = refl
+all-ready u x v high = refl
+all-ready u x v (old _) = refl
+all-ready u x v (open-pin _) = refl
+all-ready u x v (here _) = refl
+all-ready u x v (inv a) = all-ready u x v a
+all-ready u x v (both a b) =
+  grind_qf only (all-ready u x v a,all-ready u x v b)
+all-ready u x v (either a b) =
+  grind_qf only (all-ready u x v a,all-ready u x v b)
+all-ready u x v (mux c a b) =
+  grind_qf only (all-ready u x v a,all-ready u x v b,all-ready u x v c)
+
+pub congruent : (u x v w : Wire) (e : Formula) →
+  ((n : ℕ) → v n ≡ w n) → value u x v e ≡ value u x w e
+congruent u x v w e same =
+  determined u x (λ n. true) v w e (λ n _. same n) (all-ready u x v e)
+
+-- Known terminal indices, their voltages, and an exact flag for
+-- assignments supplied at a still-undetermined feedback contact.
+abbrev pub Stage : Type 0
+Stage = Wire × Wire × Wire
+
+abbrev pub off : Wire
+off n = false
+
+abbrev pub start : Wire → Stage
+start x = (off,x,off)
+
+abbrev pub progress : Wire → Wire → Stage → ℕ → Bool
+progress u x s n = ready u x s.0 s.1 (row n).0
+
+abbrev pub step : Wire → Wire → Stage → Wire → Stage
+step u x s ask =
+  (λ n. s.0 n || progress u x s n || ask n,
+   λ n. cond (s.0 n) (s.1 n)
+          (cond (progress u x s n) (value u x s.1 (row n).0) (x n)),
+   λ n. cond (s.0 n) (s.2 n) (not (progress u x s n) && ask n))
+
+abbrev pub Sound : Wire → Wire → Stage → Type 0
+Sound u x s = (w : Wire) → agrees s.0 s.1 w → (n : ℕ) →
+  s.0 n ≡ true → s.2 n ≡ false → w n ≡ value u x w (row n).0
+
+pub initial : (u x : Wire) → Sound u x (start x)
+initial u x w agreement n known clear = absurd (grind_qf only known)
+
+pub advance : (u x : Wire) (s : Stage) (ask : Wire) →
+  Sound u x s → Sound u x (step u x s ask)
+advance u x s ask before w valid n known clear =
+  let after = step u x s ask in
+  let lifted : agrees s.0 s.1 w = λ m prior.
+    let available : after.0 m ≡ true = grind_qf only prior in
+    let kept : s.1 m ≡ after.1 m = grind_qf only prior in kept ∙ valid m available in
+  let split : (s.0 n ≡ true) ⊎ (s.0 n ≡ false) = grind_qf in
+  elim split [
+    inl prior ↦ before w lifted n prior (grind_qf only (clear,prior))
+  | inr fresh ↦
+      let enabled : progress u x s n ≡ true = grind_qf only (known,clear,fresh) in
+      let eq : after.1 n ≡ value u x s.1 (row n).0 = grind_qf only (fresh,enabled) in
+      sym (valid n known) ∙ eq ∙ determined u x s.0 s.1 w (row n).0 lifted enabled ]
+
+pub fixed : (u x : Wire) (s : Stage) (ask : Wire) → System u x x →
+  ((n : ℕ) → s.1 n ≡ x n) → (n : ℕ) → (step u x s ask).1 n ≡ x n
+fixed u x s ask law prior n =
+  let eq = congruent u x s.1 x (row n).0 prior ∙ sym (lift u x x law n) in
+  grind_qf only (eq,prior n)
+
+abbrev pub rounds : Wire → Wire → Stage → ℕ → Stage
+rounds u x s zero = s
+rounds u x s (suc t) = step u x (rounds u x s t) off
+
+pub safe : (u x : Wire) (s : Stage) (t : ℕ) → Sound u x s → Sound u x (rounds u x s t)
+safe u x s zero h = h
+safe u x s (suc t) h = advance u x (rounds u x s t) off (safe u x s t h)
+
+pub copied : (u x : Wire) (s : Stage) (t : ℕ) → System u x x →
+  ((n : ℕ) → s.1 n ≡ x n) → (n : ℕ) → (rounds u x s t).1 n ≡ x n
+copied u x s zero law h = h
+copied u x s (suc t) law h =
+  fixed u x (rounds u x s t) off law (copied u x s t law h)

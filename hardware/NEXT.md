@@ -1,20 +1,15 @@
 # Next steps
 
 The [ledger](LEDGER.md) counts open physical arguments in
-`Broadcast.cold-television`. The trigger counterexample is now a
-checked regression in [TiaTrigger](TiaTrigger.antt).
+`Broadcast.cold-television`. [TiaBoard](TiaBoard.antt) constructs the
+video chip and recovers every previous joint history. Keep that
+inverse when connecting the CPU. [TiaTrigger](TiaTrigger.antt) is
+the regression for simultaneous latch release.
 
-## 1. Construct the TIA
+## 1. Construct the CPU
 
-Recompute the die from its external contacts and free initial charges.
-For a pair released while both sides were low, use one bit for the
-two complementary levels. Check both directions of the compilation
-against the physical contacts. Solve horizontal sync and audio feedback
-and prove existence on arbitrary inputs. Prove that every previously
-admitted pair of complete chip histories survives, including the start
-of reset and simultaneous audio phases. This can remove one argument.
-
-## 2. Construct the CPU
+Only this route can remove a remaining formal premise. The steps are
+ordered by the shortest route to a complete CPU construction.
 
 The static dependency order computes 1,498 of 1,694 active terminals,
 leaving 155 feedback nodes and 41 interface or capture sites. The
@@ -24,11 +19,29 @@ charge sharing and gated feedback, the two reset release orders,
 the input sampling aperture and arbitrary read stalls. A partial
 solver alone leaves a CPU argument.
 
-Start by testing for impossible feedback states. For the carry network
-some combinations of operation selectors and operands have no stable
-solution. Determine which combinations are actually reachable from the
-preceding transistors. A static contradiction in an isolated block
-does not establish a counterexample on a console.
+1. Compile the order twice using the forced clocks. Prove that cutting
+   a channel whose gate is low preserves every possible path. Check
+   the exact input dependence of each replacement feedback solver
+   and the rank of every surviving gate. Compute each settled row by
+   ground, pull-up, retained charge and then free choice.
+2. Close the high-phase keepers first, then low-phase register
+   feedback, bus priority and the sixteen input sites. On an isolated
+   carry network, simultaneous AND and EOR with opposite first
+   operands can leave node 1628 without a fixed point. Prove when
+   the selector plates can be initialized and recover every valid
+   old solution, including unusual startup choices. Check the
+   low-phase path through 859 and 1068 for the same problem.
+3. Connect the two dies causally. Account for returned PHI2, the
+   TIA clock and RDY outputs, the CPU read aperture, reset recognition
+   and the start of memory attachment. Prove a run for each input
+   and recover every previously admitted pair of histories. A default
+   that discards an input, delay, stall or valid power-up is insufficient.
+
+## 2. Refresh the independent witness
+
+Use the old film with `TiaBoard.prior` to recover both streams and
+run the stronger result on that same connected history. This is a
+consistency check and removes zero arguments.
 
 ## 3. Test physical correspondence independently
 
