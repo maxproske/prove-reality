@@ -140,14 +140,17 @@ pub struct Board {
     marks: Marks,
     log: Vec<Store>,
     early: Vec<Store>,
+    landed: Vec<Store>,
+    window: Vec<Store>,
     ghost sized: { (length rom ≡ 2048) × (length ram ≡ 128) },
 }
 
 impl Model for Board {
     ghost Value = { specs.Board };
     ghost Board = {
-        λ rom keys ram beam marks log early. record {
-        rom = rom; keys = keys; ram = λ k. get_or ram k 0; beam = beam; marks = marks; log = log; early = early
+        λ rom keys ram beam marks log early landed window. record {
+        rom = rom; keys = keys; ram = λ k. get_or ram k 0; beam = beam; marks = marks; log = log;
+        early = early; landed = landed; window = window
         }
     };
 }
@@ -158,6 +161,17 @@ fn running(log: &mut Vec<Store>, ram: &Vec<u8>, t: u32, a: u16, v: u8)
     ensures { log.new ≡ specs.running log.old (λ k. get_or ram.now k 0) t a v }
 {
     if ram[82] == 0 && ram[58] < 97 && ram[84] == 0 {
+        capture(true, log, t, a, v);
+    }
+}
+
+#[total]
+fn parked(log: &mut Vec<Store>, ram: &Vec<u8>, t: u32, a: u16, v: u8)
+    requires { length ram.now ≡ 128 }
+    ensures { log.new ≡ specs.parked log.old (λ k. get_or ram.now k 0) t a v }
+{
+    if ram[82] == 1 && ram[58] >= 97 && ram[84] == 0 &&
+            ram[51] == 5 && ram[53] == 0x51 && ram[55] == 0x10 {
         capture(true, log, t, a, v);
     }
 }
@@ -182,6 +196,9 @@ impl Bus for Board {
         self.beam = on_write(self.beam, addr, val);
         capture(false, &mut self.log, self.beam.now, addr, val);
         running(&mut self.early, &self.ram, self.beam.now, addr, val);
+        parked(&mut self.landed, &self.ram, self.beam.now, addr, val);
+        // Also check every GRP write in the interval, whatever the state of the race.
+        capture(true, &mut self.window, self.beam.now, addr, val);
         if addr / 4096 % 2 == 0 && addr / 128 % 2 == 1 && addr / 512 % 2 == 0 {
             self.marks = watch(self.marks, addr % 128, val, self.beam.now);
             self.ram[(addr % 128) as usize] = val;
@@ -216,8 +233,8 @@ fn finish(c: &Cpu, d: &Board) -> bool
         m.go == 3659871 && m.launch == 3699879 && m.moved == 3739590 &&
         m.cross == 10270741 && m.stopped == 10270817 &&
         d.ram[84] == 0 && d.ram[82] == 1 && d.ram[58] == 97 &&
-        d.ram[51] == 5 && d.ram[53] == 87 && d.ram[55] == 120 && band(false, &d.log, &d.rom) &&
-        font(&d.rom) && band(true, &d.early, &d.rom)
+        d.ram[51] == 5 && d.ram[53] == 87 && d.ram[55] == 120 && band(false, false, &d.log, &d.rom) &&
+        font(&d.rom) && band(true, false, &d.early, &d.rom) && band(true, false, &d.window, &d.rom)
 }
 
 #[total]
@@ -231,6 +248,59 @@ pub fn sprint(rom: Vec<u8>, keys: Vec<u8>) -> bool
     let beam = Beam { now: 0, phase: 0, hold: false, due: 1024, loaded: false, pass: 0 };
     let marks = Marks { armed: false, go: 0, launch: 0, moved: 0, cross: 0, stopped: 0 };
     let ram: Vec<u8> = vec![0; 128];
-    let mut pins = Pins13 { bus: Board { rom, keys, ram, beam, marks, log: Vec::new(), early: Vec::new() } };
+    let mut pins = Pins13 { bus: Board { rom, keys, ram, beam, marks,
+        log: Vec::new(), early: Vec::new(), landed: Vec::new(), window: Vec::new() } };
     go(&mut cpu, &mut pins, 2581055) && finish(&cpu, &pins.bus)
+}
+
+#[total]
+fn impact(c: &Cpu, d: &Board) -> bool
+    ensures { result ≡ true → specs.Impact c.now d.now }
+{
+    c.pc == 0xF016 && d.beam.pass == 295 && d.beam.now == 6049942 &&
+        d.ram[58] == 13 && d.ram[66] == 60 && d.ram[82] == 0 && d.ram[84] == 0 &&
+        d.marks.cross == 0 && d.marks.stopped == 0
+}
+
+#[total]
+fn strike(d: &mut Board)
+    ensures { d.new ≡ specs.upset d.old }
+{
+    let v = d.ram[58];
+    d.ram[58] = v ^ 2;
+}
+
+#[total]
+fn arrived(c: &Cpu, d: &Board) -> bool
+    ensures { result ≡ true → specs.Arrived c.now d.now }
+{
+    let m = d.marks;
+    c.pc == 0xF016 && d.beam.now == 10211217 && d.beam.pass == 504 &&
+        m.go == 3659871 && m.launch == 3699879 && m.moved == 3739590 &&
+        m.cross == 10191093 && m.stopped == 10191169 &&
+        d.ram[84] == 0 && d.ram[82] == 1 && d.ram[58] == 97 && d.ram[66] == 104 &&
+        d.ram[51] == 5 && d.ram[53] == 0x51 && d.ram[55] == 0x10 &&
+        d.early.len() == 0 && font(&d.rom) && band(true, true, &d.landed, &d.rom) &&
+        band(true, true, &d.window, &d.rom)
+}
+
+/// Same reset, board and clock as sprint. Change just one bit between instructions.
+#[total]
+pub fn shorter(rom: Vec<u8>, keys: Vec<u8>) -> bool
+    ensures { result ≡ true → specs.Shorter rom keys }
+{
+    if rom.len() != 2048 || rom[2044] != 0 || rom[2045] != 240 { return false; }
+    if !program(&rom) { return false; }
+    let mut cpu = Cpu { pc: 0xF000, a: 0, x: 0, y: 0, s: 253,
+        carry: false, zero: false, irq_off: true, decimal: false, overflow: false, negative: false };
+    let beam = Beam { now: 0, phase: 0, hold: false, due: 1024, loaded: false, pass: 0 };
+    let marks = Marks { armed: false, go: 0, launch: 0, moved: 0, cross: 0, stopped: 0 };
+    let ram: Vec<u8> = vec![0; 128];
+    let mut pins = Pins13 { bus: Board { rom, keys, ram, beam, marks,
+        log: Vec::new(), early: Vec::new(), landed: Vec::new(), window: Vec::new() } };
+    if !go(&mut cpu, &mut pins, 1516381) { return false; }
+    if !impact(&cpu, &pins.bus) { return false; }
+    strike(&mut pins.bus);
+    if !go(&mut cpu, &mut pins, 1044821) { return false; }
+    arrived(&cpu, &pins.bus)
 }

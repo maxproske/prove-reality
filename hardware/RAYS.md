@@ -99,6 +99,34 @@ Ordinary binary64 rounds $1-p$ to one here.
 exponentials and [RayAge](RayAge.antt) bounds the series
 remainders on both sides of the 50% mark.
 
+## What if I take any of the 345?
+
+Then **one Atari is enough for better than even odds** in this
+model. Keep the same 27 seconds, radiation field, independence
+and absurd warranty. Accept any one of the 345 successful
+picture boundaries found for this bit. Still insist on no
+other upset anywhere during the recording.
+
+[RaySweep](RaySweep.antt) counts occurrences of slot 465 in
+each prefix of $k$ slots by $\lfloor(k+558)/1024\rfloor$. It
+uses differences of prefix counts and disjoint addition to
+prove that the [24 ranges](RayDates.antt) select 345 slots.
+[RayLifetime.result](RayLifetime.antt) bounds the per-recording
+chance between $4.9449999\times10^{-17}$ and $4.9450000\times10^{-17}$.
+For one machine over 13.8 billion years the chance of at least
+one such recording is **54.95917% to 54.95918%**. Multiply
+the probability per recording by 345 before taking the
+repeated-trial probability.
+
+The [report audit](../tools/audit_strikes.py) checks the positions
+against the two sweeps, including the instruction-count reports
+by digest. The sweeps share one case. Together they cover 2,643
+of the 1,658,880 possible slots. The theorem `covers` takes the
+individual `Flipped` witnesses as a premise. The association of
+those counts with picture numbers comes from the driver. Other
+winning slots might exist. The calculation concerns only this
+specified set.
+
 ## What measurement would settle it?
 
 The physically relevant rate integrates flux density times bit

@@ -21,6 +21,49 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### Can two identical clock crops belong to opposite sides of the line?
+
+[CellReport.experiment](CellReport.antt) connects [two 150 fC
+pulses](CELL.md) to [two timed executions](TWINS.md) from one
+shared CPU and board state. [TwinReport.checked](TwinReport.antt)
+proves a fair guess is optimal for the first player's clock mask
+on picture 504. A different indicator in the last two writes of
+each row is outside that mask. [RayLifetime](RayLifetime.antt)
+also covers the 345 selected slots on the longer recording.
+Their conditional probability over one age of the universe
+is between 54.95917% and 54.95918%.
+
+The first executable passed the ordinary checks and refused
+the upset. I had assumed both clocks used gear 4. Checking the
+actual strobes exposed glyph 12 on the second path. The revised
+checker validates all 56 writes on each path including the
+separate indicators. Both `timing` and `upset` proved. The latter
+refused three altered control rows, zero controls, a zero
+cartridge and two incomplete inputs. Restoring the input passed.
+The 6,738,479-instruction witness proved the original 5.57 minimum
+again. The separate search and the picture 1400 fault also passed.
+
+Both dual replays agreed with the independent emulator on all
+213,120 clock samples per run. They disagreed elsewhere on 12,848
+samples per run. Both simulators found the same 69,264 positions
+changed by the upset. The photo checker read all 549 numeric
+strips in each film. It also refused all 320 single-position
+changes to the test clock. The stand-alone certificate replay
+still matched all 681,892 colour clocks.
+
+All 1,176 build inputs matched. Inventory SHA-256 was
+`4baf29fcc92a1fd197aedbdccd50924f6e3f0ace6f24c46c5b7a4bb5f32cae9e`.
+The uncached native check covered 169,278 declarations in 1,207
+modules in 52.59 s. One early control made success impossible
+by demanding an empty log have length 56. The implication
+still held. I replaced it with a duplicated check that lost
+the stopped-state guarantee. All 86 final proof mutations,
+10 implementation changes and 18 replay, input and report changes
+failed their checks. Restored versions passed.
+
+Stock build 705 s, CPU check 321 s (`all paths accepted`),
+screen check 388 s (`screen: proved`).
+
 ### How many Ataris would it take?
 
 [RayReport](RayReport.antt) links the special RAM bit to the

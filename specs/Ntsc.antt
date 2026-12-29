@@ -1,7 +1,7 @@
 -- NTSC bus timing for a finite Dragster replay. One tick is three colour clocks.
 -- The controller supplies a simultaneous reset, left and fire level per VSYNC.
 from RattleGenerated.Prelude use
-    Bool, List, cond, eqb, false, leb, ltb, not, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌||◌
+    Bool, List, bit_xor, cond, eqb, false, leb, ltb, not, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌||◌
 from native.List use get_or
 from Rattle.cpu.specs.Step use Bus
 from Rattle.dragster.specs.Atari use in_ram, in_rom, written
@@ -70,6 +70,8 @@ pub record Board : Type 0 where
   pub marks : Marks
   pub log : List Store
   pub early : List Store
+  pub landed : List Store
+  pub window : List Store
 
 abbrev pub peripheral : Beam → ℕ → ℕ → ℕ
 peripheral b k a =
@@ -105,11 +107,20 @@ abbrev pub running : List Store → (ℕ → ℕ) → ℕ → ℕ → ℕ → Li
 running log ram t a v =
   cond (eqb (ram 82) 0 && (ltb (ram 58) 97 && eqb (ram 84) 0)) (capture true log t a v) log
 
+-- Same time slot, but accept a strobe only after a valid finish.
+abbrev pub parked : List Store → (ℕ → ℕ) → ℕ → ℕ → ℕ → List Store
+parked log ram t a v =
+  cond (eqb (ram 82) 1 && (leb 97 (ram 58) && (eqb (ram 84) 0 &&
+    (eqb (ram 51) 5 && (eqb (ram 53) 0x51 && eqb (ram 55) 0x10)))))
+    (capture true log t a v) log
+
 abbrev pub board_write : Board → ℕ → ℕ → Board
 board_write d a v =
   let b = on_write d.beam a v in
   let next = record d { beam = b; log = capture false d.log b.now a v;
-    early = running d.early d.ram b.now a v } in
+    early = running d.early d.ram b.now a v;
+    landed = parked d.landed d.ram b.now a v;
+    window = capture true d.window b.now a v } in
   cond (in_ram a) (record next {
     ram = written d.ram (a % 128) v;
     marks = watch d.marks (a % 128) v b.now;
@@ -125,7 +136,7 @@ reset_cpu = record { pc = 0xF000; a = 0; x = 0; y = 0; s = 253;
 
 abbrev pub initial : List ℕ → List ℕ → Board
 initial rom keys = record {
-  rom = rom; keys = keys; log = []; early = []; ram = λ k. get_or (replicate 128 0) k 0;
+  rom = rom; keys = keys; log = []; early = []; landed = []; window = []; ram = λ k. get_or (replicate 128 0) k 0;
   beam = record { now = 0; phase = 0; hold = false; due = 1024; loaded = false; pass = 0 };
   marks = record { armed = false; go = 0; launch = 0; moved = 0; cross = 0; stopped = 0 };
 }
@@ -136,7 +147,8 @@ Finish c d =
   × (d.marks.go ≡ 3659871) × (d.marks.launch ≡ 3699879) × (d.marks.moved ≡ 3739590)
   × (d.marks.cross ≡ 10270741) × (d.marks.stopped ≡ 10270817)
   × (d.ram 84 ≡ 0) × (d.ram 82 ≡ 1) × (d.ram 58 ≡ 97)
-  × (d.ram 51 ≡ 5) × (d.ram 53 ≡ 87) × (d.ram 55 ≡ 120) × Band false d.log d.rom × Font d.rom × Band true d.early d.rom
+  × (d.ram 51 ≡ 5) × (d.ram 53 ≡ 87) × (d.ram 55 ≡ 120) × Band false false d.log d.rom × Font d.rom × Band true false d.early d.rom
+  × Band true false d.window d.rom
 
 abbrev pub Sprint : List ℕ → List ℕ → Type 0
 Sprint rom keys =
@@ -145,3 +157,34 @@ Sprint rom keys =
   × ((c : Cpu) × (d : Board) × (cycles : ℕ) ×
     (run Board (pins13 Board board) 2581055 reset_cpu (initial rom keys) ≡ (c, d, Some cycles))
     × Finish c d)
+
+-- TOP between completing picture 295 and writing the next VSYNC.
+abbrev pub Impact : Cpu → Board → Type 0
+Impact c d =
+  (c.pc ≡ 0xF016) × (d.beam.pass ≡ 295) × (d.beam.now ≡ 6049942)
+  × (d.ram 58 ≡ 13) × (d.ram 66 ≡ 60) × (d.ram 82 ≡ 0) × (d.ram 84 ≡ 0)
+  × (d.marks.cross ≡ 0) × (d.marks.stopped ≡ 0)
+
+-- No read, store, elapsed tick or controller change at the intervention.
+abbrev pub upset : Board → Board
+upset d = record d { ram = written d.ram 58 (bit_xor (d.ram 58) 2) }
+
+abbrev pub Arrived : Cpu → Board → Type 0
+Arrived c d =
+  (c.pc ≡ 0xF016) × (d.beam.now ≡ 10211217) × (d.beam.pass ≡ 504)
+  × (d.marks.go ≡ 3659871) × (d.marks.launch ≡ 3699879) × (d.marks.moved ≡ 3739590)
+  × (d.marks.cross ≡ 10191093) × (d.marks.stopped ≡ 10191169)
+  × (d.ram 84 ≡ 0) × (d.ram 82 ≡ 1) × (d.ram 58 ≡ 97) × (d.ram 66 ≡ 104)
+  × (d.ram 51 ≡ 5) × (d.ram 53 ≡ 0x51) × (d.ram 55 ≡ 0x10)
+  × (length d.early ≡ 0) × Font d.rom × Band true true d.landed d.rom
+  × Band true true d.window d.rom
+
+abbrev pub Shorter : List ℕ → List ℕ → Type 0
+Shorter rom keys =
+  (length rom ≡ 2048) × (get_or rom 2044 0 ≡ 0) × (get_or rom 2045 0 ≡ 240)
+  × Program rom
+  × ((c : Cpu) × (d : Board) × (k : ℕ) ×
+    (run Board (pins13 Board board) 1516381 reset_cpu (initial rom keys) ≡ (c, d, Some k))
+    × Impact c d × ((e : Cpu) × (b : Board) × (n : ℕ) ×
+      (run Board (pins13 Board board) 1044821 c (upset d) ≡ (e, b, Some n))
+      × Arrived e b))

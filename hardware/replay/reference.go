@@ -23,6 +23,10 @@ func check(e error) {
 type row struct{ left, fire, reset bool }
 
 func main() {
+	upset := len(os.Args) == 5 && os.Args[4] == "--upset"
+	if len(os.Args) != 4 && !upset {
+		panic("expected cartridge, keys, output and optional --upset")
+	}
 	f, e := os.Open(os.Args[2])
 	check(e)
 	defer f.Close()
@@ -73,6 +77,19 @@ func main() {
 	}
 	for steps := 0; steps < 6000000; steps++ {
 		if v.CPU.RdyFlg && v.CPU.PC.Value() == 0xf016 {
+			if upset && pass == 295 {
+				ram := v.Mem.RAM.RAM
+				if ram[58] != 13 || ram[66] != 60 || ram[82] != 0 || ram[84] != 0 {
+					panic("wrong state at intervention")
+				}
+				ram[58] ^= 2
+			}
+			if upset && pass == 504 {
+				ram := v.Mem.RAM.RAM
+				if ram[58] != 97 || ram[66] != 104 || ram[82] != 1 || ram[84] != 0 {
+					panic("expected a clean finish")
+				}
+			}
 			if pass >= 176 {
 				check(os.WriteFile(fmt.Sprintf("%s/%03d.bin", os.Args[3], pass), image[:], 0600))
 			}

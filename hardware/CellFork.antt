@@ -1,0 +1,40 @@
+-- Split the intact checked run at exactly the instruction count
+-- from the separate upset check. Both continuations now start with
+-- the same CPU, clock, program, RAM and controls before the XOR.
+from RattleGenerated.Prelude use
+  ℕ, List, Option, Some, Bool, true, false, cond, refl, ◌+◌, ◌≡◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use pins13, run
+from Rattle.dragster.specs.Ntsc use Board, board, initial, reset_cpu, upset, Sprint, Shorter
+from Rattle.dragster.crate.proofs.Bound use join
+from std.Path use ap, sym, subst, ◌∙◌
+
+abbrev pub play : ℕ → Cpu → Board → Cpu × Board × Option ℕ
+play = run Board (pins13 Board board)
+
+abbrev pub Leads : ℕ → Cpu → Board → Cpu → Board → Type 0
+Leads n c d e f = (k : ℕ) × (play n c d ≡ (e,f,Some k))
+
+pub split : (j k n : ℕ) → n ≡ j + k → (c : Cpu) (d : Board) (mid : Cpu) (b : Board)
+  (e : Cpu) (f : Board) → Leads j c d mid b → Leads n c d e f → Leads k mid b e f
+split j k n total c d mid b e f first last =
+  let p = play j c d in
+  let s = play k p.0 p.1 in
+  let q = join Board (pins13 Board board) j k n c d total (first.0,ap (λ y. y.2) first.1) in
+  let x : s.0 ≡ e = sym q.0 ∙ ap (λ y. y.0) last.1 in
+  let y : s.1 ≡ f = sym q.1 ∙ ap (λ y. y.1) last.1 in
+  let ok = q.3 (last.0,ap (λ y. y.2) last.1) in
+  let tail : Leads k p.0 p.1 e f =
+    (ok.0,ap (λ z. (s.0,s.1,z)) ok.1 ∙ ap (λ a. (a,s.1,Some ok.0)) x ∙ ap (λ a. (e,a,Some ok.0)) y) in
+  subst (λ r. Leads k r.0 r.1 e f) first.1 tail
+
+abbrev pub Next : Cpu → Board → Bool → Cpu → Board → Type 0
+Next c d trip e f = Leads (cond trip 1044821 1064674) c (cond trip (upset d) d) e f
+
+pub fork : (rom keys : List ℕ) (a : Sprint rom keys) (b : Shorter rom keys) →
+  let c = b.4.0 in let d = b.4.1 in
+  Next c d false a.4.0 a.4.1 × Next c d true b.4.5.0 b.4.5.1
+fork rom keys a b =
+  (split 1516381 1064674 2581055 refl reset_cpu (initial rom keys)
+     b.4.0 b.4.1 a.4.0 a.4.1 (b.4.2,b.4.3) (a.4.2,a.4.3),
+   (b.4.5.2,b.4.5.3))

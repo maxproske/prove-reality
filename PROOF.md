@@ -145,7 +145,9 @@ In the [timed replay](RIOT.md) the car crosses **5.540539 seconds after countdow
 
 One flipped or stuck RAM bit can leave a car over the line with 5.51 on the clock and no disqualification. After a normal finish, exactly three clock readings are one bit away from 5.51. [The proof and replays](BITFLIPS.md) cover 5.71, 7.51 and 25.51. This is a separate result about a faulty console and says nothing about the disputed record.
 
-[RayReport](hardware/RayReport.antt) calculates [the chance of one specified RAM upset](hardware/RAYS.md) given a model for the radiation field and the memory. On the 1,620-picture tape the [sweep](BITFLIPS.md#which-bit-when) found 345 times when changing one distance bit led to a checked 5.51. The calculation for picture 1400 picks just one of them.
+[RayReport](hardware/RayReport.antt) calculates [the chance of one specified RAM upset](hardware/RAYS.md) given a model for the radiation field and the memory. On the 1,620-picture tape the [sweep](BITFLIPS.md#which-bit-when) found 345 times when changing one distance bit led to a checked 5.51. The calculation for picture 1400 picks just one of them. [RayLifetime](hardware/RayLifetime.antt) also calculates the chance of hitting any of those 345 slots.
+
+On the [cycle-timed board](hardware/TWINS.md), the same controller history puts the first car on opposite sides of the finish with **identical clock crops**. [TwinReport](hardware/TwinReport.antt) proves what a reader of the 320 samples can tell. [CellReport](hardware/CellReport.antt) joins both executions to a [model of charge collection](hardware/CELL.md). Two one-nanosecond pulses with the same total charge give opposite results under the stated latch rule. The actual response of a 6532 remains open.
 
 ## Running it
 
@@ -169,6 +171,10 @@ For the game bound, score code, sprite setup, palette and NTSC timing checks on 
     bin="$(bazel info bazel-bin)/dragster"
     od -An -v -tu1 ROM | "$bin" screen
     tools/timing.sh ROM "$bin"
+
+For the [paired experiment](hardware/TWINS.md), run the following with the same inputs. Require `upset: proved`.
+
+    tools/timing.sh ROM "$bin" upset
 
 The ROM isn't included, bring your own copy (NTSC, 2048 bytes, SHA-1 `944c52de85464070a946813b050518977750e939`).
 

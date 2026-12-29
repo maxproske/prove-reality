@@ -34,6 +34,9 @@ with the actual crossing write in a timed run.
 and compare clocks with the Atari in person.
 [The radiation calculation](RAYS.md) reuses the photon counting
 proof for faults over 1,658,880 possible bit and time pairs.
+[Two runs](TWINS.md) put exactly the same 5.51 on the clock on
+opposite sides of the line. [One nanosecond](CELL.md) connects
+the choice between them to current through a model memory cell.
 
 [The proof cartridge](../tools/pocket/README.md) puts a checker
 for the minimum on the Atari. [PocketReceipt.framed](PocketReceipt.antt)

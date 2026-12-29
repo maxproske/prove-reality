@@ -1,0 +1,64 @@
+-- Count tickets in disjoint runs of pictures without normalizing
+-- 1,658,880 consecutive calls to the mask. The bit is $BA.1.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, true, false, eqb, leb, ltb, min, refl, ◌≡◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌≤◌, ◌<◌, ◌&&◌, ◌||◌
+from std.Path use ap, ◌∙◌
+from Rattle.dragster.crate.proofs.RayOne use Mask
+from Rattle.dragster.crate.proofs.RayMask use count
+from Rattle.dragster.crate.proofs.RayTicket use time, cell, bit, slots, rows
+
+abbrev pub group : ℕ → ℕ → Mask
+group a b i = leb a (time i) && (ltb (time i) b && eqb (i % 1024) 465)
+
+pub address : (a b i : ℕ) → group a b i ≡ true →
+  (a ≤ time i) × (time i < b) × (cell i ≡ 58) × (bit i ≡ 1)
+address a b i h = (grind_qf only h,grind_qf only h,grind_qf only h,grind_qf only h)
+
+abbrev pub prefix : ℕ → ℕ
+prefix k = (k + 558) / 1024
+
+pub width : (a b k : ℕ) → a ≤ b →
+  count (group a b) k ≡ min (prefix k) b - min (prefix k) a
+width a b zero order = grind_qf
+width a b (suc k) order = grind_qf only (order,width a b k order)
+
+abbrev pub union : Mask → Mask → Mask
+union f g i = f i || g i
+
+pub add : (f g : Mask) (n : ℕ) → ((i : ℕ) → f i ≡ true → g i ≡ false) →
+  count (union f g) n ≡ count f n + count g n
+add f g zero apart = refl
+add f g (suc k) apart = grind_qf only (add f g k apart,apart k)
+
+pub record Sweep : Type 0 where
+  pub pick : Mask
+  pub end : ℕ
+  pub size : ℕ
+  pub checked : count pick slots ≡ size
+  pub bounds : (i : ℕ) → pick i ≡ true →
+    (time i < end) × (cell i ≡ 58) × (bit i ≡ 1)
+
+pub none : (k : ℕ) → count (λ i. false) k ≡ 0
+none zero = refl
+none (suc k) = none k
+
+abbrev pub empty : Sweep
+empty = record { pick = λ i. false; end = 0; size = 0; checked = none slots;
+  bounds = λ i h. absurd (grind_qf only h) }
+
+abbrev pub append : (w : Sweep) (a b : ℕ) → w.end ≤ a → a ≤ b → b < rows → Sweep
+append w a b after order limit =
+  let g = group a (suc b) in
+  let apart : (i : ℕ) → w.pick i ≡ true → g i ≡ false =
+    λ i h. grind_qf only (after,(w.bounds i h).0) in
+  let ok : count (union w.pick g) slots ≡ w.size + (suc b - a) =
+    add w.pick g slots apart ∙ ap (λ n. n + count g slots) w.checked ∙
+    ap (λ n. w.size + n) (width a (suc b) slots (omega only order) ∙ (omega only (order,limit))) in
+  record {
+    pick = union w.pick g; end = suc b; size = w.size + (suc b - a); checked = ok;
+    bounds = λ i h.
+      let first = w.bounds i in
+      let second = address a (suc b) i in
+      (grind_qf only (after,order,h,first,second),grind_qf only (h,first,second),grind_qf only (h,first,second));
+  }

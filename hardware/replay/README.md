@@ -47,6 +47,27 @@ This checks all 549 numeric strips, including the live 5.51s, using
 the digital colour levels as input. The other 117 strips include
 the G in GO, which the numeric reader doesn't recognize.
 
+## Change one distance bit
+
+Repeat the game run from a second empty directory. Leave
+`REPLAY_MIX` unset. This run changes bit 1 of the distance
+high byte between instructions at the top of the loop after
+VSYNC 295. Both simulators apply the change independently.
+
+    REPLAY_UPSET=1 bash /project/hardware/replay/run.sh /rom /project /perfect6502 /Sim2600 /Gopher2600
+
+From the project root compare both result directories.
+
+    uv run --no-project python -B hardware/replay/twins.py "$NORMAL" "$UPSET"
+
+[The comparison](twins.py) requires identical controller tapes.
+It checks the changed positions in every picture against the
+independent Gopher2600 frames. Both clocks match across recordings
+on pictures 504 and 505 with 351 differences elsewhere in each.
+In all, 213 pictures change in 69,264 places, including 65 in
+the clocks. [Which 5.51 won?](../TWINS.md) explains which parts
+of this comparison are also proved for the timed board.
+
 ## Meter the sound circuit
 
 Set `REPLAY_MIX=1` on the same run in a fresh directory.
@@ -196,15 +217,16 @@ samples one initial chip state.
 It compares accepted fetches with the cartridge and the instruction
 register, checks the branch decision against the flags and reconstructs
 each load address from the operands, index registers and pointer reads.
-It checks the destination, data and flags on 3,737 loads. The 12,063
+In the intact run it checks the destination, data and flags on
+3,737 loads. The 12,063
 fetches cover 69 of the 75 opcode bytes at the 778 starts in `Flow`.
 The windows miss $16, $36, $66, $76, $79 and $F5. These counts describe
 one run. They say nothing about what other inputs can reach.
 
-In this run there were 10,290,865 CPU clocks, including 2,065,298
+The intact run used 10,290,865 CPU clocks, including 2,065,298
 held clocks. The score in the switch simulation starts 83 colour
-clocks after the start of horizontal blanking, two clocks to the
-right of the reference. After that alignment, all 213,120 samples in
+clocks after the start of horizontal blanking. I compared it with
+visible column 15 on line 110 of the reference. All 213,120 samples in
 the two 40 by 8 score strips matched over 333 pictures. The 160 by
 192 crop still had 12,848 differences elsewhere.
 

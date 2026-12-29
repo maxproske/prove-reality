@@ -20,6 +20,8 @@
 - [Where do I park the Atari near a black hole?](#where-do-i-park-the-atari-near-a-black-hole)
 - [Can I get a genuine 5.51 after the finish?](#can-i-get-a-genuine-551-after-the-finish)
 - [How many bits away is 5.51?](#how-many-bits-away-is-551)
+- [Which of these four 5.51s won?](#which-of-these-four-551s-won)
+- [Can I win by playing one nanosecond backwards?](#can-i-win-by-playing-one-nanosecond-backwards)
 - [How many Ataris would I need at the Big Bang?](#how-many-ataris-would-i-need-at-the-big-bang)
 
 ## Can the Atari check the proof before the car finishes?
@@ -364,7 +366,33 @@ Which other finishes work? The game [adds exactly 0.0334 seconds per turn](proof
 
 **During the race, one bit can do much more.** In one [checked run](BITFLIPS.md#check-the-three-examples), flipping a distance bit moved the car 512 units forward. It crossed in 165 turns and the clock counted normally to 5.5110. In another, a bit stuck low in the hidden clock digits gave the same time over 167 turns. In a third, a flip took a tenth off a run that would have ended at 5.61.
 
-The [fault checks](specs/Faults.antt#L18-L75) establish what can end up in RAM. They leave open what a faulty console would draw on a TV and whether anything like this ever happened.
+The [fault checks](specs/Faults.antt#L18-L75) establish what can end up in RAM. I wanted to know what you'd see on the TV.
+
+## Which of these four 5.51s won?
+
+Two Ataris. Two players on each. On picture 505 all four clocks
+read **5.51**. Two of the cars haven't moved an inch. One is 408
+units short of the finish. The fourth crossed the line 104 units ago.
+
+I played the same inputs on both boards. On one I turned over
+a single bit of the distance between instructions. For two
+pictures the two boards agree at every one of the 640 samples
+in the clocks. [Even a perfect reader](hardware/TWINS.md) has
+to guess which first player has finished from that first crop.
+
+## Can I win by playing one nanosecond backwards?
+
+Put 150 femtocoulombs into the [memory cell](hardware/CELL.md)
+that decides between those two races. Start at 300 microamps
+and let the current fall to zero over one nanosecond. The cell
+peaks at 1.84 volts. The Atari finishes in 5.57.
+
+Now play the pulse backwards. Same charge. The voltage reaches
+2.21 volts and the Atari finishes in 5.51. I can pin down the
+instant it passes 2 volts to within **one attosecond**.
+
+I made up the component values. Measuring a real Atari to
+the nearest attosecond might take slightly longer.
 
 ## How many Ataris would I need at the Big Bang?
 
@@ -380,6 +408,10 @@ the tape.
 
 With 299 Ataris my chances are just under half. **Number 300
 gets me over the line.**
+
+If I accept [any of the 345 times](hardware/RAYS.md#what-if-i-take-any-of-the-345)
+when that bit worked on the recording, **one Atari gets 54.96%**.
+That saves me 299 Ataris. I still need the warranty.
 
 I borrowed a number from a neutron experiment on a different
 memory chip. I can get [a second answer of 18](hardware/RAYS.md)

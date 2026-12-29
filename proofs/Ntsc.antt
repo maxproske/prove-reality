@@ -3,21 +3,21 @@ mod Ntsc ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    None, Option, Some, [], bit_xor, cond, eqb, false, inl, inr, length, ltb, max, refl, true, ℕ, ◌++◌, ◌∷◌, ◌%◌, ◌*◌,
+    None, Option, Some, List, [], bit_xor, cond, eqb, false, inl, inr, length, ltb, max, refl, true, ℕ, ◌++◌, ◌∷◌, ◌%◌, ◌*◌,
     ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌,
     ◌⊎◌
 from native.List use
-    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-set-ne, get_or-set_same, length-append, lengths
+    replicate, elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-set-ne, get_or-set_same, length-append, lengths
 from std.Path use ap, fun_ext, subst, sym, ◌∙◌
 from Rattle.cpu.specs.Step use pins13, run, step
 from Rattle.dragster.specs.Atari use written
-from Rattle.dragster.specs.Ntsc use tia, Board, board, initial, reset_cpu, Finish, stall, on_read, on_write, counter, base, sample_time
+from Rattle.dragster.specs.Ntsc use tia, Board, board, initial, reset_cpu, Finish, Impact, Arrived, upset, stall, on_read, on_write, counter, base, sample_time
 from Rattle.dragster.types use ntsc-Beam as Beam, video-Store as Store
 from Rattle.cpu.types use Cpu
 from Rattle.dragster.specs.Riot use writes_tim64t, intim64
 from RattleGenerated.Prelude use ◌-◌, ◌≢◌, ◌&&◌
 from Rattle.dragster.crate.proofs.Tape use more
-from Rattle.dragster.crate.needs use ntsc-sprint-returns-goal, ntsc-go-loop-i-preserved-goal, ntsc-impl-Bus-for-Board-write-returns-goal
+from Rattle.dragster.crate.needs use ntsc-strike-returns-goal, ntsc-shorter-returns-goal, ntsc-sprint-returns-goal, ntsc-go-loop-i-preserved-goal, ntsc-impl-Bus-for-Board-write-returns-goal
 
 -- A write to the list of RAM is the write that specs/Atari.antt makes to its function.
 pub ntsc-impl-Bus-for-Board-write-returns {𝓁} : ntsc-impl-Bus-for-Board-write-returns-goal {𝓁}
@@ -28,9 +28,9 @@ ntsc-impl-Bus-for-Board-write-returns known =
           ≡ written (λ k. get_or known.fields_of-self.ram k 0) (known.args.addr % 128) known.args.val =
         fun_ext (λ k. grind (elements, lengths, get_or-set_same, get_or-set-ne, way.deref_mut.ensures.before,
           way.deref_mut.ensures.after, way.end-value, way.self-ram-is, way.element-value.is, known.invariant_of-self)) in
-      grind (ram, known.end-self, known.on_write-beam.ensures, known.capture.ensures, known.running.ensures, known.fields_of-self.is, way.watch-marks.ensures, way.self-marks-is, way.if-addr-eq0.is, way.if-addr-eq1.is,
+      grind (ram, known.end-self, known.on_write-beam.ensures, known.capture.ensures, known.running.ensures, known.parked.ensures, known.capture-2.ensures, known.fields_of-self.is, way.watch-marks.ensures, way.self-marks-is, way.if-addr-eq0.is, way.if-addr-eq1.is,
         way.if-addr-eq0-then-addr-eq1.is)
-  | inr way ↦ grind (known.end-self, known.on_write-beam.ensures, known.capture.ensures, known.running.ensures, known.fields_of-self.is, way.self-ram-is, way.self-marks-is, way.not-then-addr-eq0.branch)
+  | inr way ↦ grind (known.end-self, known.on_write-beam.ensures, known.capture.ensures, known.running.ensures, known.parked.ensures, known.capture-2.ensures, known.fields_of-self.is, way.self-ram-is, way.self-marks-is, way.not-then-addr-eq0.branch)
   ]
 
 pub ntsc-go-loop-i-preserved {𝓁} : ntsc-go-loop-i-preserved-goal {𝓁}
@@ -48,6 +48,26 @@ ntsc-go-loop-i-preserved known =
     , subst (λ m. run Board (pins13 Board board) m known.args.cpu.old known.args.pins.old
         ≡ (known.borrow-step_6507-2.new, known.borrow-step_6507.new, Some next.0)) on next.1 ) )
 
+blank-board : (rom keys ram : List ℕ) (a b c d : List Store) →
+  ram ≡ replicate 128 0 → a ≡ [] → b ≡ [] → c ≡ [] → d ≡ [] →
+  record (initial rom keys) { ram = λ k. get_or ram k 0; log = a; early = b; landed = c; window = d } ≡ initial rom keys
+blank-board rom keys ram a b c d zeroed later live stopped all =
+  ap (λ s. record (initial rom keys) { ram = λ k. get_or ram k 0; log = a; early = b; landed = c; window = s }) all ∙
+  ap (λ s. record (initial rom keys) { ram = λ k. get_or ram k 0; log = a; early = b; landed = s }) stopped ∙
+  ap (λ s. record (initial rom keys) { ram = λ k. get_or ram k 0; log = a; early = s }) live ∙
+  ap (λ s. record (initial rom keys) { ram = λ k. get_or ram k 0; log = s }) later ∙
+  ap (λ xs. record (initial rom keys) { ram = λ k. get_or xs k 0 }) zeroed
+
+pub ntsc-strike-returns {𝓁} : ntsc-strike-returns-goal {𝓁}
+ntsc-strike-returns known =
+  let old = known.fields_of-d.ram in
+  let ram : (λ (k : ℕ). get_or known.borrow-deref_mut.new k 0)
+      ≡ written (λ k. get_or old k 0) 58 (bit_xor (get_or old 58 0) 2) =
+    fun_ext (λ k. grind (elements, lengths, get_or-set_same, get_or-set-ne, get_elem?-eq-get_or,
+      known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value,
+      known.deref-v.ensures.value, known.element-value.is, known.invariant_of-d)) in
+  grind (ram, known.end-d, known.fields_of-d.is)
+
 pub ntsc-sprint-returns {𝓁} : ntsc-sprint-returns-goal {𝓁}
 ntsc-sprint-returns known accepted =
   elim known.after-if-go.branch [
@@ -55,25 +75,46 @@ ntsc-sprint-returns known accepted =
       let went = known.go.ensures.value way.if-go.is in
       let empty : known.new.result ≡ [] = grind in
       let blank : known.new-2.result ≡ [] = grind in
+      let clear : known.new-3.result ≡ [] = grind in
       ( grind (known.len.ensures.value, known.if-len-ne2048.is)
       , grind (elements, get_elem?-eq-get_or, known.element-value.is, known.deref.ensures.value, known.if-deref-ne0.is)
       , grind (elements, get_elem?-eq-get_or, known.element-value-2.is, known.deref-else-deref-ne0.ensures.value, known.if-deref-ne240.is)
       , known.program.ensures.value known.if-not-program.is
       , ( known.borrow-go.new, known.borrow-go-2.new, went.0
-      , subst (λ ram. run Board (pins13 Board board) 2581055 reset_cpu
-          (record (initial known.args.rom known.args.keys) { ram = λ k. get_or ram k 0 })
-          ≡ (known.borrow-go.new, known.borrow-go-2.new, Some went.0))
-          known.vec!from_zero-ram.ensures.elements
-          (subst (λ log. run Board (pins13 Board board) 2581055 reset_cpu
-            (record (initial known.args.rom known.args.keys) { ram = λ k. get_or known.vec!from_zero-ram.result k 0; log = log })
+      , subst (λ b. run Board (pins13 Board board) 2581055 reset_cpu b
             ≡ (known.borrow-go.new, known.borrow-go-2.new, Some went.0))
-            empty (subst (λ early. run Board (pins13 Board board) 2581055 reset_cpu
-              (record (initial known.args.rom known.args.keys) { ram = λ k. get_or known.vec!from_zero-ram.result k 0;
-                log = known.new.result; early = early })
-              ≡ (known.borrow-go.new, known.borrow-go-2.new, Some went.0)) blank went.1))
+          (blank-board known.args.rom known.args.keys known.vec!from_zero-ram.result
+            known.new.result known.new-2.result known.new-3.result known.new-4.result
+            known.vec!from_zero-ram.ensures.elements empty blank clear (grind only known.new-4.ensures.value)) went.1
       , subst (Finish known.borrow-go.new) (sym way.fields_of-pins.is) (way.finish.ensures.value way.if-finish.is) ) )
   | inr way ↦ absurd (grind (way.value-is, accepted))
   ]
+
+pub ntsc-shorter-returns {𝓁} : ntsc-shorter-returns-goal {𝓁}
+ntsc-shorter-returns known accepted =
+  let went = known.go.ensures.value known.if-not-go.is in
+  let empty : known.new.result ≡ [] = grind in
+  let blank : known.new-2.result ≡ [] = grind in
+  let clear : known.new-3.result ≡ [] = grind in
+  let more = known.go-2.ensures.value known.if-not-go-2.is in
+  let hit = known.impact.ensures.value known.if-not-impact.is in
+  let changed : known.borrow-strike.new ≡ upset known.borrow-go-2.new =
+    known.strike.ensures.value ∙ ap upset (sym known.fields_of-pins.is) in
+  ( grind (known.len.ensures.value, known.if-len-ne2048.is)
+  , grind (elements, get_elem?-eq-get_or, known.element-value.is, known.deref.ensures.value, known.if-deref-ne0.is)
+  , grind (elements, get_elem?-eq-get_or, known.element-value-2.is, known.deref-else-deref-ne0.ensures.value, known.if-deref-ne240.is)
+  , known.program.ensures.value known.if-not-program.is
+  , ( known.borrow-go.new, known.borrow-go-2.new, went.0
+  , subst (λ b. run Board (pins13 Board board) 1516381 reset_cpu b
+        ≡ (known.borrow-go.new, known.borrow-go-2.new, Some went.0))
+      (blank-board known.args.rom known.args.keys known.vec!from_zero-ram.result
+        known.new.result known.new-2.result known.new-3.result known.new-4.result
+        known.vec!from_zero-ram.ensures.elements empty blank clear (grind only known.new-4.ensures.value)) went.1
+  , subst (Impact known.borrow-go.new) (sym known.fields_of-pins.is) hit
+  , ( known.borrow-go-3.new, known.borrow-go-4.new, more.0
+    , subst (λ b. run Board (pins13 Board board) 1044821 known.borrow-go.new b
+        ≡ (known.borrow-go-3.new, known.borrow-go-4.new, Some more.0)) changed more.1
+    , subst (Arrived known.borrow-go-3.new) (sym known.fields_of-pins-2.is) (known.arrived.ensures.value accepted) ) ) )
 
 -- No clamped replay can return to the accepted time range.
 pub live-read : (b : Beam) (a : ℕ) → (on_read b a).now < 100000000 →

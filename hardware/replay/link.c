@@ -118,6 +118,7 @@ void *poweron(void) {
   return state;
 }
 int main(int argc, char **argv) {
+  int upset = argc == 3 && !strcmp(argv[2], "--upset"), struck = 0;
   int pocket = argc == 3 && !strcmp(argv[2], "--pocket");
   int probe = argc == 4 && !strcmp(argv[2], "--reset-delay");
   assert(argc == 2 || argc == 3 || probe);
@@ -134,9 +135,9 @@ int main(int argc, char **argv) {
   const int first = (76 - phase) % 76;
   int prior_latch = 0;
   FILE *rom = fopen(argv[1], "rb"),
-       *gold = argc == 3 && !pocket ? fopen(argv[2], "rb") : NULL,
+       *gold = argc == 3 && !pocket && !upset ? fopen(argv[2], "rb") : NULL,
        *output = probe ? NULL : fopen("dual.bin", "wb");
-  assert(rom && (argc != 3 || pocket || gold) && (probe || output) &&
+  assert(rom && (argc != 3 || pocket || upset || gold) && (probe || output) &&
          fread(cart, 1, 2048, rom) == 2048 && fgetc(rom) == EOF);
   if (pocket) {
     for (int i = 0; i < 128; i++)
@@ -224,6 +225,22 @@ int main(int argc, char **argv) {
         addr = readAddressBus(cpu);
         w = !readRW(cpu);
         sync = isNodeHigh(cpu, 539);
+        if (upset && sync && !w && addr == 0xf016 && (frame == 295 || frame >= 502)) {
+          printf("top %d tick %d ins %d active %d waits %d distance %d\n",
+                 frame, ticks, ins, active, waits, 256 * ram[58] + ram[66]);
+          if (frame == 295) {
+            // At TOP, after the distance write and before VSYNC 296.
+            // Change the cell without a bus cycle or a timer tick.
+            assert(!struck && ticks == 6049942 && ins == 1516381);
+            assert(ram[58] == 13 && ram[66] == 60 && !ram[82] && !ram[84]);
+            ram[58] ^= 2;
+            printf("upset %d tick %d distance %d\n", frame, ticks, 256 * ram[58] + ram[66]);
+            struck++;
+          } else if (frame == 504) {
+            assert(ticks == 10211217 && ins == 2561202);
+            assert(ram[58] == 97 && ram[66] == 104 && ram[82] == 1 && !ram[84]);
+          }
+        }
         if (pocket && sync && !w && addr == 0xfb00) {
           // First fetch of the diagnostic's report routine.
           assert(!report && !frame);
@@ -285,6 +302,8 @@ int main(int argc, char **argv) {
 #if REPLAY_MIX
           mix_bus(a, d);
 #endif
+          if (upset && ticks >= 10199300 && ticks < 10199881 && (a % 64 == 27 || a % 64 == 28))
+            printf("band %d %d\n", ticks, a % 64);
           writeNodes(s, 8, db, d);
           if (a % 64 == 0 && (d & 2)) {
             frame++;
@@ -405,6 +424,13 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 9; ++i)
       assert(fgetc(gold) == row[i]);
     assert(fgetc(gold) == EOF && !ferror(gold));
+  }
+  if (upset) {
+    assert(frame == 508 && struck == 1 && ins == 2581283);
+    assert(active == 8225981 && waits == 2064884);
+    assert(!ram[84] && ram[82] == 1 && ram[51] == 5 && ram[53] == 0x51 &&
+           ram[55] == 0x10 && ram[58] == 97 && ram[66] == 104);
+    return 0;
   }
   assert(frame == 508 && ins == 2581055 && active == 8225567 &&
          waits == 2065298);

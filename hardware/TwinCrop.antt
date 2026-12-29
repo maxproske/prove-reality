@@ -1,0 +1,65 @@
+-- What an observer who gets only the clock can see. Independent
+-- initial player latches, copy positions and propagation delays.
+-- The centre tile has the same ball in both exposures.
+-- The last two strobes on each row can carry different indicators.
+from RattleGenerated.Prelude use
+  ℕ, List, cond, eqb, ◌%◌, ◌/◌, ◌≤◌, ◌≡◌, ◌<◌
+from Rattle.dragster.types use video-Store as Store
+from Rattle.dragster.specs.Video use Face, live551, Sequence, row, Font
+from Rattle.dragster.specs.Photograph use dot_bit
+from Rattle.dragster.crate.proofs.Scan use Raster, Latches, copies, pixel, screen, readout
+from std.Path use ap, fun_ext
+
+pub record View : Type 0 where
+  pub before : ℕ → Latches
+  pub x : ℕ
+  pub lag : ℕ
+  pub left : 81 ≤ x
+  pub right : x ≤ 84
+  pub quick : lag ≤ 2
+
+abbrev pub pick : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+pick j a b c d dot = cond (eqb j 0) a (cond (eqb j 1) b (cond (eqb j 2) dot (cond (eqb j 3) c d)))
+
+abbrev pub bit : List Store → View → ℕ → ℕ → ℕ → ℕ
+bit log v j y i =
+  let at = Raster live551 log v.before v.x v.lag in
+  pick j (at 0 (λ s. s.delayed0) y i) (at 8 (λ s. s.delayed1) y i)
+    (at 24 (λ s. s.delayed1) y i) (at 32 (λ s. s.delayed0) y i) (dot_bit y i)
+
+abbrev pub ideal : List ℕ → ℕ → ℕ → ℕ → ℕ
+ideal rom j y i =
+  let ink : ℕ → ℕ = λ d. pixel (row rom d y) i in
+  pick j (ink 10) (ink 5) (ink 5) (ink 1) (dot_bit y i)
+
+abbrev pub face : ℕ → Face
+face g = record live551 { gear = g }
+
+pub match : (rom : List ℕ) (log : List Store) (g : ℕ) → Sequence (face g) log rom →
+  (v : View) (j y i : ℕ) → y < 8 → i < 8 → bit log v j y i ≡ ideal rom j y i
+match rom log g seq v j y i ry ci =
+  let p = copies (face g) (v.before y) log rom seq y v.x i v.lag ry v.left v.right ci v.quick in
+  let ink : ℕ → ℕ = λ b. pixel b i in
+  grind_qf only (ap ink p.0,ap ink p.1,ap ink p.2,ap ink p.3)
+
+-- Repeat indices modulo 320 so a reader gets no out-of-bounds data.
+abbrev pub frame : List Store → View → ℕ → ℕ
+frame log v k = bit log v (k / 8 % 5) (k / 40 % 8) (k % 8)
+
+abbrev pub target : List ℕ → ℕ → ℕ
+target rom k = ideal rom (k / 8 % 5) (k / 40 % 8) (k % 8)
+
+pub equal : (rom : List ℕ) (log : List Store) (g : ℕ) → Sequence (face g) log rom →
+  (v : View) → frame log v ≡ target rom
+equal rom log g seq v = fun_ext (λ k. match rom log g seq v (k / 8 % 5) (k / 40 % 8) (k % 8) omega omega)
+
+abbrev pub Shows : List Store → View → Type 0
+Shows log v =
+  let at = Raster live551 log v.before v.x v.lag in
+  (readout (at 0 (λ s. s.delayed0)) ≡ 10) × (readout (at 8 (λ s. s.delayed1)) ≡ 5)
+  × (readout (at 24 (λ s. s.delayed1)) ≡ 5) × (readout (at 32 (λ s. s.delayed0)) ≡ 1)
+
+pub reads : (rom : List ℕ) (log : List Store) (g : ℕ) → Font rom → Sequence (face g) log rom →
+  (v : View) → Shows log v
+reads rom log g font seq v =
+  screen (face g) rom log font seq omega omega omega omega v.before v.x v.lag v.left v.right v.quick

@@ -44,9 +44,24 @@ proof. The positive answers each have their own CPU check. The
 picture labels and counts are replay results. A different play or
 a different instant within the same picture could change the answer.
 
-[How often could this happen?](hardware/RAYS.md) gives a conditional
-probability for the original bit and picture. The real hardware
-response is still unknown.
+Check both reports against the [24 ranges](hardware/RayDates.antt)
+and the recorded instruction counts.
+
+    uv run --no-project python -B tools/audit_strikes.py "$out/bits" "$out/time"
+    uv run --no-project python -B tools/test_strikes.py
+
+[How often could this happen?](hardware/RAYS.md) gives separate
+answers for picture 1400 and for [any of the 345](hardware/RAYS.md#what-if-i-take-any-of-the-345).
+The real hardware response is still unknown.
+
+## Does a photograph settle it?
+
+On a second, [cycle-timed recording](hardware/TWINS.md), changing
+the same bit at the top of the loop after VSYNC 295 gets the car
+104 units over the line while its intact twin is 408 short.
+Both draw exactly the same 5.51 in the score strip.
+[A one-node circuit](hardware/CELL.md) gives an example of two
+pulses that decide between these outcomes.
 
 ## After the finish, exactly which clocks are one bit from 5.51?
 

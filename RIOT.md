@@ -101,6 +101,12 @@ including INTIM, and checks [Sprint](specs/Ntsc.antt) on the result of
 Time starts at the first opcode fetch after reset. The CPU starts at
 $F000 with S=$FD, I set and A, X, Y and RAM zero.
 
+The optional `tools/timing.sh ROM BINARY upset` also checks
+[a second run](hardware/TWINS.md) from that same start. It turns
+over bit 1 of $BA between instructions at tick 6,049,942.
+The timer and CPU receive no extra tick or bus transaction.
+The following times describe the intact run.
+
 The [proof](proofs/Ntsc.antt) relates counter samples to the timer formula
 above, checks WSYNC alignment and proves the strict comparisons to 5.51
 at a nominal 105,000,000/88 CPU clocks per second. There is no assumed

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# tools/timing.sh ROM BINARY. Bits 0, 1, 2 mean reset, left, fire.
+# tools/timing.sh ROM BINARY [timing|upset]. Bits 0, 1, 2 mean reset, left, fire.
 # Index 0 precedes the first VSYNC strobe. Both difficulty switches are A.
 set -euo pipefail
+mode=${3:-timing}
+[[ $mode == timing || $mode == upset ]]
 [[ $(wc -c < "$1") -eq 2048 ]]
 {
     od -An -v -tu1 "$1"
@@ -16,4 +18,4 @@ set -euo pipefail
         for (i = 1; i <= n; i++) key[fire[i]] += 4
         for (i = 0; i <= 507; i++) print key[i] + 0
     }'
-} | "$2" timing
+} | "$2" "$mode"
