@@ -1,6 +1,13 @@
 # Cool things
 
+- [The CPU asked the fire button for its next instruction](#the-cpu-asked-the-fire-button-for-its-next-instruction)
+- [Can you make Dragster run your own code?](#can-you-make-dragster-run-your-own-code)
+- [The decimal point is a ball](#the-decimal-point-is-a-ball)
+- [How many bits away is 5.51?](#how-many-bits-away-is-551)
+
 ## The CPU asked the fire button for its next instruction
+
+*Simulation with one electrical rule changed*
 
 When a subroutine in Dragster finished, the CPU should have gone back to the cartridge for its next instruction. In one simulation it tried to fetch that instruction from **`$000C`** on the Atari's video chip (TIA). That's [`INPT4`](https://alienbill.com/2600/101/docs/stella.html#rsummary), the register that [reports the joystick's fire button](https://alienbill.com/2600/101/docs/stella.html#tiaprog12.2).
 
@@ -43,3 +50,61 @@ That's [an open electrical question](hardware/NEXT.md#seven-physical-questions).
 The fire button supplies just one bit. For both new peripheral reads, the simulation kept the data pins at their original values and stopped at the fetch. We know which device the CPU selected in this experiment. We don't know what byte a physical Atari would see or what it would execute next.
 
 The [5.57 proof](PROOF.md#from-the-cartridge-to-the-screen) uses the priority rule. To apply it to real chips, we need to know whether the bus holds enough charge for both nodes to read high here.
+
+## Can you make Dragster run your own code?
+
+*Proved in the CPU model*
+
+Suppose you get to fill all 128 bytes of RAM with your own program before the Atari starts. You can also choose every byte the joysticks, timer and video chip give the processor. You have unlimited time. Can you get the CPU to execute even one instruction from RAM?
+
+**No.** From the reset vector onwards, every instruction starts at one of [778 addresses in the cartridge](specs/Bound.antt#L89-L126). That's a limit on where execution can go. Some of those addresses might never be visited.
+
+The tricky part is the stack. Each of Dragster's three return instructions [reads two bytes from the stack](cpu/specs/Step.antt#L243-L253) to work out where to go next. The proof [limits the possible destinations](specs/Bound.antt#L106-L115).
+
+| Return instruction | Permitted destinations |
+| --- | --- |
+| `$F52C` | `$F016`, `$F058`, `$F167`, `$F21C`, `$F30C` |
+| `$F53A` | `$F073` |
+| `$F569` | `$F17A`, `$F221` |
+
+Recognise `$F30C`? The fire-button experiment came back through `$F52C`. Getting it to land at `$000C` took a change to how two electrical nodes settled inside the CPU. No sequence of joystick inputs can do that under the proved rules.
+
+## The decimal point is a ball
+
+*Proved in the sampled video model*
+
+The two 5s and the 7 in **5.57** come from the cartridge's font. The dot comes from a different part of the Atari. Dragster puts the video chip's hardware ball between the seconds and tenths digits.
+
+The CPU writes “ball on” four times in a row. So why is the dot only three rows tall?
+
+By the time the CPU [writes the ball's enable register](hardware/DotStore.antt#L45-L55), the beam has already passed the decimal point. The ball [starts off](hardware/BallEnable.antt), and each write controls what you see on the [**next** scanline](hardware/Point.antt#L30-L50).
+
+| Scanline, top to bottom | Eight pixels between the digits | Ball setting written afterwards |
+| --- | --- | --- |
+| 1–4 | `........` | Off |
+| 5 | `........` | On |
+| 6 | `...##...` | On |
+| 7 | `...##...` | On |
+| 8 | `...##...` | On |
+
+The last write arrives too late to draw anything in the score. That leaves [exactly six pixels](hardware/Spectrum.antt#L178-L191). Even a **blank** clock [turns the ball on once](proofs/Monitor.antt#L63-L66), on that same last line.
+
+## How many bits away is 5.51?
+
+*Proved for stored clock values, with separate runs checked under RAM faults*
+
+Once a 5.57 race is over, changing the stored digits from 5.57 to 5.51 takes **two bits**. Dragster packs two decimal digits into each byte. The byte holding the tenths and hundredths would have to change from `$57` (`01010111`) to `$51` (`01010001`).
+
+Oddly enough, **25.51 is only one bit away**. Clear the bit worth `$20` in the seconds byte and `$25` becomes `$05`.
+
+Which other finishes work? The game [adds exactly 0.0334 seconds per turn](proofs/Clock.antt#L83-L92) and keeps two extra digits hidden. After a clean finish, [exactly three clock values](specs/Bound.antt#L64-L75) can become 5.51 in the visible digits with a single bit flip.
+
+| Turns | Stored time | Digits before the flip | Byte that changes |
+| ---: | ---: | ---: | --- |
+| 171 | 5.7114 | 5.71 | `$71` → `$51` |
+| 225 | 7.5150 | 7.51 | `$07` → `$05` |
+| 764 | 25.5176 | 25.51 | `$25` → `$05` |
+
+**During the race, one bit can do much more.** In one [checked run](BITFLIPS.md#check-the-three-examples), flipping a distance bit moved the car 512 units forward. It crossed in 165 turns and the clock counted normally to 5.5110. In another, a bit stuck low in the hidden clock digits gave the same time over 167 turns. In a third, a flip took a tenth off a run that would have ended at 5.61.
+
+The [fault checks](specs/Faults.antt#L18-L75) establish what can end up in RAM. They leave open what a faulty console would draw on a TV and whether anything like this ever happened.
