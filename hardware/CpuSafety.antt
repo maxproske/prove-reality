@@ -1,0 +1,65 @@
+-- A guarded falling edge establishes decimal safety for the next
+-- rising edge, independently of the starting decimal mode. This
+-- applies to a prefix of an earlier history as well as a fresh run.
+from RattleGenerated.Prelude use false, ◌≡◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.InputShift use Edge
+from Rattle.dragster.crate.proofs.KeeperCore use Dc
+from Rattle.dragster.crate.proofs.KeeperOld use erase
+from Rattle.dragster.crate.proofs.CpuStroke use High, Low, current
+from Rattle.dragster.crate.proofs.AluDecode use Rest
+from Rattle.dragster.crate.proofs.AluStage use Guard
+from Rattle.dragster.crate.proofs.CpuDecimal use Safe, Ready, lower
+from Rattle.dragster.crate.proofs.CpuDecimalGate use
+  Valid, from-high, transfer, edge, high, restart, again
+
+abbrev pub State : Wire → Type 0
+State w = Valid w × Ready w
+
+rest : (v w : Wire) → Dc v w → Rest v w
+rest v w d i hit = d i (grind_qf only hit)
+
+pub valid : (v : Wire) → Dc v v → High v → Safe v → Valid v
+valid v d h = from-high v v (rest v v d) h.0 h.1
+
+pub safe : (w : Wire) → Dc w w → Low w → Ready w → Safe w
+safe w d l = lower w w (rest w w d) l.0 l.1
+
+pub start : (v w : Wire) → Dc v v → High v → Low w → Edge v w →
+  v 67 ≡ false → Guard v → Ready w
+start v w d hv lw e free guard =
+  restart v v w (rest v v d) (rest v w (current v w e)) e hv.0 hv.1 free lw.0 guard
+
+pub more : (v w : Wire) → Dc v v → Low v → Low w → Edge v w → Ready v → Ready w
+more v w d lv lw e = again v v w (rest v v d) (rest v w (current v w e)) e lv.0 lw.0
+
+pub up : (v w : Wire) → Dc v v → High w → Edge v w → Safe v → Safe w
+up v w d hw e = high v v w (rest v v d) (rest v w (current v w e)) e hw.1
+
+pub rise : (v w : Wire) → Dc v v → Low v → High w → Edge v w → Ready v → Safe w
+rise v w d lv hw e r = up v w d hw e (safe v d lv r)
+
+pub fall : (v w : Wire) → Dc v v → High v → Low w → Edge v w →
+  v 67 ≡ false → Guard v → Safe v → State w
+fall v w d hv lw e free guard s =
+  (transfer v w (edge v w e).0 guard lw.0 (valid v d hv s),start v w d hv lw e free guard)
+
+pub down : (v w : Wire) → Dc v v → Low v → Low w → Edge v w → State v → State w
+down v w d lv lw e s =
+  (transfer v w (edge v w e).0 (grind_qf only lv.0) lw.0 s.0,more v w d lv lw e s.1)
+
+pub six : (v a b q x y w : Wire) →
+  Dc v v → High v → Low a → Low b → Low q → High x → High y → High w →
+  Edge v a → Edge a b → Edge b q → Edge q x → Edge x y → Edge y w →
+  v 67 ≡ false → Guard v → Safe w
+six v a b q x y w dv hv la lb lq hx hy hw va ab bq qx xy yw free guard =
+  let da = erase v a (current v a va) in
+  let db = erase a b (current a b ab) in
+  let dq = erase b q (current b q bq) in
+  let dx = erase q x (current q x qx) in
+  let dy = erase x y (current x y xy) in
+  let first = start v a dv hv la va free guard in
+  let second = more a b da la lb ab first in
+  let third = more b q db lb lq bq second in
+  let next = rise q x dq lq hx qx third in
+  up y w dy hw yw (up x y dx hy xy next)

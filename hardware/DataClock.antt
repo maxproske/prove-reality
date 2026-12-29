@@ -1,0 +1,66 @@
+-- The first possible memory response is six samples after full
+-- charge retention becomes active. Three samples before an accepted
+-- fall the two output-control plates are connected to 187 together.
+from RattleGenerated.Prelude use
+  ℕ, true, false, not, inl, inr, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌≤◌, ◌<◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.BoardNet use cut, Wiring
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.FreeClock use wave
+from Rattle.dragster.crate.proofs.FirstPower use First
+from Rattle.dragster.crate.proofs.EarlyInputs use linked
+from Rattle.dragster.crate.proofs.Ready use clocks
+from Rattle.dragster.crate.proofs.ClockPad use phi2
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.ReadyClock use Locked, falling
+from Rattle.dragster.crate.proofs.SocketCells use enabled, reason
+from Rattle.dragster.crate.proofs.DataInput use Phase
+from Rattle.dragster.crate.proofs.DataGate use Rest, Aligned, synchronize, persist, sampled
+
+abbrev pub Levels : Pads → Pads → Type 0
+Levels b p = (k : ℕ) →
+  (p k 421 ≡ b k 1123) × (p k 943 ≡ b k 1123) × (p k 710 ≡ not (b k 1123))
+
+pub levels : (b p : Pads) → Chip b → Wiring b p → First p → Levels b p
+levels b p tv wiring dc k =
+  let pin = linked b p tv wiring dc k in
+  let h = clocks (p k) pin.0.0 pin.0.1 in
+  ((phi2 (p k) pin.0).0 ∙ pin.1,h.1 ∙ pin.1,h.0 ∙ ap not pin.1)
+
+pub after : (p : Pads) (first i : ℕ) → enabled p first i ≡ true → first ≤ i
+after p first i active =
+  elim (reason p first i active).1 [
+    inl card ↦ card.0
+  | inr ram ↦ let written = ram.1 0 omega in omega only (written.1,written.2) ]
+
+abbrev pub History : Pads → ℕ → ℕ → Type 0
+History p t i = (k : ℕ) → t + 36 ≤ k → k < i → Rest (p (k - 1)) (p k)
+
+pub plates : (p : Pads) (t i : ℕ) → t + 39 ≤ i →
+  History p t i → p (i - 3) 710 ≡ true → Aligned (p (i - 1))
+plates p t i after_ sites on =
+  let a = synchronize (p (i - 3 - 1)) (p (i - 3)) (sites (i - 3) (omega only after_) (omega only after_)) on in
+  let b = persist (p (i - 2 - 1)) (p (i - 2)) (sites (i - 2) (omega only after_) (omega only after_))
+    (grind only a) in
+  persist (p (i - 1 - 1)) (p (i - 1)) (sites (i - 1) (omega only after_) (omega only after_))
+    (grind only b)
+
+-- Current data pads and both input banks may still be unknown here.
+pub phase : (b p q : Pads) (t i : ℕ) → threshold b ≤ t + 1 →
+  Locked b → Levels b p → Levels b q → History q t i → Rest (q (i - 1)) (p i) →
+  enabled p (t + 42) i ≡ true → Phase (p i)
+phase b p q t i early lock wires earlier sites current active =
+  let on = reason p (t + 42) i active in
+  let start = after p (t + 42) i active in
+  let up : b i 1123 ≡ true = sym (wires i).0 ∙ grind_qf only on.0.0 in
+  let down : b (i + 1) 1123 ≡ false = sym (wires (i + 1)).0 ∙ grind_qf only on.0.0 in
+  let end = falling b i lock (omega only (early,start)) up down in
+  let o = lock.0 in let n = end.0 - 1 in
+  let edge : i - 3 ≡ o + (6 * n + 6) = omega only (lock.1,end.1,early,start) in
+  let prior : b (i - 3) 1123 ≡ false =
+    ap (λ k. b k 1123) edge ∙ (wave (cut b o) n lock.2).3 in
+  let old = plates q t i (omega only start) sites ((earlier (i - 3)).2 ∙ ap not prior) in
+  let match = persist (q (i - 1)) (p i) current old in
+  sampled (q (i - 1)) (p i) current match
+    ((wires i).1 ∙ up) ((wires i).2 ∙ ap not up) on.0.1

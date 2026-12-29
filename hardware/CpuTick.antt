@@ -1,0 +1,77 @@
+-- A continuation can start at the end of reset, or on a falling
+-- clock already known to hold the decoded command. Subsequent steps
+-- carry the smaller selector invariant at either clock level.
+from RattleGenerated.Prelude use
+  ℕ, true, false, cond, not, refl, inl, inr, ◌≡◌
+from std.Path use sym, subst, ◌∙◌
+from Rattle.physical.specs.Lemmas.CpuConduction use Chip, live
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+from Rattle.dragster.crate.proofs.KeeperCore use Dc
+from Rattle.dragster.crate.proofs.InputShift use any
+from Rattle.dragster.crate.proofs.AluDecode use decode
+from Rattle.dragster.crate.proofs.AluStage use Guard
+from Rattle.dragster.crate.proofs.CpuSafety use up, valid
+from Rattle.dragster.crate.proofs.CpuDecimal use Safe
+from Rattle.dragster.crate.proofs.CpuPoutSeed use Safe as Commands
+from Rattle.dragster.crate.proofs.CpuTransfer use Strong
+from Rattle.dragster.crate.proofs.CpuHighEdge use phase
+from Rattle.dragster.crate.proofs.CpuWarmHigh use
+  build as high, free as top, local-high, dark, total as upper
+from Rattle.dragster.crate.proofs.CpuWarmLow use
+  build as low, free as bottom, Need, total as lower
+from Rattle.dragster.crate.proofs.PrechargeLoads use Loads
+from Rattle.dragster.crate.proofs.CpuAuto use Step
+
+abbrev pub tick : Step
+tick v u = cond (u 1171) (high v u) (low v u)
+
+pub free : (v u : Wire) (i : ℕ) → live (switches i).0 ≡ false → tick v u i ≡ u i
+free v u i pin =
+  elim (either (u 1171)) [
+    inl hi ↦ subst (λ w. w i ≡ u i) (sym (taken (u 1171) (high v u) (low v u) hi)) (top v u i pin)
+  | inr lo ↦ subst (λ w. w i ≡ u i) (sym (skipped (u 1171) (high v u) (low v u) lo)) (bottom v u i pin) ]
+
+abbrev pub Pre : Wire → Wire → Type 0
+Pre v u = (u 1171 ≡ true → Strong v) × (u 1171 ≡ false → Need v)
+
+abbrev pub Post : Wire → Wire → Type 0
+Post v w = Chip switches v w × Loads v w × Strong w
+
+pub falling : (v : Wire) → Dc v v → v 710 ≡ not (v 943) → v 943 ≡ true →
+  Commands v → (Guard v → Safe v) → Need v
+falling v dc clock hi cmd decimal g =
+  let low : v 710 ≡ false = grind_qf only (clock,hi) in
+  (cmd,valid v dc (hi,low) (decimal g),
+   decode v v (λ i outside. dc i (grind_qf only outside)) hi low,
+   λ off. absurd (grind_qf only (hi,off)))
+
+pub resume : (v u : Wire) → Dc v v → v 710 ≡ not (v 943) → v 943 ≡ true →
+  u 1171 ≡ false → Commands v → (Guard v → Safe v) → Pre v u
+resume v u dc clock hi lo cmd decimal =
+  (λ on. absurd (grind_qf only (on,lo)),λ _. falling v dc clock hi cmd decimal)
+
+pub carry : (v u : Wire) → Dc v v → v 710 ≡ not (v 943) → Strong v →
+  (v 943 ≡ true → u 1171 ≡ false → Commands v) → Pre v u
+carry v u dc clock h cmd =
+  (λ _. h,λ lo. elim (either (v 943)) [
+    inl hi ↦ falling v dc clock hi (cmd hi lo) (λ _. h.2)
+  | inr off ↦ let a = h.3 off in λ _. (a.2,a.1,h.1,λ _. a.0) ])
+
+pub rising : (v u : Wire) → Dc v v → u 1171 ≡ true → Strong v → Post v (high v u)
+rising v u dc hi h =
+  let w = high v u in
+  let a = upper v v u false hi (λ i outside. dc i (grind_qf only outside)) h.0 in
+  let on = (phase true v w (top v u 1171 refl ∙ hi) (local-high v u hi)).0 in
+  let safe = up v w dc (on,dark v u hi 710 refl) (any v w a.2) h.2 in
+  (a.2,a.4,(a.0,a.1,safe,λ off. absurd (grind_qf only (on,off))))
+
+pub total : (v u : Wire) → Dc v v → v 67 ≡ false → v 710 ≡ not (v 943) →
+  Pre v u → Post v (tick v u)
+total v u dc release clock pre =
+  elim (either (u 1171)) [
+    inl hi ↦ subst (Post v) (sym (taken (u 1171) (high v u) (low v u) hi))
+      (rising v u dc hi (pre.0 hi))
+  | inr lo ↦ subst (Post v) (sym (skipped (u 1171) (high v u) (low v u) lo))
+      (lower v u lo dc release clock (pre.1 lo)) ]

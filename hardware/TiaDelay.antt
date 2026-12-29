@@ -1,0 +1,117 @@
+-- The current PHI2 level closes the preceding bus interval. When
+-- sample i starts, no CPU output at i other than 421 is consumed.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, cond, eqb, not, refl, inl, inr,
+  ◌≡◌, ◌⊎◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌, ◌&&◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.BoardEdge use put, crystal, strobe, driven, falling
+from Rattle.dragster.crate.proofs.BoardOutput use
+  video, clk, lead, rw, cs, strap, controls, write, output, link
+from Rattle.dragster.crate.proofs.Pick use skipped
+
+abbrev pub Earlier : Pads → Pads → ℕ → Type 0
+Earlier p q i = (j : ℕ) → j < i → p j ≡ q j
+
+abbrev pub Clocks : Pads → Pads → ℕ → Type 0
+Clocks p q m = (j : ℕ) → j ≤ m → p j 421 ≡ q j 421
+
+copy : (p q : Pads) (i : ℕ) → Clocks p q (i + 1) →
+  strobe p i ≡ true → strobe q i ≡ true
+copy p q i h on =
+  let pulse = falling p i on in let off = pulse.0 in
+  driven q i ((off.0,off.1,off.2,sym (h off.0 (omega only off.2)) ∙ off.3),
+    sym (h i omega) ∙ pulse.1,sym (h (i + 1) omega) ∙ pulse.2)
+
+pub edge : (p q : Pads) (i : ℕ) → Clocks p q (i + 1) → strobe p i ≡ strobe q i
+edge p q i h =
+  let up = copy p q i h in
+  let down = copy q p i (λ j le. sym (h j le)) in
+  grind only (up,down)
+
+clocks : (p q : Pads) (i : ℕ) → Earlier p q i → p i 421 ≡ q i 421 → Clocks p q i
+clocks p q i h eq j le =
+  let split : (j < i) ⊎ (j ≡ i) = omega only le in
+  elim split [
+    inl before ↦ ap (λ w. w 421) (h j before)
+  | inr now ↦ ap (λ k. p k 421) now ∙ eq ∙ sym (ap (λ k. q k 421) now) ]
+
+previous : (p q : Pads) (i : ℕ) → Earlier p q i → p i 421 ≡ q i 421 →
+  strobe p (i - 1) ≡ strobe q (i - 1)
+previous p q zero h eq = refl
+previous p q (suc i) h eq =
+  edge p q (suc i - 1) (λ j le. clocks p q (suc i) h eq j (omega only le))
+
+idle : (p : Pads) (i : ℕ) → i ≡ 0 → strobe p (i - 1) ≡ false
+idle p i at = ap (λ k. strobe p (k - 1)) at
+
+store : (p q : Pads) (i : ℕ) → Earlier p q i → p i 421 ≡ q i 421 →
+  (strobe p (i - 1) && not (p (i - 1) 1156)) ≡ (strobe q (i - 1) && not (q (i - 1) 1156))
+store p q zero h eq = refl
+store p q (suc i) h eq =
+  let fire = previous p q (suc i) h eq in
+  let old = h (suc i - 1) omega in
+  λ t. fire t && not (old t 1156)
+
+sample : (b p q : Pads) (i : ℕ) → Earlier p q i →
+  (a c : Bool) → a ≡ c → (i ≡ 0 → a ≡ false) → (d s : ℕ) →
+  link b p a i d s ≡ link b q c i d s
+sample b p q zero h a c eq off d s =
+  skipped a (p (zero - 1) s) (b zero d) (off refl) ∙
+    sym (skipped c (q (zero - 1) s) (b zero d) (sym eq ∙ off refl))
+sample b p q (suc i) h a c eq off d s =
+  let old = h (suc i - 1) omega in
+  λ t. cond (eq t) (old t s) (b (suc i) d)
+
+control : (b p q : Pads) (i : ℕ) → Earlier p q i → p i 421 ≡ q i 421 →
+  controls b p i ≡ controls b q i
+control b p q i h eq =
+  let send = sample b p q i h in
+  let start = not (eqb i 0) in
+  let tick : clk b p i ≡ clk b q i =
+    send start start refl (λ at. grind_qf only at) 124 421 in
+  let next = lead b p i ∙ eq ∙ sym (lead b q i) in
+  let fire = λ (r : Pads). strobe r (i - 1) in
+  let dir : rw b p i ≡ rw b q i =
+    send (fire p) (fire q) (previous p q i h eq) (idle p i) 646 1156 in
+  let active = λ (r : Pads). fire r && not (r (i - 1) 1156) in
+  let select : (d s : ℕ) → cs b p i d s ≡ cs b q i d s =
+    send (active p) (active q) (store p q i h eq) (λ at. grind_qf only (idle p i at)) in
+  let tie : (d s : ℕ) → strap b p i d s ≡ strap b q i d s = λ d s t.
+    cond (tick t && not (next t) && not (dir t)) (b i s) (b i d) in
+  λ t.
+    let a = put (b i) 2461 (crystal b i) in
+    let x = put a 124 (tick t) in
+    let r = put x 646 (dir t) in
+    let u = put r 1174 (select 1174 1493 t) in
+    let v = put u 1093 (select 1093 1237 t) in
+    let hi = put v 955 (tie 955 1756 t) in
+    put hi 21 (tie 21 2229 t)
+
+pub delayed : (b p q : Pads) (i : ℕ) → Earlier p q i → p i 421 ≡ q i 421 →
+  video b p i ≡ video b q i
+delayed b p q i h eq =
+  let fire = previous p q i h eq in
+  let ctl = control b p q i h eq in
+  let active = λ (r : Pads). strobe r (i - 1) && write (controls b r i) in
+  let send : (d s : ℕ) → output b p i d s ≡ output b q i d s =
+    sample b p q i h (active p) (active q) (λ t. fire t && write (ctl t))
+      (λ at. grind_qf only (idle p i at)) in
+  λ t.
+    let level = λ (d s : ℕ). send d s t in
+    let u = ctl t in
+    let v0 = put u 1824 (level 1824 268) in
+    let v1 = put v0 1088 (level 1088 451) in
+    let v2 = put v1 52 (level 52 1340) in
+    let v3 = put v2 1144 (level 1144 211) in
+    let v4 = put v3 2259 (level 2259 435) in
+    let v5 = put v4 1156 (level 1156 736) in
+    let v6 = put v5 1160 (level 1160 1005) in
+    let v7 = put v6 1577 (level 1577 82) in
+    let v8 = put v7 1841 (level 1841 945) in
+    let v9 = put v8 64 (level 64 650) in
+    let v10 = put v9 2079 (level 2079 1393) in
+    let v11 = put v10 1647 (level 1647 175) in
+    let v12 = put v11 2571 (level 2571 1591) in
+    put v12 1427 (level 1427 1349)

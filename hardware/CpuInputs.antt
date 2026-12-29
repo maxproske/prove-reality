@@ -1,0 +1,88 @@
+-- Dependence on raw TIA sources and CPU choices. To close PHI2 at
+-- sample i, the board inspects the next oscillator level. It reads
+-- no CPU output beyond the already constructed finite buffer.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, false, true, cond, eqb, ltb, refl, ◌≡◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌
+from std.Path use ap, sym, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.BoardCausal use Through, receiver
+from Rattle.dragster.crate.proofs.BoardEdge use put, strobe
+from Rattle.dragster.crate.proofs.BoardTiming use known
+from Rattle.dragster.crate.proofs.TiaBoard use supply, signals
+from Rattle.dragster.crate.proofs.TiaTotal use first, next
+from Rattle.dragster.crate.proofs.TiaFeed use
+  beam, timing, past, clock, present, closing, ready
+from Rattle.dragster.crate.proofs.TiaPins use feed
+from Rattle.dragster.crate.proofs.CpuStream use Advance, buffer, run
+from Rattle.dragster.crate.proofs.CpuPrefix use early
+from Rattle.dragster.crate.proofs.CpuPilot use drive, pilot, range, last, release
+
+pub sources : (b c p q : Pads) (i : ℕ) → Through b c i → Through p q i →
+  signals b p i ≡ signals c q i
+sources b c p q i h a =
+  receiver (supply b) (supply c) p q i
+    (λ j le. ap (λ w. put (put w 1756 true) 2229 false) (h j le)) a
+
+pub stream : (b c p q : Pads) (i : ℕ) → Through b c i → Through p q i →
+  beam b p i ≡ beam c q i
+stream b c p q zero h a = ap first (sources b c p q 0 h a)
+stream b c p q (suc i) h a =
+  let prev = stream b c p q i (λ j le. h j (omega only le)) (λ j le. a j (omega only le)) in
+  let now = sources b c p q (suc i) h a in
+  λ t. next (prev t) (now t)
+
+pub contacts : (b c p : Pads) (i : ℕ) → Through b c (i + 1) →
+  (clock b p i ≡ clock c p i) × ((x : Bool) → ready b p i x ≡ ready c p i x)
+contacts b c p i h =
+  let seen : Through b c i = λ j le. h j (omega only le) in
+  let now = ap (λ w. w 1123) (stream b c (past p i) (past p i) i seen (λ _ _. refl)) in
+  let cur : present b p i ≡ present c p i =
+    λ z j n. cond (eqb j i) (put (λ _. false) 421 (now z) n) (past p i j n) in
+  let prev = stream b c (present b p i) (present c p i) i seen
+     (λ j _. ap (λ r. r j) cur) in
+  let after = stream b c (present b p i) (present c p i) (i + 1) h
+     (λ j _. ap (λ r. r j) cur) in
+  let end : closing b p i ≡ closing c p i =
+    λ z j n. cond (eqb j (i + 1)) (put (λ _. false) 421 (after z 1123) n) (cur z j n) in
+  (now,λ x z. cond (strobe (end z) i) (prev z 769) x)
+
+pub pins : (b c p : Pads) (r i : ℕ) (x : Wire) → Through b c (i + 1) →
+  feed b p r i x ≡ feed c p r i x
+pins b c p r i x h =
+  let k = contacts b c p i h in
+  fun_ext (λ j. grind_qf only (k.0,k.1 (x 89)))
+
+buffers : (f g : Advance) (n : ℕ) → ((k : ℕ) → k < n → f k ≡ g k) →
+  buffer f n ≡ buffer g n
+buffers f g zero eq = refl
+buffers f g (suc n) eq =
+  let earlier = buffers f g n (λ k lt. eq k (omega only lt)) in
+  let now = ap (f n) earlier ∙ ap (λ step. step (buffer g n)) (eq n omega) in
+  fun_ext (λ j t. cond (ltb j n) (earlier t j) (now t))
+
+pub history : (f g : Advance) (n : ℕ) → ((k : ℕ) → k ≤ n → f k ≡ g k) →
+  Through (run f) (run g) n
+history f g n eq i le =
+  let past = buffers f g i (λ k lt. eq k (omega only (le,lt))) in
+  ap (f i) past ∙ ap (λ step. step (buffer g i)) (eq i le)
+
+pub trial : (b c x y : Pads) (n : ℕ) → Through b c (n + 1) → Through x y n →
+  Through (pilot b x) (pilot c y) n
+trial b c x y n h u =
+  history (drive b x) (drive c y) n (λ i le. fun_ext (λ p.
+    let eq = pins b c p (i + 1) i (x i) (λ j bound. h j (omega only (bound,le))) in
+    let follow = eq ∙ ap (feed c p (i + 1) i) (u i le) in
+    ap (early i (p (i - 1))) follow))
+
+pub schedule : (b c x y : Pads) (delay : ℕ) → Through b c 27 → Through x y 26 →
+  let p = pilot b x in let q = pilot c y in
+  (release b p delay ≡ release c q delay) × (last b p ≡ last c q)
+schedule b c x y delay h u =
+  let p = pilot b x in let q = pilot c y in
+  let le = (range b p delay).1 in let old = trial b c x y 26 h u in
+  let eq = known (beam b p) (beam c q) (λ j _ upper n.
+    ap (λ w. w n) (stream b c p q j (λ k low. h k (omega only (low,upper,le)))
+      (λ k low. old k (omega only (low,upper,le))))) in
+  (ap (λ n. n + delay) ((timing b p).0 ∙ eq.0 ∙ sym (timing c q).0),eq.1)

@@ -1,0 +1,127 @@
+-- Adding ground contacts can only lower a settled output when
+-- all other channel states and the supplied charge stay fixed.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, [], ◌∷◌, true, false, not, eqb, cond, refl, ◌≡◌,
+  ◌&&◌, ◌||◌, ◌⊎◌, inl, inr
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  Edges, on, Walk, Low, inside, leak, enclosed
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.CpuSheet use bounded as finite
+from Rattle.dragster.crate.proofs.CpuFlood use Bounded, hit, reaches, witness
+from Rattle.dragster.crate.proofs.CpuResolve use discharge, unequal, choose
+
+abbrev pub safe : List ℕ → Wire → Wire → Edges → Bool
+safe l u v [] = true
+safe l u v (e ∷ es) =
+  (not (u e.0) || v e.0) &&
+  (not (v e.0) || (inside e.1 l && (u e.0 || eqb e.1 558))) && safe l u v es
+
+abbrev pub Adds : List ℕ → Wire → Wire → Type 0
+Adds l u v = (i : ℕ) → inside i l ≡ true → safe l u v (switches i).0 ≡ true
+
+abbrev Valid : List ℕ → ℕ → Bool → Bool → Type 0
+Valid l j a b =
+  (a ≡ true → b ≡ true) ×
+  (b ≡ true → (inside j l ≡ true) × ((a ≡ true) ⊎ (j ≡ 558)))
+
+compare : (l : List ℕ) (u v : Wire) (j : ℕ) (es : Edges) (a b : Bool) →
+  safe l u v es ≡ true → Valid l j a b → Valid l j (on u j es a) (on v j es b)
+compare l u v j [] a b h old = old
+compare l u v j (e ∷ es) a b h old =
+  let step = λ (p : Bool) (w : Wire). cond (eqb j e.1) (p || w e.0) p in
+  let next : Valid l j (step a u) (step b v) = (
+    λ x. grind_qf only (h,old.0,x),
+    λ y. grind_qf only (h,old.1,y)) in
+  compare l u v j es (step a u) (step b v) (grind_qf only h) next
+
+edge : (l : List ℕ) (u v : Wire) (i j : ℕ) → Adds l u v → inside i l ≡ true →
+  Valid l j (on u j (switches i).0 false) (on v j (switches i).0 false)
+edge l u v i j h inside =
+  compare l u v j (switches i).0 false false (h i inside)
+    (λ y. y,λ y. absurd (grind_qf only y))
+
+along : (l : List ℕ) (u v : Wire) (i j : ℕ) (xs : List ℕ) →
+  Adds l u v → inside i l ≡ true → Walk switches u i j xs → Walk switches v i j xs
+along l u v i j [] h start p = p
+along l u v i j (k ∷ ks) h start p =
+  let q = edge l u v i k h start in
+  let a = q.0 p.0 in (a,along l u v k j ks h (q.1 a).0 p.1)
+
+back : (l : List ℕ) (u v : Wire) (i j : ℕ) (xs : List ℕ) →
+  Adds l u v → inside i l ≡ true → (Low switches v i → ⊥) →
+  Walk switches v i j xs → Walk switches u i j xs
+back l u v i j [] h start clear p = p
+back l u v i j (k ∷ ks) h start clear p =
+  let keep : Low switches v k → ⊥ = λ low. clear (k ∷ low.0,(p.0,low.1)) in
+  let eq = (edge l u v i k h start).1 p.0 in
+  let pass : on u k (switches i).0 false ≡ true = elim eq.1 [
+    inl enabled ↦ enabled
+  | inr clash ↦ absurd (keep ([],clash)) ] in
+  (pass,back l u v k j ks h eq.0 keep p.1)
+
+increase-at : (n : ℕ) → Bounded switches n → (l : List ℕ) (u v : Wire) (i : ℕ) → Adds l u v → inside i l ≡ true →
+  (f : Wire) → hit switches u f n i ≡ true → hit switches v f n i ≡ true
+increase-at n fin l u v i h start f a =
+  let p = witness switches u f n i a in
+  reaches switches v f n i fin
+    (p.0,(p.1.0,along l u v i p.0 p.1.0 h start p.1.1),p.2)
+
+reverse-at : (n : ℕ) → Bounded switches n → (l : List ℕ) (u v : Wire) (i : ℕ) → Adds l u v → inside i l ≡ true →
+  discharge switches n v i ≡ false →
+  (f : Wire) → hit switches v f n i ≡ true → hit switches u f n i ≡ true
+reverse-at n fin l u v i h start clear f a =
+  let away : Low switches v i → ⊥ = λ low.
+    let bad = reaches switches v (eqb 558) n i fin (558,low,refl) in
+    grind_qf only (bad,clear) in
+  let p = witness switches v f n i a in
+  reaches switches u f n i fin
+    (p.0,(p.1.0,back l u v i p.0 p.1.0 h start away p.1.1),p.2)
+
+abbrev pub pick-at : ℕ → Bool → Wire → Wire → ℕ → Bool → Bool
+pick-at n hold v w i x = choose switches n hold v w i x
+
+decrease-at : (n : ℕ) → Bounded switches n → (l : List ℕ) (u v : Wire) (i : ℕ) → Adds l u v → inside i l ≡ true →
+  (hold : Bool) (old : Wire) (x : Bool) → pick-at n hold old v i x ≡ true → pick-at n hold old u i x ≡ true
+decrease-at n fin l u v i h start hold old x high =
+  let clear : discharge switches n v i ≡ false = grind_qf only high in
+  let same : (f : Wire) → hit switches u f n i ≡ hit switches v f n i =
+    λ f. grind_qf only (increase-at n fin l u v i h start f,reverse-at n fin l u v i h start clear f) in
+  grind_qf only (high,same (eqb 558),same (λ j. (switches j).1),
+    same (unequal switches old true),same (unequal switches old false))
+
+pub confined-at : (n : ℕ) → Bounded switches n → (l : List ℕ) (w : Wire) (i : ℕ) (f : Wire) →
+  inside i l ≡ true → leak switches w l l ≡ false →
+  ((j : ℕ) → inside j l ≡ true → f j ≡ false) → hit switches w f n i ≡ false
+confined-at n fin l w i f start closed cold =
+  let off : hit switches w f n i ≡ true → ⊥ = λ lit.
+    let p = witness switches w f n i lit in
+    let at = enclosed switches w l i p.0 p.1.0 closed start p.1.1 in
+    let conflict = cold p.0 at in
+    grind_qf only (conflict,p.2) in
+  grind_qf only off
+
+saved-at : (n : ℕ) → Bounded switches n → (l : List ℕ) (v w : Wire) (i : ℕ) →
+  inside i l ≡ true → leak switches w l l ≡ false →
+  ((j : ℕ) → inside j l ≡ true → (eqb 558 j ≡ false) × ((switches j).1 ≡ false)) →
+  pick-at n true v w i (v i) ≡ v i
+saved-at n fin l v w i start closed dark =
+  let off = confined-at n fin l w i (eqb 558) start closed (λ j h. (dark j h).0) in
+  let quiet = confined-at n fin l w i (λ j. (switches j).1) start closed (λ j h. (dark j h).1) in
+  let mixed = λ (x : Bool) (bad : unequal switches v x i ≡ true).
+    reaches switches w (unequal switches v x) n i fin (i,([],refl),bad) in
+  grind_qf only (off,quiet,mixed true,mixed false)
+
+
+abbrev pub pick : Bool → Wire → Wire → ℕ → Bool → Bool
+pick = pick-at 1725
+
+pub decrease : (l : List ℕ) (u v : Wire) (i : ℕ) → Adds l u v → inside i l ≡ true →
+  (hold : Bool) (old : Wire) (x : Bool) → pick hold old v i x ≡ true → pick hold old u i x ≡ true
+decrease = decrease-at 1725 finite
+
+pub saved : (l : List ℕ) (v w : Wire) (i : ℕ) →
+  inside i l ≡ true → leak switches w l l ≡ false →
+  ((j : ℕ) → inside j l ≡ true → (eqb 558 j ≡ false) × ((switches j).1 ≡ false)) →
+  pick true v w i (v i) ≡ v i
+saved = saved-at 1725 finite

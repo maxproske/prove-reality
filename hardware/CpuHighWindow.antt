@@ -1,0 +1,86 @@
+-- Before time t+36 an aperture that has already opened has index
+-- j in [3,56]. Only six such indices can affect one sample.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, [], ◌∷◌, false, true, not, leb, refl, inl, inr,
+  ◌≡◌, ◌⊎◌, ◌&&◌, ◌||◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use inside
+from Rattle.dragster.crate.proofs.CpuAperture use storage, keepers
+from Rattle.dragster.crate.proofs.OverflowNet use all, select
+
+abbrev pub cells : List ℕ
+cells = [ 18,24,47,223,323,402,644,653,666,671,698,759,792,902,1132,1161,1272,
+          1276,1338,1360,1395,1528,1533,1606,1679 ]
+
+abbrev pub guards : List ℕ
+guards = [ 40,56,119,151,197,294,310,449,456,537,541,554,596,706,729,854,865,
+           899,927,1011,1036,1126,1131,1132,1300,1373,1438,1452,1609,1620,1675,1713 ]
+
+abbrev valid : ℕ → ℕ → Bool
+valid n j = (not (storage j n) || inside n cells) && (not (keepers j n) || inside n guards)
+
+abbrev row : ℕ → Bool
+row n = all (valid n) 3 54
+
+checked : all row 0 1725 ≡ true
+checked = refl
+
+pub cover : (j n : ℕ) → 3 ≤ j → j < 57 → n < 1725 →
+  (storage j n ≡ true → inside n cells ≡ true) × (keepers j n ≡ true → inside n guards ≡ true)
+cover j n lo hi small =
+  let bounds = select row 0 n 1725 checked omega (omega only small) in
+  let ok = select (valid n) 3 j 54 bounds lo (omega only hi) in
+  (λ held. grind_qf only (ok,held),λ held. grind_qf only (ok,held))
+
+abbrev pub elapsed : ℕ → ℕ → ℕ
+elapsed t k = k + 21 - t
+
+abbrev skip : (ℕ → Wire) → ℕ → ℕ → Wire
+skip gate q i d = not (leb 3 (q - d) && gate (q - d) i)
+
+abbrev pub want : (ℕ → Wire) → ℕ → Wire
+want gate q i = not (all (skip gate q i) 0 6)
+
+missing : (f : Wire) (s n : ℕ) → all f s n ≡ false →
+  (j : ℕ) × (j < s + n) × (f j ≡ false)
+missing f s zero h = absurd (grind_qf only h)
+missing f s (suc n) h =
+  let split : (f s ≡ false) ⊎ (all f (s + 1) n ≡ false) = grind_qf only h in
+  elim split [
+    inl first ↦ (s,omega,first)
+  | inr later ↦ let p = missing f (s + 1) n later in (p.0,omega only p.1,p.2) ]
+
+pub ask : (gate : ℕ → Wire) (t k i j : ℕ) → 3 ≤ j → t + j ≤ k + 21 → k + 16 ≤ t + j →
+  gate j i ≡ true → want gate (elapsed t k) i ≡ true
+ask gate t k i j lo left right hit =
+  let q = elapsed t k in let d = q - j in
+  let enough : d < 6 = omega only (lo,left,right) in
+  let at : q - d ≡ j = omega only (lo,left) in
+  let failed : skip gate q i d ≡ false = grind only (lo,at,hit) in
+  let test : all (skip gate q i) 0 6 ≡ true → skip gate q i d ≡ true =
+    λ ok. select (skip gate q i) 0 d 6 ok omega (omega only enough) in
+  grind_qf only (failed,test)
+
+pub sample : (gate : ℕ → Wire) (t k i : ℕ) → want gate (elapsed t k) i ≡ true →
+  (j : ℕ) × (3 ≤ j) × (t + j ≤ k + 21) × (k + 16 ≤ t + j) × (gate j i ≡ true)
+sample gate t k i h =
+  let q = elapsed t k in
+  let fail = missing (skip gate q i) 0 6 (grind_qf only h) in
+  let d = fail.0 in let j = q - d in
+  let lo : 3 ≤ j = grind_qf only fail.2 in
+  (j,lo,omega only lo,omega only (lo,fail.1),grind_qf only fail.2)
+
+-- The 1132 keeper can only be enabled where the aperture for its
+-- isolated storage is also active. Check every possible end index.
+abbrev covered : ℕ → Bool
+covered q = not (want keepers q 1132) || want storage q 1132
+
+verified : all covered 0 57 ≡ true
+verified = refl
+
+pub also : (t k : ℕ) → k < t + 36 → want keepers (elapsed t k) 1132 ≡ true →
+  want storage (elapsed t k) 1132 ≡ true
+also t k lt hit =
+  let ok = select covered 0 (elapsed t k) 57 verified omega (omega only lt) in
+  grind_qf only (ok,hit)

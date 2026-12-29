@@ -1,0 +1,80 @@
+-- An attempted prefix is tested only to a bounded horizon. A
+-- completely fresh power-up works for the same external inputs if
+-- the startup attempt has no valid place to resume.
+from RattleGenerated.Prelude use
+  ℕ, List, Bool, true, false, cond, refl, inl, inr, ◌≡◌, ◌+◌
+from std.Path use subst, sym
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+from Rattle.dragster.crate.proofs.TiaBoard use television
+from Rattle.dragster.crate.proofs.ReleaseClock use recognized
+from Rattle.dragster.crate.proofs.CpuBoot use raw, Active
+from Rattle.dragster.crate.proofs.CpuRise use edge
+from Rattle.dragster.crate.proofs.CpuPilot use release
+from Rattle.dragster.crate.proofs.CpuSupply use reset, Powered, computed
+from Rattle.dragster.crate.proofs.CpuExtend use Rule
+from Rattle.dragster.crate.proofs.CpuAfter use Late
+from Rattle.dragster.crate.proofs.CpuTransfer use prepared, map
+from Rattle.dragster.crate.proofs.CpuTick use tick
+from Rattle.dragster.crate.proofs.CpuInduction use Driver, finish
+from Rattle.dragster.crate.proofs.CpuCandidate use check, time
+from Rattle.dragster.crate.proofs.CpuFrontier use opened, early
+from Rattle.dragster.crate.proofs.CpuFollow use
+  follow, use-step, tested, network, prefix, cutoff, later
+from Rattle.dragster.crate.proofs.CpuAuto use rule, sample
+from Rattle.dragster.crate.proofs.CpuPrime use
+  adjust, init, run, time as start, ready, complete, computed as seed
+from Rattle.dragster.crate.proofs.CpuCandidate use trial
+
+abbrev pub attempt : List ℕ → Pads → Pads → ℕ → Bool
+attempt rom b x delay = opened (check rom b x delay) (time b x delay + 65)
+
+abbrev pub auto : List ℕ → Pads → Pads → ℕ → Rule
+auto rom b x delay = rule rom (start b x delay) tick
+
+abbrev pub fresh : List ℕ → Pads → Pads → ℕ → Pads
+fresh rom b x delay = run b x delay (auto rom b x delay)
+
+abbrev pub drive : List ℕ → Pads → Pads → ℕ → Pads
+drive rom b x delay = cond (attempt rom b x delay) (follow rom b x delay tick) (fresh rom b x delay)
+
+abbrev pub Valid : List ℕ → Pads → Pads → ℕ → Pads → Type 0
+Valid rom b x delay p = let r = reset b x delay in
+  (release b p delay ≡ r) × Powered b x p r × Late rom p r
+
+clash : (b : Bool) → b ≡ true → b ≡ false → ⊥
+clash b on off = grind_qf only (on,off)
+
+pub continued : (rom : List ℕ) (b x : Pads) (delay : ℕ) →
+  attempt rom b x delay ≡ true → Valid rom b x delay (follow rom b x delay tick)
+continued rom b x delay pass =
+  let p = follow rom b x delay tick in let v = television b p in let r = reset b x delay in
+  let t = time b x delay in let f = tested rom b x delay in
+  let h = computed b x delay raw (use-step rom b x delay tick) in
+  let first : f (t + 35) ≡ true = early (trial b x delay) t (check rom b x delay) (t + 35) omega in
+  let steps : Driver rom v p r t f =
+    (network rom b x delay tick,λ off. absurd (clash (f (t + 35)) first off),
+     λ j. prefix rom b x delay tick j pass,cutoff rom b x delay tick,
+     λ j _ fail. (later rom b x delay tick j fail).1) in
+  (h.0,h.2,finish rom v p r t f steps)
+
+pub started : (rom : List ℕ) (b x : Pads) (delay : ℕ) → Valid rom b x delay (fresh rom b x delay)
+started rom b x delay =
+  let f = auto rom b x delay in let p = fresh rom b x delay in let v = television b p in
+  let t = start b x delay in let r = reset b x delay in let h = seed b x delay f in
+  let active = subst (λ m. Active p m (edge r (recognized p r))) h.1 h.2.1 in
+  let never : Wire = λ _. false in
+  let steps : Driver rom v p r t never =
+    ((omega only h.0,complete rom b x delay f,h.1,active),
+     λ _. map rom p (t + 42) (t + 35) (prepared (p (t + 35)) (ready b x delay f)),
+     λ _ on. absurd (grind_qf only on),λ _ on. absurd (grind_qf only on),
+     λ j ge _. sample rom b (adjust x) delay init f tick j ge (λ _ _. refl)) in
+  (h.0,h.2,finish rom v p r t never steps)
+
+pub total : (rom : List ℕ) (b x : Pads) (delay : ℕ) → Valid rom b x delay (drive rom b x delay)
+total rom b x delay =
+  let test = attempt rom b x delay in let old = follow rom b x delay tick in let new = fresh rom b x delay in
+  elim (either test) [
+    inl pass ↦ subst (Valid rom b x delay) (sym (taken test old new pass)) (continued rom b x delay pass)
+  | inr fail ↦ subst (Valid rom b x delay) (sym (skipped test old new fail)) (started rom b x delay) ]

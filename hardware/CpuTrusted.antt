@@ -1,0 +1,67 @@
+-- The trusted part of a trial carries over to the actual CPU. The
+-- corrected predecessor uses only the already trusted request and
+-- earlier writes. At a skewed capture the trust test also covers the
+-- remaining low samples and the reopening edge.
+from RattleGenerated.Prelude use
+  ℕ, List, true, ◌≡◌, ◌+◌, ◌-◌, ◌≤◌
+from std.Path use sym, subst
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.ReleaseClock use effective, recognized
+from Rattle.dragster.crate.proofs.InputPhase use late
+from Rattle.dragster.crate.proofs.KeeperCore use Dc
+from Rattle.dragster.crate.proofs.KeeperAcquire use Compact
+from Rattle.dragster.crate.proofs.PrechargeLoads use Loads
+from Rattle.dragster.crate.proofs.DataSocket use run
+from Rattle.dragster.crate.proofs.AluStage use Guard
+from Rattle.dragster.crate.proofs.CpuRise use near, edge
+from Rattle.dragster.crate.proofs.CpuBoot use Active
+from Rattle.dragster.crate.proofs.CpuSupply use Connected
+from Rattle.dragster.crate.proofs.CpuFrontier use opened, trust, before
+from Rattle.dragster.crate.proofs.CpuTrialPrefix use ok, trusted
+from Rattle.dragster.crate.proofs.CpuLatePrefix use Same, compact
+from Rattle.dragster.crate.proofs.CpuMounted use After, causal, actual
+
+pub back : (rom : List ℕ) (p a : Pads) (r t n : ℕ) →
+  let q = run rom a (t + 42) in let f = ok rom p r t in
+  trust p t f n ≡ true → Same p a t f →
+  (Guard (p n) → Guard (p (n - 6))) → Guard (q n) → Guard (q (n - 6))
+back rom p a r t n keep same guarded h =
+  let earlier = before p t (ok rom p r t) n (n - 6) keep omega in
+  subst Guard (same (n - 6) earlier) (guarded (subst Guard (sym (same n keep)) h))
+
+-- The static witness for the trial need only extend through n. No
+-- assumption about an untested memory response is used.
+dc : (rom : List ℕ) (b p : Pads) (r t n : ℕ) →
+  let u = run rom p (t + 42) in
+  threshold b ≤ r → Connected b p r → effective p r ≡ t →
+  Active p t (edge r (recognized p r)) → After p u r t n →
+  (j : ℕ) → j ≤ n → Dc (u j) (u j)
+dc rom b p r t n le h at =
+  subst (λ m. let u = run rom p (m + 42) in
+    Active p m (edge r (recognized p r)) → After p u r m n →
+    (j : ℕ) → j ≤ n → Dc (u j) (u j))
+    at (λ begin work. (actual rom b p r n le h begin work).5)
+
+pub pass : (rom : List ℕ) (b c p a : Pads) (r t n : ℕ) →
+  let f = ok rom p r t in
+  threshold b ≤ r → threshold c ≤ r → Connected b p r → Connected c a r →
+  effective p r ≡ t → effective a r ≡ t → Active p t (edge r (recognized p r)) →
+  opened f (t + 65) ≡ true → trust p t f n ≡ true → Same p a t f →
+  After a (run rom a (t + 42)) r t n
+pass rom b c p a r t n le1 le2 hp ha ep ea begin startup keep same j ge end =
+  let first = t + 42 in let f = ok rom p r t in let i = j - 1 in
+  let u = run rom p first in let q = run rom a first in
+  let left : threshold b ≤ t + 1 =
+    omega only (le1,ep,(near r (recognized p r)).0) in
+  let right : threshold c ≤ t + 1 =
+    omega only (le2,ea,(near r (recognized a r)).0) in
+  let work = trusted rom b p r t n left hp.2 hp.3 startup keep in
+  let h = before p t f n j keep end in let step = work j ge end in
+  let prior = dc rom b p r t n le1 hp ep begin work i (omega only end) in
+  let eq = causal rom b c p a first i (omega only left) (omega only right)
+    hp.2 ha.2 hp.3 ha.3 (λ k le. same k (before p t f n k keep (omega only (le,end)))) in
+  let changed = compact p a r t f j (u i) ge h same prior step.0 in
+  (subst (λ v. Compact (late a r i) v (a j)) eq changed,
+   λ due. subst (Loads (q i)) (same j h)
+     (subst (λ v. Loads v (p j)) eq (step.1 due)))

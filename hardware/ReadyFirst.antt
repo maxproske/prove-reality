@@ -1,0 +1,67 @@
+-- Recover the reset and clock interface before asking whether RDY
+-- changed. Only the post-settled DC rows are needed after reset.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, false, refl, inl, inr, [], eqb,
+  ◌≡◌, ◌⊎◌, ◌∷◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌
+from std.Path use ap, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.CpuConduction use Chip, Settled, Keeps, Keeper
+from Rattle.dragster.crate.proofs.CpuSilicon use switches as original
+from Rattle.unified.specs.Lemmas.EngineUnion use switches, extra
+from Rattle.unified.specs.Lemmas.EngineUnified use shrink
+from Rattle.dragster.crate.proofs.FirstPower use First
+from Rattle.dragster.crate.proofs.ColdRun use Pulse
+from Rattle.dragster.crate.proofs.InputPins use pair
+from Rattle.dragster.crate.proofs.InputPhase use late
+from Rattle.dragster.crate.proofs.InputKeeper use shut-cell
+from Rattle.dragster.crate.proofs.KeeperCore use Site
+from Rattle.dragster.crate.proofs.ReleaseClock use recognized
+from Rattle.dragster.crate.proofs.ReadySampler use Law, Raw, Circuit
+
+same : (v w : Wire) (i : ℕ) → Settled switches v w i → Settled switches w w i
+same v w i (inl low) = inl low
+same v w i (inr (inl high)) = inr (inl high)
+same v w i (inr (inr held)) =
+  inr (inr (held.0,held.1,λ level all. (all i ([],refl)).1))
+
+fixed : (w : Wire) (i : ℕ) → (ks : List Keeper) → Keeps w w i ks
+fixed w i [] = refl
+fixed w i (k ∷ ks) = (λ bit _ _. bit,fixed w i ks)
+
+static : (E : Type 0) (p : Pads) (r k : ℕ) → 1 ≤ k →
+  Law E (late p r (k - 1)) (p (k - 1)) (p k) → Chip original (p k) (p k)
+static E p r k lo law =
+  let v = p (k - 1) in let w = p k in
+  let cases : (late p r (k - 1) ≡ false) ⊎ (late p r (k - 1) ≡ true) = grind_qf in
+  let site : (i : ℕ) → Site w w i = λ i live.
+    elim cases [
+      inl idle ↦ same v w i ((law.1 idle i).0 live)
+    | inr edge ↦
+      let test : (pair i ≡ true) ⊎ (pair i ≡ false) = grind_qf in
+      elim test [
+        inl input ↦
+          let eq : k ≡ k - 1 + 1 = omega only lo in
+          let low : w 943 ≡ false = ap (λ j. p j 943) eq ∙ grind_qf only edge in
+          (shut-cell w w i input low refl).0 live
+      | inr other ↦ same v w i ((law.2 edge i other).0 live) ] ] in
+  shrink original extra w w (site,λ i. fixed w i (switches i).3)
+
+power : (E : ℕ → Type 0) (p : Pads) (r t : ℕ) (rise : ℕ → Bool) → r ≤ t + 1 → Pulse p r →
+  Circuit E p r t rise → First p
+power E p r t rise le pulse h k =
+  let cases : (k < t + 36) ⊎ (t + 36 ≤ k) = omega in
+  elim cases [
+    inl early ↦ (h k).0.0 early
+  | inr post ↦
+    let released : p k 159 ≡ true =
+      pulse k (omega only post) ∙ grind only (post,le) in
+    (static (E (k - 1)) p r k (omega only post) ((h k).1 post),
+      λ _ held. absurd (grind_qf only (held,released))) ]
+
+pub current : (E : ℕ → Type 0) (p : Pads) (r : ℕ) → Pulse p r → Raw E p r → First p
+current E p r pulse h =
+  let sides : (recognized p r ≡ false) ⊎ (recognized p r ≡ true) = grind_qf in
+  elim sides [
+    inl low ↦ power E p r r (λ _. false) omega pulse (h.0 low)
+  | inr high ↦ power E p r (r - 1) (λ k. eqb k (r - 1 + 1)) omega pulse (h.1 high) ]

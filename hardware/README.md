@@ -74,6 +74,17 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 
 ## What the top-level proof requires
 
+Start with [FinishLaw.checked](FinishLaw.antt). Its inputs are the
+two successful checker postconditions, the initial machine, arbitrary
+raw sources for both chips and a reset delay. For every such input,
+[CpuBoard.mounted](CpuBoard.antt) constructs a complete switch-level
+run and the proof rules out a legitimate reading below 5.57 at every
+sample. [FinishLaw.every](FinishLaw.antt) covers *every* solution of
+the joint equations, including other resolutions of internal feedback.
+The construction alone cannot establish that those equations cover
+all physical consoles. See [NEXT.md](NEXT.md) for the seven places
+where an actual console or television could differ.
+
 [Broadcast.television](Broadcast.antt) applies the digital proof to
 one pair of CPU and TIA histories and a single scalar receiver stream
 for both lanes. The PC comes from the two reset-vector reads.
@@ -95,7 +106,7 @@ instruction relation at 1,028 and the running proof with retries.
 [Broadcast.cold-readings](Broadcast.antt) also lets the caller give
 an arbitrary ADC stream. [ReleaseScreen](ReleaseScreen.antt) states
 the marker, local signal, lane and completion conditions for that
-decoder. See the [ledger](LEDGER.md) for the seven physical inputs
+decoder. See the [ledger](LEDGER.md) for the seven physical questions
 and the known limits of the sampled circuit rules.
 
 The cartridge check includes all twelve startup bytes. [StartupPad](StartupPad.antt)
@@ -114,11 +125,11 @@ The order of the proofs matters.
 1. [Erase](Erase.antt) uses the 128 RAM stores in the second half of
    the clearing loop. The CPU simulation starts at instruction 1,028.
    [HeldFetch](HeldFetch.antt) supplies the hold at node 248 and the
-   clean fetch boundary. What stays open is a data relation `R` at
-   that boundary, its preservation on a stalled fetch (`Retain`), and
-   local output and successor laws for an instruction beginning with
-   RDY high (`Active`). Each output law may use only successful
-   earlier accesses and RDY on its own clock.
+   clean fetch boundary. [EngineBneBoard](EngineBneBoard.antt)
+   establishes the CPU data relation at that boundary. The checked
+   certificate covers its preservation on a stalled fetch and the
+   instruction laws for all 151 documented opcodes. Each output law
+   can use only successful earlier accesses and RDY on its own clock.
 2. [FetchCycle](FetchCycle.antt) recovers the opcode and the PC+1
    read, even for discarded operands. The checked graph puts every
    intermediate write outside the TIA. [Wsync](Wsync.antt) therefore

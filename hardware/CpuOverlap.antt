@@ -1,0 +1,200 @@
+-- Simultaneous writes and reads are allowed. A valid set of inverter
+-- choices survives unchanged. For binary writes with a direct path
+-- back to SB, setting all eight inverters high gives a second solution.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, false, not, cond, [], refl, inl, inr,
+  ◌≡◌, ◌∷◌, ◌⊎◌, ◌&&◌, ◌||◌
+from std.Path use sym, subst
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  inside, live, Walk, leak, enclosed
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.InputPins use pair
+from Rattle.dragster.crate.proofs.KeeperCore use Site, Dc
+from Rattle.dragster.crate.proofs.CpuPair use On
+from Rattle.dragster.crate.proofs.CpuBuffers use
+  inverters, invert, inverter, old-inverter, reading
+from Rattle.dragster.crate.proofs.CpuAccumulator use
+  group, apply, Guard, patch, Inputs, direct, ordinary, rows as separate
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.crate.proofs.OverflowGate use Every, lookup
+
+abbrev pub backup : Wire → Wire
+backup x i = inside i inverters || x i
+
+abbrev same : Bool → Bool → Bool
+same a b = cond a b (not b)
+
+abbrev check : Wire → List ℕ → Bool
+check w [] = true
+check w (i ∷ xs) = same (w i) (invert w i) && check w xs
+
+abbrev pub test : Wire → Bool
+test w = not (w 534 && (w 1698 || w 1331)) || check w inverters
+
+abbrev Agrees : Wire → ℕ → Type 0
+Agrees w i = w i ≡ invert w i
+
+read : (w : Wire) (xs : List ℕ) → check w xs ≡ true → Every (Agrees w) xs
+read w [] ok = refl
+read w (i ∷ xs) ok = (grind_qf only ok,read w xs (grind_qf only ok))
+
+show : (w : Wire) (xs : List ℕ) → Every (Agrees w) xs → check w xs ≡ true
+show w [] h = refl
+show w (i ∷ xs) h = grind_qf only (h.0,show w xs h.1)
+
+passed : (w : Wire) → check w inverters ≡ true → test w ≡ true
+passed w ok = grind_qf only ok
+
+pub previous : (v w : Wire) → Dc v w → test w ≡ true
+previous v w dc =
+  let old = λ (i : ℕ) (has : inside i inverters ≡ true) (far : pair i ≡ false).
+    old-inverter i has v w (dc i far) in
+  passed w (show w inverters
+    (old 5 refl refl,(old 1549 refl refl,(old 419 refl refl,(old 947 refl refl,
+    (old 556 refl refl,(old 1719 refl refl,(old 1356 refl refl,(old 128 refl refl,refl)))))))))
+
+pub rows : (v x w : Wire) → w 943 ≡ false → test w ≡ true → On group (apply v x) w →
+  Inputs v w → (i : ℕ) → (group i ≡ false → Site v w i) → Site v (patch w) i
+rows v x w low ok law d i outer =
+  let split : Guard w ⊎ (((w 1698 || w 1331) ≡ true) × (check w inverters ≡ true)) =
+    grind_qf only ok in
+  elim split [
+    inl alone ↦ separate v x w low alone law d i outer
+  | inr on ↦
+      let before : Site v w i = elim (either (inside i inverters)) [
+        inl hit ↦ inverter i hit v w (lookup (Agrees w) inverters (read w inverters on.1) i hit)
+      | inr far ↦ ordinary v w (direct v x w low law) i far outer ] in
+      subst (λ a. Site v a i) (sym (reading w on.0)) before ]
+
+-- All horizontal paths below start outside the guessed inverter sites.
+abbrev pub Rest : Wire → Wire → Type 0
+Rest v w = (i : ℕ) → inside i inverters ≡ false → pair i ≡ false → Site v w i
+
+down : (v w : Wire) → Rest v w → (i : ℕ) (xs : List ℕ) →
+  inside i inverters ≡ false → pair i ≡ false → live (switches i).0 ≡ true →
+  Walk switches w i 558 xs → w i ≡ false
+down v w dc i xs far open_ alive path =
+  elim (dc i far open_ alive) [
+    inl low ↦ low.1
+  | inr other ↦ elim other [
+      inl high ↦ absurd (high.0 (xs,path))
+    | inr unused ↦ absurd (unused.0 (xs,path)) ] ]
+
+up : (v w : Wire) → Rest v w → (i : ℕ) (s : List ℕ) →
+  inside i inverters ≡ false → pair i ≡ false → live (switches i).0 ≡ true →
+  (switches i).1 ≡ true → inside i s ≡ true → inside 558 s ≡ false →
+  leak switches w s s ≡ false → w i ≡ true
+up v w dc i s far open_ alive pull here away shut =
+  let reject = λ (xs : List ℕ) (walk : Walk switches w i 558 xs).
+    enclosed switches w s i 558 xs shut here walk in
+  elim (dc i far open_ alive) [
+    inl low ↦ absurd (grind_qf only (reject low.0.0 low.0.1,away))
+  | inr other ↦ elim other [
+      inl high ↦ high.2
+    | inr unused ↦ absurd (unused.1 (i,([],refl),pull)) ] ]
+
+abbrev pub Binary : Wire → Type 0
+Binary w = (w 393 ≡ false) × (w 1341 ≡ true) × (w 581 ≡ false) × (w 1565 ≡ false)
+
+abbrev pub Straight : Wire → Type 0
+Straight w =
+  (w 36 ≡ true) × (w 613 ≡ true) × (w 345 ≡ true) ×
+  (w 753 ≡ true) × (w 739 ≡ true) × (w 1205 ≡ true)
+
+pub binary : (v w : Wire) → Rest v w → Binary w → Straight w
+binary v w h b =
+  let high = up v w h in let low = down v w h in
+  let a = high 551 [ 551 ] refl refl refl refl refl refl (grind_qf only b.0) in
+  let l = low 8 [ 558 ] refl refl refl (a,refl) in
+  let m = low 600 [ 558 ] refl refl refl (b.1,refl) in
+  let d = high 838 [ 838 ] refl refl refl refl refl refl (grind_qf only b.2) in
+  let e = high 1218 [ 1218 ] refl refl refl refl refl refl (grind_qf only b.3) in
+  let u = low 811 [ 558 ] refl refl refl (grind_qf only d,refl) in
+  let t = low 1257 [ 558 ] refl refl refl (grind_qf only e,refl) in
+  (high 36 [ 36 ] refl refl refl refl refl refl (grind_qf only (l,m)),
+   high 613 [ 613,150 ] refl refl refl refl refl refl (grind_qf only (l,m)),
+   high 345 [ 345,1279 ] refl refl refl refl refl refl (grind_qf only (l,m)),
+   high 753 [ 753 ] refl refl refl refl refl refl (grind_qf only (u,t)),
+   high 739 [ 739,711,1080 ] refl refl refl refl refl refl (grind_qf only (u,t)),
+   high 1205 [ 1205,569 ] refl refl refl refl refl refl (grind_qf only (u,t)))
+
+-- A read may reach SB directly, or through AC/DB and SB/DB.
+abbrev pub Return : Wire → Type 0
+Return w = (w 1698 ≡ true) ⊎ ((w 1331 ≡ true) × (w 1060 ≡ true))
+
+abbrev pub Gate : Wire → Type 0
+Gate w = w 534 ≡ true → (w 1698 || w 1331) ≡ true → Return w × Binary w
+
+path : (v w : Wire) → Rest v w → Return w →
+  (i db m : ℕ) → inside i inverters ≡ false → pair i ≡ false → live (switches i).0 ≡ true →
+  (w 1698 ≡ true → Walk switches w i 558 [ m,558 ]) →
+  (w 1331 ≡ true → w 1060 ≡ true → Walk switches w i 558 [ db,m,558 ]) → w i ≡ false
+path v w h route i db m far pin alive direct_ cross =
+  elim route [
+    inl a ↦ down v w h i [ m,558 ] far pin alive (direct_ a)
+  | inr b ↦ down v w h i [ db,m,558 ] far pin alive (cross b.0 b.1) ]
+
+pub simultaneous : (v x w : Wire) → Rest v w → w 534 ≡ true → Return w → Straight w →
+  On group (apply v (backup x)) w → check w inverters ≡ true
+simultaneous v x w dc write route d law =
+  let ground = down v w dc in
+  let signal = up v w dc in
+  let take = path v w dc route in
+  let g0 : w 5 ≡ true = grind_qf only (write,law 5 refl) in
+  let a0 : w 737 ≡ false = elim route [
+    inl on ↦ ground 737 [ 54,146,558 ] refl refl refl (write,(on,(g0,refl)))
+  | inr db ↦ ground 737 [ 54,1108,146,558 ] refl refl refl (write,(db.1,(db.0,(g0,refl)))) ] in
+  let g1 : w 1549 ≡ true = grind_qf only (write,law 1549 refl) in
+  let sb1 = take 1150 991 929 refl refl refl
+    (λ on. (on,(g1,refl))) (λ on pass. (pass,(on,(g1,refl)))) in
+  let n1 = signal 320 [ 320 ] refl refl refl refl refl refl (grind_qf only sb1) in
+  let a1 = ground 1234 [ 1009,1322,558 ] refl refl refl (write,(d.0,(n1,refl))) in
+  let g2 : w 419 ≡ true = grind_qf only (write,law 419 refl) in
+  let sb2 = take 1287 1473 1618 refl refl refl
+    (λ on. (on,(g2,refl))) (λ on pass. (pass,(on,(g2,refl)))) in
+  let n2 = signal 1580 [ 1580 ] refl refl refl refl refl refl (grind_qf only sb2) in
+  let a2 = ground 978 [ 450,1656,558 ] refl refl refl (write,(d.1,(n2,refl))) in
+  let g3 : w 947 ≡ true = grind_qf only (write,law 947 refl) in
+  let sb3 = take 1188 1302 1654 refl refl refl
+    (λ on. (on,(g3,refl))) (λ on pass. (pass,(on,(g3,refl)))) in
+  let n3 = signal 432 [ 432 ] refl refl refl refl refl refl (grind_qf only sb3) in
+  let a3 = ground 162 [ 1475,1686,558 ] refl refl refl (write,(d.2,(n3,refl))) in
+  let g4 : w 556 ≡ true = grind_qf only (write,law 556 refl) in
+  let a4 : w 727 ≡ false = elim route [
+    inl on ↦ ground 727 [ 1405,1344,558 ] refl refl refl (write,(on,(g4,refl)))
+  | inr db ↦ ground 727 [ 1405,892,1344,558 ] refl refl refl (write,(db.1,(db.0,(g4,refl)))) ] in
+  let g5 : w 1719 ≡ true = grind_qf only (write,law 1719 refl) in
+  let sb5 = take 166 1503 831 refl refl refl
+    (λ on. (on,(g5,refl))) (λ on pass. (pass,(on,(g5,refl)))) in
+  let n5 = signal 1135 [ 1135 ] refl refl refl refl refl refl (grind_qf only sb5) in
+  let a5 = ground 858 [ 263,1203,558 ] refl refl refl (write,(d.3,(n5,refl))) in
+  let g6 : w 1356 ≡ true = grind_qf only (write,law 1356 refl) in
+  let sb6 = take 1336 833 326 refl refl refl
+    (λ on. (on,(g6,refl))) (λ on pass. (pass,(on,(g6,refl)))) in
+  let n6 = signal 61 [ 61 ] refl refl refl refl refl refl (grind_qf only sb6) in
+  let a6 = ground 1136 [ 679,1554,558 ] refl refl refl (write,(d.4,(n6,refl))) in
+  let g7 : w 128 ≡ true = grind_qf only (write,law 128 refl) in
+  let sb7 = take 1001 493 1592 refl refl refl
+    (λ on. (on,(g7,refl))) (λ on pass. (pass,(on,(g7,refl)))) in
+  let n7 = signal 852 [ 852 ] refl refl refl refl refl refl (grind_qf only sb7) in
+  let a7 = ground 1653 [ 1494,1454,558 ] refl refl refl (write,(d.5,(n7,refl))) in
+  show w inverters
+    (grind_qf only (g0,a0),
+    (grind_qf only (g1,a1),
+    (grind_qf only (g2,a2),
+    (grind_qf only (g3,a3),
+    (grind_qf only (g4,a4),
+    (grind_qf only (g5,a5),
+    (grind_qf only (g6,a6),
+    (grind_qf only (g7,a7),
+    refl))))))))
+
+pub guaranteed : (v x w : Wire) → Rest v w → Gate w →
+  On group (apply v (backup x)) w → test w ≡ true
+guaranteed v x w dc gate law =
+  let trial : w 534 ≡ true → (w 1698 || w 1331) ≡ true → check w inverters ≡ true =
+    λ write read.
+      let ok = gate write read in
+      simultaneous v x w dc write ok.0 (binary v w dc ok.1) law in
+  grind_qf only trial

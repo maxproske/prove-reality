@@ -1,0 +1,179 @@
+-- When P/DB is enabled, the six status outputs are determined before
+-- the internal data bus. The bus controls of the remaining pass gates
+-- reach only floating taps, or a tap behind a disabled channel.
+from RattleGenerated.Prelude use
+  ℕ, List, true, false, not, eqb, cond, [], refl, ◌∷◌, ◌≡◌, ◌&&◌, ◌||◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use inside
+from Rattle.dragster.crate.proofs.CpuHints use
+  Site, Hints, valid, settle, recover, required
+from Rattle.dragster.crate.proofs.CpuHighEdge use still
+from Rattle.dragster.crate.proofs.KeeperStudy use rest
+from Rattle.dragster.crate.proofs.CpuPair use On
+from Rattle.dragster.crate.proofs.CpuSchedule use Local
+from Rattle.dragster.crate.proofs.OverflowGate use Every, lookup
+from Rattle.dragster.crate.proofs.AluDecode use Rest
+
+abbrev pub sites : List ℕ
+sites = [ 32,31,627,318,1553,334,348,1194,1625,90,69,1045 ]
+
+abbrev pub group : Wire
+group i = inside i sites
+
+abbrev pub Blocked : Wire → Type 0
+Blocked w = (w 507 ≡ false) × (w 755 ≡ false) × (w 781 ≡ false) ×
+  (w 1111 ≡ false) × (w 754 ≡ false)
+
+abbrev pub depends : ℕ → List ℕ
+depends i =
+  cond (eqb i 32 || eqb i 31) [ 206,954,270,253,1051,279 ]
+  (cond (eqb i 627 || eqb i 318) [ 1170,1607 ]
+  (cond (eqb i 1553 || eqb i 334) [ 553,1078,1662,270,1382 ]
+  (cond (eqb i 348 || eqb i 1194) [ 270,1492,1457,99 ]
+  (cond (eqb i 1625 || eqb i 90) [ 587,1245,1436,1614,44 ] [ 1595,1442 ]))))
+
+abbrev pub apply : Wire → Wire
+apply w i =
+  let carry = (w 206 && w 954) || (w 270 && w 253) || (w 1051 && w 279) in
+  let zero = w 1170 && w 1607 in
+  let interrupt = (w 553 && w 1078) || (w 1662 && w 270) in
+  let decimal = (w 270 && w 1492) || (w 1457 && w 99) in
+  let overflow = w 587 || (w 1245 && w 1436) || (w 1614 && w 44) in
+  let sign = w 1595 && w 1442 in
+  cond (eqb i 32) (not carry) (cond (eqb i 31) carry
+  (cond (eqb i 627) (not zero) (cond (eqb i 318) zero
+  (cond (eqb i 1553) (not interrupt) (cond (eqb i 334) (interrupt && not (w 1382))
+  (cond (eqb i 348) (not decimal) (cond (eqb i 1194) decimal
+  (cond (eqb i 1625) (not overflow) (cond (eqb i 90) overflow
+  (cond (eqb i 69) (not sign) sign))))))))))
+
+-- At 566 include the tap 802 in both cuts. Its only possible
+-- pull-down, 781, is off. The same reasoning applies to 1550, 1546
+-- and 1470. A cut can depend on an open switch without reading it.
+abbrev paths : ℕ → Hints
+paths i =
+  cond (eqb i 32)
+   ([ [ 1082,367,558 ],[ 1082,1692,558 ],[ 1082,455,558 ] ],[ [ 1082 ] ],
+    [ [ 32,1082 ],[ 32,1082,367 ],[ 32,1082,1692 ],[ 32,1082,455 ],
+      [ 32,1082,367,1692 ],[ 32,1082,367,455 ],[ 32,1082,1692,455 ],
+      [ 32,1082,367,1692,455 ] ])
+  (cond (eqb i 627)
+   ([ [ 566,661,558 ] ],[ [ 566 ] ],[ [ 627,566,802 ],[ 627,566,802,661 ] ])
+  (cond (eqb i 1553)
+   ([ [ 845,511,558 ],[ 845,1426,558 ] ],[ [ 845 ] ],
+    [ [ 1553,845,1550 ],[ 1553,845,1550,511 ],
+      [ 1553,845,1550,1426 ],[ 1553,845,1550,511,1426 ] ])
+  (cond (eqb i 348)
+   ([ [ 1495,1445,558 ],[ 1495,1644,558 ] ],[ [ 1495 ] ],
+    [ [ 348,1495,1546 ],[ 348,1495,1546,1445 ],
+      [ 348,1495,1546,1644 ],[ 348,1495,1546,1445,1644 ] ])
+  (cond (eqb i 1625)
+   ([ [ 299,558 ],[ 299,1723,558 ],[ 299,1616,558 ] ],[ [ 299 ] ],
+    [ [ 1625,299,1470 ],[ 1625,299,1470,1723 ],
+      [ 1625,299,1470,1616 ],[ 1625,299,1470,1723,1616 ] ])
+  (cond (eqb i 69)
+   ([ [ 1181,793,558 ] ],[ [ 1181 ] ],[ [ 69,1181 ],[ 69,1181,793 ] ])
+   ([ [ 558 ] ],[ [] ],[ [ i ] ]))))))
+
+abbrev Necessary : Wire → Type 0
+Necessary w = (i : ℕ) → group i ≡ true → required w w i (paths i) ≡ true
+
+abbrev Checked : ℕ → Type 0
+Checked i =
+  ((w z : Wire) → ((j : ℕ) → inside j (depends i) ≡ true → w j ≡ z j) →
+    apply w i ≡ apply z i) ×
+  ((v w : Wire) → w 943 ≡ false → w 710 ≡ true → Blocked w → On group apply w →
+    valid v w i (paths i) ≡ true) ×
+  ((w : Wire) → w 943 ≡ false → w 710 ≡ true → Blocked w → Necessary w →
+    apply w i ≡ w i)
+
+at32 : Checked 32
+at32 = (λ w z h. grind_qf only (h 206 refl,h 954 refl,h 270 refl,h 253 refl,h 1051 refl,h 279 refl),
+  λ v w lo hi off h. grind_qf only (lo,hi,off.0,h 32 refl,h 31 refl),
+  λ w lo hi off h. grind_qf only (lo,hi,off.0,h 32 refl,h 31 refl))
+
+at31 : Checked 31
+at31 = (λ w z h. grind_qf only (h 206 refl,h 954 refl,h 270 refl,h 253 refl,h 1051 refl,h 279 refl),
+  λ v w lo hi off h. grind_qf only (lo,hi,off.0,h 32 refl,h 31 refl),
+  λ w lo hi off h. grind_qf only (lo,hi,off.0,h 32 refl,h 31 refl))
+
+at627 : Checked 627
+at627 = (λ w z h. grind_qf only (h 1170 refl,h 1607 refl),
+  λ v w lo hi off h. grind_qf only (lo,hi,off.1,off.2,h 627 refl,h 318 refl),
+  λ w lo hi off h. grind_qf only (lo,hi,off.1,off.2,h 627 refl,h 318 refl))
+
+at318 : Checked 318
+at318 = (λ w z h. grind_qf only (h 1170 refl,h 1607 refl),
+  λ v w lo hi off h. grind_qf only (lo,hi,off.1,off.2,h 627 refl,h 318 refl),
+  λ w lo hi off h. grind_qf only (lo,hi,off.1,off.2,h 627 refl,h 318 refl))
+
+at1553 : Checked 1553
+at1553 = (λ w z h. grind_qf only (h 553 refl,h 1078 refl,h 1662 refl,h 270 refl,h 1382 refl),
+  λ v w lo hi off h. grind_qf only (lo,hi,off.2,h 1553 refl,h 334 refl),
+  λ w lo hi off h. grind_qf only (lo,hi,off.2,h 1553 refl,h 334 refl))
+
+at334 : Checked 334
+at334 = (λ w z h. grind_qf only (h 553 refl,h 1078 refl,h 1662 refl,h 270 refl,h 1382 refl),
+  λ v w lo hi off h. grind_qf only (lo,hi,off.2,h 1553 refl,h 334 refl),
+  λ w lo hi off h. grind_qf only (lo,hi,off.2,h 1553 refl,h 334 refl))
+
+at348 : Checked 348
+at348 = (λ w z h. grind_qf only (h 270 refl,h 1492 refl,h 1457 refl,h 99 refl),
+  λ v w lo hi off h. grind_qf only (lo,hi,off.2,h 348 refl,h 1194 refl),
+  λ w lo hi off h. grind_qf only (lo,hi,off.2,h 348 refl,h 1194 refl))
+
+at1194 : Checked 1194
+at1194 = (λ w z h. grind_qf only (h 270 refl,h 1492 refl,h 1457 refl,h 99 refl),
+  λ v w lo hi off h. grind_qf only (lo,hi,off.2,h 348 refl,h 1194 refl),
+  λ w lo hi off h. grind_qf only (lo,hi,off.2,h 348 refl,h 1194 refl))
+
+at1625 : Checked 1625
+at1625 = (λ w z h. grind_qf only (h 587 refl,h 1245 refl,h 1436 refl,h 1614 refl,h 44 refl),
+  λ v w lo hi off h. grind_qf only (lo,hi,off.3,h 1625 refl,h 90 refl),
+  λ w lo hi off h. grind_qf only (lo,hi,off.3,h 1625 refl,h 90 refl))
+
+at90 : Checked 90
+at90 = (λ w z h. grind_qf only (h 587 refl,h 1245 refl,h 1436 refl,h 1614 refl,h 44 refl),
+  λ v w lo hi off h. grind_qf only (lo,hi,off.3,h 1625 refl,h 90 refl),
+  λ w lo hi off h. grind_qf only (lo,hi,off.3,h 1625 refl,h 90 refl))
+
+at69 : Checked 69
+at69 = (λ w z h. grind_qf only (h 1595 refl,h 1442 refl),
+  λ v w lo hi off h. grind_qf only (lo,hi,off.4,h 69 refl,h 1045 refl),
+  λ w lo hi off h. grind_qf only (lo,hi,off.4,h 69 refl,h 1045 refl))
+
+at1045 : Checked 1045
+at1045 = (λ w z h. grind_qf only (h 1595 refl,h 1442 refl),
+  λ v w lo hi off h. grind_qf only (lo,hi,off.4,h 69 refl,h 1045 refl),
+  λ w lo hi off h. grind_qf only (lo,hi,off.4,h 69 refl,h 1045 refl))
+
+table : Every Checked sites
+table =
+  (at32,(at31,(at627,(at318,(at1553,(at334,(at348,(at1194,(at1625,(at90,(at69,(at1045,refl))))))))))))
+
+pub independent : Local group depends apply
+independent w z i here = (lookup Checked sites table i here).0 w z
+
+pub accept : (v w : Wire) → w 943 ≡ false → w 710 ≡ true → Blocked w → On group apply w →
+  (i : ℕ) → group i ≡ true → Site v w i
+accept v w lo hi off eq i here =
+  settle v w i (paths i) ((lookup Checked sites table i here).1 v w lo hi off eq)
+
+pub fixed : (w : Wire) → Rest w w → w 943 ≡ false → w 710 ≡ true → Blocked w → On group apply w
+fixed w dc lo hi off i here =
+  let checked : Every (λ j. required w w j (paths j) ≡ true) sites =
+    (recover w w 32 (paths 32) (dc 32 refl refl,still w 32 (rest 32)),
+    (recover w w 31 (paths 31) (dc 31 refl refl,still w 31 (rest 31)),
+    (recover w w 627 (paths 627) (dc 627 refl refl,still w 627 (rest 627)),
+    (recover w w 318 (paths 318) (dc 318 refl refl,still w 318 (rest 318)),
+    (recover w w 1553 (paths 1553) (dc 1553 refl refl,still w 1553 (rest 1553)),
+    (recover w w 334 (paths 334) (dc 334 refl refl,still w 334 (rest 334)),
+    (recover w w 348 (paths 348) (dc 348 refl refl,still w 348 (rest 348)),
+    (recover w w 1194 (paths 1194) (dc 1194 refl refl,still w 1194 (rest 1194)),
+    (recover w w 1625 (paths 1625) (dc 1625 refl refl,still w 1625 (rest 1625)),
+    (recover w w 90 (paths 90) (dc 90 refl refl,still w 90 (rest 90)),
+    (recover w w 69 (paths 69) (dc 69 refl refl,still w 69 (rest 69)),
+    (recover w w 1045 (paths 1045) (dc 1045 refl refl,still w 1045 (rest 1045)),
+    refl)))))))))))) in
+  let law : Necessary w = lookup (λ j. required w w j (paths j) ≡ true) sites checked in
+  (lookup Checked sites table i here).2 w lo hi off law

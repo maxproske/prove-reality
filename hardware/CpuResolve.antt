@@ -1,0 +1,127 @@
+-- Compute a terminal from the switch controls. The caller supplies a
+-- free value only for floating groups without a forced charge.
+from RattleGenerated.Prelude use
+  Bool, true, false, not, cond, eqb, [], refl, ℕ, inl, inr, ◌≡◌, ◌⊎◌, ◌&&◌
+from std.Path use subst, sym
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use Net, Joined, Low, High, Settled
+from Rattle.dragster.crate.proofs.CpuFlood use Bounded, hit, witness, reaches
+
+abbrev pub discharge : Net → ℕ → Wire → Wire
+discharge b n w = hit b w (eqb 558) n
+
+abbrev pub supply : Net → ℕ → Wire → Wire
+supply b n w = hit b w (λ j. (b j).1) n
+
+abbrev pub unequal : Net → Wire → Bool → Wire
+unequal b v h j = not ((b j).2 && cond h (v j) (not (v j)))
+
+abbrev pub mixed : Net → ℕ → Wire → Wire → Bool → Wire
+mixed b n v w h = hit b w (unequal b v h) n
+
+abbrev pub Uniform : Net → Wire → Wire → ℕ → Bool → Type 0
+Uniform b v w i h =
+  (m : ℕ) → Joined b w i m → ((b m).2 ≡ true) × (v m ≡ h)
+
+down : (b : Net) (n : ℕ) (w : Wire) (i : ℕ) →
+  discharge b n w i ≡ true → Low b w i
+down b n w i lit =
+  let t = witness b w (eqb 558) n i lit in
+  subst (Joined b w i) (grind_qf only t.2) t.1
+
+clear : (b : Net) (n : ℕ) (w : Wire) (i : ℕ) →
+  Bounded b n → discharge b n w i ≡ false → Low b w i → ⊥
+clear b n w i fin off path =
+  let lit = reaches b w (eqb 558) n i fin (558,path,refl) in
+  grind_qf only (lit,off)
+
+unpowered : (b : Net) (n : ℕ) (w : Wire) (i : ℕ) →
+  Bounded b n → supply b n w i ≡ false → High b w i → ⊥
+unpowered b n w i fin off path =
+  let lit = reaches b w (λ j. (b j).1) n i fin path in
+  grind_qf only (lit,off)
+
+same : (b : Net) (n : ℕ) (v w : Wire) (i : ℕ) (h : Bool) →
+  Bounded b n → mixed b n v w h i ≡ false → Uniform b v w i h
+same b n v w i h fin off j path =
+  let check = reaches b w (unequal b v h) n i fin in
+  let test : unequal b v h j ≡ true → mixed b n v w h i ≡ true =
+    λ bad. check (j,path,bad) in
+  grind_qf only (test,off)
+
+constant : (b : Net) (n : ℕ) (v w : Wire) (i : ℕ) (h : Bool) →
+  Uniform b v w i h → mixed b n v w h i ≡ false
+constant b n v w i h all =
+  let bad : mixed b n v w h i ≡ true → ⊥ = λ lit.
+    let t = witness b w (unequal b v h) n i lit in
+    let exact = all t.0 t.1 in
+    grind_qf only (exact,t.2) in
+  grind_qf only bad
+
+abbrev pub float : Net → ℕ → Bool → Wire → Wire → ℕ → Bool → Bool
+float b n hold v w i x =
+  cond hold (cond (mixed b n v w true i) (cond (mixed b n v w false i) x false) true) x
+
+abbrev pub choose : Net → ℕ → Bool → Wire → Wire → ℕ → Bool → Bool
+choose b n hold v w i x =
+  cond (discharge b n w i) false (cond (supply b n w i) true (float b n hold v w i x))
+
+abbrev pub prior : Bool → Wire → Wire → Wire
+prior hold v w = cond hold v w
+
+retained : (b : Net) (n : ℕ) (hold : Bool) (v w : Wire) (i : ℕ) (x : Bool) →
+  Bounded b n → w i ≡ float b n hold v w i x →
+  (h : Bool) → Uniform b (prior hold v w) w i h → w i ≡ h
+retained b n hold v w i x fin bit h all =
+  let uniform = all i ([],refl) in
+  let cases : (hold ≡ false) ⊎ (hold ≡ true) = grind_qf in
+  elim cases [
+    inl fresh ↦ grind only (uniform.1,fresh)
+  | inr active ↦
+      let before : Uniform b v w i h =
+        subst (λ a. Uniform b a w i h) (grind only active) all in
+      let old = constant b n v w i h before in
+      let set : mixed b n v w true i ≡ false → h ≡ true = λ lit.
+        let high = same b n v w i true fin lit i ([],refl) in
+        grind_qf only (high.1,(before i ([],refl)).1) in
+      grind only (bit,active,old,set) ]
+
+pub sound : (b : Net) (n : ℕ) (hold : Bool) (v w : Wire) (i : ℕ) (x : Bool) →
+  Bounded b n → w i ≡ choose b n hold v w i x → Settled b (prior hold v w) w i
+sound b n hold v w i x fin bit =
+  let g : (discharge b n w i ≡ true) ⊎ (discharge b n w i ≡ false) = grind_qf in
+  elim g [
+    inl low ↦ inl (down b n w i low,grind_qf only (low,bit))
+  | inr off ↦
+      let h : (supply b n w i ≡ true) ⊎ (supply b n w i ≡ false) = grind_qf in
+      let away = clear b n w i fin off in
+      inr (elim h [
+        inl high ↦ inl (away,witness b w (λ j. (b j).1) n i high,grind_qf only (off,high,bit))
+      | inr shut ↦ inr (away,unpowered b n w i fin shut,
+          retained b n hold v w i x fin (grind_qf only (off,shut,bit))) ]) ]
+
+pub retract : (b : Net) (n : ℕ) (hold : Bool) (v w : Wire) (i : ℕ) →
+  Bounded b n → Settled b (prior hold v w) w i → w i ≡ choose b n hold v w i (w i)
+retract b n hold v w i fin site =
+  elim site [
+    inl low ↦
+      let ground = reaches b w (eqb 558) n i fin (558,low.0,refl) in
+      grind_qf only (ground,low.1)
+  | inr rest ↦
+      let absent : (Low b w i → ⊥) → discharge b n w i ≡ false = λ no.
+        grind_qf only (down b n w i,no) in
+      elim rest [
+        inl high ↦
+          let up = reaches b w (λ j. (b j).1) n i fin high.1 in
+          grind_qf only (up,absent high.0,high.2)
+      | inr floating ↦
+          let empty : supply b n w i ≡ true → ⊥ = λ lit.
+            floating.1 (witness b w (λ j. (b j).1) n i lit) in
+          let held : (h : Bool) → hold ≡ true → mixed b n v w h i ≡ false → w i ≡ h =
+            λ h set-bit uniform. floating.2 h
+              (subst (λ a. Uniform b a w i h) (sym (show-prior hold v w set-bit))
+                (same b n v w i h fin uniform)) in
+          grind_qf only (empty,absent floating.0,held true,held false) ] ]
+  where
+    show-prior : (hold : Bool) (v w : Wire) → hold ≡ true → prior hold v w ≡ v
+    show-prior hold v w set-bit = grind only set-bit

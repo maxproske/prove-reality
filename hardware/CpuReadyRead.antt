@@ -1,0 +1,42 @@
+-- A serviced read on the mounted machine cannot introduce a new
+-- stall at the following read. The decoder sees the actual R/W pin,
+-- including when the address would otherwise select WSYNC.
+from RattleGenerated.Prelude use ℕ, true, false, ◌≡◌, ◌+◌, ◌*◌, ◌≤◌
+from std.Path use ap, sym, subst, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.TiaNetwork use suffix as tia
+from Rattle.dragster.crate.proofs.PadNet use from-chip
+from Rattle.dragster.crate.proofs.BoardNet use Off, cut, mounted, suffix as tracks
+from Rattle.dragster.crate.proofs.FirstPower use suffix as powered
+from Rattle.dragster.crate.proofs.EarlyInputs use linked
+from Rattle.dragster.crate.proofs.FreeClock use Clock, wave, skip, shifted
+from Rattle.dragster.crate.proofs.Wsync use wsync, raw
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.ReadyClock use pins, falling
+from Rattle.dragster.crate.proofs.CpuSupply use Connected
+
+pub advance : (b p : Pads) (r i : ℕ) → Connected b p r →
+  threshold b ≤ i → p i 943 ≡ true → p (i + 1) 943 ≡ false →
+  p i 89 ≡ true → p i 1156 ≡ true → p (i + 6) 89 ≡ true
+advance b p r i h le up down ready read =
+  let net = h.0.0 in let wires = h.0.2 in let dc = h.1 in let lock = h.2 in
+  let pin = pins b p net wires dc in
+  let end = falling b i lock le (sym (pin i).0 ∙ up) (sym (pin (i + 1)).0 ∙ down) in
+  let o = lock.0 in let m = end.0 in let s = o + 6 * m in
+  let at : s + 3 ≡ i = omega only (lock.1,le,end.1) in
+  let z = cut b o in let u = cut b s in let v = cut p s in
+  let same : skip z m ≡ u = fun_ext (λ j. ap b omega) in
+  let clk = subst Clock same (shifted z m lock.2) in
+  let ns = tia b s net in let cable = linked u v ns (tracks b p s wires) (powered p s dc) in
+  let off : Off p s = (o + 4,omega,omega only (lock.1,le,end.1),(pin (o + 4)).1 ∙ (wave z 0 lock.2).1) in
+  let board = mounted b p s net wires off
+    (λ k. let j = s + (6 * k + 3) in let edges = wave u k clk in
+      ((pin j).1 ∙ edges.0,(pin (j + 1)).1 ∙ ap (λ t. b t 1123) omega ∙ edges.1))
+    (from-chip u ns) in
+  let a = raw u v 0 clk (wave u 0 clk) cable board.0 board.1 (board.2 0) in
+  let d = raw u v 1 clk (wave u 1 clk) cable board.0 board.1 (board.2 1) in
+  let high : v 3 89 ≡ true = ap (λ t. p t 89) at ∙ ready in
+  let dir : v 3 1156 ≡ true = ap (λ t. p t 1156) at ∙ read in
+  let idle : wsync (v 3) ≡ false = grind_qf only dir in
+  let next : v 9 89 ≡ true = grind_qf only (a.0,a.2,d.0,idle,high) in
+  ap (λ t. p t 89) (omega only at) ∙ next

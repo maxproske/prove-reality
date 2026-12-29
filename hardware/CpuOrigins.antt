@@ -1,0 +1,105 @@
+-- Identify every external contact in the completed history. In
+-- particular a floating data input comes from the original x, also
+-- after selection of the neutral reset trial or a later continuation.
+from RattleGenerated.Prelude use
+  ℕ, List, true, false, ◌≡◌, ◌+◌, ◌<◌, ◌≤◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Ready use pad-byte
+from Rattle.dragster.crate.proofs.BoardPorts use peripheral, idle as peripheral-off
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.ReleaseClock use effective
+from Rattle.dragster.crate.proofs.TiaBoard use signals, television as video
+from Rattle.dragster.crate.proofs.TiaSocket use Pins
+from Rattle.dragster.crate.proofs.InputBank use disabled
+from Rattle.dragster.crate.proofs.DataSocket use run, idle, stall
+from Rattle.dragster.crate.proofs.CpuPilot use release, range
+from Rattle.dragster.crate.proofs.CpuSupply use reset, Powered, Connected, connect
+from Rattle.dragster.crate.proofs.CpuAfter use Late
+from Rattle.dragster.crate.proofs.CpuDrive use drive, total
+from Rattle.dragster.crate.proofs.CpuBoard use television, processor
+from Rattle.dragster.crate.proofs.CpuPadSource use Byte, byte
+from Rattle.dragster.crate.proofs.CpuPadStart use Reads
+from Rattle.dragster.crate.proofs.CpuPadRun use total as reads
+from Rattle.dragster.crate.proofs.CpuPadPhase use clock, phase
+from Rattle.dragster.crate.proofs.CpuPadControls use Controls, controls as pins
+from Rattle.dragster.crate.proofs.CpuPadVideo use pins as leads
+
+-- On a peripheral request or a stall the memory socket changes no
+-- data pin. Keep both bitwise equality and its numerical projection.
+abbrev pub Exact : Wire → Wire → Type 0
+Exact x w = Byte x w × (pad-byte w ≡ pad-byte x)
+
+abbrev pub External : Wire → Wire → Type 0
+External x w =
+  (peripheral w ≡ true → Exact x w) × (w 89 ≡ false → Exact x w)
+
+pub supplied : (rom : List ℕ) (x p : Pads) (m i : ℕ) →
+  Byte (x i) (p i) → External (x i) (run rom p m i)
+supplied rom x p m i h =
+  let q = run rom p m in
+  let exact : q i ≡ p i → Exact (x i) (q i) = λ eq.
+    (subst (Byte (x i)) (sym eq) h,ap pad-byte eq ∙ byte (x i) (p i) h) in
+  (λ ext. exact (idle rom p m i (peripheral-off p m i ext)),
+   λ wait. exact (stall rom p m i wait))
+
+abbrev pub Sources : List ℕ → Pads → Pads → Pads → ℕ → Type 0
+Sources rom b x p r =
+  (1 < r) × (threshold (video b p) ≤ r) ×
+  Powered b x p r × Connected (video b p) p r × Late rom p r × Reads x p
+
+pub prepare : (rom : List ℕ) (b x p : Pads) (delay r : ℕ) →
+  release b p delay ≡ r → Powered b x p r → Late rom p r → Reads x p →
+  Sources rom b x p r
+prepare rom b x p delay r time law late bytes =
+  let bound = range b p delay in
+  let h = connect rom b x p delay (subst (Powered b x p) (sym time) law) in
+  (omega only (time,bound.0,bound.2),omega only time,law,
+   subst (Connected (video b p) p) time h,late,bytes)
+
+pub sources : (rom : List ℕ) (b x : Pads) (delay : ℕ) →
+  Sources rom b x (drive rom b x delay) (reset b x delay)
+sources rom b x delay =
+  let h = total rom b x delay in
+  prepare rom b x (drive rom b x delay) delay (reset b x delay) h.0 h.1 h.2
+    (reads rom b x delay)
+
+-- The TIA sees the same raw contacts with the final CPU on the
+-- socket. This includes all six controller wires and both bus drivers.
+pub contacts : (rom : List ℕ) (b x : Pads) (delay i : ℕ) →
+  let v = television rom b x delay in let q = processor rom b x delay in
+  Pins (signals b q i) (v i) × Controls v x q (threshold v + delay) i
+contacts rom b x delay i =
+  let p = drive rom b x delay in let v = video b p in let q = processor rom b x delay in
+  let r = reset b x delay in let m = effective p r + 42 in
+  let h = sources rom b x delay in let time = (total rom b x delay).0 in
+  (leads rom b p m i,
+   subst (λ n. Controls v x q n i) (sym time) (pins rom b x p r m i h.0 h.2 h.3))
+
+-- During startup R/W and the output enable can still disagree.
+-- The physical high-impedance condition suffices at every index.
+pub floating : (rom : List ℕ) (b x : Pads) (delay i : ℕ) →
+  let q = processor rom b x delay in
+  q i 421 ≡ true → disabled (q i) ≡ true → External (x i) (q i)
+floating rom b x delay i hi shut =
+  let p = drive rom b x delay in let v = video b p in let r = reset b x delay in
+  let h = sources rom b x delay in
+  supplied rom x p (effective p r + 42) i (h.5 i (sym (clock v p r i h.3) ∙ hi) shut)
+
+pub off : (rom : List ℕ) (b x : Pads) (delay i : ℕ) →
+  let v = television rom b x delay in let q = processor rom b x delay in
+  effective q (threshold v + delay) + 38 ≤ i →
+  q i 421 ≡ true → q i 1156 ≡ true → disabled (q i) ≡ true
+off rom b x delay i ge hi read =
+  let p = drive rom b x delay in let v = video b p in let r = reset b x delay in
+  let h = sources rom b x delay in let time = (total rom b x delay).0 in
+  let later = subst (λ n. effective p n + 38 ≤ i) time ge in
+  phase rom v p r i h.1 h.3 h.4 later hi read
+
+pub inputs : (rom : List ℕ) (b x : Pads) (delay i : ℕ) →
+  let v = television rom b x delay in let q = processor rom b x delay in
+  effective q (threshold v + delay) + 38 ≤ i →
+  q i 421 ≡ true → q i 1156 ≡ true → External (x i) (q i)
+inputs rom b x delay i ge hi read =
+  floating rom b x delay i hi (off rom b x delay i ge hi read)

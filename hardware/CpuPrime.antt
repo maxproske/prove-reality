@@ -1,0 +1,175 @@
+-- A fallback for startup. No external level changes. Leave the
+-- divider's entire observation window at its original choices, then
+-- choose only the seven internal plates needed for a neutral transfer.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, false, cond, ltb, leb, refl, inl, inr, [],
+  ◌≡◌, ◌∷◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌&&◌, ◌||◌
+from std.Path use ap, sym, subst, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.physical.specs.Lemmas.CpuConduction use inside, live
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.OverflowGate use lookup
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+from Rattle.dragster.crate.proofs.BoardCausal use Through
+from Rattle.dragster.crate.proofs.TiaPins use feed
+from Rattle.dragster.crate.proofs.TiaBoard use television
+from Rattle.dragster.crate.proofs.CpuStream use Advance, buffer, run as history
+from Rattle.dragster.crate.proofs.CpuPilot use
+  Source, pilot, drive, last, release, range, same-time
+from Rattle.dragster.crate.proofs.CpuExtend use Rule, before
+from Rattle.dragster.crate.proofs.CpuSupply use
+  Powered, Connected, run as execute, reset, start, computed as proof, complete as connect
+from Rattle.dragster.crate.proofs.CpuBoot use Init, begin, after
+from Rattle.dragster.crate.proofs.CpuRise use boot, choice, moment, actual, edge
+from Rattle.dragster.crate.proofs.ReleaseClock use effective
+from Rattle.dragster.crate.proofs.AluFree use fresh
+from Rattle.dragster.crate.proofs.AluDecode use Rest, Request, Decoded
+from Rattle.dragster.crate.proofs.CpuHigh use Phase, phase-high, phase-mask
+from Rattle.dragster.crate.proofs.CpuHighEdge use cold
+from Rattle.dragster.crate.proofs.CpuLowCore use raw-clock
+from Rattle.dragster.crate.proofs.CpuPreHigh use build as pre-high
+from Rattle.dragster.crate.proofs.CpuPreLow use build as pre-low
+from Rattle.dragster.crate.proofs.CpuPrefix use step, total, free, ready as selectors
+from Rattle.dragster.crate.proofs.CpuDecimal use Safe, Ready, Idle, lower
+from Rattle.dragster.crate.proofs.CpuDecimalGate use Valid, from-high
+from Rattle.dragster.crate.proofs.CpuDecimalStart use high, low, Blank
+
+abbrev pub init : Init
+init k = fresh
+
+abbrev pub adjust : Pads → Pads
+adjust x k i = cond (inside i [ 1505,561,680,805,1577 ]) (ltb 26 k || x k i)
+  (cond (inside i [ 599,1450 ]) (leb k 26 && x k i) (x k i))
+
+pub external : (x : Pads) (k i : ℕ) → live (switches i).0 ≡ false → adjust x k i ≡ x k i
+external x k i pin =
+  let active = λ (j : ℕ). live (switches j).0 ≡ true in
+  let first = lookup active [ 1505,561,680,805,1577 ] (refl,(refl,(refl,(refl,(refl,refl))))) i in
+  let second = lookup active [ 599,1450 ] (refl,(refl,refl)) i in
+  grind_qf only (first,second,pin)
+
+pub pins : (b x a : Pads) (r k i : ℕ) → live (switches i).0 ≡ false →
+  feed b a r k (adjust x k) i ≡ feed b a r k (x k) i
+pins b x a r k i pin =
+  let same = external x k i pin in
+  grind_qf only same
+
+pub source : (b x p : Pads) (r k : ℕ) → Source b (adjust x) p r k → Source b x p r k
+source b x p r k h = (h.0,h.1,h.2)
+
+pub early : (x : Pads) (k : ℕ) → k ≤ 26 → adjust x k ≡ x k
+early x k le =
+  let a : ltb 26 k ≡ false = grind_qf only le in
+  let b : leb k 26 ≡ true = grind_qf only le in
+  fun_ext (λ i. grind_qf only (a,b))
+
+-- Keep the common release time even when the two startup trials use
+-- different internal choices after the divider has been observed.
+buffers : (f g : Advance) (n : ℕ) → ((k : ℕ) → k < n → f k ≡ g k) →
+  buffer f n ≡ buffer g n
+buffers f g zero eq = refl
+buffers f g (suc n) eq =
+  let earlier = buffers f g n (λ k lt. eq k (omega only lt)) in
+  let now = ap (f n) earlier ∙ ap (λ step. step (buffer g n)) (eq n omega) in
+  fun_ext (λ j t. cond (ltb j n) (earlier t j) (now t))
+
+pub through : (b x : Pads) → Through (pilot b x) (pilot b (adjust x)) 26
+through b x k le =
+  let f = drive b x in let g = drive b (adjust x) in
+  let same : (j : ℕ) → j ≤ 26 → f j ≡ g j =
+    λ j bound. ap (λ w. drive b (λ _. w) j) (sym (early x j bound)) in
+  let h = buffers f g k (λ j lt. same j (omega only (lt,le))) in
+  ap (f k) h ∙ ap (λ step. step (buffer g k)) (same k le)
+
+pub unchanged : (b x : Pads) (delay : ℕ) → reset b x delay ≡ reset b (adjust x) delay
+unchanged b x delay =
+  let p = pilot b x in let q = pilot b (adjust x) in
+  (same-time b p q delay (λ k le. through b x k (omega only (le,(range b p delay).1)))).0
+
+abbrev pub run : Pads → Pads → ℕ → Rule → Pads
+run b x delay = execute b (adjust x) delay init
+
+abbrev pub time : Pads → Pads → ℕ → ℕ
+time b x delay = start b (adjust x) delay init
+
+pub computed : (b x : Pads) (delay : ℕ) (f : Rule) →
+  let p = run b x delay f in let r = reset b x delay in
+  (release b p delay ≡ r) × (effective p r ≡ time b x delay) × Powered b x p r
+computed b x delay f =
+  let p = run b x delay f in let r = reset b (adjust x) delay in
+  let eq = sym (unchanged b x delay) in let full = proof b (adjust x) delay init f in
+  let powered : Powered b x p r =
+    (((λ k. source b x p r k (full.2.0.0 k)),full.2.0.1),full.2.1) in
+  (full.0 ∙ eq,ap (effective p) (sym eq) ∙ full.1,subst (Powered b x p) eq powered)
+
+pub complete : (rom : List ℕ) (b x : Pads) (delay : ℕ) (f : Rule) →
+  let p = run b x delay f in let r = reset b x delay in
+  Connected (television b p) p r
+complete rom b x delay f =
+  let p = run b x delay f in
+  subst (Connected (television b p) p) (sym (unchanged b x delay))
+    (connect rom b (adjust x) delay init f)
+
+abbrev pub Prepared : Wire → Type 0
+Prepared w = Rest w w × Request w × Decoded w × Safe w × Valid w ×
+  (w 943 ≡ false → Ready w × Blank w)
+
+pub neutral : (b x a : Pads) (r k : ℕ) → 26 < k →
+  let u = feed b a r k (adjust x k) in Idle u × Blank u
+neutral b x a r k gt =
+  let lo : leb k 26 ≡ false = grind_qf only gt in
+  let hi : ltb 26 k ≡ true = grind_qf only gt in
+  let set = λ (j : ℕ). ap (λ c. c || x k j) hi in
+  let clear = λ (j : ℕ). ap (λ c. c && x k j) lo in
+  ((clear 599,clear 1450),(set 1505,set 561,set 680,set 805,set 1577))
+
+conflict : (x : Bool) → x ≡ true → x ≡ false → ⊥
+conflict x high low = grind_qf only (high,low)
+
+pub startup : (rise : Bool) (t k : ℕ) (v u : Wire) → k < t + 36 → Idle u × Blank u →
+  Prepared (step rise t k v u (fresh u))
+startup rise t k v u short blank =
+  let a = fresh u in let w = step rise t k v u a in
+  let good = total rise t k v u a short in
+  let decode = selectors rise t k v u short in
+  let phase = free rise t k v u a 1171 refl in
+  elim (either (u 1171)) [
+    inl on ↦
+      let eq = taken (u 1171) (pre-high t k v u a) (pre-low rise t k v u a) on in
+      let safe = subst Safe (sym eq) (high t k v u a blank.0) in
+      let clk = subst Phase (cold w w (phase ∙ on) good.0.0.0) (phase-high false w w) in
+      (good.1,decode.0,decode.1,safe,from-high w w good.1 clk.0 (phase-mask w clk 710 refl) safe,
+        λ off. absurd (conflict (w 943) clk.0 off))
+  | inr off ↦
+      let eq = skipped (u 1171) (pre-high t k v u a) (pre-low rise t k v u a) off in
+      let ok = subst (λ z. Valid z × Ready z × Blank z) (sym eq) (low rise t k v u a blank.1) in
+      let clk = raw-clock w (phase ∙ off) good.0.0.0 in
+      (good.1,decode.0,decode.1,lower w w good.1 clk.0 clk.1 ok.1,ok.0,λ _. (ok.1,ok.2)) ]
+
+pub stage : (b x : Pads) (n r t : ℕ) (rise : ℕ → Bool) → n ≤ 26 →
+  let q = history (begin b (adjust x) n r t rise init) in Prepared (q (t + 35))
+stage b x n r t rise le =
+  let y = adjust x in let k = t + 35 in let f = begin b y n r t rise init in
+  let a = buffer f k in let u = feed b a r k (y k) in
+  let q = history f in
+  let eq = after b y n r t rise init k (omega only le) in
+  subst Prepared (sym eq) (startup (rise k) t k (q (k - 1)) u omega (neutral b x a r k omega))
+
+pub initial : (b x : Pads) (delay : ℕ) →
+  let c = boot b (adjust x) delay init in Prepared (c (time b x delay + 35))
+initial b x delay =
+  let y = adjust x in let p = pilot b y in let n = last b p in
+  let r = reset b y delay in let c = boot b y delay init in
+  let test = choice b y n r init in
+  let schedule = ap (moment r) (actual b y delay init) in
+  subst (λ t. Prepared (c (t + 35))) (sym schedule)
+    (stage b x n r (moment r test) (edge r test) (range b p delay).1)
+
+pub ready : (b x : Pads) (delay : ℕ) (f : Rule) →
+  Prepared (run b x delay f (time b x delay + 35))
+ready b x delay f =
+  let y = adjust x in let c = boot b y delay init in let r = reset b y delay in
+  let t = time b x delay in
+  subst Prepared (before b y c r (t + 36) f (t + 35) omega) (initial b x delay)

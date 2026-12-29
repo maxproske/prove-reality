@@ -14,6 +14,23 @@ taps = [12, 15, 17, 18, 21, 24, 27, 30, 33, 36, 39, 42, 45, 48, 51,
         54, 56, 60, 62, 66, 0, 3, 6, 9]
 
 
+# A reset aligned at 16 through 21 samples places the last cold
+# sample at 51 through 56. Expose those cuts and the next high.
+def stop(t):
+    return max(51, t) if t <= 57 else 141
+
+
+def prefix(t, source):
+    assert t <= source
+    if stop(t) == stop(source):
+        return "h"
+    return f"(shorten c {stop(t)} {stop(source)} h omega)"
+
+
+def signal(t, n, source):
+    return f"(w{t}x{n} c {prefix(t, source)} s)"
+
+
 def contacts(output, adj):
     text = (output / 'ResetStart.antt').read_text()
     body = text.split('Networks prior cpu =\n')[1].split('\n\n')[0]
@@ -113,13 +130,13 @@ def render(plan, ref, prove, signal_terms):
 -- exactly these high samples. Its lows are covered by ResetHold.Pins.
 from Prim.Native.Nat use zero, suc
 from RattleGenerated.Prelude use
-  ℕ, true, false, cond, eqb, ltb, [], refl, ◌∷◌, ◌≡◌, ◌||◌,
+  ℕ, true, false, cond, eqb, leb, ltb, [], refl, ◌∷◌, ◌≡◌, ◌||◌, ◌&&◌,
   ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from std.Path use ap, subst, fun_ext, ◌∙◌
 from Rattle.dragster.crate.proofs.Tia use Wire
-from Rattle.dragster.crate.proofs.CpuConduction use high, low, pass, shut, isolated
+from Rattle.dragster.crate.proofs.CpuConduction use high, low, pass, shut
 from Rattle.dragster.crate.proofs.CpuSilicon use switches
-from Rattle.dragster.crate.proofs.ResetSteps use ResetCircuit
+from Rattle.dragster.crate.proofs.ResetSteps use ResetCircuit, Step
 from Rattle.dragster.crate.proofs.CpuStages use Timing, Cycle
 from Rattle.dragster.crate.proofs.ResetStart use Networks
 from Rattle.dragster.crate.proofs.ClockRun use Cable
@@ -175,6 +192,12 @@ Opening c a =
   """ + ' ×\n  '.join(f"(c {'a' if t == 3 else 6} {n} ≡ {str(bool(values[t][n])).lower()})"
                        for t, n in head) + """
 
+abbrev pub Through : ℕ → (ℕ → Wire) → Type 0
+Through k c = (i : ℕ) → (leb 2 i && ltb i k) ≡ true → Step (i + 1) (c i) (c (i + 1))
+
+pub shorten : (c : ℕ → Wire) (m k : ℕ) → Through k c → m ≤ k → Through m c
+shorten c m k h le i range = h i (grind_qf only (range,le))
+
 abbrev pub Aligned : (ℕ → Wire) → Type 0
 Aligned c =
   ((i : ℕ) → 1 ≤ i → Cycle c i) ×
@@ -196,6 +219,21 @@ align c h s =
     rest = {(t, n): proof for (t, n), proof in inputs.items() if t >= 9}
     rest[9, 1395] = 's.5'
     rest[9, 89] = 's.6'
+    for i in range(1, 11):
+        t = 6 * i + 9
+        rest[t, 89] = f'(reply{i} c {prefix(t-6, t)} s).1'
+    expose = {
+        51: {14, 17, 24, 67, 89, 119, 188, 223, 248, 310, 378, 402, 541, 653, 678,
+             710, 862, 927, 943, 1300, 1481, 1575, 1609, 1620, 1675},
+        57: {14, 17, 24, 67, 89, 119, 188, 223, 248, 310, 378, 402, 541, 653, 678,
+             710, 862, 927, 943, 1300, 1338, 1481, 1575, 1609, 1620, 1675},
+    }
+    for t in (52, 53, 54):
+        expose[t] = {40, 197, 294, 456, 537, 554, 596, 706, 899, 943, 1011, 1438}
+    for t in (55, 56):
+        expose[t] = {17, 18, 24, 223, 323, 644, 653, 666, 710, 943, 1360, 1606}
+    use = {(t, n) for t, wires in expose.items() for n in wires}
+    assert use <= plan[1].keys()
     for t in (9, 15):
         rest[t, 402] = f'(s.4 {t-3} omega omega).0'
     for t in (9, 12):
@@ -205,13 +243,13 @@ align c h s =
             if reason[0] == 'seed' and n in (943, 710):
                 j, q = divmod(t - 3, 6)
                 rest[t, n] = f"(s.0 {j} omega).{2*q+int(n == 710)}"
-        out.extend(signal_terms(rest, batch, values, set(), 'Aligned', 'ResetCircuit'))
+        out.extend(signal_terms(rest, batch, values, use, 'Aligned', 'ResetCircuit'))
         if i == 12:
             break
-        old = f'(reply{i-1} c h s).0' if i > 1 else 's.1.2'
         k = 6 * i
+        old = f'(reply{i-1} c {prefix(k-3, k+3)} s).0' if i > 1 else 's.1.2'
         out.append(f"""
-reply{i} : (c : ℕ → Wire) → ResetCircuit c → (s : Aligned c) →
+reply{i} : (c : ℕ → Wire) → Through {stop(k+3)} c → (s : Aligned c) →
   (s.1.0 {k+9} 1482 ≡ false) × (c {k+9} 89 ≡ true)
 reply{i} c h s = s.1.3 {i} omega omega {old} {ref(k+3,402)}""")
     bundles = []
@@ -231,14 +269,19 @@ reply{i} c h s = s.1.3 {i} omega omega {old} {ref(k+3,402)}""")
         for line, keys in terms[len(parts):]:
             assert keys & requests, line
             used = keys & requests
-            if any(t < 9 for t, n in used):
-                facts = [f'early.{head.index((t, n))}' if t < 9 else ref(t, n)
+            if any(t <= 57 for t, n in used):
+                facts = [f'early.{head.index((t, n))}' if t < 9 else signal(t, n, 141)
                          for t, n in sorted(used)]
                 parts.append('grind_qf only (' + ', '.join(facts) + ')')
             else:
                 parts.append(prove(used))
         bundles.append('(' + ',\n   '.join(parts) + ')')
     out.append("""
+-- The last read is a consequence of the preceding CPU high and the
+-- board response. No CPU transition after sample 51 is needed.
+pub ready57 : (c : ℕ → Wire) → Through 51 c → Aligned c → c 57 89 ≡ true
+ready57 c h s = (reply8 c h s).1
+
 abbrev pub taps : (ℕ → Wire) → ℕ → ℕ → Wire
 taps c a i = c (cond (eqb i 0) a (3 + 3 * i))
 
@@ -266,7 +309,7 @@ pub replies : (c : ℕ → Wire) → ResetCircuit c → (s : Aligned c) →
   {directions} ×
   {contacts} × (s.1.0 75 1482 ≡ false)
 replies c h s =
-  ({','.join(ref(9+6*i, 402) for i in range(11))},
-   {','.join(f'(reply{i} c h s).1' for i in range(1, 12))},(reply11 c h s).0)
+  ({','.join(signal(9+6*i, 402, 141) for i in range(11))},
+   {','.join(f'(reply{i} c {prefix(6*i+3, 141)} s).1' for i in range(1, 12))},(reply11 c h s).0)
 """)
     return '\n'.join(out)

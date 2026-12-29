@@ -1,69 +1,66 @@
 # Next steps
 
-The [ledger](LEDGER.md) counts open physical arguments in
-`Broadcast.cold-television`. [TiaBoard](TiaBoard.antt) constructs the
-video chip and recovers every previous joint history. Keep that
-inverse when connecting the CPU. [TiaTrigger](TiaTrigger.antt) is
-the regression for simultaneous latch release.
+[The ledger](LEDGER.md) counts zero open hardware arguments in the
+sampled theorem. For a physical console the direction that matters
+is from **every real history** to a covered history. Constructing a
+solution to the equations proves existence. [CpuBoard.prior](CpuBoard.antt)
+proves coverage of all solutions of those equations. Neither proves
+coverage of a particular chip revision or receiver.
 
-## 1. Construct the CPU
+## What to check next
 
-Only this route can remove a remaining formal premise. The steps are
-ordered by the shortest route to a complete CPU construction.
+Every item has zero further formal arguments to remove from
+[Broadcast.cold-television](Broadcast.antt). Prioritize the cheapest
+tests that could disprove physical correspondence, then prove a wider
+result where a test finds a real gap.
 
-The static dependency order computes 1,498 of 1,694 active terminals,
-leaving 155 feedback nodes and 41 interface or capture sites. The
-experiment is on `cold-experiments`. Split by the external clock and
-check each proposed order against all conducting paths. Account for
-charge sharing and gated feedback, the two reset release orders,
-the input sampling aperture and arbitrary read stalls. A partial
-solver alone leaves a CPU argument.
+1. **Wiring.** Vary the order of the CPU clock and RDY edges on a
+   connected WSYNC release. For node 865, distinguish changes masked
+   downstream from changes in the sampled instruction. Check the
+   one-sample PHI2 return and data-pin direction during startup too.
+2. **CPU.** Test the sixteen ALU inputs at the closing edge. Separate
+   DC consistency, retention and drive priority from the relative
+   charge of each bus and input. Polygon area or contact count alone
+   cannot establish a capacitance inequality. Check the 6507 pin
+   bonds against the 6502 extraction.
+3. **Memory.** Check the actual read and write windows at the ROM and
+   128 bytes of RAM. Show that physical TIA and RIOT read drivers
+   give one of the arbitrary peripheral bytes already allowed, including
+   bus release, simultaneous enables and stalls. Check that a suggested
+   byte on an overridden pin cannot select a different old history
+   when the original unmounted sources are reused.
+4. **TIA.** Exercise all reciprocal pairs at simultaneous release,
+   especially trigger changes at VBLANK. Check whether any analog
+   transient persists into a later sampled phase. Keep
+   [TiaTrigger](TiaTrigger.antt) as a regression.
+5. **Reset.** Establish the minimum reset interval, the first
+   effective sample and any behavior outside the two modeled edge
+   orders. Test the acquisition window before applying the running
+   switch rules. Neither a usual delay nor a single cold boot suffices.
+6. **Clock.** Establish that oscillator startup, skew and jitter allow
+   a common sampling order for both chips, including the divider,
+   the PH0 output and the PHI2 return throughout stalls.
+7. **Receiver.** Bound the path from the physical luminance, colour
+   and sync pins through modulation, filtering and sampling. Show
+   where those samples fall in the decoder's sync and contrast
+   margins, or extend the decoder for the missing signals.
 
-1. Compile the order twice using the forced clocks. Prove that cutting
-   a channel whose gate is low preserves every possible path. Check
-   the exact input dependence of each replacement feedback solver
-   and the rank of every surviving gate. Compute each settled row by
-   ground, pull-up, retained charge and then free choice.
-2. Close the high-phase keepers first, then low-phase register
-   feedback, bus priority and the sixteen input sites. On an isolated
-   carry network, simultaneous AND and EOR with opposite first
-   operands can leave node 1628 without a fixed point. Prove when
-   the selector plates can be initialized and recover every valid
-   old solution, including unusual startup choices. Check the
-   low-phase path through 859 and 1068 for the same problem.
-3. Connect the two dies causally. Account for returned PHI2, the
-   TIA clock and RDY outputs, the CPU read aperture, reset recognition
-   and the start of memory attachment. Prove a run for each input
-   and recover every previously admitted pair of histories. A default
-   that discards an input, delay, stall or valid power-up is insufficient.
-
-## 2. Refresh the independent witness
-
-Use the old film with `TiaBoard.prior` to recover both streams and
-run the stronger result on that same connected history. This is a
-consistency check and removes zero arguments.
-
-## 3. Test physical correspondence independently
-
-Check the input gate at node 865 against the actual WSYNC and RDY
-timing. Test ALU input charge sharing against both discharge orders.
-The contact count, polygon count and drawn area experiments do not
-measure capacitance. Keep the physical questions about the two dies,
-clock, wiring, reset, memory and receiver explicit even when an argument
-has disappeared from the theorem.
+An additional internal check is to prove that the direct and filtered
+receivers assign each number to exactly the same lane and reload in
+both directions, without supplying a program counter or frame index.
 
 ## Where things are
 
 | What | Where |
 | --- | --- |
 | Accepted proof | `hardware-checks` and `cold-verified-28` |
-| One joint history at the previous revision | `cold-witness-28`, in `witness/` |
+| Independent joint history | `cold-witness-28`, in `witness/` |
 | Earlier experiments, unaccepted | `cold-experiments`, in `experiments/` |
 | Recording used by the witness (1.35 GB, not in Git) | `~/dev/rattle-dragster-checkpoints/2026-12-28-film` |
 | Pinned netlists | `~/dev/rattle-dragster-checkpoints/2026-12-27-handoff/netlists` |
 
-The witness shows the two premises can hold together on one run. It says
-nothing about whether every real run satisfies those equations.
+The witness checks one full recorded run against the joint equations.
+Its result cannot replace a proof for arbitrary controller histories.
 
 ## Accepting a change
 

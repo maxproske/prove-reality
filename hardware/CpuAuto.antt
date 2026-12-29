@@ -1,0 +1,68 @@
+-- Evaluate a continuation from the previous observed CPU sample.
+-- The finite buffer is sufficient for all writes and for the
+-- falling clock edge at which a cartridge or RAM read completes.
+from RattleGenerated.Prelude use
+  ℕ, List, false, refl, ◌≡◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.TiaBoard use television
+from Rattle.dragster.crate.proofs.TiaDelay use Earlier
+from Rattle.dragster.crate.proofs.TiaPins use feed as supply
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.ReleaseClock use recognized
+from Rattle.dragster.crate.proofs.ReadyClock use Locked
+from Rattle.dragster.crate.proofs.FirstPower use before
+from Rattle.dragster.crate.proofs.CpuConduction use Chip, live
+from Rattle.dragster.crate.proofs.CpuSilicon use switches as raw
+from Rattle.unified.specs.Lemmas.EngineUnion use switches, extra
+from Rattle.unified.specs.Lemmas.EngineUnified use shrink
+from Rattle.dragster.crate.proofs.DataClock use Levels
+from Rattle.dragster.crate.proofs.DataFeed use feed, raw as resolve
+from Rattle.dragster.crate.proofs.DataSocket use run as socket
+from Rattle.dragster.crate.proofs.CpuStream use buffer, past
+from Rattle.dragster.crate.proofs.CpuBoot use Init
+from Rattle.dragster.crate.proofs.CpuRise use boot, near
+from Rattle.dragster.crate.proofs.CpuExtend use Rule, settle, unchanged, pins, advance, after
+from Rattle.dragster.crate.proofs.CpuSupply use run, reset, start, complete, computed
+
+abbrev pub Step : Type 0
+Step = Wire → Wire → Wire
+
+abbrev pub prev : List ℕ → ℕ → ℕ → Pads → Wire
+prev rom t k a = feed rom a (t + 42) (k - 1) (a (k - 1))
+
+abbrev pub rule : List ℕ → ℕ → Step → Rule
+rule rom t step k a u = step (prev rom t k a) u
+
+pub prior : (rom : List ℕ) (b p a : Pads) (t k : ℕ) →
+  threshold b ≤ t + 42 → Locked b → Levels b p → Earlier a p k → 0 < k →
+  prev rom t k a ≡ socket rom p (t + 42) (k - 1)
+prior rom b p a t k le clock wires h pos =
+  resolve rom b p a (t + 42) (k - 1) (a (k - 1)) le clock wires
+    (λ j lt. h j (omega only lt)) (h (k - 1) (omega only pos))
+
+pub sample : (rom : List ℕ) (b x : Pads) (delay : ℕ) (init : Init) (f : Rule) (step : Step) (j : ℕ) →
+  let t = start b x delay init in let p = run b x delay init f in let q = socket rom p (t + 42) in
+  t + 36 ≤ j → ((a : Pads) (u : Wire) → f j a u ≡ rule rom t step j a u) →
+  (u : Wire) × (u 1171 ≡ p j 943) × (p j ≡ settle u (step (q (j - 1)) u))
+sample rom b x delay init f step j ge h =
+  let t = start b x delay init in let r = reset b x delay in let c = boot b x delay init in
+  let p = run b x delay init f in let tv = television b p in let q = socket rom p (t + 42) in
+  let go = advance b x c r (t + 36) f in let a = buffer go j in let u = supply b a r j (x j) in
+  let net = complete rom b x delay init f in let trace = computed b x delay init f in
+  let le : threshold tv ≤ t + 42 =
+    omega only (trace.0,trace.1,(near r (recognized p r)).0) in
+  let eq = prior rom tv p a t j le net.2 net.3 (past go j) (omega only ge) in
+  let out = after b x c r (t + 36) f j ge in
+  let pin = ap (λ w. w 1171) out ∙ pins u (f j a u) 1171 refl in
+  (u,sym pin ∙ net.0.2 j 3 ∙ sym (net.3 j).1,
+   out ∙ ap (settle u) (h a u ∙ ap (λ v. step v u) eq))
+
+pub fixed : (step : Step) (v u : Wire) →
+  Chip switches v (step v u) →
+  ((i : ℕ) → live (switches i).0 ≡ false → step v u i ≡ u i) →
+  settle u (step v u) ≡ step v u
+fixed step v u law pins_ =
+  let w = step v u in
+  unchanged u w (before 0 v w (shrink raw extra v w law)).0 pins_

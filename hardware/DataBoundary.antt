@@ -1,0 +1,123 @@
+-- All eighteen channels out of the sampled-input network are
+-- controlled by 710. No other terminal has a keeper guard or switch
+-- gate in the network. Check both statements against the full table.
+from RattleGenerated.Prelude use
+  Bool, List, ℕ, true, false, not, cond, eqb, [], refl, inl, inr,
+  ◌≡◌, ◌⊎◌, ◌<◌, ◌≤◌, ◌∷◌, ◌++◌, ◌||◌, ◌&&◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  Edges, Levels, Keeper, Row, Chip, Settled, Walk, Keeps, Test, on, inside
+from Rattle.unified.specs.Lemmas.EngineUnion use Delta, switches, bus, extra
+from Rattle.unified.specs.Lemmas.EngineUnified use Priority
+from Rattle.dragster.crate.proofs.OverflowNet use all, select, empty, no-extra
+from Rattle.dragster.crate.proofs.OverflowGate use Local
+from Rattle.dragster.crate.proofs.PrechargePhase use off
+from Rattle.dragster.crate.proofs.AluCold use cases
+from Rattle.dragster.crate.proofs.DataInput use members, apply, Phase, total, outside
+
+abbrev pub Exterior : Wire → Wire → Type 0
+Exterior v w = (i : ℕ) → inside i members ≡ false → Local v w i
+
+abbrev terminals : Edges → Bool
+terminals [] = true
+terminals (e ∷ es) =
+  not (inside e.0 members) && ((not (inside e.1 members) || eqb e.0 710) && terminals es)
+
+abbrev guards : Levels → Bool
+guards [] = true
+guards (x ∷ xs) = not (inside x.0 members) && guards xs
+
+abbrev tests : List Keeper → Bool
+tests [] = true
+tests (k ∷ ks) = guards k.2 && tests ks
+
+abbrev valid : ℕ → Row → Bool
+valid i row = inside i members || (tests row.3 && terminals row.0)
+
+abbrev check : ℕ → Bool
+check i = valid i (switches i)
+
+checked : all check 0 1725 ≡ true
+checked = refl
+
+facts : (i : ℕ) → inside i members ≡ false →
+  (tests (switches i).3 ≡ true) × (terminals (switches i).0 ≡ true)
+facts i out =
+  let ok : check i ≡ true =
+    let split : (i < 1725) ⊎ (1725 ≤ i) = omega in
+    elim split [
+      inl lt ↦ select check 0 i 1725 checked omega (omega only lt)
+    | inr ge ↦
+      let f = λ (s : Row) (d : Delta). valid i (s.0,s.1,s.2 || d.0,s.3 ++ d.2) in
+      ap (λ s. f s (extra i)) (empty i ge) ∙ ap (f ([],false,false,[])) (no-extra i ge) ∙ grind_qf ] in
+  (grind_qf only (ok,out),grind_qf only (ok,out))
+
+edges : (x w : Wire) (j : ℕ) (es : Edges) (a : Bool) →
+  w 710 ≡ false → terminals es ≡ true → (a ≡ true → inside j members ≡ false) →
+  (on (apply x w) j es a ≡ on w j es a) × (on w j es a ≡ true → inside j members ≡ false)
+edges x w j [] a lo ok guard = (refl,guard)
+edges x w j (e ∷ es) a lo ok guard =
+  let next = λ (b : Bool). cond (eqb j e.1) (a || b) a in
+  let pass : next (w e.0) ≡ true → inside j members ≡ false = λ t.
+    let split : (a ≡ true) ⊎ ((eqb j e.1 ≡ true) × (w e.0 ≡ true)) = grind_qf only t in
+    elim split [
+      inl old ↦ guard old
+    | inr hit ↦
+        let addr : j ≡ e.1 = grind only hit.0 in
+        let gate : eqb e.0 710 ≡ false = grind only (lo,hit.1) in
+        ap (λ k. inside k members) addr ∙ grind_qf only (ok,gate) ] in
+  let rest = edges x w j es (next (w e.0)) lo (grind_qf only ok) pass in
+  (ap (λ b. on (apply x w) j es (next b)) (outside x w e.0 (grind_qf only ok)) ∙ rest.0,rest.1)
+
+walk : (x w : Wire) (i j : ℕ) (xs : List ℕ) → w 710 ≡ false → inside i members ≡ false →
+  (Walk switches w i j xs → Walk switches (apply x w) i j xs) ×
+  (Walk switches (apply x w) i j xs → Walk switches w i j xs)
+walk x w i j [] lo out = (λ p. p,λ p. p)
+walk x w i j (k ∷ ks) lo out =
+  let e = edges x w k (switches i).0 false lo (facts i out).1
+    (λ impossible. absurd (grind_qf only impossible)) in
+  (λ p. (e.0 ∙ p.0,(walk x w k j ks lo (e.1 p.0)).0 p.1),
+   λ p. let ok = sym e.0 ∙ p.0 in (ok,(walk x w k j ks lo (e.1 ok)).1 p.1))
+
+pub settled : (x v w : Wire) (i : ℕ) → w 710 ≡ false → inside i members ≡ false →
+  Settled switches v w i → Settled switches v (apply x w) i
+settled x v w i lo out (inl down) =
+  inl ((down.0.0,(walk x w i 558 down.0.0 lo out).0 down.0.1),outside x w i out ∙ down.1)
+settled x v w i lo out (inr (inl up)) =
+  inr (inl (λ d. up.0 (d.0,(walk x w i 558 d.0 lo out).1 d.1),
+    (up.1.0,(up.1.1.0,(walk x w i up.1.0 up.1.1.0 lo out).0 up.1.1.1),up.1.2),
+    outside x w i out ∙ up.2))
+settled x v w i lo out (inr (inr rest)) =
+  inr (inr (λ d. rest.0 (d.0,(walk x w i 558 d.0 lo out).1 d.1),
+    λ h. rest.1 (h.0,(h.1.0,(walk x w i h.0 h.1.0 lo out).1 h.1.1),h.2),
+    λ b uniform. outside x w i out ∙ rest.2 b
+      (λ j p. uniform j (p.0,(walk x w i j p.0 lo out).0 p.1))))
+
+read : (x w : Wire) (ts : Levels) → guards ts ≡ true → Test (apply x w) ts → Test w ts
+read x w [] ok seen = refl
+read x w (a ∷ ts) ok seen =
+  (sym (outside x w a.0 (grind_qf only ok)) ∙ seen.0,read x w ts (grind_qf only ok) seen.1)
+
+keep : (x v w : Wire) (i : ℕ) (ks : List Keeper) →
+  inside i members ≡ false → tests ks ≡ true → Keeps v w i ks → Keeps v (apply x w) i ks
+keep x v w i [] out ok h = refl
+keep x v w i (k ∷ ks) out ok h =
+  (λ bit pre post. outside x w i out ∙ h.0 bit pre (read x w k.2 (grind_qf only ok) post),
+   keep x v w i ks out (grind_qf only ok) h.1)
+
+-- No priority premise is needed during precharge. The held byte
+-- may be replaced after every single untouched site has been solved.
+pub complete : (x v w : Wire) → Phase w → Exterior v w →
+  let z = apply x w in Chip switches v z × Priority switches bus v z
+complete x v w phase rest =
+  let z = apply x w in
+  let body : (i : ℕ) → Local v z i = λ i.
+    elim (cases (inside i members)) [
+      inl hit ↦ total x v w phase i hit
+    | inr out ↦
+      let row = rest i out in
+      (λ exists. settled x v w i phase.1 out (row.0 exists),
+       keep x v w i (switches i).3 out (facts i out).0 row.1) ] in
+  let high : z 943 ≡ true = phase.0 in
+  ((λ i. (body i).0,λ i. (body i).1),off v z (λ low. absurd (grind_qf only (low,high))))

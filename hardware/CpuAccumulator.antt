@@ -1,0 +1,203 @@
+-- Delay final evaluation of the read buffers until all eight writes,
+-- including the six outputs of the decimal adjust circuit, have settled.
+-- With no write the prior A value is compulsory. With a write we use
+-- the supplied inverter bits until the disconnected buffer update.
+from RattleGenerated.Prelude use
+  ℕ, List, true, false, not, eqb, cond, [], refl, inl, inr,
+  ◌≡◌, ◌∷◌, ◌||◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use inside, Keeps
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+from Rattle.dragster.crate.proofs.OverflowGate use Every, lookup
+from Rattle.dragster.crate.proofs.KeeperCore use Site, Dc, isolated
+from Rattle.dragster.crate.proofs.CpuHints use Site as Terminal
+from Rattle.dragster.crate.proofs.CpuSchedule use Local
+from Rattle.dragster.crate.proofs.CpuPair use On
+from Rattle.dragster.crate.proofs.InputPins use pair
+from Rattle.dragster.crate.proofs.CpuAStores use
+  choose, accept, independent as equal, fixed as retained,
+  room0, room4, deps0, deps4, direct0, direct4
+pub from Rattle.dragster.crate.proofs.CpuBuffers use
+  patch, Guard, unchanged, free, loads, keepers, inverters, group as buffer
+from Rattle.dragster.crate.proofs.CpuBuffers use
+  bank, index, invert, inverter, old-inverter, original, blank, passive, external, correct
+
+abbrev pub sites : List ℕ
+sites = [ 5,1549,419,947,556,1719,1356,128,737,727 ]
+
+abbrev pub group : Wire
+group i = inside i sites
+
+abbrev pub cells : List ℕ
+cells = [ 737,1234,978,162,727,858,1136,1653 ]
+
+abbrev pub decimal : List ℕ
+decimal = [ 1234,978,162,858,1136,1653 ]
+
+abbrev pub depends : ℕ → List ℕ
+depends i = cond (eqb i 737) deps0 (cond (eqb i 727) deps4 [ 534 ])
+
+abbrev pub apply : Wire → Wire → Wire → Wire
+apply v x w i = cond (eqb i 737) (choose 737 deps0 v x w)
+  (cond (eqb i 727) (choose 727 deps4 v x w) (cond (w 534) (x i) (invert v i)))
+
+pub independent : (v x : Wire) → Local group depends (apply v x)
+independent v x w z i hit =
+  let P = λ (j : ℕ).
+    ((k : ℕ) → inside k (depends j) ≡ true → w k ≡ z k) → apply v x w j ≡ apply v x z j in
+  let same = λ (j : ℕ) (h : w 534 ≡ z 534). ap (λ b. cond b (x j) (invert v j)) h in
+  let all : Every P sites =
+    ((λ h. same 5 (h 534 refl)),
+    ((λ h. same 1549 (h 534 refl)),
+    ((λ h. same 419 (h 534 refl)),
+    ((λ h. same 947 (h 534 refl)),
+    ((λ h. same 556 (h 534 refl)),
+    ((λ h. same 1719 (h 534 refl)),
+    ((λ h. same 1356 (h 534 refl)),
+    ((λ h. same 128 (h 534 refl)),
+    (equal 737 deps0 v x w z,
+    (equal 727 deps4 v x w z,refl)))))))))) in
+  lookup P sites all i hit
+
+abbrev pub Direct : Wire → Wire → Type 0
+Direct v w = Terminal v w 737 × Terminal v w 727
+
+pub direct : (v x w : Wire) → w 943 ≡ false → On group (apply v x) w → Direct v w
+direct v x w low law =
+  (accept 737 54 room0 deps0 direct0 v x w low (law 737 refl),
+   accept 727 1405 room4 deps4 direct4 v x w low (law 727 refl))
+
+abbrev pub Inputs : Wire → Wire → Type 0
+Inputs v w = (i : ℕ) → inside i decimal ≡ true → Site v w i
+
+abbrev pub File : Wire → Wire → Type 0
+File v w = (i : ℕ) → inside i cells ≡ true → Site v w i
+
+file : (v w : Wire) → Direct v w → Inputs v w → File v w
+file v w h d =
+  lookup (Site v w) cells
+    ((λ _. h.0.0),(d 1234 refl,(d 978 refl,(d 162 refl,((λ _. h.1.0),
+    (d 858 refl,(d 1136 refl,(d 1653 refl,refl))))))))
+
+abbrev Memory : ℕ → Type 0
+Memory i = (v w : Wire) → Site v w i → w 943 ≡ false → w 534 ≡ false → w i ≡ v i
+
+memory : Every Memory cells
+memory =
+  ((λ v w h lo off. isolated v w 737 h refl refl refl refl (grind_qf only (lo,off))),
+  ((λ v w h lo off. isolated v w 1234 h refl refl refl refl (grind_qf only (lo,off))),
+  ((λ v w h lo off. isolated v w 978 h refl refl refl refl (grind_qf only (lo,off))),
+  ((λ v w h lo off. isolated v w 162 h refl refl refl refl (grind_qf only (lo,off))),
+  ((λ v w h lo off. isolated v w 727 h refl refl refl refl (grind_qf only (lo,off))),
+  ((λ v w h lo off. isolated v w 858 h refl refl refl refl (grind_qf only (lo,off))),
+  ((λ v w h lo off. isolated v w 1136 h refl refl refl refl (grind_qf only (lo,off))),
+  ((λ v w h lo off. isolated v w 1653 h refl refl refl refl (grind_qf only (lo,off))),
+  refl))))))))
+
+pub stored : (v w : Wire) → w 943 ≡ false → w 534 ≡ false → File v w →
+  (i : ℕ) → inside i cells ≡ true → w i ≡ v i
+stored v w low off f i hit = lookup Memory cells memory i hit v w (f i hit) low off
+
+pub cells-kept : (v w : Wire) → w 943 ≡ false → Direct v w → Inputs v w →
+  (i : ℕ) → inside i cells ≡ true → Keeps v w i (switches i).3
+cells-kept v w low h d =
+  let held = λ (i : ℕ) (has : inside i cells ≡ true) (off : w 534 ≡ false).
+    stored v w low off (file v w h d) i has in
+  lookup (λ i. Keeps v w i (switches i).3) cells
+    (h.0.1,(grind_qf only (held 1234 refl),
+    (grind_qf only (held 978 refl),
+    (grind_qf only (held 162 refl),
+    (h.1.1,(grind_qf only (held 858 refl),
+    (grind_qf only (held 1136 refl),
+    (grind_qf only (held 1653 refl),refl))))))))
+
+abbrev Output : Wire → Wire → Wire → ℕ → Type 0
+Output v x w i = inside i inverters ≡ true ×
+  (group i ≡ true) × (inside (index i) cells ≡ true) ×
+  (apply v x w i ≡ cond (w 534) (x i) (invert v i))
+
+output : (v x w : Wire) (i : ℕ) → inside i inverters ≡ true → Output v x w i
+output v x w = lookup (Output v x w) inverters
+  ((refl,refl,refl,refl),((refl,refl,refl,refl),((refl,refl,refl,refl),((refl,refl,refl,refl),
+  ((refl,refl,refl,refl),((refl,refl,refl,refl),((refl,refl,refl,refl),((refl,refl,refl,refl),
+  refl))))))))
+
+no-write : (v x w : Wire) → w 943 ≡ false → w 534 ≡ false → File v w →
+  On group (apply v x) w → (i : ℕ) → inside i inverters ≡ true → Site v w i
+no-write v x w low off f law i has =
+  let out = output v x w i has in
+  let same = stored v w low off f (index i) out.2 in
+  inverter i has v w
+    (sym (law i out.1) ∙ out.3 ∙ skipped (w 534) (x i) (invert v i) off ∙ ap not (sym same))
+
+pub ordinary : (v w : Wire) → Direct v w →
+  (i : ℕ) → inside i inverters ≡ false → (group i ≡ false → Site v w i) → Site v w i
+ordinary v w h i off outer =
+  let cases : (i ≡ 737) ⊎ (i ≡ 727) ⊎ (group i ≡ false) = grind_qf only off in
+  elim cases [
+    inl first ↦ subst (Site v w) (sym first) (λ _. h.0.0)
+  | inr (inl next) ↦ subst (Site v w) (sym next) (λ _. h.1.0)
+  | inr (inr away) ↦ outer away ]
+
+-- The premise at i is vacuous for the ten special sites. A surrounding
+-- calculation may still exempt any capture terminal from the other rows.
+pub rows : (v x w : Wire) → w 943 ≡ false → Guard w → On group (apply v x) w →
+  Inputs v w → (i : ℕ) → (group i ≡ false → Site v w i) → Site v (patch w) i
+rows v x w low gate law d i outer =
+  let h = direct v x w low law in
+  elim (either (w 534)) [
+    inl writing ↦ elim (either (buffer i)) [
+      inl here ↦ correct v w low gate writing i here
+    | inr away ↦ external v w i away (ordinary v w h i (grind_qf only away) outer) ]
+  | inr off ↦
+      let before : Site v w i = elim (either (inside i inverters)) [
+        inl here ↦ no-write v x w low off (file v w h d) law i here
+      | inr other ↦ ordinary v w h i other outer ] in
+      subst (λ y. Site v y i) (sym (passive w off)) before ]
+
+pub feedback : (v x w : Wire) → w 943 ≡ false → On group (apply v x) w → Inputs v w →
+  (i : ℕ) → (inside i cells || buffer i) ≡ true → Keeps v (patch w) i (switches i).3
+feedback v x w low law d i has =
+  elim (either (buffer i)) [
+    inl here ↦ blank v (patch w) i here
+  | inr away ↦ keepers v w i
+      (cells-kept v w low (direct v x w low law) d i (grind_qf only (has,away))) ]
+
+available : (i : ℕ) → (inside i cells || buffer i) ≡ true → pair i ≡ false
+available i has =
+  let all = lookup (λ j. pair j ≡ false) bank
+    (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,
+    (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,refl)))))))))))))))) i in
+  let reg = lookup (λ j. pair j ≡ false) cells
+    (refl,(refl,(refl,(refl,(refl,(refl,(refl,(refl,refl)))))))) i in
+  grind_qf only (has,all,reg)
+
+pub restore : (v w : Wire) → Dc v w → patch w ≡ w
+restore v w dc = original v w (λ i hit. dc i (available i (grind_qf only hit)))
+
+-- Existing simultaneous reads and writes are retained. No decoder
+-- assumption is used to recover an old computation.
+pub fixed : (v w : Wire) → w 943 ≡ false → Dc v w →
+  Keeps v w 737 (switches 737).3 → Keeps v w 727 (switches 727).3 →
+  On group (apply v w) w
+fixed v w low dc h0 h4 i has =
+  let f : File v w = λ j hit. dc j (available j (grind_qf only hit)) in
+  let one : apply v w w 737 ≡ w 737 =
+    retained 737 54 room0 deps0 direct0 v w low (dc 737 refl refl,h0) in
+  let two : apply v w w 727 ≡ w 727 =
+    retained 727 1405 room4 deps4 direct4 v w low (dc 727 refl refl,h4) in
+  let cases : (i ≡ 737) ⊎ (i ≡ 727) ⊎ (inside i inverters ≡ true) = grind_qf only has in
+  let P = λ (j : ℕ). apply v w w j ≡ w j in
+  elim cases [
+    inl first ↦ subst P (sym first) one
+  | inr (inl second) ↦ subst P (sym second) two
+  | inr (inr hit) ↦
+      let o = output v w w i hit in
+      o.3 ∙ elim (either (w 534)) [
+        inl writing ↦ taken (w 534) (w i) (invert v i) writing
+      | inr off ↦
+          let old = old-inverter i hit v w (dc i (available i (grind_qf only hit))) in
+          let cell = stored v w low off f (index i) o.2 in
+          skipped (w 534) (w i) (invert v i) off ∙ ap not (sym cell) ∙ sym old ] ]

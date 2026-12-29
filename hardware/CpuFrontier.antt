@@ -1,0 +1,122 @@
+-- Test a proposed prefix using a finite lookahead. Among consecutive
+-- falls, at least one can restart the circuit. If the guard is clear
+-- at the first fall, that fall can restart. Otherwise its successor
+-- has a guarded predecessor.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, not, leb, refl, inl, inr, ◌≡◌, ◌⊎◌, ◌+◌, ◌-◌, ◌<◌,
+  ◌≤◌, ◌&&◌, ◌||◌
+from std.Path use ap, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.ReadyClock use Locked
+from Rattle.dragster.crate.proofs.DataClock use Levels
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.crate.proofs.AluStage use Guard
+from Rattle.dragster.crate.proofs.CpuRestart use Fall, nearby, around, fall
+
+abbrev prefix : Wire → Wire
+prefix f zero = true
+prefix f (suc n) = prefix f n && f n
+
+entry : (f : Wire) (n i : ℕ) → prefix f n ≡ true → i < n → f i ≡ true
+entry f zero i h lt = absurd (omega only lt)
+entry f (suc n) i h lt =
+  let split : (i < n) ⊎ (i ≡ n) = omega only lt in
+  elim split [
+    inl before ↦ entry f n i (grind_qf only h) before
+  | inr here ↦ ap f here ∙ grind_qf only h ]
+
+build : (f : Wire) (n : ℕ) → ((i : ℕ) → i < n → f i ≡ true) → prefix f n ≡ true
+build f zero h = refl
+build f (suc n) h =
+  let prior = build f n (λ i lt. h i (omega only lt)) in
+  grind_qf only (prior,h n omega)
+
+shorter : (f : Wire) (n i : ℕ) → prefix f n ≡ true → i ≤ n → prefix f i ≡ true
+shorter f n i h le = build f i (λ j lt. entry f n j h (omega only (le,lt)))
+
+abbrev pub opened : Wire → Wire
+opened ok k = prefix ok (suc k)
+
+pub checked : (ok : Wire) (k i : ℕ) → opened ok k ≡ true → i ≤ k → ok i ≡ true
+checked ok k i h le = entry ok (suc k) i h (omega only le)
+
+pub prior : (ok : Wire) (k i : ℕ) → opened ok k ≡ true → i ≤ k → opened ok i ≡ true
+prior ok k i h le = shorter ok (suc k) (suc i) h (omega only le)
+
+pub accept : (ok : Wire) (k : ℕ) → ((i : ℕ) → i ≤ k → ok i ≡ true) → opened ok k ≡ true
+accept ok k h = build ok (suc k) (λ i lt. h i (omega only lt))
+
+abbrev guard : Wire → Bool
+guard w = not (w 943) || w 89 || w 539 || not (w 1156)
+
+abbrev pub switch : Pads → ℕ → Wire → Wire
+switch p t ok k =
+  leb (t + 48) k && p k 943 && not (p (k + 1) 943) &&
+  (not (guard (p k)) || guard (p (k - 6))) && not (opened ok (k + 12))
+
+abbrev stay : Pads → ℕ → Wire → Wire
+stay p t ok k = not (switch p t ok k)
+
+abbrev pub trust : Pads → ℕ → Wire → Wire
+trust p t ok = prefix (stay p t ok)
+
+pub before : (p : Pads) (t : ℕ) (ok : Wire) (n i : ℕ) →
+  trust p t ok n ≡ true → i ≤ n → trust p t ok i ≡ true
+before p t ok = shorter (stay p t ok)
+
+pub early : (p : Pads) (t : ℕ) (ok : Wire) (n : ℕ) → n ≤ t + 48 → trust p t ok n ≡ true
+early p t ok n le =
+  build (stay p t ok) n (λ i lt.
+    let no : leb (t + 48) i ≡ false = grind_qf only (le,lt) in
+    grind_qf only no)
+
+abbrev pub Stop : Pads → ℕ → Wire → ℕ → Type 0
+Stop p t ok k = (t + 48 ≤ k) × Fall p k ×
+  (Guard (p k) → Guard (p (k - 6))) × (opened ok (k + 12) ≡ false)
+
+pub stop : (p : Pads) (t : ℕ) (ok : Wire) (k : ℕ) →
+  trust p t ok (suc k) ≡ false → trust p t ok k ≡ true → Stop p t ok k
+stop p t ok k halt prior =
+  let hit : switch p t ok k ≡ true = grind_qf only (halt,prior) in
+  (grind_qf only hit,(grind_qf only hit,grind_qf only hit),
+   λ on. grind_qf only (hit,on),grind_qf only hit)
+
+pub all : (p : Pads) (t : ℕ) (ok : Wire) → ((i : ℕ) → ok i ≡ true) →
+  (n : ℕ) → trust p t ok n ≡ true
+all p t ok valid n =
+  build (stay p t ok) n (λ i _.
+    let full = accept ok (i + 12) (λ j _. valid j) in
+    grind_qf only full)
+
+pub extends : (p : Pads) (t : ℕ) (ok : Wire) (n k : ℕ) →
+  trust p t ok n ≡ true → k < n → t + 48 ≤ k → Fall p k →
+  (Guard (p k) → Guard (p (k - 6))) → opened ok (k + 12) ≡ true
+extends p t ok n k h lt late here back =
+  let stayed = entry (stay p t ok) n k h lt in
+  grind_qf only (stayed,late,here.0,here.1,back)
+
+pub covered : (b p : Pads) (t : ℕ) (ok : Wire) (n : ℕ) →
+  threshold b ≤ t + 1 → Locked b → Levels b p →
+  opened ok (t + 65) ≡ true → trust p t ok n ≡ true → opened ok n ≡ true
+covered b p t ok n le lock pins startup h =
+  let split : (n ≤ t + 65) ⊎ (t + 66 ≤ n) = omega in
+  elim split [
+    inl first ↦ prior ok (t + 65) n startup first
+  | inr late ↦
+      let choose = nearby b p (n - 12) lock pins (omega only (le,late)) in
+      let k = choose.0 in
+      let low : t + 48 ≤ k = omega only (choose.1,late) in
+      let high : k + 6 < n = omega only (choose.2,late) in
+      let check = extends p t ok n in
+      elim (either (guard (p k))) [
+        inl on ↦
+          let next = (around b p k lock pins (omega only (low,le)) choose.3).2 in
+          let old : Guard (p (k + 6 - 6)) = subst (λ j. Guard (p j)) omega on in
+          let full = check (k + 6) h high (omega only low) (fall p (k + 6) next) (λ _. old) in
+          prior ok (k + 6 + 12) n full (omega only choose.1)
+      | inr off ↦
+          let full = check k h (omega only high) low choose.3 (λ on. absurd (grind_qf only (off,on))) in
+          prior ok (k + 12) n full (omega only choose.1) ] ]

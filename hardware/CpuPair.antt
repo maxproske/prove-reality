@@ -1,0 +1,65 @@
+-- Combining two independently verified local solvers. The order
+-- certificate checks the selected list of current-sample inputs.
+from RattleGenerated.Prelude use ℕ, Bool, List, [], true, false, cond, inl, inr, not, ◌≡◌, ◌∷◌, ◌⊎◌, ◌||◌,
+  ◌&&◌, ◌≤◌
+from std.Path use ap, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use inside
+from Rattle.dragster.crate.proofs.CpuSchedule use Inputs, Local, lower, earlier
+
+abbrev pub union : Wire → Wire → Wire
+union a b i = a i || b i
+
+abbrev pub inputs : Wire → Inputs → Inputs → Inputs
+inputs a u v i = cond (a i) (u i) (v i)
+
+abbrev pub join : Wire → (Wire → Wire) → (Wire → Wire) → Wire → Wire
+join a f g w i = cond (a i) (f w i) (g w i)
+
+pub local : (a b : Wire) (u v : Inputs) (f g : Wire → Wire) →
+  Local a u f → Local b v g → Local (union a b) (inputs a u v) (join a f g)
+local a b u v f g left right w z i hit agree =
+  let split : (a i ≡ true) ⊎ (a i ≡ false) = grind_qf in
+  elim split [
+    inl first ↦
+      let eq : inputs a u v i ≡ u i = ap (λ bit. cond bit (u i) (v i)) first in
+      let rule = left w z i first (λ j has. agree j (ap (inside j) eq ∙ has)) in
+      grind_qf only (first,rule)
+  | inr second ↦
+      let eq : inputs a u v i ≡ v i = ap (λ bit. cond bit (u i) (v i)) second in
+      let rule = right w z i (grind_qf only (hit,second))
+        (λ j has. agree j (ap (inside j) eq ∙ has)) in
+      grind_qf only (second,rule) ]
+
+abbrev pub On : Wire → (Wire → Wire) → Wire → Type 0
+On a f w = (i : ℕ) → a i ≡ true → f w i ≡ w i
+
+pub first : (a b : Wire) (f g : Wire → Wire) (w : Wire) →
+  On (union a b) (join a f g) w → On a f w
+first a b f g w eq i has = grind_qf only (has,eq i)
+
+pub second : (a b : Wire) (f g : Wire → Wire) (w : Wire) →
+  ((i : ℕ) → b i ≡ true → a i ≡ false) →
+  On (union a b) (join a f g) w → On b g w
+second a b f g w disjoint eq i has = grind_qf only (has,disjoint i has,eq i)
+
+pub both : (a b : Wire) (f g : Wire → Wire) (w : Wire) →
+  On a f w → On b g w → On (union a b) (join a f g) w
+both a b f g w left right i has = grind_qf only (has,left i,right i)
+
+abbrev pub separate : Wire → List ℕ → Bool
+separate a [] = true
+separate a (i ∷ js) = not (a i) && separate a js
+
+pub apart : (a : Wire) (xs : List ℕ) → separate a xs ≡ true →
+  (i : ℕ) → inside i xs ≡ true → a i ≡ false
+apart a [] ok i has = grind_qf only has
+apart a (j ∷ xs) ok i has =
+  let more = apart a xs (grind_qf only ok) i in
+  grind_qf only (has,ok,more)
+
+pub outside : (xs : List ℕ) (n : ℕ) → earlier (λ i. i) n xs ≡ true →
+  (i : ℕ) → n ≤ i → inside i xs ≡ false
+outside xs n ok i ge =
+  let less = lower (λ j. j) n xs i ok in
+  grind_qf only (less,ge)

@@ -44,6 +44,34 @@ modules+=(ReceiverRange ReceiverTrim RaceResult Broadcast)
 modules+=(CableNoise)
 modules+=(CableReferences)
 modules+=(ReadStall)
+modules+=(AluBuild AluCheck AluCold AluControl AluDecode AluFree)
+modules+=(AluLaunch AluMount AluRoute AluRows AluRunning AluScope)
+modules+=(AluStage CpuAStores CpuAccumulator CpuAfter CpuAuto CpuBias)
+modules+=(CpuBits CpuBoard CpuBoot CpuBound CpuBuffers CpuCandidate)
+modules+=(CpuCase CpuClosure CpuColdHigh CpuColdLow CpuCommands CpuDecimal)
+modules+=(CpuDecimalGate CpuDecimalStart CpuDecision CpuDrive CpuDynamic CpuExtend)
+modules+=(CpuFinishLow CpuFinite CpuFlood CpuFollow CpuFrontier CpuGrant)
+modules+=(CpuHarness CpuHigh CpuHighEdge CpuHighPlain CpuHighStart CpuHighWindow)
+modules+=(CpuHints CpuHorizon CpuIndices CpuInduction CpuInputs CpuKeeperTest)
+modules+=(CpuLane CpuLatePrefix CpuLow CpuLowCore CpuLowPlain CpuLowPlan)
+modules+=(CpuLowStart CpuMask CpuMaskCore CpuMonotone CpuMounted CpuNeutral)
+modules+=(CpuOriginal CpuOrigins CpuOutside CpuOverlap CpuPadControls CpuPadPhase)
+modules+=(CpuPadRun CpuPadSettle CpuPadSource CpuPadStart CpuPadVideo CpuPair)
+modules+=(CpuParts CpuPilot CpuPlates CpuPout CpuPoutAlign CpuPoutClear)
+modules+=(CpuPoutClock CpuPoutCycle CpuPoutGate CpuPoutHigh CpuPoutIR CpuPoutOrigin)
+modules+=(CpuPoutRun CpuPoutSeed CpuPoutStart CpuPoutTiming CpuPreHigh CpuPreLow)
+modules+=(CpuPredicted CpuPrefix CpuPrime CpuProbe CpuProgress CpuRank)
+modules+=(CpuReadyRead CpuRecovery CpuRequest CpuResetLine CpuResolve CpuRestart)
+modules+=(CpuRise CpuSafety CpuSchedule CpuSeparated CpuSheet CpuSlice)
+modules+=(CpuStatic CpuStream CpuStroke CpuSupply CpuTick CpuTransfer)
+modules+=(CpuTrialLaw CpuTrialPrefix CpuTrusted CpuUnmask CpuWarmHigh CpuWarmLow)
+modules+=(CpuWindow DataBoundary DataClock DataFeed DataGate DataInput)
+modules+=(DataLive DataOrder DataPins DataRows DataSocket FinishLaw)
+modules+=(HighCold HighWarm IdbDriver IdbEdge IdbGate IdbLow)
+modules+=(IdbMachine IdbRun IdbSeed IdbStages IdbTiming IdbTransfer)
+modules+=(LowProbe LowQuiet ReadyClock ReadyFirst ReadySampler RunFlags)
+modules+=(RunQuiet RunShort RunStatus TiaDelay TiaFeed TiaPhase)
+modules+=(TiaPins TiaVisible)
 
 for module in "${modules[@]}"; do
     if [[ -e proofs/$module.antt ]] || grep -qx "pub mod $module" proofs/Lib.antt; then
@@ -62,6 +90,18 @@ uv run --no-project python tools/cpu-ready.py "$1" >"$temp/Ready.antt"
 uv run --no-project python tools/make-union.py "$temp"
 uv run --no-project python tools/cpu-cells.py "$1" --output "$temp" \
     --network "$temp/net.txt" --bne hardware/engine/bne.json hardware/engine/delta.json
+uv run --no-project python -B tools/cpu-high.py "$temp/net.txt" >"$temp/CpuHigh.antt"
+uv run --no-project python -B tools/cpu-low.py "$temp/net.txt" >"$temp/CpuLow.antt"
+uv run --no-project python -B tools/cpu-indices.py "$temp/net.txt" >"$temp/CpuIndices.antt"
+uv run --no-project python -B tools/cpu-phase.py "$temp/net.txt" cold >"$temp/HighCold.antt"
+uv run --no-project python -B tools/cpu-phase.py "$temp/net.txt" warm >"$temp/HighWarm.antt"
+uv run --no-project python -B tools/cpu-start.py "$temp/net.txt" probe >"$temp/LowProbe.antt"
+uv run --no-project python -B tools/cpu-start.py "$temp/net.txt" quiet >"$temp/LowQuiet.antt"
+uv run --no-project python -B tools/cpu-mask.py "$temp/net.txt" >"$temp/CpuMask.antt"
+uv run --no-project python -B tools/cpu-running.py "$temp/net.txt" short >"$temp/RunShort.antt"
+uv run --no-project python -B tools/cpu-running.py "$temp/net.txt" quiet >"$temp/RunQuiet.antt"
+uv run --no-project python -B tools/cpu-running.py "$temp/net.txt" status >"$temp/RunStatus.antt"
+uv run --no-project python -B tools/cpu-running.py "$temp/net.txt" flags >"$temp/RunFlags.antt"
 uv run --no-project python tools/tia-timing.py "$2" >"$temp/Tia.antt"
 uv run --no-project python tools/graphics.py "$2" >"$temp/Graphics.antt"
 uv run --no-project python tools/terminals.py "$2" >"$temp/TiaNetwork.antt"

@@ -1,0 +1,181 @@
+-- Each register lane has an X and a Y storage bit on a common bus.
+-- Its feedback gates only add ground routes. Other controls are
+-- arbitrary, including simultaneous read and write enables.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, [], ◌∷◌, true, false, not, eqb, cond, refl, ◌≡◌,
+  ◌&&◌, ◌||◌, ◌⊎◌, inl, inr
+from std.Path use ap, fun_ext, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use inside, escape, leak, Keeps
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.CpuSheet use bounded as finite
+from Rattle.dragster.crate.proofs.CpuResolve use sound, retract
+from Rattle.dragster.crate.proofs.CpuMonotone use Adds, pick, decrease, saved
+from Rattle.dragster.crate.proofs.CpuBits use Bits, Below, Increasing, solve, fixed, same
+from Rattle.dragster.crate.proofs.CpuHints use Site, Reduced
+from Rattle.dragster.crate.proofs.OverflowGate use Every, lookup
+
+-- Storage gate, inverted output, buffer, common bus and store enable.
+abbrev pub Cell : Type 0
+Cell = ℕ × ℕ × ℕ × ℕ × ℕ
+
+-- The two cells, a closed support of reachable terminals, and the
+-- external gates that can affect their channels or keeper tests.
+abbrev pub Lane : Type 0
+Lane = Cell × Cell × List ℕ × List ℕ
+
+abbrev pub prior : Bool → Wire → Wire → Wire
+prior hold v w i = cond hold (v i) (w i)
+
+abbrev pub controls : Lane → Wire → Wire
+controls l w j = inside j l.3 && w j
+
+abbrev pub feed : Lane → Wire → Bits → Wire
+feed l c b j =
+  cond (eqb j l.0.1) (not b.0) (cond (eqb j l.1.1) (not b.1) (c j))
+
+abbrev equal : Bool → Bool → Bool
+equal a b = cond a b (not b)
+
+abbrev pub mark : Cell → Wire → Wire → Bool
+mark d v c =
+  equal (v d.0) (v d.2) && equal (not (v d.0)) (v d.1) &&
+  (not (c d.4) || not (escape c [ d.0 ] (switches d.3).0))
+
+abbrev fresh : Cell → Bool → Wire → Wire → Wire → Bool
+fresh d hold v x c = cond (hold && mark d v c) (v d.0) (x d.0)
+
+abbrev raw : Lane → Wire → Bits
+raw l x = (x l.0.0,x l.1.0)
+
+abbrev response : Lane → Bool → Wire → Wire → Wire → Bits → Bits
+response l hold v x c b =
+  let u = feed l c b in
+  (pick hold v u l.0.0 (fresh l.0 hold v x c),
+   pick hold v u l.1.0 (fresh l.1 hold v x c))
+
+abbrev pub result : Lane → Bool → Wire → Wire → Wire → Bits
+result l hold v x w = solve (response l hold v x (controls l w)) (raw l x)
+
+pub independent : (l : Lane) (hold : Bool) (v x w z : Wire) →
+  ((j : ℕ) → inside j l.3 ≡ true → w j ≡ z j) →
+  result l hold v x w ≡ result l hold v x z
+independent l hold v x w z h =
+  let eq : controls l w ≡ controls l z = fun_ext (λ j. grind_qf only (h j)) in
+  ap (λ c. solve (response l hold v x c) (raw l x)) eq
+
+abbrev pub Tracks : Lane → Wire → Bits → Type 0
+Tracks l w b = (w l.0.1 ≡ not b.0) × (w l.1.1 ≡ not b.1)
+
+abbrev pub Network : Lane → Type 0
+Network l =
+  ((w : Wire) (a b : Bits) → Below a b →
+    Adds l.2 (feed l (controls l w) b) (feed l (controls l w) a)) ×
+  ((w : Wire) (a : Bits) → w 943 ≡ false → Tracks l w a →
+    let g = feed l (controls l w) a in Adds l.2 g w × Adds l.2 w g)
+
+abbrev pub Dark : ℕ → Type 0
+Dark i = (eqb 558 i ≡ false) × ((switches i).1 ≡ false)
+
+abbrev pub Contact : Lane → Cell → Type 0
+Contact l d =
+  (inside d.0 l.2 ≡ true) × Every Dark [ d.0,d.3 ] ×
+  ((v w : Wire) → w 943 ≡ false → mark d v (controls l w) ≡ true →
+    (leak switches w [ d.0 ] [ d.0 ] ≡ false) ⊎
+    (leak switches w [ d.0,d.3 ] [ d.0,d.3 ] ≡ false)) ×
+  ((v w : Wire) → w 943 ≡ false →
+    (mark d v (controls l w) ≡ true → w d.0 ≡ v d.0) →
+    Keeps v w d.0 (switches d.0).3) ×
+  ((v w : Wire) → w 943 ≡ false → Reduced v w d.0 →
+    mark d v (controls l w) ≡ true → w d.0 ≡ v d.0) ×
+  ((v w : Wire) → w d.1 ≡ not (w d.0) → Site v w d.1) ×
+  ((v w : Wire) → Reduced v w d.1 → w d.1 ≡ not (w d.0))
+
+abbrev pub Valid : Lane → Type 0
+Valid l = Network l × Contact l l.0 × Contact l l.1
+
+increasing : (l : Lane) → Valid l → (hold : Bool) (v x w : Wire) →
+  Increasing (response l hold v x (controls l w))
+increasing l h hold v x w a b le =
+  let c = controls l w in
+  let up = decrease l.2 (feed l c b) (feed l c a) in
+  let clos = h.0.0 w a b le in
+  (up l.0.0 clos h.1.0 hold v (fresh l.0 hold v x c),
+   up l.1.0 clos h.2.0 hold v (fresh l.1 hold v x c))
+
+same-bit : (a b : Bool) → (a ≡ true → b ≡ true) → (b ≡ true → a ≡ true) → a ≡ b
+same-bit a b x y = grind_qf only (x,y)
+
+actual : (l : Lane) → Valid l → (w : Wire) (a : Bits) → w 943 ≡ false → Tracks l w a →
+  (d : Cell) → Contact l d → (hold : Bool) (v : Wire) (x : Bool) →
+  pick hold v (feed l (controls l w) a) d.0 x ≡ pick hold v w d.0 x
+actual l h w a off track d k hold v x =
+  let eq = h.0.1 w a off track in let g = feed l (controls l w) a in
+  same-bit (pick hold v g d.0 x) (pick hold v w d.0 x)
+    (decrease l.2 w g d.0 eq.1 k.0 hold v x)
+    (decrease l.2 g w d.0 eq.0 k.0 hold v x)
+
+head : (i : ℕ) (xs : List ℕ) → inside i (i ∷ xs) ≡ true
+head i xs = grind_qf
+
+keep : (l : Lane) (d : Cell) → Contact l d → (hold : Bool) (v x w : Wire) → w 943 ≡ false →
+  w d.0 ≡ pick hold v w d.0 (fresh d hold v x (controls l w)) →
+  Site (prior hold v w) w d.0
+keep l d h false v x w off eq =
+  (sound switches 1725 false v w d.0 (fresh d false v x (controls l w)) finite eq,
+   h.3 w w off (λ _. refl))
+keep l d h true v x w off eq =
+  let start = fresh d true v x (controls l w) in
+  let held : mark d v (controls l w) ≡ true → w d.0 ≡ v d.0 = λ old.
+    let init : start ≡ v d.0 = grind_qf only old in
+    let m : pick true v w d.0 (v d.0) ≡ v d.0 =
+      elim (h.2 v w off old) [
+        inl single ↦ saved [ d.0 ] v w d.0 (head d.0 []) single
+          (lookup Dark [ d.0 ] (h.1.0,refl))
+      | inr pair ↦ saved [ d.0,d.3 ] v w d.0 (head d.0 [ d.3 ]) pair
+          (lookup Dark [ d.0,d.3 ] h.1) ] in
+    eq ∙ ap (pick true v w d.0) init ∙ m in
+  (sound switches 1725 true v w d.0 start finite eq,h.3 v w off held)
+
+abbrev pub Law : Lane → Bool → Wire → Wire → Type 0
+Law l hold v w =
+  let u = prior hold v w in
+  Site u w l.0.0 × Site u w l.1.0 × Site u w l.0.1 × Site u w l.1.1
+
+pub accept : (l : Lane) → Valid l → (hold : Bool) (v x w : Wire) →
+  w 943 ≡ false → let b = result l hold v x w in
+  w l.0.0 ≡ b.0 → w l.1.0 ≡ b.1 → Tracks l w b → Law l hold v w
+accept l h hold v x w off ex ey track =
+  let c = controls l w in let a = result l hold v x w in
+  let eq = fixed (response l hold v x c) (raw l x) (increasing l h hold v x w) in
+  let from = actual l h w a off track in
+  let by = λ (d : Cell). fresh d hold v x c in
+  let u = prior hold v w in
+  (keep l l.0 h.1 hold v x w off
+      (ex ∙ sym (ap (λ p. p.0) eq) ∙ from l.0 h.1 hold v (by l.0)),
+   keep l l.1 h.2 hold v x w off
+      (ey ∙ sym (ap (λ p. p.1) eq) ∙ from l.1 h.2 hold v (by l.1)),
+   h.1.5 u w (track.0 ∙ ap not (sym ex)),h.2.5 u w (track.1 ∙ ap not (sym ey)))
+
+exact : (l : Lane) (d : Cell) → Contact l d → (hold : Bool) (v w : Wire) →
+  w 943 ≡ false → Reduced (prior hold v w) w d.0 →
+  pick hold v w d.0 (fresh d hold v w (controls l w)) ≡ w d.0
+exact l d h false v w off law = sym (retract switches 1725 false v w d.0 finite law.0)
+exact l d h true v w off law =
+  let same : fresh d true v w (controls l w) ≡ w d.0 = grind_qf only (h.4 v w off law) in
+  ap (pick true v w d.0) same ∙ sym (retract switches 1725 true v w d.0 finite law.0)
+
+pub original : (l : Lane) → Valid l → (hold : Bool) (v w : Wire) → w 943 ≡ false →
+  let u = prior hold v w in
+  Reduced u w l.0.0 → Reduced u w l.1.0 → Reduced u w l.0.1 → Reduced u w l.1.1 →
+  let b = result l hold v w w in
+  (b.0 ≡ w l.0.0) × (b.1 ≡ w l.1.0) × (not b.0 ≡ w l.0.1) × (not b.1 ≡ w l.1.1)
+original l h hold v w off x y ix iy =
+  let u = prior hold v w in let c = controls l w in
+  let ok : Tracks l w (raw l w) = (h.1.6 u w ix,h.2.6 u w iy) in
+  let from = actual l h w (raw l w) off ok in
+  let first = from l.0 h.1 hold v (fresh l.0 hold v w c) ∙ exact l l.0 h.1 hold v w off x in
+  let second = from l.1 h.2 hold v (fresh l.1 hold v w c) ∙ exact l l.1 h.2 hold v w off y in
+  let eq = same (response l hold v w c) (raw l w) first second in
+  let a = ap (λ p. p.0) eq in let b = ap (λ p. p.1) eq in
+  (a,b,ap not a ∙ sym ok.0,ap not b ∙ sym ok.1)

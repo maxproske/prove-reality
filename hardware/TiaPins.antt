@@ -1,0 +1,293 @@
+-- The forward and reverse CPU contact laws use the same PHI2 return.
+-- Off a falling edge RDY is the caller's original spare bit.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, false, cond, eqb, leb, ltb, not, refl, inl, inr,
+  ◌≡◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌⊎◌, ◌&&◌, ◌||◌
+from std.Path use ap, sym, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.TiaBoard use television, signals, prior as original
+from Rattle.dragster.crate.proofs.TiaHistory use circuit
+from Rattle.dragster.crate.proofs.TiaPhase use return
+from Rattle.dragster.crate.proofs.TiaDelay use Earlier
+from Rattle.dragster.crate.proofs.TiaFeed use past, clock, following, stall, fire, ready, inputs
+from Rattle.dragster.crate.proofs.BoardInput use cpu, literal
+from Rattle.dragster.crate.proofs.BoardEdge use strobe, falling, put, idempotent
+from Rattle.dragster.crate.proofs.BoardSocket use Board, positive
+from Rattle.dragster.crate.proofs.OscillatorLimit use active
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.InputStep use sampled, preserve
+from Rattle.dragster.crate.proofs.InputPower use power
+from Rattle.dragster.crate.proofs.KeeperAcquire use Acquisition, recover
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.CpuConduction use Chip as Cpu, live
+from Rattle.dragster.crate.proofs.CpuSilicon use switches as raw
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.Ready use clocks
+from Rattle.dragster.crate.proofs.CpuRead use phi2-pad
+
+pub next : (b p q : Pads) (i : ℕ) → Earlier p q i →
+  q i 421 ≡ clock b p i → following b p i ≡ clock b q (i + 1)
+next b p q i h now =
+  ((inputs b p q i h).1 now).0 ∙ sym (inputs b q q (i + 1) (λ _ _. refl)).0
+
+pub edge : (b p q : Pads) (i : ℕ) → Earlier p q i →
+  q i 421 ≡ clock b p i → q (i + 1) 421 ≡ clock b q (i + 1) → fire b p i ≡ strobe q i
+edge b p q i h now end =
+  ((inputs b p q i h).1 now).2 (end ∙ sym (next b p q i h now))
+
+applied : (test bit spare actual : Bool) → actual ≡ cond test bit spare →
+  cond test bit actual ≡ actual
+applied true bit spare actual eq = sym eq
+applied false bit spare actual eq = refl
+
+pub contacts : (b p q : Pads) (r i : ℕ) (spare : Bool) → Earlier p q i →
+  q i 1171 ≡ clock b p i → q i 421 ≡ q i 1171 → q (i + 1) 421 ≡ clock b q (i + 1) →
+  q i 89 ≡ ready b p i spare →
+  let c = cpu (television b q) q r in
+  (c i 1171 ≡ q i 1171) × (c i 89 ≡ q i 89) × (fire b p i ≡ strobe q i)
+contacts b p q r i spare h drive ret end sample =
+  let now = ret ∙ drive in
+  let on = edge b p q i h now end in
+  let law = inputs b p q i h in
+  let bit = (law.1 now).1 in
+  let eq : q i 89 ≡ cond (strobe q i) (television b q i 769) spare =
+    sample ∙ (λ t. cond (on t) (bit t) spare) in
+  (sym (drive ∙ law.0),applied (strobe q i) (television b q i 769) spare (q i 89) eq,on)
+
+-- Input capture changes the data latch and its cone. Both clock
+-- contacts and ground agree at every index, including zero.
+pub returned : (q : Pads) (r : ℕ) → Acquisition q r →
+  (i : ℕ) → q i 558 ≡ false → q i 421 ≡ q i 1171
+returned q r acquisition i ground =
+  let p = sampled q r in let keep = (preserve q r).0 i in
+  let chip = (active p r (power q r (recover q r acquisition)) i).0 in
+  sym (keep 421 refl) ∙ return (p i) (p i) chip (keep 558 refl ∙ ground) ∙ keep 1171 refl
+
+pub prior : (rom : List ℕ) (b q : Pads) (delay : ℕ) →
+  let r = threshold b + delay in Board rom b q r → Chip b → Acquisition q r →
+  (p : Pads) (i : ℕ) → Earlier p q i →
+  (clock b p i ≡ q i 1171) × (clock b p i ≡ q i 421) ×
+  (following b p i ≡ q (i + 1) 421) × (fire b p i ≡ strobe q i) ×
+  (stall b p i ≡ b i 769) × (ready b p i (q i 89) ≡ q i 89)
+prior rom b q delay board law acquisition p i earlier =
+  let equal = (original rom b q delay board law acquisition).0 in
+  let driven = λ (j : ℕ). board.1 j 3 in
+  let pad : (j : ℕ) → q j 421 ≡ b j 1123 = λ j.
+    returned q (threshold b + delay) acquisition j
+      (board.1 j 0 ∙ (law j 2229).0) ∙ driven j in
+  let wires = inputs b p q i earlier in
+  let ph = wires.0 ∙ ap (λ t. t i 1123) equal in
+  let now = ph ∙ sym (pad i) in
+  let other = wires.1 (sym now) in
+  let end = other.0 ∙ ap (λ t. t (i + 1) 1123) equal ∙ sym (pad (i + 1)) in
+  let on = other.2 (sym end) in
+  let level = other.1 ∙ ap (λ t. t i 769) equal in
+  let read : ready b p i (q i 89) ≡ q i 89 = elim (either (fire b p i)) [
+    inl hit ↦ taken (fire b p i) (stall b p i) (q i 89) hit ∙ level ∙
+      sym (board.1 i 4 (falling q i (sym on ∙ hit)))
+  | inr off ↦ skipped (fire b p i) (stall b p i) (q i 89) off ] in
+  (ph ∙ sym (driven i),now,end,on,level,read)
+
+-- Supply only the seven CPU contacts on this side of the board.
+-- The data pads, internal nodes, and free levels keep their sources.
+abbrev pub Same : Wire → Wire → Type 0
+Same u v =
+  (u 558 ≡ v 558) × (u 1171 ≡ v 1171) × (u 89 ≡ v 89) × (u 103 ≡ v 103) ×
+  (u 1297 ≡ v 1297) × (u 1672 ≡ v 1672) × (u 159 ≡ v 159)
+
+pub same : (u v : Wire) → ((j : ℕ) → live (switches j).0 ≡ false → v j ≡ u j) → Same u v
+same u v h =
+  (sym (h 558 refl),sym (h 1171 refl),sym (h 89 refl),sym (h 103 refl),
+   sym (h 1297 refl),sym (h 1672 refl),sym (h 159 refl))
+
+abbrev level : Pads → ℕ → ℕ → Bool
+level p r i = cond (eqb i 0) (p i 159) (leb r i)
+
+abbrev enabled : Pads → ℕ → ℕ → Bool
+enabled p r i = not (eqb i 0) && level p r i && (level p r (i - 1) || not (p i 943))
+
+abbrev first : Pads → ℕ → ℕ
+first p r = cond (enabled p r r) r (r + 1)
+
+abbrev opened : Pads → Pads → ℕ → ℕ → Bool
+opened b p r i =
+  not (eqb i 0) && leb r i && (level (past p i) r (i - 1) || not (clock b p i))
+
+abbrev save : Pads → ℕ → ℕ → Bool → Bool → Bool
+save u r i on spare =
+  let j = first u r in cond (on && ltb j i) (u j 1672) spare
+
+abbrev fill : Wire → Bool → Bool → Bool → Bool → Bool → Bool → Bool → Wire
+fill x res gnd phi wait irq nmi so =
+  let a = put x 159 res in
+  let b = put a 558 gnd in
+  let c = put b 1171 phi in
+  let d = put c 89 wait in
+  let e = put d 103 irq in
+  let f = put e 1297 nmi in
+  put f 1672 so
+
+abbrev pub feed : Pads → Pads → ℕ → ℕ → Wire → Wire
+feed b p r i x =
+  let on = opened b p r i in
+  fill x (cond (eqb i 0) (x 159) (leb r i)) false (clock b p i) (ready b p i (x 89))
+    (cond on true (x 103)) (cond on true (x 1297)) (save (past p i) r i on (x 1672))
+
+pub reset : (b p : Pads) (r k : ℕ) (x : Wire) → 0 < k → feed b p r k x 159 ≡ leb r k
+reset b p r k x pos = skipped (eqb k 0) (x 159) (leb r k) (grind_qf only pos)
+
+early : (b p : Pads) (r i : ℕ) (x : Wire) → i < r →
+  feed b p r i x ≡
+  fill x (cond (eqb i 0) (x 159) false) false (clock b p i) (ready b p i (x 89))
+    (x 103) (x 1297) (x 1672)
+early b p r i x lt =
+  let lo : leb r i ≡ false = grind_qf only lt in
+  let off : opened b p r i ≡ false = grind_qf only lo in
+  λ t. fill x (cond (eqb i 0) (x 159) (lo t)) false (clock b p i) (ready b p i (x 89))
+    (cond (off t) true (x 103)) (cond (off t) true (x 1297))
+    (save (past p i) r i (off t) (x 1672))
+
+pub waiting : (b p : Pads) (r s k : ℕ) (x : Wire) → k < r → k < s →
+  feed b p r k x ≡ feed b p s k x
+waiting b p r s k x lr ls = early b p r k x lr ∙ sym (early b p s k x ls)
+
+pub untouched : (b p : Pads) (r k : ℕ) (x : Wire) (j : ℕ) →
+  (eqb j 159 || eqb j 558 || eqb j 1171 || eqb j 89 ||
+   eqb j 103 || eqb j 1297 || eqb j 1672) ≡ false → feed b p r k x j ≡ x j
+untouched b p r k x j clear = grind_qf only clear
+
+prefix : (p q : Pads) (i : ℕ) → Earlier p q i → Earlier (past p i) q i
+prefix p q i h j lt =
+  fun_ext (λ n. taken (ltb j i) (p j n) false (grind_qf only lt)) ∙ h j lt
+
+gate : (b p q : Pads) (r i : ℕ) → Earlier p q i → q i 943 ≡ clock b p i →
+  opened b p r i ≡ enabled q r i
+gate b p q r i h tick =
+  let cases : (i ≡ 0) ⊎ (0 < i) = omega in
+  elim cases [
+    inl zero ↦ grind_qf only zero
+  | inr pos ↦
+      let old = prefix p q i h (i - 1) (omega only pos) in
+      let eq = ap (λ w. w 159) old in
+      grind_qf only (eq,pos,tick) ]
+
+earliest : (u q : Pads) (r i : ℕ) → Earlier u q i → r < i → first u r ≡ first q r
+earliest u q r i h lt =
+  let init = h r lt in let prev = h (r - 1) (omega only lt) in
+  let phase = ap (λ w. w 943) init in
+  let now = ap (λ w. w 159) init in let old = ap (λ w. w 159) prev in
+  let on : enabled u r r ≡ enabled q r r = grind_qf only (phase,now,old) in
+  ap (λ a. cond a r (r + 1)) on
+
+retained : (u q : Pads) (r i : ℕ) → Earlier u q i →
+  let bit = q i 1672 in let on = enabled q r i in
+  save u r i on bit ≡ cond on (q (first q r) 1672) bit
+retained u q r i h =
+  let bit = q i 1672 in let on = enabled q r i in
+  let j = first u r in let k = first q r in
+  elim (either on) [
+    inr off ↦
+      skipped (on && ltb j i) (u j 1672) bit (grind_qf only off) ∙
+        sym (skipped on (q k 1672) bit off)
+  | inl hit ↦
+      let bound : r ≤ i = grind only hit in
+      let first-at : i ≤ r → k ≡ i = λ hi.
+        let eq : r ≡ i = omega only (bound,hi) in
+        taken (enabled q r r) r (r + 1) (ap (enabled q r) eq ∙ hit) ∙ eq in
+      let picked : (j < i) ⊎ (i ≤ j) = omega in
+      let stored : save u r i on bit ≡ q k 1672 = elim picked [
+        inl lt ↦
+          let early : r < i = grind only lt in
+          taken (on && ltb j i) (u j 1672) bit (grind_qf only (hit,lt)) ∙
+          ap (λ w. w 1672) (h j lt) ∙ ap (λ n. q n 1672) (earliest u q r i h early)
+      | inr hi ↦
+          let split : (r < i) ⊎ (i ≤ r) = omega in
+          let eq : k ≡ i = elim split [
+            inl lt ↦
+              let agree = earliest u q r i h lt in
+              grind only (hi,lt,agree)
+          | inr le ↦ first-at le ] in
+          skipped (on && ltb j i) (u j 1672) bit (grind_qf only hi) ∙ sym (ap (λ n. q n 1672) eq) ] in
+      stored ∙ sym (taken on (q k 1672) bit hit) ]
+
+-- All output choices have now been reduced to the same contacts
+-- used by BoardInput. Supply pins and the returned two clock phases
+-- are consequences of the respective local chip equations.
+pub actual : (b p q : Pads) (r i : ℕ) → Earlier p q i →
+  q i 943 ≡ clock b p i → q i 421 ≡ clock b p i → q (i + 1) 421 ≡ clock b q (i + 1) →
+  feed b p r i (q i) ≡ cpu (television b q) q r i
+actual b p q r i h tick now end =
+  let tv = television b q in let v = q i in
+  let law = (circuit (signals b q) 30).0 i in
+  let gnd = sym (law 2229).0 in let high = sym (law 1756).0 in
+  let pins = inputs b p q i h in
+  let falling = edge b p q i h now end in let level = (pins.1 now).1 in
+  let on = gate b p q r i h tick in
+  let so = ap (λ a. save (past p i) r i a (v 1672)) on ∙
+             retained (past p i) q r i (prefix p q i h) in
+  λ t. fill v (cond (eqb i 0) (v 159) (leb r i)) (gnd t) (pins.0 t)
+    (cond (falling t) (level t) (v 89))
+    (cond (on t) (high t) (v 103)) (cond (on t) (high t) (v 1297)) (so t)
+
+repeat : (b p : Pads) (r i : ℕ) (x v : Wire) → Same (feed b p r i x) v →
+  feed b p r i v ≡ v
+repeat b p r i x v h =
+  let on = opened b p r i in
+  let j = first (past p i) r in
+  let keep = λ (w : Wire) (n : ℕ) (bit : Bool). idempotent w v n bit in
+  let res = cond (eqb i 0) (v 159) (leb r i) in
+  let a = put v 159 res in
+  let aa = keep v 159 res refl (grind_qf only h.6) in
+  let g = put a 558 false in
+  let gg = keep a 558 false aa h.0 in
+  let c = put g 1171 (clock b p i) in
+  let cc = keep g 1171 (clock b p i) gg h.1 in
+  let t = put c 89 (ready b p i (v 89)) in
+  let tt = keep c 89 (ready b p i (v 89)) cc
+    (applied (fire b p i) (stall b p i) (x 89) (v 89) (sym h.2)) in
+  let z = put t 103 (cond on true (v 103)) in
+  let zz = keep t 103 (cond on true (v 103)) tt (applied on true (x 103) (v 103) (sym h.3)) in
+  let y = put z 1297 (cond on true (v 1297)) in
+  let yy = keep z 1297 (cond on true (v 1297)) zz (applied on true (x 1297) (v 1297) (sym h.4)) in
+  keep y 1672 (save (past p i) r i on (v 1672)) yy
+    (applied (on && ltb j i) (past p i j 1672) (x 1672) (v 1672) (sym h.5))
+
+pub phase : (v : Wire) → Cpu raw v v → v 558 ≡ false → v 943 ≡ v 1171
+phase v law lo =
+  let h = phi2-pad v v law lo in (clocks v h.0 h.1).1
+
+pub connected : (b q : Pads) (r : ℕ) → 0 < r →
+  ((i : ℕ) → Cpu raw (q i) (q i)) →
+  ((i : ℕ) → (p : Pads) × (x : Wire) × Earlier p q i × Same (feed b p r i x) (q i)) →
+  cpu (television b q) q r ≡ q
+connected b q r pos chip source =
+  let low : (i : ℕ) → q i 558 ≡ false = λ i. sym (source i).3.0 in
+  let back : (i : ℕ) → q i 421 ≡ q i 1171 =
+    λ i. return (q i) (q i) (chip i) (low i) in
+  let end : (i : ℕ) → q i 421 ≡ clock b q i = λ i.
+    let s = source i in
+    back i ∙ sym s.3.1 ∙ (inputs b s.0 q i s.2).0 ∙ sym (inputs b q q i (λ _ _. refl)).0 in
+  fun_ext (λ i.
+    let s = source i in
+    let tick = phase (q i) (chip i) (low i) ∙ sym s.3.1 in
+    let now = back i ∙ sym s.3.1 in
+    sym (actual b s.0 q r i s.2 tick now (end (i + 1))) ∙
+      repeat b s.0 r i s.1 (q i) s.3)
+
+pub fixed : (rom : List ℕ) (b q : Pads) (delay : ℕ) →
+  let r = threshold b + delay in Board rom b q r → Chip b → Acquisition q r →
+  (p : Pads) (i : ℕ) → Earlier p q i → feed b p r i (q i) ≡ q i
+fixed rom b q delay board law acquisition p i h =
+  let r = threshold b + delay in let u = sampled q r in
+  let keep = (preserve q r).0 i in
+  let chip = (active u r (power q r (recover q r acquisition)) i).0 in
+  let low = keep 558 refl ∙ board.1 i 0 ∙ (law i 2229).0 in
+  let bit = sym (keep 943 refl) ∙ phase (u i) chip low ∙ keep 1171 refl in
+  let ok = prior rom b q delay board law acquisition in
+  let now = ok p i h in let end = (ok q (i + 1) (λ _ _. refl)).1 in
+  let tv = (original rom b q delay board law acquisition).0 in
+  actual b p q r i h (bit ∙ sym now.0) (sym now.1) (sym end) ∙
+    ap (λ t. cpu t q r i) tv ∙
+    ap (λ t. t i) (literal b q r (positive b delay) board.1 board.2)

@@ -1,0 +1,70 @@
+-- Compute both complete chips from unrestricted sources. The inverse
+-- fixes every solution of the joint laws, including internal nodes,
+-- delay, peripherals, stalls and the two possible release orders.
+from RattleGenerated.Prelude use
+  ℕ, List, not, ◌≡◌, ◌+◌, ◌≤◌, ◌&&◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Pick use taken
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.TiaBoard use
+  television as signal, processor as device, mounted as connected, controllers as inputs
+from Rattle.dragster.crate.proofs.BoardSocket use Board
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.KeeperAcquire use Acquisition
+from Rattle.dragster.crate.proofs.ReleaseClock use effective
+from Rattle.dragster.crate.proofs.DataSocket use run
+from Rattle.dragster.crate.proofs.DataLive use project
+from Rattle.dragster.crate.proofs.CpuSupply use reset, connect, Powered
+from Rattle.dragster.crate.proofs.ColdRun use Pulse
+from Rattle.dragster.crate.proofs.CpuAfter use prepare
+from Rattle.dragster.crate.proofs.CpuTick use tick
+from Rattle.dragster.crate.proofs.CpuFollow use follow
+from Rattle.dragster.crate.proofs.CpuOriginal use restore as old, die
+from Rattle.dragster.crate.proofs.CpuDrive use attempt, fresh, drive, total
+
+abbrev pub television : List ℕ → Pads → Pads → ℕ → Pads
+television rom b x delay = signal b (drive rom b x delay)
+
+abbrev pub processor : List ℕ → Pads → Pads → ℕ → Pads
+processor rom b x delay =
+  let p = drive rom b x delay in run rom p (effective p (reset b x delay) + 42)
+
+pub mounted : (rom : List ℕ) (b x : Pads) (delay : ℕ) →
+  let v = television rom b x delay in let q = processor rom b x delay in let r = threshold v + delay in
+  Chip v × Board rom v q r × Acquisition q r
+mounted rom b x delay =
+  let p = drive rom b x delay in let v = signal b p in let r = reset b x delay in
+  let q = processor rom b x delay in
+  let h = total rom b x delay in
+  let net = (connect rom b x p delay (subst (λ n. Powered b x p n) (sym h.0) h.1)).0 in
+  let le : threshold v ≤ r = omega only h.0 in
+  let proof = project rom v p r le net.1 net.2 (subst (Pulse p) h.0 net.3) net.0
+    (prepare rom p r h.1.1 h.2) in
+  (net.0,subst (Board rom v q) (sym h.0) proof.0,subst (Acquisition q) (sym h.0) proof.1)
+
+pub prior : (rom : List ℕ) (b x : Pads) (delay : ℕ) →
+  let r = threshold b + delay in
+  Board rom b x r → Chip b → Acquisition x r →
+  (television rom b x delay ≡ b) × (processor rom b x delay ≡ x)
+prior rom b x delay board law cpu =
+  let h = old rom b x delay tick board law cpu in
+  let eq = taken (attempt rom b x delay) (follow rom b x delay tick) (fresh rom b x delay) h.0 in
+  (ap (signal b) eq ∙ h.3,
+   ap (λ p. run rom p (effective p (reset b x delay) + 42)) eq ∙
+    die rom b x delay tick board law cpu)
+
+pub restore : (rom : List ℕ) (b x : Pads) (delay : ℕ) →
+  let v = signal b x in let q = device rom b x delay in
+  Acquisition q (threshold v + delay) →
+  (television rom v q delay ≡ v) × (processor rom v q delay ≡ q)
+restore rom b x delay cpu =
+  let h = connected rom b x delay in
+  prior rom (signal b x) (device rom b x delay) delay h.1 h.0 cpu
+
+pub controllers : (rom : List ℕ) (b x : Pads) (delay i : ℕ) →
+  let v = television rom b x delay i in
+  (v 436 ≡ b i 436) × (v 1100 ≡ b i 1100) ×
+  (v 876 ≡ (not (v 727) && b i 876)) × (v 403 ≡ (not (v 727) && b i 403)) ×
+  (v 2333 ≡ (not (v 727) && b i 2333)) × (v 2456 ≡ (not (v 727) && b i 2456))
+controllers rom b x delay i = inputs b (drive rom b x delay) i

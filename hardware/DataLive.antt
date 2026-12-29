@@ -1,0 +1,245 @@
+-- At each step the temporary CPU solution p k uses the actual
+-- predecessor q(k−1). Only its own read response is still missing.
+-- Select the byte after seeing the request, then settle all input
+-- paths before taking the next step. Both orders of RES are retained.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, false, eqb, [], refl, inl, inr, ◌∷◌,
+  ◌≡◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌, ◌⊎◌
+from std.Path use ap, sym, subst, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use Chip, Settled, Keeps, Keeper
+from Rattle.physical.specs.Lemmas.CpuSilicon use switches as raw
+from Rattle.unified.specs.Lemmas.EngineUnion use switches, bus, extra
+from Rattle.unified.specs.Lemmas.EngineUnified use Priority, shrink
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip as Television
+from Rattle.dragster.crate.proofs.BoardNet use Wiring
+from Rattle.dragster.crate.proofs.BoardSocket use Board
+from Rattle.dragster.crate.proofs.OscillatorPhase use Alternates, threshold
+from Rattle.dragster.crate.proofs.FirstPower use First, Before
+from Rattle.dragster.crate.proofs.ColdRun use Pulse
+from Rattle.dragster.crate.proofs.ReleaseClock use recognized, effective
+from Rattle.dragster.crate.proofs.ReleaseLatch use Slice
+from Rattle.dragster.crate.proofs.PrechargeLoads use Loads, reduce
+from Rattle.dragster.crate.proofs.InputPins use pair
+from Rattle.dragster.crate.proofs.InputPhase use late
+from Rattle.dragster.crate.proofs.InputStep use weaken
+from Rattle.dragster.crate.proofs.InputKeeper use shut-cell
+from Rattle.dragster.crate.proofs.KeeperCore use Site, Dc
+from Rattle.dragster.crate.proofs.KeeperAcquire use
+  Acquisition, Compact, compact-step, recover-step, post
+from Rattle.dragster.crate.proofs.SocketCells use enabled, attach, reason, unchanged
+from Rattle.dragster.crate.proofs.ReadyClock use Locked, acquired
+from Rattle.dragster.crate.proofs.ReadyFirst use current as powered
+from Rattle.dragster.crate.proofs.ReadySampler use previous as old
+from Rattle.dragster.crate.proofs.DataInput use apply, restore
+from Rattle.dragster.crate.proofs.DataBoundary use Exterior, complete, settled
+from Rattle.dragster.crate.proofs.DataGate use Rest
+from Rattle.dragster.crate.proofs.DataClock use Levels, levels, phase, after, History
+from Rattle.dragster.crate.proofs.DataSocket use run, active, idle, early, mounted
+from Rattle.dragster.crate.proofs.DataPins use flip
+
+abbrev pub Start : (ℕ → Bool) → ℕ → ℕ → Wire → Wire → Type 0
+Start rise t k v w =
+  (k < t + 36 → Before k v w) ×
+  (k < t + 36 → (j : ℕ) → 3 ≤ j → t + j ≤ k + 21 → k + 16 ≤ t + j →
+    Slice (rise k) j v w)
+
+abbrev pub Circuit : Pads → Pads → ℕ → ℕ → (ℕ → Bool) → Type 0
+Circuit p q r t rise = (k : ℕ) →
+  let v = q (k - 1) in let w = p k in
+  Start rise t k v w ×
+  (t + 36 ≤ k → Compact (late p r (k - 1)) v w) ×
+  (t + 103 ≤ k → Loads v w)
+
+abbrev pub Mixed : Pads → Pads → ℕ → Type 0
+Mixed p q r =
+  (recognized p r ≡ false → Circuit p q r r (λ _. false)) ×
+  (recognized p r ≡ true → Circuit p q r (r - 1) (λ k. eqb k (r - 1 + 1)))
+
+abbrev pub Prepared : List ℕ → Pads → ℕ → Type 0
+Prepared rom p r = Mixed p (run rom p (effective p r + 42)) r
+
+-- A settled sample has the same DC consequences relative to itself.
+same : (v w : Wire) (i : ℕ) → Settled switches v w i → Settled switches w w i
+same v w i (inl down) = inl down
+same v w i (inr (inl up)) = inr (inl up)
+same v w i (inr (inr rest)) =
+  inr (inr (rest.0,rest.1,λ bit all. (all i ([],refl)).1))
+
+fixed : (w : Wire) (i : ℕ) (ks : List Keeper) → Keeps w w i ks
+fixed w i [] = refl
+fixed w i (k ∷ ks) = (λ bit _ _. bit,fixed w i ks)
+
+static : (p : Pads) (v : Wire) (r k : ℕ) → 0 < k →
+  Compact (late p r (k - 1)) v (p k) → Chip raw (p k) (p k)
+static p v r k pos h =
+  let w = p k in let d = post (late p r (k - 1)) v w h in
+  let sites : (i : ℕ) → Site w w i = λ i exists.
+    elim (either (pair i)) [
+      inr other ↦ d i other exists
+    | inl hit ↦ elim (either (late p r (k - 1))) [
+        inr quiet ↦ same v w i ((h.0 quiet).0 i exists)
+      | inl change ↦
+        let off : w 943 ≡ false = ap (λ t. p t 943) (let at : k ≡ k - 1 + 1 = omega only pos in at) ∙ grind_qf only change in
+        (shut-cell w w i hit off refl).0 exists ] ] in
+  shrink raw extra w w (sites,λ i. fixed w i (switches i).3)
+
+power : (rom : List ℕ) (p : Pads) (r t : ℕ) (rise : ℕ → Bool) →
+  r ≤ t + 1 → Pulse p r → Circuit p (run rom p (t + 42)) r t rise → First p
+power rom p r t rise le pulse h k =
+  let z = run rom p (t + 42) in
+  let split : (k < t + 36) ⊎ (t + 36 ≤ k) = omega in
+  elim split [
+    inl first ↦ subst (λ v. Before k v (p k))
+      (early rom p (t + 42) (k - 1) (omega only first)) ((h k).0.0 first)
+  | inr later ↦
+      let up : p k 159 ≡ true = pulse k (omega only later) ∙ grind only (later,le) in
+      (static p (z (k - 1)) r k (omega only later) ((h k).1 later),
+       λ _ held. absurd (grind_qf only (held,up))) ]
+
+pub first : (rom : List ℕ) (p : Pads) (r : ℕ) → Pulse p r → Prepared rom p r → First p
+first rom p r pulse h =
+  elim (either (recognized p r)) [
+    inl high ↦ power rom p r (r - 1) (λ k. eqb k (r - 1 + 1)) omega pulse
+      (subst (λ t. Circuit p (run rom p (t + 42)) r (r - 1) (λ k. eqb k (r - 1 + 1)))
+        (let eq : effective p r ≡ r - 1 = grind_qf only high in eq) (h.1 high))
+  | inr off ↦ power rom p r r (λ _. false) omega pulse
+      (subst (λ t. Circuit p (run rom p (t + 42)) r r (λ _. false))
+        (let eq : effective p r ≡ r = grind_qf only off in eq) (h.0 off)) ]
+
+pub exterior : (f : Bool) (v w : Wire) → Compact f v w → Rest v w
+exterior f v w law i out =
+  elim (either f) [
+    inl change ↦ (law.1 change i (grind_qf only out)).0
+  | inr off ↦ (law.0 off).0 i ]
+
+pub high : (b p : Pads) (start i : ℕ) → Levels b p → enabled p start i ≡ true →
+  (p i 943 ≡ true) × (p i 710 ≡ false)
+high b p start i wires on =
+  let seen : b i 1123 ≡ true =
+    sym (wires i).0 ∙ grind_qf only (reason p start i on).0.0 in
+  ((wires i).1 ∙ seen,grind_qf only ((wires i).2,seen))
+
+pub quiet : (b p : Pads) (r t k : ℕ) → Levels b p →
+  enabled p (t + 42) k ≡ true → late p r (k - 1) ≡ false
+quiet b p r t k wires on =
+  let ge = after p (t + 42) k on in
+  let eq : k - 1 + 1 ≡ k = omega only ge in
+  let hi = ap (λ i. p i 943) eq ∙ (high b p (t + 42) k wires on).0 in
+  grind_qf only hi
+
+pub warm : (p q : Pads) (r k : ℕ) → Mixed p q r → effective p r + 36 ≤ k →
+  Compact (late p r (k - 1)) (q (k - 1)) (p k)
+warm p q r k h ge =
+  elim (either (recognized p r)) [
+    inl up ↦ (h.1 up k).1 (grind_qf only (ge,up))
+  | inr off ↦ (h.0 off k).1 (grind_qf only (ge,off)) ]
+
+-- This uses only the exterior DC rows at previous steps. No
+-- induction hypothesis about a future memory response is involved.
+pub history : (rom : List ℕ) (b p : Pads) (r : ℕ) →
+  Levels b p → Prepared rom p r → (i : ℕ) →
+  let t = effective p r in History (run rom p (t + 42)) t i
+history rom b p r wires h i k ge lt =
+  let t = effective p r in let start = t + 42 in let z = run rom p start in
+  let v = z (k - 1) in let w = p k in
+  let u = exterior (late p r (k - 1)) v w (warm p z r k h ge) in
+  elim (either (enabled p start k)) [
+    inr off ↦ subst (Rest v) (sym (idle rom p start k off)) u
+  | inl on ↦ subst (Rest v) (sym (active rom p start k on))
+      (λ n out here. settled (attach rom p start k) v w n (high b p start k wires on).1 out
+        (u n out here)) ]
+
+pub step : (rom : List ℕ) (b p : Pads) (t k : ℕ) →
+  let start = t + 42 in let z = run rom p start in let v = z (k - 1) in
+  threshold b ≤ t + 1 → Locked b → Levels b p → History z t k →
+  enabled p start k ≡ true → Exterior v (p k) →
+  Chip switches v (z k) × Priority switches bus v (z k)
+step rom b p t k le clock wires past on rest =
+  let start = t + 42 in let z = run rom p start in let v = z (k - 1) in
+  let ok = phase b p z t k le clock wires wires past (λ n out. (rest n out).0) on in
+  subst (λ w. Chip switches v w × Priority switches bus v w) (sym (active rom p start k on))
+    (complete (attach rom p start k) v (p k) ok rest)
+
+pub drive : (rom : List ℕ) (b p : Pads) (r k : ℕ) →
+  let start = effective p r + 42 in let z = run rom p start in let v = z (k - 1) in
+  threshold b ≤ r → Locked b → Levels b p → Prepared rom p r → enabled p start k ≡ true →
+  Chip switches v (z k) × Priority switches bus v (z k)
+drive rom b p r k le clock wires h on =
+  let t = effective p r in let start = t + 42 in let z = run rom p start in
+  let j = k - 1 in let v = z j in let w = p k in
+  let ge = after p start k on in
+  let eq : j + 1 ≡ k = omega only ge in
+  let up : p (j + 1) 421 ≡ true =
+    ap (λ i. p i 421) eq ∙ grind_qf only (reason p start k on).0.0 in
+  let same : v ≡ p j = elim (either (enabled p start j)) [
+    inl earlier ↦ absurd (grind_qf only (up,(reason p start j earlier).0.0))
+  | inr off ↦ idle rom p start j off ] in
+  let prior = post (late p r (j - 1)) (z (j - 1)) (p j) (warm p z r j h (omega only ge)) in
+  let dc : Dc v v = subst (λ a. Dc a a) (sym same) prior in
+  let law = recover-step (late p r j) v w dc (warm p z r k h (omega only ge)) in
+  let full = law.0 (quiet b p r t k wires on) in
+  step rom b p t k (grind only le) clock wires (history rom b p r wires h k) on
+    (λ i _. (full.0 i,full.1 i))
+
+combine : (rom : List ℕ) (b p : Pads) (r t : ℕ) (rise : ℕ → Bool) →
+  let z = run rom p (effective p r + 42) in
+  threshold b ≤ r → Locked b → Levels b p → Prepared rom p r → t ≡ effective p r →
+  Circuit p z r t rise → Circuit z z r t rise
+combine rom b p r t rise le clock wires h eq circuit k =
+  let start = effective p r + 42 in let z = run rom p start in let v = z (k - 1) in
+  let f = late z r (k - 1) in let law = circuit k in
+  elim (either (enabled p start k)) [
+    inl on ↦
+      let full = drive rom b p r k le clock wires h on in
+      let ge = after p start k on in
+      ((λ lt. absurd (omega only (lt,ge,eq)),λ lt. absurd (omega only (lt,ge,eq))),
+       λ _. compact-step f v (z k) (weaken f v (z k) full.0),
+       λ _. reduce v (z k) (λ _. full.1))
+  | inr off ↦
+      let same = sym (idle rom p start k off) in
+      (subst (Start rise t k v) same law.0,
+       λ ge. subst (Compact f v) same
+         (subst (λ g. Compact g v (p k)) (sym (flip rom p start r (k - 1))) (law.1 ge)),
+       λ ge. subst (Loads v) same (law.2 ge)) ]
+
+pub solve : (rom : List ℕ) (b p : Pads) (r : ℕ) →
+  threshold b ≤ r → Locked b → Levels b p → Prepared rom p r →
+  Acquisition (run rom p (effective p r + 42)) r
+solve rom b p r le clock wires h =
+  (λ off. combine rom b p r r (λ _. false) le clock wires h (grind_qf only off) (h.0 off),
+   λ up. combine rom b p r (r - 1) (λ k. eqb k (r - 1 + 1))
+     le clock wires h (grind_qf only up) (h.1 up))
+
+pub project : (rom : List ℕ) (b p : Pads) (r : ℕ) →
+  let z = run rom p (effective p r + 42) in
+  threshold b ≤ r → Alternates b → Wiring b p → Pulse p r → Television b →
+  Prepared rom p r → Board rom b z r × Acquisition z r
+project rom b p r le osc pins pulse tv h =
+  let start = first rom p r pulse h in
+  let lock = acquired b p r osc pins tv le pulse start in
+  (mounted rom b p r osc pins pulse,solve rom b p r le lock (levels b p tv pins start) h)
+
+-- A previously accepted history is reproduced at every node, even
+-- on a floating midpoint which need not have a unique settled value.
+pub previous : (rom : List ℕ) (b p : Pads) (r : ℕ) →
+  let z = run rom p (effective p r + 42) in
+  Board rom b p r → Television b → Acquisition p r → (z ≡ p) × Prepared rom p r
+previous rom b p r board tv cpu =
+  let t = effective p r in let start = t + 42 in let z = run rom p start in
+  let current = powered (λ _. true ≡ true) p r board.2 (old (λ _. true ≡ true) p r cpu) in
+  let wires = levels b p tv board.1 current in
+  let one : (k : ℕ) → z k ≡ p k = λ k.
+    elim (either (enabled p start k)) [
+      inr off ↦ idle rom p start k off
+    | inl on ↦
+      let hi = high b p start k wires on in
+      let law = warm p p r k cpu (omega only (after p start k on)) in
+      let same = fun_ext (unchanged rom p start board.3 k) in
+      active rom p start k on ∙ ap (λ x. apply x (p k)) same ∙
+        restore (p (k - 1)) (p k) hi.0 hi.1
+          (λ n _. (law.0 (quiet b p r t k wires on)).0 n) ] in
+  let eq = fun_ext one in
+  (eq,subst (λ q. Mixed p q r) (sym eq) cpu)

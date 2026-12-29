@@ -1,0 +1,86 @@
+-- Locate every falling PH0 on the acquired six-sample divider,
+-- independently of any post-reset RDY behavior or cartridge execution.
+from RattleGenerated.Prelude use
+  ℕ, true, false, inl, inr, ◌≡◌, ◌⊎◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌≤◌
+from std.Path use ap, subst, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Ready use clocks
+from Rattle.dragster.crate.proofs.ClockPad use phi2
+from Rattle.dragster.crate.proofs.FirstPower use First, suffix as powered
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip, suffix as tia
+from Rattle.dragster.crate.proofs.TiaClock use laws, link as return-clock
+from Rattle.dragster.crate.proofs.BoardNet use Wiring, cut, suffix as tracks
+from Rattle.dragster.crate.proofs.ColdOrigin use begin, even, quiet
+from Rattle.dragster.crate.proofs.ColdEdges use oscillator
+from Rattle.dragster.crate.proofs.EarlyInputs use linked
+from Rattle.dragster.crate.proofs.FreeClock use Clock, wave, origin, skip
+from Rattle.dragster.crate.proofs.GatedClock use Cold, window as gates, clock, Laws, shifted
+from Rattle.dragster.crate.proofs.ColdRun use
+  Pulse, window, first-pulse, common-clock, delayed
+from Rattle.dragster.crate.proofs.OscillatorPhase use
+  Alternates, threshold, phase, clock as align, pulse as line
+
+pub pins : (b p : Pads) → Chip b → Wiring b p → First p → (i : ℕ) →
+  (p i 943 ≡ b i 1123) × (p i 421 ≡ b i 1123) × (b (i + 1) 124 ≡ p i 421)
+pins b p net links dc i =
+  let lead = linked b p net links dc i in
+  ((clocks (p i) lead.0.0 lead.0.1).1 ∙ lead.1,(phi2 (p i) lead.0).0 ∙ lead.1,lead.2)
+
+abbrev pub Locked : Pads → Type 0
+Locked b = (o : ℕ) × (o + 16 ≡ threshold b) × Clock (cut b o) × Laws (cut b o)
+
+pub acquired : (b p : Pads) (r : ℕ) → Alternates b → Wiring b p → Chip b →
+  threshold b ≤ r → Pulse p r → First p → Locked b
+acquired b p r tick wires net le pulse power =
+  let k = phase b in let s = cut b k in let q = cut p k in
+  let l = begin s in let u = cut s l in let v = cut q l in
+  let grid = align b tick in let ctl = oscillator s l (even s) grid in
+  let ns = tia b k net in let ds = powered p k power in let ws = tracks b p k wires in
+  let link = linked s q ns ws ds in let cords = tracks s q l ws in
+  let drive = line p k (r - k) (subst (Pulse p) (omega only le) pulse) in
+  let calm = quiet s q 0 ns grid link ws ds
+    (λ i lo hi. drive i lo ∙ grind only (hi,le)) in
+  let cold : Cold u = λ i lo hi. calm i lo (omega only hi) in
+  let chip = tia s l ns in
+  let cable = linked u v chip cords (powered q l ds) in
+  let live = laws u chip ctl (return-clock u v cable) in
+  let h = (first-pulse u cold live).2 in
+  let source = window u u in
+  let pin = delayed source (window u v) (common-clock u v 0 cable).0 in
+  let fixed = clock source (gates u live) pin h in
+  let o = k + l + origin u + 12 in
+  let same : skip source 2 ≡ cut b o = fun_ext (λ j. ap b omega) in
+  (o,omega,subst Clock same fixed,subst Laws same (shifted source 2 (gates u live)))
+
+-- An adjacent high followed by a low has just one possible residue.
+pub falling : (b : Pads) (i : ℕ) → Locked b → threshold b ≤ i →
+  b i 1123 ≡ true → b (i + 1) 1123 ≡ false →
+  (n : ℕ) × (i + 13 ≡ threshold b + 6 * n) × (b (i + 1) 2461 ≡ true)
+falling b i h le up down =
+  let o = h.0 in let z = cut b o in let n = (i - o - 3) / 6 in
+  let a = wave z n h.2 in let next = (wave z (n + 1) h.2).0 in
+  let lo = h.1 in
+  let eq : i ≡ o + (6 * n + 3) =
+    let part : (i ≡ o + (6 * n + 3)) ⊎
+               ((i ≡ o + (6 * n + 4)) ⊎
+               ((i ≡ o + (6 * n + 5)) ⊎
+               ((i ≡ o + (6 * n + 6)) ⊎
+               ((i ≡ o + (6 * n + 7)) ⊎ (i ≡ o + (6 * n + 8)))))) =
+      omega only (lo,le) in
+    elim part [
+      inl done ↦ done
+    | inr b1 ↦ elim b1 [
+      inl k ↦ absurd (grind only (up,a.1,k))
+    | inr b2 ↦ elim b2 [
+      inl k ↦ absurd (grind only (up,a.2,k))
+    | inr b3 ↦ elim b3 [
+      inl k ↦ absurd (grind only (up,a.3,k))
+    | inr b4 ↦ elim b4 [
+      inl k ↦
+        let same : i + 1 ≡ o + (6 * n + 8) = omega only k in
+        absurd (grind only (down,a.5,same))
+    | inr k ↦
+        let same : i + 1 ≡ o + (6 * (n + 1) + 3) = omega only k in
+        absurd (grind only (down,next,same)) ] ] ] ] ] in
+  let align : i + 1 ≡ o + (4 + 2 * (3 * n)) = omega only eq in
+  (n,omega only (lo,eq),ap (λ t. b t 2461) align ∙ (h.2.0.1 (3 * n)).1)

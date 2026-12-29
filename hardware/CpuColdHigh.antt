@@ -1,0 +1,100 @@
+-- A total construction for each static clock-high sample. All sources
+-- are free. The cold ALU solver can only repair an inconsistent seed,
+-- and every raw solution is recovered with its very own choices.
+from RattleGenerated.Prelude use ℕ, true, false, inl, inr, refl, ◌≡◌, ◌⊎◌
+from std.Path use ap, subst, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use Chip, live, Net
+from Rattle.physical.specs.Lemmas.CpuSilicon use switches as raw
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.KeeperCore use Site
+from Rattle.dragster.crate.proofs.KeeperOld use at-reset
+from Rattle.dragster.crate.proofs.CpuSlice use view, Dark, original, masked
+from Rattle.dragster.crate.proofs.CpuSchedule use Local, Solved, solve, valid, restore
+from Rattle.dragster.crate.proofs.CpuPair use join, local, On, first, second, both, apart
+from Rattle.dragster.crate.proofs.CpuSheet use closed
+from Rattle.dragster.crate.proofs.CpuHigh use depends, apply, independent, accept, disabled, self, region,
+  Local as Part
+from Rattle.dragster.crate.proofs.CpuHighEdge use cold, still, static
+from Rattle.dragster.crate.proofs.HighCold use
+  direct, alu, off, group, deps, rank, height, limit, valid as checked
+from Rattle.dragster.crate.proofs.AluCold use common
+from Rattle.dragster.crate.proofs.AluControl use members
+from Rattle.dragster.crate.proofs.AluLaunch use apply as start, depends as operands,
+  independent as reduced, settled, outside, restore as keep
+
+abbrev net : Net
+net = view switches off
+
+abbrev pub driver : Wire → Wire → Wire
+driver x = join direct (apply false x x) (start x)
+
+abbrev pub build : Wire → Wire
+build x = solve net 1725 rank limit group (driver x) false x x
+
+pub deps-ok : (x : Wire) → Local group deps (driver x)
+deps-ok x =
+  local direct alu depends operands (apply false x x) (start x) (independent false x x)
+    (λ w z i hit. reduced x w z i (grind_qf only hit))
+
+pub solution : (x : Wire) → Solved net rank group (driver x) false x x (build x)
+solution x =
+  valid net 1725 rank height limit group deps (driver x) false x x (closed off)
+    checked.0 (deps-ok x)
+
+pub free : (x : Wire) (i : ℕ) → live (switches i).0 ≡ false → build x i ≡ x i
+free x i pin = (solution x).1 i (checked.1.2 i pin)
+
+pub separate : (i : ℕ) → alu i ≡ true → direct i ≡ false
+separate i has = grind_qf only (has,apart direct members refl i,apart direct common refl i)
+
+pub local-high : (x : Wire) → x 1171 ≡ true → Part false x (build x)
+local-high x hi =
+  accept false x x (build x) (free x 1171 refl ∙ hi)
+    (first direct alu (apply false x x) (start x) (build x) (solution x).0)
+
+pub dark : (x : Wire) → x 1171 ≡ true → Dark off (build x)
+dark x hi = disabled false x (build x) (free x 1171 refl ∙ hi) (local-high x hi)
+
+pub block : (x w : Wire) → Dark off w → On alu (start x) w →
+  (i : ℕ) → alu i ≡ true → Site w w i
+block x w shut done i has =
+  let phase : w 710 ≡ false = shut 710 refl in
+  let equal : start x w ≡ w = fun_ext (λ j.
+    let cases : (alu j ≡ true) ⊎ (alu j ≡ false) = grind_qf in
+    elim cases [
+      inl here ↦ done j here
+    | inr away ↦ outside x w j (grind_qf only (away,phase)) ]) in
+  let low : w 710 ≡ true → w 943 ≡ false = λ b. absurd (grind_qf only (b,phase)) in
+  subst (λ z. Site z z i) equal (settled x w low i (grind_qf only has))
+
+pub row : (x : Wire) → x 1171 ≡ true → (i : ℕ) → Site (build x) (build x) i
+row x hi i alive =
+  let w = build x in let law = solution x in let shut = dark x hi in
+  let part = second direct alu (apply false x x) (start x) w separate law.0 in
+  let split : (direct i ≡ true) ⊎ (direct i ≡ false) = grind_qf in
+  elim split [
+    inl inner ↦ (local-high x hi i inner).0
+  | inr away ↦
+      let next : (alu i ≡ true) ⊎ (alu i ≡ false) = grind_qf in
+      elim next [
+        inl here ↦ block x w shut part i here alive
+      | inr other ↦ original switches off w w shut i
+          (law.2 i (grind_qf only (away,other)) (checked.1.0 i alive)) ] ]
+
+pub chip : (x : Wire) → x 1171 ≡ true → Chip raw (build x) (build x)
+chip x hi =
+  ((λ i active. static (build x) i (row x hi i active)),λ i. still (build x) i (raw i).3)
+
+pub fixed : (w : Wire) → w 1171 ≡ true → Chip raw w w → build w ≡ w
+fixed w hi law =
+  let prior = at-reset w law in
+  let part : Part false w w = λ i has.
+    (prior i (region i has).0,still w i (switches i).3) in
+  let shut = disabled false w w hi part in
+  let first-law = self false w w ∙ cold w w hi law in
+  let second-law = keep w (λ i _. prior i) in
+  let linked = both direct alu (apply false w w) (start w) w
+    (λ i _. ap (λ (s : Wire). s i) first-law) (λ i _. ap (λ (s : Wire). s i) second-law) in
+  restore net 1725 rank limit group (driver w) false w w (closed off) linked
+    (λ i _ pos. masked switches off w w shut i (prior i (checked.1.1 i pos)))

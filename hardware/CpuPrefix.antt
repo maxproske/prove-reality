@@ -1,0 +1,108 @@
+-- A startup sample is computed from the preceding sample, the pin
+-- levels and two sets of choices. In the observed reset prefix only
+-- the requirements already imposed by Before can be active. This
+-- lets us compute that prefix without knowing the reset threshold.
+from RattleGenerated.Prelude use ℕ, Bool, true, false, cond, inl, inr, ◌≡◌, ◌+◌, ◌<◌, ◌≤◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use live, Keeps
+from Rattle.physical.specs.Lemmas.CpuSilicon use switches as raw
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+from Rattle.dragster.crate.proofs.CpuHighStart use Start
+from Rattle.dragster.crate.proofs.FirstPower use Before, Isolated
+from Rattle.dragster.crate.proofs.CpuAperture use keepers, storage
+from Rattle.dragster.crate.proofs.AluDecode use Rest, Request, Decoded
+from Rattle.dragster.crate.proofs.AluFree use fresh
+from Rattle.dragster.crate.proofs.CpuPreHigh use
+  build as high, free as free-high, total as high-ok, fixed as keep-high, ready as first
+from Rattle.dragster.crate.proofs.CpuPreLow use
+  build as low, free as free-low, total as low-ok, fixed as keep-low, ready as second
+
+abbrev pub step : Bool → ℕ → ℕ → Wire → Wire → Wire → Wire
+step rise t k v x a = cond (x 1171) (high t k v x a) (low rise t k v x a)
+
+pub free : (rise : Bool) (t k : ℕ) (v x a : Wire) (i : ℕ) →
+  live (switches i).0 ≡ false → step rise t k v x a i ≡ x i
+free rise t k v x a i pin =
+  let at = λ (q : Wire). q i in
+  elim (either (x 1171)) [
+    inl hi ↦ ap at (taken (x 1171) (high t k v x a) (low rise t k v x a) hi) ∙
+      free-high t k v x a i pin
+  | inr lo ↦ ap at (skipped (x 1171) (high t k v x a) (low rise t k v x a) lo) ∙
+      free-low rise t k v x a i pin ]
+
+pub total : (rise : Bool) (t k : ℕ) (v x a : Wire) → k < t + 36 →
+  let w = step rise t k v x a in Start rise t k v w × Rest w w
+total rise t k v x a lt =
+  let P = λ (w : Wire). Start rise t k v w × Rest w w in
+  elim (either (x 1171)) [
+    inl hi ↦
+      let law = high-ok rise t k v x a lt hi in
+      subst P (sym (taken (x 1171) (high t k v x a) (low rise t k v x a) hi)) (law.0,law.1)
+  | inr lo ↦ subst P (sym (skipped (x 1171) (high t k v x a) (low rise t k v x a) lo))
+      (low-ok rise t k v x a lt lo) ]
+
+pub ready : (rise : Bool) (t k : ℕ) (v x : Wire) → k < t + 36 →
+  let w = step rise t k v x (fresh x) in Request w × Decoded w
+ready rise t k v x lt =
+  let P = λ (w : Wire). Request w × Decoded w in let a = fresh x in
+  elim (either (x 1171)) [
+    inl hi ↦ subst P (sym (taken (x 1171) (high t k v x a) (low rise t k v x a) hi))
+      (first t k v x hi,(high-ok rise t k v x a lt hi).2)
+  | inr lo ↦ subst P (sym (skipped (x 1171) (high t k v x a) (low rise t k v x a) lo))
+      (second rise t k v x lo) ]
+
+pub fixed : (rise : Bool) (t k : ℕ) (v w : Wire) → Start rise t k v w →
+  step rise t k v w w ≡ w
+fixed rise t k v w law =
+  elim (either (w 1171)) [
+    inl hi ↦ taken (w 1171) (high t k v w w) (low rise t k v w w) hi ∙ keep-high rise t k v w hi law
+  | inr lo ↦ skipped (w 1171) (high t k v w w) (low rise t k v w w) lo ∙ keep-low rise t k v w lo law ]
+
+abbrev pub early : ℕ → Wire → Wire → Wire
+early k v x = step false (k + 26) k v x x
+
+pub pins : (k : ℕ) (v x : Wire) (i : ℕ) →
+  live (switches i).0 ≡ false → early k v x i ≡ x i
+pins k v x = free false (k + 26) k v x x
+
+pub before : (k : ℕ) (v x : Wire) → Before k v (early k v x)
+before k v x = (total false (k + 26) k v x x omega).0.0
+
+pub restore : (k : ℕ) (v w : Wire) → Before k v w → early k v w ≡ w
+restore k v w law =
+  fixed false (k + 26) k v w (law,λ j lo start _. absurd (omega only (lo,start)))
+
+-- The six-slot timing window can reach at most aperture index six
+-- until the divider has been observed, even with early recognition.
+abbrev small : ℕ → Type 0
+small j =
+  ((i : ℕ) → storage j i ≡ true → i ≡ 402) ×
+  ((i : ℕ) → keepers j i ≡ true → i ≡ 854)
+
+short : (j : ℕ) → 3 ≤ j → j ≤ 6 → small j
+short j lo hi =
+  let three : small 3 = ((λ i h. grind_qf only h),λ i h. grind_qf only h) in
+  let four : small 4 = ((λ i h. grind_qf only h),λ i h. grind_qf only h) in
+  let five : small 5 = ((λ i h. grind_qf only h),λ i h. grind_qf only h) in
+  let six : small 6 = ((λ i h. grind_qf only h),λ i h. grind_qf only h) in
+  let cases : (3 ≡ j) ⊎ (4 ≡ j) ⊎ (5 ≡ j) ⊎ (6 ≡ j) = omega only (lo,hi) in
+  elim cases [
+    inl a ↦ subst small a three
+  | inr (inl a) ↦ subst small a four
+  | inr (inr (inl a)) ↦ subst small a five
+  | inr (inr (inr a)) ↦ subst small a six ]
+
+pub observed : (rise : Bool) (t k : ℕ) (v w : Wire) → 27 ≤ t → k + 15 ≤ t →
+  (1 < k → w 159 ≡ false) → Before k v w → Start rise t k v w
+observed rise t k v w later ahead pin old =
+  (old,λ j lo past _.
+    let hi : j ≤ 6 = omega only (ahead,past) in
+    let narrow = short j lo hi in
+    let pos : 1 < k = omega only (later,lo,past) in
+    let h = old.1 pos (pin pos) in
+    (old.0,
+     (λ i bit _ _ _ _. subst (Isolated v w) (sym (narrow.0 i bit)) h.2),
+     (λ i bit _. subst (λ n. Keeps v w n (raw n).3) (sym (narrow.1 i bit)) h.3),
+      λ weak. absurd (omega only (weak,hi))))

@@ -1,0 +1,53 @@
+-- The Boolean test uses the physical keeper table. When its guard
+-- fires the node retains its own previous level. This still permits
+-- either bit if no keeper fires and the charge is unspecified.
+from RattleGenerated.Prelude use ℕ, Bool, List, [], ◌∷◌, true, false, cond, refl, not, ◌≡◌, ◌||◌, ◌&&◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use Keeper, Keeps, Levels, inside
+from Rattle.dragster.crate.proofs.CpuHints use matches, encode, decode
+
+abbrev pub keep : Wire → Wire → ℕ → List Keeper → Bool
+keep v w i [] = false
+keep v w i (k ∷ ks) =
+  (cond k.0 (v i) (not (v i)) && matches v k.1 && matches w k.2) || keep v w i ks
+
+pub held : (v w : Wire) (i : ℕ) (ks : List Keeper) →
+  Keeps v w i ks → keep v w i ks ≡ true → w i ≡ v i
+held v w i [] law active = grind_qf only active
+held v w i (k ∷ ks) law active =
+  let head : v i ≡ k.0 → matches v k.1 ≡ true → matches w k.2 ≡ true → w i ≡ k.0 =
+    λ bit a b. law.0 bit (decode v k.1 a) (decode w k.2 b) in
+  grind_qf only (active,head,held v w i ks law.1)
+
+pub valid : (v w : Wire) (i : ℕ) (ks : List Keeper) →
+  (keep v w i ks ≡ true → w i ≡ v i) → Keeps v w i ks
+valid v w i [] law = refl
+valid v w i (k ∷ ks) law =
+  ((λ bit a b. grind_qf only (bit,law,encode v k.1 a,encode w k.2 b)),
+   valid v w i ks (λ tail. law (grind_qf only tail)))
+
+abbrev pub probe : List ℕ → Levels → Bool
+probe deps [] = true
+probe deps (q ∷ qs) = inside q.0 deps && probe deps qs
+
+abbrev pub supports : List ℕ → List Keeper → Bool
+supports deps [] = true
+supports deps (k ∷ ks) = probe deps k.2 && supports deps ks
+
+abbrev pub Agree : List ℕ → Wire → Wire → Type 0
+Agree deps w z = (j : ℕ) → inside j deps ≡ true → w j ≡ z j
+
+same : (deps : List ℕ) (w z : Wire) (q : Levels) →
+  probe deps q ≡ true → Agree deps w z → matches w q ≡ matches z q
+same deps w z [] h agree = refl
+same deps w z (a ∷ q) h agree =
+  let head = agree a.0 (grind_qf only h) in
+  grind_qf only (head,same deps w z q (grind_qf only h) agree)
+
+pub independent : (deps : List ℕ) (v w z : Wire) (i : ℕ) (ks : List Keeper) →
+  supports deps ks ≡ true → Agree deps w z → keep v w i ks ≡ keep v z i ks
+independent deps v w z i [] h agree = refl
+independent deps v w z i (k ∷ ks) h agree =
+  let head = same deps w z k.2 (grind_qf only h) agree in
+  let tail = independent deps v w z i ks (grind_qf only h) agree in
+  grind_qf only (head,tail)

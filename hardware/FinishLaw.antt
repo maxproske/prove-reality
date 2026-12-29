@@ -1,0 +1,60 @@
+-- The two postconditions checked on the real inputs suffice. No
+-- instruction, frame index, race, completion or chip hypothesis is
+-- needed to state the sample-by-sample exclusion and row coverage.
+from RattleGenerated.Prelude use ℕ, List, ◌+◌
+from std.Path use subst
+from Rattle.engine.types use net-Net
+from Rattle.driver.specs use Exact, certify
+from Rattle.dragster.specs.Bound use Bound, Lift
+from Rattle.dragster.specs.Rules use Fastest
+from Rattle.dragster.specs.Scope use Screen, Stages, Kernel, Hardware
+from Rattle.dragster.specs.Video use Font, Program
+from Rattle.dragster.crate.proofs.Continuous use Machine
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.KeeperAcquire use Acquisition
+from Rattle.dragster.crate.proofs.BoardSocket use Board
+from Rattle.dragster.crate.proofs.BoardNet use cut
+from Rattle.dragster.crate.proofs.OscillatorPhase use phase, threshold
+from Rattle.dragster.crate.proofs.ReleaseHistory use start, Result
+from Rattle.dragster.crate.proofs.RaceResult use Results
+from Rattle.dragster.crate.proofs.VoltageObserve use Observe
+from Rattle.dragster.crate.proofs.CpuBoard use television, processor, mounted, prior
+from Rattle.dragster.crate.proofs.Broadcast use cold-television
+
+-- Same order as scope::screen, including the separate instruction
+-- level Screen result. Only the other fields are needed below.
+abbrev pub Cartridge : List ℕ → Type 0
+Cartridge rom =
+  Screen rom × Lift rom × Fastest 167 × Stages rom × Kernel rom ×
+  Bound rom × Font rom × Program rom × Hardware rom
+
+abbrev pub Race : Machine → Pads → Pads → ℕ → Type 0
+Race initial tv cpu delay =
+  let k = phase tv in let b = cut tv k in let p = cut cpu k in let t = start b p delay in
+  Result b p t (Results initial b) × Result b p t (Observe initial b)
+
+pub checked : (rom : List ℕ) (net : net-Net) (ts : List ℕ) →
+  Cartridge rom → Exact net ts →
+  (initial : Machine) (b x : Pads) (delay : ℕ) →
+  let tv = television rom b x delay in let cpu = processor rom b x delay in
+  let r = threshold tv + delay in
+  Chip tv × Board rom tv cpu r × Acquisition cpu r × Race initial tv cpu delay
+checked rom net ts h proof initial b x delay =
+  let circuits = mounted rom b x delay in
+  let result = cold-television rom h.5 h.1 h.2 (h.3,h.4) h.6 h.7 h.8
+    initial x b delay (certify net ts proof) in
+  (circuits.0,circuits.1,circuits.2,(result.0,result.1))
+
+-- An arbitrary solution need not follow any deterministic policy
+-- used to construct a history. Reinsert it and recover every node.
+pub every : (rom : List ℕ) (net : net-Net) (ts : List ℕ) →
+  Cartridge rom → Exact net ts →
+  (initial : Machine) (tv cpu : Pads) (delay : ℕ) →
+  let r = threshold tv + delay in
+  Chip tv → Board rom tv cpu r → Acquisition cpu r → Race initial tv cpu delay
+every rom net ts h proof initial tv cpu delay chip board acq =
+  let same = prior rom tv cpu delay board chip acq in
+  let result = (checked rom net ts h proof initial tv cpu delay).3 in
+  subst (λ v. Race initial v cpu delay) same.0
+    (subst (λ p. Race initial (television rom tv cpu delay) p delay) same.1 result)

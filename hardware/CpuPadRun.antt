@@ -1,0 +1,59 @@
+-- Both the original-history trial and the neutral restart route the
+-- same input byte to the high solver, including at their boundary.
+from RattleGenerated.Prelude use
+  ℕ, List, true, inl, inr, ◌≡◌
+from std.Path use subst, sym
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+from Rattle.dragster.crate.proofs.CpuPadSource use Read
+from Rattle.dragster.crate.proofs.CpuPadSettle use proposal, settled
+from Rattle.dragster.crate.proofs.CpuPadStart use Reads, Valid, execute, prime
+from Rattle.dragster.crate.proofs.CpuBoot use raw
+from Rattle.dragster.crate.proofs.CpuExtend use Rule, settle
+from Rattle.dragster.crate.proofs.CpuCandidate use join, time, check, trial, raw as identity
+from Rattle.dragster.crate.proofs.CpuFrontier use trust
+from Rattle.dragster.crate.proofs.CpuAuto use rule, prev
+from Rattle.dragster.crate.proofs.CpuTick use tick
+from Rattle.dragster.crate.proofs.CpuWarmHigh use build as high
+from Rattle.dragster.crate.proofs.CpuWarmLow use build as low
+from Rattle.dragster.crate.proofs.CpuFollow use follow, use-step
+from Rattle.dragster.crate.proofs.CpuPrime use time as start
+from Rattle.dragster.crate.proofs.CpuDrive use attempt, drive, fresh, auto
+
+pub advance : (v u : Wire) → u 1171 ≡ true → Read u (settle u (tick v u))
+advance v u hi = subst (λ w. Read u (settle u w))
+  (sym (taken (u 1171) (high v u) (low v u) hi)) (settled v u hi)
+
+pub valid : (rom : List ℕ) (t : ℕ) → Valid (rule rom t tick)
+valid rom t k a u = advance (prev rom t k a) u
+
+pub retain : (p : Pads) (t : ℕ) (ok : Wire) (f : Rule) → Valid f → Valid (join p t ok f)
+retain p t ok f h k a u hi =
+  let test = trust p t ok k in let w = f k a u in
+  let P = λ (z : Wire). Read u (settle u z) in
+  elim (either test) [
+    inl pass ↦ subst P (sym (taken test u w pass)) (proposal u hi)
+  | inr fail ↦ subst P (sym (skipped test u w fail)) (h k a u hi) ]
+
+pub previous : (b x : Pads) (delay : ℕ) → Reads x (trial b x delay)
+previous b x delay = execute b x delay raw identity (λ _ _ u. proposal u)
+
+pub continued : (rom : List ℕ) (b x : Pads) (delay : ℕ) →
+  Reads x (follow rom b x delay tick)
+continued rom b x delay =
+  let t = time b x delay in
+  execute b x delay raw (use-step rom b x delay tick)
+    (retain (trial b x delay) t (check rom b x delay) (rule rom t tick) (valid rom t))
+
+pub started : (rom : List ℕ) (b x : Pads) (delay : ℕ) → Reads x (fresh rom b x delay)
+started rom b x delay =
+  prime b x delay (auto rom b x delay) (valid rom (start b x delay))
+
+pub total : (rom : List ℕ) (b x : Pads) (delay : ℕ) → Reads x (drive rom b x delay)
+total rom b x delay =
+  let test = attempt rom b x delay in let a = follow rom b x delay tick in
+  let c = fresh rom b x delay in
+  elim (either test) [
+    inl pass ↦ subst (Reads x) (sym (taken test a c pass)) (continued rom b x delay)
+  | inr fail ↦ subst (Reads x) (sym (skipped test a c fail)) (started rom b x delay) ]

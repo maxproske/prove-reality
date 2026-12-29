@@ -1,0 +1,117 @@
+-- Any continuation rule now has a physical startup, both reset
+-- orders, a locked divider and a statically settled temporary CPU.
+-- The continuation can be proved against this actual prefix.
+from RattleGenerated.Prelude use ℕ, List, ◌≡◌, ◌+◌, ◌-◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.TiaDelay use Earlier
+from Rattle.dragster.crate.proofs.TiaBoard use television
+from Rattle.dragster.crate.proofs.ReleaseClock use effective, recognized
+from Rattle.dragster.crate.proofs.KeeperAcquire use Acquisition
+from Rattle.dragster.crate.proofs.FirstPower use First
+from Rattle.dragster.crate.proofs.CpuHighStart use Start
+from Rattle.dragster.crate.proofs.CpuPilot use pilot, release, range, same-time, Prior
+from Rattle.dragster.crate.proofs.CpuBoot use raw, Init, Active
+from Rattle.dragster.crate.proofs.CpuRise use
+  edge, moment, near, boot, Started, total, stable, restore
+from Rattle.dragster.crate.proofs.CpuStatic use history
+from Rattle.dragster.crate.proofs.CpuHarness use Live, Contacts, wired, awake, clock
+from Rattle.dragster.crate.proofs.CpuExtend use
+  Rule, Keeps, extend, before, total as finish, previous
+from Rattle.dragster.crate.proofs.ReadyClock use Locked
+from Rattle.dragster.crate.proofs.DataClock use Levels
+
+abbrev pub Powered : Pads → Pads → Pads → ℕ → Type 0
+Powered b x p r = Live b x p r × Active p (effective p r) (edge r (recognized p r))
+
+abbrev pub Connected : Pads → Pads → ℕ → Type 0
+Connected v p r = Contacts v p r × First p × Locked v × Levels v p
+
+pub connect : (rom : List ℕ) (b x p : Pads) (delay : ℕ) →
+  let r = release b p delay in
+  Powered b x p r → Connected (television b p) p r
+connect rom b x p delay law =
+  let v = television b p in let r = release b p delay in
+  let network = wired rom b x p delay law.0 in
+  let reset = awake b x p r law.0 network.3 law.1 in
+  let steps = clock v p r omega network reset in
+  (network,reset,steps.0,steps.1)
+
+pub change : (c p : Pads) (r : ℕ) →
+  Earlier c p (effective c r + 36) → Active c (effective c r) (edge r (recognized c r)) →
+  Active p (effective p r) (edge r (recognized p r))
+change c p r eq h =
+  let y = recognized c r in let t = effective c r in
+  let same = stable c p r t (near r y).0 eq in
+  let f = edge r y in
+  subst (λ z. Active p (moment r z) (edge r z)) same
+    (λ k lt. subst (Start (f k) t k (p (k - 1))) (eq k lt)
+      (subst (λ v. Start (f k) t k v (c k)) (eq (k - 1) (omega only lt)) (h k lt)))
+
+abbrev pub stop : Pads → ℕ → ℕ
+stop c r = effective c r + 36
+
+pub extend-boot : (b x c : Pads) (delay : ℕ) (f : Rule) →
+  let r = release b (pilot b x) delay in let p = extend b x c r (stop c r) f in
+  Started b x c delay → (release b p delay ≡ r) × Powered b x p r
+extend-boot b x c delay f law =
+  let u = pilot b x in let r = release b u delay in let m = stop c r in
+  let p = extend b x c r m f in let h = law.2 in
+  let eq = before b x c r m f in
+  let limit = (near r (recognized c r)).0 in
+  let live = finish b x c r m f (λ i _. h.1 i) (λ i lt. (h.2 i lt).0.0) in
+  let same = same-time b u p delay (λ j le. h.0 j le ∙
+    eq j (omega only (le,(range b u delay).2,limit))) in
+  (sym same.0,(live,change c p r eq h.2))
+
+abbrev pub reset : Pads → Pads → ℕ → ℕ
+reset b x delay = release b (pilot b x) delay
+
+abbrev pub start : Pads → Pads → ℕ → Init → ℕ
+start b x delay init = effective (boot b x delay init) (reset b x delay)
+
+abbrev pub run : Pads → Pads → ℕ → Init → Rule → Pads
+run b x delay init f =
+  extend b x (boot b x delay init) (reset b x delay) (start b x delay init + 36) f
+
+pub computed : (b x : Pads) (delay : ℕ) (init : Init) (f : Rule) →
+  let p = run b x delay init f in let r = reset b x delay in
+  (release b p delay ≡ r) × (effective p r ≡ start b x delay init) × Powered b x p r
+computed b x delay init f =
+  let c = boot b x delay init in let r = reset b x delay in let t = effective c r in
+  let p = run b x delay init f in let a = extend-boot b x c delay f (total b x delay init) in
+  let le = (near r (recognized c r)).0 in
+  let eq = stable c p r t le (before b x c r (t + 36) f) in
+  (a.0,ap (moment r) (sym eq),a.1)
+
+pub complete : (rom : List ℕ) (b x : Pads) (delay : ℕ) (init : Init) (f : Rule) →
+  let p = run b x delay init f in let r = reset b x delay in
+  Connected (television b p) p r
+complete rom b x delay init f =
+  let p = run b x delay init f in let h = computed b x delay init f in
+  subst (Connected (television b p) p) h.0
+    (connect rom b x p delay (subst (Powered b x p) (sym h.0) h.2))
+
+pub identity : (b p : Pads) (delay : ℕ) →
+  let r = release b p delay in
+  Prior b p r → Acquisition p r →
+  (reset b p delay ≡ r) × (start b p delay raw ≡ effective p r)
+identity b p delay contact law =
+  let r = release b p delay in let c = boot b p delay raw in
+  let eq = restore b p delay contact law in let t = effective p r in
+  let le = (near r (recognized p r)).0 in
+  let ys = stable c p r t le eq in
+  let same = same-time b p c delay
+    (λ j hi. sym (eq j (omega only ((range b p delay).2,hi,le)))) in
+  let time = sym (same.0 ∙ (total b p delay raw).0) in
+  (time,ap (effective c) time ∙ ap (moment r) ys)
+
+pub retain : (b p : Pads) (delay : ℕ) (f : Rule) →
+  let r = release b p delay in
+  Prior b p r → Acquisition p r → Keeps p (stop p r) f → run b p delay raw f ≡ p
+retain b p delay f contact law keep =
+  let c = boot b p delay raw in let r = release b p delay in
+  let eq = identity b p delay contact law in
+  ap (λ t. extend b p c (reset b p delay) (t + 36) f) eq.1 ∙
+  ap (λ i. extend b p c i (stop p r) f) eq.0 ∙
+  previous b p c r (stop p r) f (restore b p delay contact law) contact (history p r law) keep

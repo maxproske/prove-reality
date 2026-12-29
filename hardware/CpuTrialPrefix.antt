@@ -1,0 +1,67 @@
+-- Test each warm transition against the predecessor on the actual
+-- read socket. The original lag and the precharge threshold are
+-- measured from effective reset. The input aperture uses raw reset.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, cond, leb, ltb, inl, inr, ◌≡◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌⊎◌
+from std.Path use sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Pick use taken, skipped
+from Rattle.dragster.crate.proofs.InputPhase use late
+from Rattle.dragster.crate.proofs.KeeperCore use Dc
+from Rattle.dragster.crate.proofs.KeeperAcquire use Compact
+from Rattle.dragster.crate.proofs.PrechargeLoads use Loads
+from Rattle.dragster.crate.proofs.DataSocket use run
+from Rattle.dragster.crate.proofs.CpuAfter use After as Entire
+from Rattle.dragster.crate.proofs.CpuTrialLaw use test, accept, previous as restore
+from Rattle.dragster.crate.proofs.CpuFrontier use opened, checked, trust, covered, all
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.ReadyClock use Locked
+from Rattle.dragster.crate.proofs.DataClock use Levels
+
+abbrev pub ok : List ℕ → Pads → ℕ → ℕ → ℕ → Bool
+ok rom p r t k =
+  let v = run rom p (t + 42) (k - 1) in
+  cond (ltb k (t + 36)) true (test (late p r (k - 1)) (leb (t + 103) k) v (p k))
+
+abbrev pub After : Pads → Pads → ℕ → ℕ → ℕ → Type 0
+After p q r t n = (k : ℕ) → t + 36 ≤ k → k ≤ n →
+  Compact (late p r (k - 1)) (q (k - 1)) (p k) ×
+  (t + 103 ≤ k → Loads (q (k - 1)) (p k))
+
+pub through : (rom : List ℕ) (p : Pads) (r t n : ℕ) →
+  opened (ok rom p r t) n ≡ true → After p (run rom p (t + 42)) r t n
+through rom p r t n h k ge le =
+  let v = run rom p (t + 42) (k - 1) in let w = p k in
+  let flip = late p r (k - 1) in let load = leb (t + 103) k in
+  let eq = skipped (ltb k (t + 36)) true (test flip load v w) (grind_qf only ge) in
+  let a = accept flip load v w (sym eq ∙ checked (ok rom p r t) n k h le) in
+  (a.0,λ due. a.1 (grind_qf only due))
+
+pub trusted : (rom : List ℕ) (b p : Pads) (r t n : ℕ) →
+  let f = ok rom p r t in threshold b ≤ t + 1 → Locked b → Levels b p →
+  opened f (t + 65) ≡ true → trust p t f n ≡ true → After p (run rom p (t + 42)) r t n
+trusted rom b p r t n le lock pins start h =
+  through rom p r t n (covered b p t (ok rom p r t) n le lock pins start h)
+
+pub previous : (rom : List ℕ) (p : Pads) (r t : ℕ) →
+  let q = run rom p (t + 42) in
+  Entire p q r t → ((j : ℕ) → t + 35 ≤ j → Dc (q j) (q j)) →
+  (k : ℕ) → ok rom p r t k ≡ true
+previous rom p r t h dc k =
+  let v = run rom p (t + 42) (k - 1) in let w = p k in
+  let flip = late p r (k - 1) in let load = leb (t + 103) k in
+  let first = ltb k (t + 36) in let check = test flip load v w in
+  let cases : (k < t + 36) ⊎ (t + 36 ≤ k) = omega in
+  elim cases [
+    inl early ↦ taken first true check (grind_qf only early)
+  | inr ge ↦
+      let old = h k ge in
+      skipped first true check (grind_qf only ge) ∙
+        restore flip load v w (dc (k - 1) (omega only ge))
+          (old.0,λ due. old.1 (grind_qf only due)) ]
+
+pub retained : (rom : List ℕ) (p : Pads) (r t : ℕ) →
+  let q = run rom p (t + 42) in
+  Entire p q r t → ((j : ℕ) → t + 35 ≤ j → Dc (q j) (q j)) →
+  (n : ℕ) → trust p t (ok rom p r t) n ≡ true
+retained rom p r t h dc = all p t (ok rom p r t) (previous rom p r t h dc)

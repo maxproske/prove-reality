@@ -1,0 +1,83 @@
+-- A trial consults only a finite prefix of the proposed samples.
+-- At sample n the most recent possible cutoff is n-1. It inspects
+-- at most twelve later transitions. The last aperture test can read
+-- three additional levels of the proposed input.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use ℕ, List, true, not, ltb, leb, cond, refl, inl, inr, ◌≡◌, ◌+◌, ◌-◌, ◌≤◌,
+  ◌<◌, ◌⊎◌, ◌&&◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.BoardCausal use Through
+from Rattle.dragster.crate.proofs.DataFeed use ordered
+from Rattle.dragster.crate.proofs.DataSocket use run
+from Rattle.dragster.crate.proofs.InputPhase use late
+from Rattle.dragster.crate.proofs.Pick use taken
+from Rattle.dragster.crate.proofs.CpuTrialLaw use test
+from Rattle.dragster.crate.proofs.CpuTrialPrefix use ok
+from Rattle.dragster.crate.proofs.CpuFrontier use trust, switch, opened, checked, accept
+
+aperture : (p q : Pads) (r i : ℕ) → Through p q (i + 4) → late p r i ≡ late q r i
+aperture p q r i h =
+  grind_qf only (h i omega,h (i + 1) omega,h (i + 2) omega,h (i + 3) omega,h (i + 4) omega)
+
+pub one : (rom : List ℕ) (p q : Pads) (r t k : ℕ) →
+  Through p q (k + 3) → ok rom p r t k ≡ ok rom q r t k
+one rom p q r t k h =
+  let i = k - 1 in let first = t + 42 in
+  let load = leb (t + 103) k in let early = ltb k (t + 36) in
+  let check = λ (u : Pads). test (late u r i) load (run rom u first i) (u k) in
+  let cases : (k < t + 36) ⊎ (t + 36 ≤ k) = omega in
+  elim cases [
+    inl cold ↦
+      let yes : early ≡ true = grind_qf only cold in
+      taken early true (check p) yes ∙ sym (taken early true (check q) yes)
+  | inr warm ↦
+      let a = aperture p q r i (λ j le. h j (omega only (warm,le))) in
+      let now = h i omega in
+      let b = ordered rom p q first i
+        (λ j lt. let here = h j (omega only lt) in (λ n _. ap (λ w. w n) here,λ _. here),
+          λ n _. ap (λ w. w n) now)
+        now (ap (λ w. w 421) (h (i + 1) omega)) in
+      λ z. cond early true (test (a z) load (b z) (h k omega z)) ]
+
+same : (f g : Wire) (n : ℕ) → ((i : ℕ) → i ≤ n → f i ≡ g i) →
+  opened f n ≡ opened g n
+same f g n h =
+  let forward : opened f n ≡ true → opened g n ≡ true =
+    λ a. accept g n (λ i le. sym (h i le) ∙ checked f n i a le) in
+  let back : opened g n ≡ true → opened f n ≡ true =
+    λ a. accept f n (λ i le. h i le ∙ checked g n i a le) in
+  grind_qf only (forward,back)
+
+pub through : (rom : List ℕ) (p q : Pads) (r t n : ℕ) →
+  Through p q (n + 3) → opened (ok rom p r t) n ≡ opened (ok rom q r t) n
+through rom p q r t n h =
+  same (ok rom p r t) (ok rom q r t) n
+    (λ i le. one rom p q r t i (λ j lt. h j (omega only (le,lt))))
+
+pub startup : (rom : List ℕ) (p q : Pads) (r t : ℕ) →
+  Through p q (t + 68) →
+  opened (ok rom p r t) (t + 65) ≡ opened (ok rom q r t) (t + 65)
+startup rom p q r t h =
+  through rom p q r t (t + 65) (λ j le. h j (omega only le))
+
+decision : (p q : Pads) (t k : ℕ) (f g : Wire) →
+  p k ≡ q k → p (k + 1) ≡ q (k + 1) → p (k - 6) ≡ q (k - 6) →
+  opened f (k + 12) ≡ opened g (k + 12) → switch p t f k ≡ switch q t g k
+decision p q t k f g here next prev valid =
+  grind_qf only (here,next,prev,valid)
+
+cut : (rom : List ℕ) (p q : Pads) (r t k : ℕ) →
+  Through p q (k + 15) → switch p t (ok rom p r t) k ≡ switch q t (ok rom q r t) k
+cut rom p q r t k h =
+  let valid = through rom p q r t (k + 12) (λ j le. h j (omega only le)) in
+  decision p q t k (ok rom p r t) (ok rom q r t)
+    (h k omega) (h (k + 1) omega) (h (k - 6) omega) valid
+
+pub bounded : (rom : List ℕ) (p q : Pads) (r t n : ℕ) →
+  Through p q (n + 14) → trust p t (ok rom p r t) n ≡ trust q t (ok rom q r t) n
+bounded rom p q r t zero h = refl
+bounded rom p q r t (suc n) h =
+  λ z. bounded rom p q r t n (λ j le. h j (omega only le)) z &&
+    not (cut rom p q r t n (λ j le. h j (omega only le)) z)

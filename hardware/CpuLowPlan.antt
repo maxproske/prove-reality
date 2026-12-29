@@ -1,0 +1,101 @@
+-- A common evaluator for the two low-clock startup calculations.
+-- The extra group may disable a channel only after deriving its
+-- closed gate from its own local equations.
+from RattleGenerated.Prelude use
+  ℕ, true, false, eqb, inl, inr, refl, ◌≡◌, ◌||◌
+from std.Path use ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use Net, Chip, live
+from Rattle.physical.specs.Lemmas.CpuSilicon use switches as raw
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.KeeperOld use at-reset
+from Rattle.dragster.crate.proofs.CpuHighEdge use still, static
+from Rattle.dragster.crate.proofs.CpuSlice use view, Dark, original, masked
+from Rattle.dragster.crate.proofs.CpuPair use
+  union, inputs, join, local, On, first, second, both
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.crate.proofs.CpuRank use Order
+from Rattle.dragster.crate.proofs.CpuSheet use Complete, closed
+from Rattle.dragster.crate.proofs.CpuSchedule use
+  Local, Inputs, Solved, Ranked, solve, valid, restore
+from Rattle.dragster.crate.proofs.CpuLowCore use
+  core, deps, driver, Rows, Old, limited, verified, previous-clock
+
+abbrev pub off : Wire → Wire
+off mute i = eqb i 943 || mute i
+
+abbrev net : Wire → Net
+net mute = view switches (off mute)
+
+abbrev pub group : Wire → Wire
+group = union core
+
+abbrev pub uses : Inputs → Inputs
+uses = inputs core deps
+
+abbrev full : Wire → (Wire → Wire) → Wire → Wire
+full x = join core (driver x)
+
+abbrev pub Sheet : Wire → Wire → Inputs → Order → Order → ℕ → Type 0
+Sheet mute a u r d k = Ranked (net mute) r d k (group a) (uses u) × Complete r
+
+abbrev pub run : Wire → Wire → Order → ℕ → Wire → (Wire → Wire) → Wire
+run mute a r k x f = solve (net mute) 1725 r k (group a) (full x f) false x x
+
+pub solution : (mute a : Wire) (u : Inputs) (r d : Order) (k : ℕ)
+  (x : Wire) (f : Wire → Wire) → Sheet mute a u r d k → Local a u f →
+  Solved (net mute) r (group a) (full x f) false x x (run mute a r k x f)
+solution mute a u r d k x f h small =
+  valid (net mute) 1725 r d k (group a) (uses u) (full x f) false x x
+    (closed (off mute)) h.0 (local core a deps u (driver x) f (limited x) small)
+
+abbrev pub Same : Wire → Wire → Type 0
+Same x w = (i : ℕ) → live (switches i).0 ≡ false → w i ≡ x i
+
+pub free : (mute a : Wire) (u : Inputs) (r d : Order) (k : ℕ)
+  (x : Wire) (f : Wire → Wire) → Sheet mute a u r d k → Local a u f →
+  Same x (run mute a r k x f)
+free mute a u r d k x f h small i pin =
+  (solution mute a u r d k x f h small).1 i (h.1.2 i pin)
+
+pub disabled : (mute w : Wire) → w 943 ≡ false → Dark mute w → Dark (off mute) w
+disabled mute w clk dark i hit =
+  let gate : i ≡ 943 → w i ≡ false = λ eq. grind_qf only (clk,eq) in
+  grind_qf only (gate,dark i,hit)
+
+abbrev pub Apart : Wire → Type 0
+Apart a = (i : ℕ) → a i ≡ true → core i ≡ false
+
+pub chip : (mute a : Wire) (u : Inputs) (r d : Order) (k : ℕ)
+  (x : Wire) (f : Wire → Wire) → Sheet mute a u r d k → Local a u f →
+  Apart a → x 1171 ≡ false →
+  let w = run mute a r k x f in
+  (w 943 ≡ false → On a f w → Dark mute w × Rows a w) → Chip raw w w
+chip mute a u r d k x f h small apart low custom =
+  let w = run mute a r k x f in
+  let law = solution mute a u r d k x f h small in
+  let pin = free mute a u r d k x f h small 1171 refl ∙ low in
+  let common = verified x w pin (first core a (driver x) f w law.0) in
+  let more = custom common.0.0 (second core a (driver x) f w apart law.0) in
+  let dark = disabled mute w common.0.0 more.0 in
+  let rows : Old w = λ i live-i.
+    elim (either (core i)) [
+      inl x1 ↦ common.1 i x1 live-i
+    | inr x2 ↦ elim (either (a i)) [
+        inl y1 ↦ more.1 i y1 live-i
+      | inr y2 ↦ original switches (off mute) w w dark i
+          (law.2 i (grind_qf only (x2,y2)) (h.1.0 i live-i)) ] ] in
+  ((λ i active. static w i (rows i active)),λ i. still w i (raw i).3)
+
+pub fixed : (mute a : Wire) (u : Inputs) (r d : Order) (k : ℕ)
+  (w : Wire) (f : Wire → Wire) → Sheet mute a u r d k →
+  w 1171 ≡ false → Chip raw w w →
+  (w 943 ≡ false → Old w → Dark mute w × On a f w) → run mute a r k w f ≡ w
+fixed mute a u r d k w f h low old custom =
+  let before = at-reset w old in
+  let common = previous-clock w low before in
+  let more = custom common.0.0 before in
+  let dark = disabled mute w common.0.0 more.0 in
+  let local-law = both core a (driver w) f w common.1 more.1 in
+  restore (net mute) 1725 r k (group a) (full w f) false w w (closed (off mute))
+    local-law (λ i _ pos. masked switches (off mute) w w dark i (before i (h.1.1 i pos)))

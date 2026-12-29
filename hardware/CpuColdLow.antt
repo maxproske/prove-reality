@@ -1,0 +1,88 @@
+-- A total low-clock static sample. First compute the full network
+-- with the seed's eight accumulator and eight bus choices. If any
+-- fails, recompute with five isolated plates high. Both evaluations
+-- preserve every external level. Every old solution takes the first.
+from RattleGenerated.Prelude use ℕ, true, false, cond, inl, inr, refl, ◌≡◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use Chip, live
+from Rattle.physical.specs.Lemmas.CpuSilicon use switches as raw
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+from Rattle.dragster.crate.proofs.KeeperOld use at-reset
+from Rattle.dragster.crate.proofs.CpuPair use apart
+from Rattle.dragster.crate.proofs.CpuSlice use Dark
+from Rattle.dragster.crate.proofs.CpuSchedule use Local
+from Rattle.dragster.crate.proofs.CpuLowCore use core
+from Rattle.dragster.crate.proofs.CpuLowPlan use
+  Apart, Same, run, free as outside, chip as done, fixed as restore
+from Rattle.dragster.crate.proofs.CpuIndices use sites
+from Rattle.dragster.crate.proofs.CpuProbe use
+  cuts, group, uses, driver, limited, test, verified, previous, original
+from Rattle.dragster.crate.proofs.LowProbe use rank, height, limit, valid, mute
+from Rattle.dragster.crate.proofs.CpuNeutral use
+  group as other, sites as local-sites, mute as dark, apply, disabled, settled
+from Rattle.dragster.crate.proofs.LowQuiet use
+  controls, rank as order, height as levels, limit as depth, valid as checked
+
+abbrev pub probe : Wire → Wire
+probe x = run mute group rank limit x (driver x)
+
+abbrev pub quiet : Wire → Wire
+quiet x = run dark other order depth x apply
+
+abbrev pub build : Wire → Wire
+build x = cond (test (probe x)) (probe x) (quiet x)
+
+small : Local other controls apply
+small w z i has h = refl
+
+distinct : Apart group
+distinct i has = grind_qf only (has,apart core sites refl i,apart core cuts refl i)
+
+clear : (w : Wire) → Dark mute w
+clear w i hit = absurd (grind_qf only hit)
+
+pub probe-free : (x : Wire) → Same x (probe x)
+probe-free x = outside mute group uses rank height limit x (driver x) valid (limited x)
+
+pub quiet-free : (x : Wire) → Same x (quiet x)
+quiet-free x = outside dark other controls order levels depth x apply checked small
+
+pub free : (x : Wire) (i : ℕ) → live (switches i).0 ≡ false → build x i ≡ x i
+free x i pin =
+  elim (either (test (probe x))) [
+    inl ok ↦ ap (λ (a : Wire). a i) (taken (test (probe x)) (probe x) (quiet x) ok)
+        ∙ probe-free x i pin
+  | inr bad ↦ ap (λ (a : Wire). a i) (skipped (test (probe x)) (probe x) (quiet x) bad)
+        ∙ quiet-free x i pin ]
+
+pub probe-chip : (x : Wire) → x 1171 ≡ false → test (probe x) ≡ true →
+  Chip raw (probe x) (probe x)
+probe-chip x low ok =
+  done mute group uses rank height limit x (driver x) valid (limited x) distinct low
+    (λ clk law. (clear (probe x),verified x (probe x) clk law ok))
+
+pub quiet-chip : (x : Wire) → x 1171 ≡ false → Chip raw (quiet x) (quiet x)
+quiet-chip x low =
+  done dark other controls order levels depth x apply checked small
+    (apart core local-sites refl) low
+    (λ clk law. (disabled (quiet x) law,settled (quiet x) clk law))
+
+pub chip : (x : Wire) → x 1171 ≡ false → Chip raw (build x) (build x)
+chip x low =
+  elim (either (test (probe x))) [
+    inl ok ↦ subst (λ w. Chip raw w w)
+      (sym (taken (test (probe x)) (probe x) (quiet x) ok)) (probe-chip x low ok)
+  | inr bad ↦ subst (λ w. Chip raw w w)
+      (sym (skipped (test (probe x)) (probe x) (quiet x) bad)) (quiet-chip x low) ]
+
+pub probe-fixed : (w : Wire) → w 1171 ≡ false → Chip raw w w → probe w ≡ w
+probe-fixed w low old = restore mute group uses rank height limit w (driver w) valid low old
+  (λ clk law. (clear w,original w clk law))
+
+pub fixed : (w : Wire) → w 1171 ≡ false → Chip raw w w → build w ≡ w
+fixed w low old =
+  let exact = probe-fixed w low old in
+  let ok = ap test exact ∙ previous w (at-reset w old) in
+  taken (test (probe w)) (probe w) (quiet w) ok ∙ exact

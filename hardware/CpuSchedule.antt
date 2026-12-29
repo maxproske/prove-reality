@@ -1,0 +1,142 @@
+-- Components solved by a local circuit calculation and ordinary
+-- conducting rows share one rank proof. A component can read only
+-- its listed earlier gates. Rank zero is reserved for raw sources.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, List, Bool, true, false, [], cond, eqb, ltb, leb, inl, inr, refl,
+  ◌≡◌, ◌∷◌, ◌⊎◌, ◌<◌, ◌≤◌, ◌&&◌, ◌||◌
+from std.Path use ap, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use Net, Settled, inside
+from Rattle.dragster.crate.proofs.CpuClosure use turn
+from Rattle.dragster.crate.proofs.CpuFlood use Bounded
+from Rattle.dragster.crate.proofs.CpuResolve use prior, choose, sound, retract
+from Rattle.dragster.crate.proofs.CpuRank use Order, Agree, Ground, safe, fixed
+
+abbrev pub Inputs : Type 0
+Inputs = ℕ → List ℕ
+
+abbrev pub Local : Wire → Inputs → (Wire → Wire) → Type 0
+Local use-site deps f = (w z : Wire) (i : ℕ) → use-site i ≡ true →
+  ((j : ℕ) → inside j (deps i) ≡ true → w j ≡ z j) → f w i ≡ f z i
+
+abbrev pub earlier : Order → ℕ → List ℕ → Bool
+earlier r k [] = true
+earlier r k (g ∷ gs) = ltb (r g) k && earlier r k gs
+
+pub lower : (r : Order) (k : ℕ) (gs : List ℕ) (j : ℕ) →
+  earlier r k gs ≡ true → inside j gs ≡ true → r j < k
+lower r k [] j ok has = grind_qf only has
+lower r k (g ∷ gs) j ok has =
+  let tail = lower r k gs j (grind_qf only ok) in
+  grind_qf only (ok,has,tail)
+
+abbrev pub check : Net → Order → Order → ℕ → Wire → Inputs → ℕ → Bool
+check b r d limit c deps i = leb (r i) limit && (safe r d (d i) (b i).0 &&
+  cond (c i) (ltb 0 (r i) && earlier r (r i) (deps i)) (eqb (r i) 0 || leb (d i) (r i)))
+
+abbrev pub Ranked : Net → Order → Order → ℕ → Wire → Inputs → Type 0
+Ranked b r d limit c deps = (i : ℕ) → check b r d limit c deps i ≡ true
+
+-- The ordinary row may also read the current gate network, provided
+-- all of its decisions are determined by the same lower ranks.
+abbrev pub Stable : Net → Order → Order → (Wire → Wire) → Type 0
+Stable b r d g = (k : ℕ) (w z : Wire) (i : ℕ) → Ground b r d →
+  Agree r k w z → d i ≤ k → g w i ≡ g z i
+
+abbrev pub step : Order → Wire → (Wire → Wire) → (Wire → Wire) → Wire → Wire → Wire
+step r c f g x w i = cond (c i) (f w i) (cond (eqb (r i) 0) (x i) (g w i))
+
+abbrev pub run : Order → ℕ → Wire → (Wire → Wire) → (Wire → Wire) → Wire → Wire
+run r limit c f g x = turn (step r c f g x) x limit
+
+improve : (b : Net) (r d : Order) (limit : ℕ) (c : Wire) (deps : Inputs)
+  (f g : Wire → Wire) (x w z : Wire) (k : ℕ) →
+  Stable b r d g → Ranked b r d limit c deps → Local c deps f → Agree r k w z →
+  Agree r (suc k) (step r c f g x w) (step r c f g x z)
+improve b r d limit c deps f g x w z k stable rank small agree i lt =
+  let law : Ground b r d = λ j. grind_qf only (rank j) in
+  let custom : (c i ≡ true) ⊎ (c i ≡ false) = grind_qf in
+  elim custom [
+    inl special-bit ↦
+      let before : earlier r (r i) (deps i) ≡ true = grind_qf only (special-bit,rank i) in
+      let gate = small w z i special-bit (λ j has.
+        agree j (grind_qf only (lt,lower r (r i) (deps i) j before has))) in
+      grind_qf only (special-bit,gate)
+  | inr ordinary ↦
+      let cases : (r i ≡ 0) ⊎ (d i ≤ k) = grind_qf only (lt,rank i,ordinary) in
+      elim cases [
+        inl root ↦ grind_qf only (ordinary,root)
+      | inr next ↦ grind_qf only (ordinary,stable k w z i law agree next) ] ]
+
+round : (b : Net) (r d : Order) (limit : ℕ) (c : Wire) (deps : Inputs)
+  (f g : Wire → Wire) (x : Wire) (k : ℕ) →
+  Stable b r d g → Ranked b r d limit c deps → Local c deps f →
+  Agree r (suc k) (run r k c f g x) (run r (suc k) c f g x)
+round b r d limit c deps f g x zero stable rank small =
+  λ i lt. grind_qf only (lt,rank i)
+round b r d limit c deps f g x (suc k) stable rank small =
+  improve b r d limit c deps f g x (run r k c f g x)
+    (run r (suc k) c f g x) (suc k) stable rank small
+    (round b r d limit c deps f g x k stable rank small)
+
+pub settles : (b : Net) (r d : Order) (limit : ℕ) (c : Wire) (deps : Inputs)
+  (f g : Wire → Wire) (x : Wire) →
+  Stable b r d g → Ranked b r d limit c deps → Local c deps f →
+  let w = run r limit c f g x in
+  (i : ℕ) → w i ≡ step r c f g x w i
+settles b r d limit c deps f g x stable rank small i =
+  round b r d limit c deps f g x limit stable rank small i (grind_qf only (rank i))
+
+abbrev pub update : Net → ℕ → Order → Wire → (Wire → Wire) → Bool → Wire → Wire → Wire → Wire
+update b n r c f hold v x w i = cond (c i) (f w i)
+  (cond (eqb (r i) 0) (x i) (choose b n hold v w i (x i)))
+
+abbrev pub solve : Net → ℕ → Order → ℕ → Wire → (Wire → Wire) → Bool → Wire → Wire → Wire
+solve b n r limit c f hold v x = turn (update b n r c f hold v x) x limit
+
+pub done : (b : Net) (n : ℕ) (r d : Order) (limit : ℕ) (c : Wire) (deps : Inputs)
+  (f : Wire → Wire) (hold : Bool) (v x : Wire) →
+  Bounded b n → Ranked b r d limit c deps → Local c deps f →
+  let w = solve b n r limit c f hold v x in
+  (i : ℕ) → w i ≡ update b n r c f hold v x w i
+done b n r d limit c deps f hold v x fin rank small i =
+  settles b r d limit c deps f (λ w j. choose b n hold v w j (x j)) x
+    (λ k w z j. fixed b n r d k w z v j hold (x j) fin) rank small i
+
+abbrev pub Solved : Net → Order → Wire → (Wire → Wire) → Bool → Wire → Wire → Wire → Type 0
+Solved b r c f hold v x w =
+  ((i : ℕ) → c i ≡ true → f w i ≡ w i) ×
+  ((i : ℕ) → r i ≡ 0 → w i ≡ x i) ×
+  ((i : ℕ) → c i ≡ false → 0 < r i → Settled b (prior hold v w) w i)
+
+pub valid : (b : Net) (n : ℕ) (r d : Order) (limit : ℕ) (c : Wire) (deps : Inputs)
+  (f : Wire → Wire) (hold : Bool) (v x : Wire) →
+  Bounded b n → Ranked b r d limit c deps → Local c deps f →
+  Solved b r c f hold v x (solve b n r limit c f hold v x)
+valid b n r d limit c deps f hold v x fin rank small =
+  let w = solve b n r limit c f hold v x in
+  let eq = done b n r d limit c deps f hold v x fin rank small in
+  ((λ i special-bit. grind_qf only (eq i,special-bit)),
+   (λ i root. grind_qf only (eq i,rank i,root)),
+    λ i ordinary pos. sound b n hold v w i (x i) fin (grind_qf only (eq i,ordinary,pos)))
+
+pub still : (f : Wire → Wire) (w : Wire) (k : ℕ) → f w ≡ w → turn f w k ≡ w
+still f w zero eq = refl
+still f w (suc k) eq = ap f (still f w k eq) ∙ eq
+
+pub restore : (b : Net) (n : ℕ) (r : Order) (limit : ℕ) (c : Wire) (f : Wire → Wire)
+  (hold : Bool) (v w : Wire) → Bounded b n →
+  ((i : ℕ) → c i ≡ true → f w i ≡ w i) →
+  ((i : ℕ) → c i ≡ false → 0 < r i → Settled b (prior hold v w) w i) →
+  solve b n r limit c f hold v w ≡ w
+restore b n r limit c f hold v w fin special other =
+  still (update b n r c f hold v w) w limit (fun_ext (λ i.
+    let custom : (c i ≡ true) ⊎ (c i ≡ false) = grind_qf in
+    elim custom [
+      inl special-bit ↦ grind_qf only (special-bit,special i special-bit)
+    | inr ordinary ↦
+        let cases : (r i ≡ 0) ⊎ (0 < r i) = omega in
+        elim cases [
+          inl root ↦ grind_qf only (ordinary,root)
+        | inr active ↦ grind_qf only (ordinary,retract b n hold v w i fin (other i ordinary active)) ] ]))

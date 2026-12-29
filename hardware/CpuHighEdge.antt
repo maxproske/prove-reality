@@ -1,0 +1,184 @@
+-- Use the solved high-phase sites in both power intervals. Capture
+-- cells are disjoint. The smaller keeper list agrees here even when
+-- the predecessor is an arbitrary wire.
+from RattleGenerated.Prelude use
+  Bool, ℕ, List, true, false, [], refl, inl, inr, not, eqb,
+  ◌∷◌, ◌≡◌, ◌⊎◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌||◌, ◌&&◌, ◌++◌
+from std.Path use subst, ap, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  Chip, Keeps, Keeper, Settled, Low, High, Walk, inside, Row, Levels, Test, live
+from Rattle.physical.specs.Lemmas.CpuSilicon use switches as raw
+from Rattle.unified.specs.Lemmas.EngineUnion use switches, bus, extra
+from Rattle.unified.specs.Lemmas.EngineUnified use Priority
+from Rattle.dragster.crate.proofs.OverflowNet use all, select, empty, no-extra
+from Rattle.dragster.crate.proofs.KeeperOld use reset
+from Rattle.dragster.crate.proofs.InputShift use Edge, any
+from Rattle.dragster.crate.proofs.InputPhase use late
+from Rattle.dragster.crate.proofs.InputStep use weaken
+from Rattle.dragster.crate.proofs.KeeperAcquire use Compact, Acquisition, compact-step
+from Rattle.dragster.crate.proofs.ReleaseClock use recognized, effective
+from Rattle.dragster.crate.proofs.PrechargePhase use off
+from Rattle.dragster.crate.proofs.PrechargeLoads use Loads
+from Rattle.dragster.crate.proofs.CpuHigh use
+  sites, update, solve, fixed, reduced, region, Phase, phase-high, Local
+
+pub still : (w : Wire) (i : ℕ) (ks : List Keeper) → Keeps w w i ks
+still w i [] = refl
+still w i (k ∷ ks) = (λ bit _ _. bit,still w i ks)
+
+pub cold : (v w : Wire) → w 1171 ≡ true → Chip raw w w → update false v w ≡ w
+cold v w hi law =
+  fixed false v w hi (λ i here.
+    let meta = region i here in
+    (reset w law i meta.1 meta.0,still w i (switches i).3))
+
+pub edge : (v w : Wire) → w 1171 ≡ true → Edge v w → update true v w ≡ w
+edge v w hi law =
+  fixed true v w hi (λ i here.
+    let meta = region i here in let site = law i meta.1 in
+    (site.0 meta.0,site.1))
+
+pub chip : (v w : Wire) → w 1171 ≡ true → Chip switches v w → update true v w ≡ w
+chip v w hi law = edge v w hi (any v w law)
+
+pub warm : (flip : Bool) (v w : Wire) → w 1171 ≡ true → Compact flip v w → update true v w ≡ w
+warm flip v w hi law =
+  reduced true v w hi (λ i here.
+    let meta = region i here in
+    let split : (flip ≡ false) ⊎ (flip ≡ true) = grind_qf in
+    elim split [
+      inl off ↦ ((law.0 off).0 i meta.0,subst (Keeps v w i) meta.2 ((law.0 off).1 i))
+    | inr on ↦ let site = law.1 on i meta.1 in
+        (site.0 meta.0,subst (Keeps v w i) meta.2 site.1) ])
+
+pub history : (p : Pads) (r : ℕ) → Acquisition p r →
+  (k : ℕ) → p k 1171 ≡ true →
+  let v = p (k - 1) in let w = p k in let t = effective p r in
+  (k < t + 36 → update false v w ≡ w) × (t + 36 ≤ k → update true v w ≡ w)
+history p r law k hi =
+  let j = k - 1 in let v = p j in let w = p k in
+  let split : (recognized p r ≡ false) ⊎ (recognized p r ≡ true) = grind_qf in
+  elim split [
+    inl low ↦ let h = law.0 low k in
+      (λ lt. cold v w hi (h.0.0 (grind_qf only (low,lt))).0,
+       λ ge. warm (late p r j) v w hi (h.1 (grind_qf only (low,ge))))
+  | inr high ↦ let h = law.1 high k in
+      (λ lt. cold v w hi (h.0.0 (grind_qf only (high,lt))).0,
+       λ ge. warm (late p r j) v w hi (h.1 (grind_qf only (high,ge)))) ]
+
+-- Neither storage flags nor feedback labels affect a static solution.
+enter : (w : Wire) (i j : ℕ) (xs : List ℕ) →
+  Walk raw w i j xs → Walk switches w i j xs
+enter w i j [] path = path
+enter w i j (k ∷ ks) path = (path.0,enter w k j ks path.1)
+
+leave : (w : Wire) (i j : ℕ) (xs : List ℕ) →
+  Walk switches w i j xs → Walk raw w i j xs
+leave w i j [] path = path
+leave w i j (k ∷ ks) path = (path.0,leave w k j ks path.1)
+
+pub static : (w : Wire) (i : ℕ) → Settled switches w w i → Settled raw w w i
+static w i site =
+  let low : Low raw w i → Low switches w i = λ h. (h.0,enter w i 558 h.0 h.1) in
+  let high : High raw w i → High switches w i = λ h.
+    (h.0,(h.1.0,enter w i h.0 h.1.0 h.1.1),h.2) in
+  elim site [
+    inl down ↦ inl ((down.0.0,leave w i 558 down.0.0 down.0.1),down.1)
+  | inr rest ↦ inr (elim rest [
+      inl up ↦ inl (λ h. up.0 (low h),
+        (up.1.0,(up.1.1.0,leave w i up.1.0 up.1.1.0 up.1.1.1),up.1.2),up.2)
+    | inr free ↦ inr (λ h. free.0 (low h),λ h. free.1 (high h),
+        λ b all. (all i ([],refl)).1) ]) ]
+
+pub power : (v x : Wire) → x 1171 ≡ true →
+  let w = update false v x in
+  (i : ℕ) → inside i sites ≡ true → Settled raw w w i × Keeps w w i (raw i).3
+power v x hi i here =
+  let w = update false v x in
+  (static w i (solve false v x hi i here).0,still w i (raw i).3)
+
+-- Every remaining keeper tests 943 low in the destination sample.
+abbrev blocked : Levels → Bool
+blocked [] = false
+blocked (g ∷ gs) = (eqb g.0 943 && not g.1) || blocked gs
+
+abbrev idle : List Keeper → Bool
+idle [] = true
+idle (k ∷ ks) = blocked k.2 && idle ks
+
+abbrev check : ℕ → Bool
+check i = idle (switches i).3 || inside i sites
+
+checked : all check 0 1725 ≡ true
+checked = refl
+
+absent : (i : ℕ) → inside i sites ≡ false → idle (switches i).3 ≡ true
+absent i outside =
+  let split : (i < 1725) ⊎ (1725 ≤ i) = omega in
+  elim split [
+    inl small ↦
+      let row = select check 0 i 1725 checked omega (omega only small) in
+      grind_qf only (row,outside)
+  | inr large ↦
+      ap (λ (s : Row). idle (s.3 ++ (extra i).2)) (empty i large) ∙
+      ap (λ d. idle d.2) (no-extra i large) ]
+
+impossible : (w : Wire) (xs : Levels) → w 943 ≡ true → blocked xs ≡ true → Test w xs → ⊥
+impossible w [] clk stop h = absurd (grind_qf only stop)
+impossible w (g ∷ gs) clk stop h =
+  let split : ((eqb g.0 943 && not g.1) ≡ true) ⊎ (blocked gs ≡ true) = grind_qf only stop in
+  elim split [
+    inl hit ↦
+      let node : g.0 ≡ 943 = grind only hit in
+      absurd (grind_qf only (ap w node,h.0,clk,hit))
+  | inr next ↦ impossible w gs clk next h.1 ]
+
+inactive : (v w : Wire) (i : ℕ) (ks : List Keeper) →
+  w 943 ≡ true → idle ks ≡ true → Keeps v w i ks
+inactive v w i [] clk free = refl
+inactive v w i (k ∷ ks) clk free =
+  (λ _ _ now. absurd (impossible w k.2 clk (grind_qf only free) now),
+   inactive v w i ks clk (grind_qf only free))
+
+pub phase : (hold : Bool) (v w : Wire) → w 1171 ≡ true → Local hold v w → Phase w
+phase hold v w hi law = subst Phase (fixed hold v w hi law) (phase-high hold v w)
+
+pub keepers : (v w : Wire) → w 1171 ≡ true → Local true v w →
+  (i : ℕ) → Keeps v w i (switches i).3
+keepers v w hi law i =
+  let split : (inside i sites ≡ true) ⊎ (inside i sites ≡ false) = grind_qf in
+  elim split [
+    inl here ↦ (law i here).1
+  | inr away ↦ inactive v w i (switches i).3 (phase true v w hi law).0 (absent i away) ]
+
+pub priority : (v w : Wire) → w 943 ≡ true → Priority switches bus v w
+priority v w clk = off v w (λ low. absurd (grind_qf only (clk,low)))
+
+pub loads : (v w : Wire) → w 943 ≡ true → Loads v w
+loads v w clk low = absurd (grind_qf only (clk,low))
+
+pub no-capture : (p : Pads) (r i : ℕ) → p (i + 1) 943 ≡ true → late p r i ≡ false
+no-capture p r i clk = grind_qf only clk
+
+abbrev pub Outside : Wire → Wire → Type 0
+Outside v w =
+  (i : ℕ) → inside i sites ≡ false → live (switches i).0 ≡ true → Settled switches v w i
+
+pub running : (v w : Wire) → w 1171 ≡ true → Local true v w → Outside v w →
+  Chip switches v w
+running v w hi law other =
+  (λ i active.
+    let split : (inside i sites ≡ true) ⊎ (inside i sites ≡ false) = grind_qf in
+    elim split [
+      inl here ↦ (law i here).0
+    | inr away ↦ other i away active ],
+   keepers v w hi law)
+
+pub full : (flip : Bool) (v w : Wire) → w 1171 ≡ true → Local true v w → Outside v w →
+  Compact flip v w × Loads v w × Priority switches bus v w
+full flip v w hi law other =
+  let clk = (phase true v w hi law).0 in
+  (compact-step flip v w (weaken flip v w (running v w hi law other)),
+   loads v w clk,priority v w clk)

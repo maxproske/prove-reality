@@ -1,0 +1,91 @@
+-- Only the transitions from the 36th sample after effective
+-- release onwards remain. The exact storage, aperture, keeper,
+-- bus and data contact laws are recovered on the same histories.
+from RattleGenerated.Prelude use ℕ, Bool, List, inl, inr, ◌≡◌, ◌+◌, ◌-◌, ◌≤◌, ◌<◌
+from Rattle.dragster.crate.proofs.Pick use either
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.TiaBoard use television, prior
+from Rattle.dragster.crate.proofs.BoardSocket use Board
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.ReleaseClock use effective, recognized
+from Rattle.dragster.crate.proofs.InputPhase use late
+from Rattle.dragster.crate.proofs.PrechargeLoads use Loads
+from Rattle.dragster.crate.proofs.KeeperAcquire use Acquisition, Compact
+from Rattle.dragster.crate.proofs.CpuHighStart use Start
+from Rattle.dragster.crate.proofs.CpuRise use moment, edge
+from Rattle.dragster.crate.proofs.CpuBoot use Init, raw, Active
+from Rattle.dragster.crate.proofs.CpuHarness use old
+from Rattle.dragster.crate.proofs.CpuExtend use Rule, Keeps
+from Rattle.dragster.crate.proofs.CpuSupply use run, complete, computed, retain, reset, stop
+from Rattle.dragster.crate.proofs.DataLive use Circuit, Prepared, project, previous
+from Rattle.dragster.crate.proofs.DataSocket use run as resolve, early
+
+abbrev pub After : Pads → Pads → ℕ → ℕ → Type 0
+After p q r t = (k : ℕ) → t + 36 ≤ k →
+  let v = q (k - 1) in let w = p k in
+  Compact (late p r (k - 1)) v w × (t + 103 ≤ k → Loads v w)
+
+abbrev pub Late : List ℕ → Pads → ℕ → Type 0
+Late rom p r = let t = effective p r in After p (resolve rom p (t + 42)) r t
+
+pub joint : (rom : List ℕ) (p : Pads) (r t : ℕ) (rise : ℕ → Bool) →
+  let q = resolve rom p (t + 42) in
+  Active p t rise → After p q r t → Circuit p q r t rise
+joint rom p r t rise cold warm k =
+  let q = resolve rom p (t + 42) in
+  let first : k < t + 36 → Start (rise k) t k (q (k - 1)) (p k) = λ lt.
+    subst (λ v. Start (rise k) t k v (p k))
+      (sym (early rom p (t + 42) (k - 1) (omega only lt))) (cold k lt) in
+  ((λ lt. (first lt).0,λ lt. (first lt).1),λ ge. (warm k ge).0,
+    λ ge. (warm k (omega only ge)).1 ge)
+
+pub prepare : (rom : List ℕ) (p : Pads) (r : ℕ) →
+  Active p (effective p r) (edge r (recognized p r)) → Late rom p r → Prepared rom p r
+prepare rom p r cold warm =
+  let t = effective p r in let q = resolve rom p (t + 42) in
+  let h = joint rom p r t (edge r (recognized p r)) cold warm in
+  let P = λ (y : Bool). Circuit p q r (moment r y) (edge r y) in
+  (λ off. subst P off h,λ on. subst P on h)
+
+pub mount : (rom : List ℕ) (b x : Pads) (delay : ℕ) (init : Init) (f : Rule) →
+  let p = run b x delay init f in let v = television b p in let r = reset b x delay in
+  let q = resolve rom p (effective p r + 42) in
+  Late rom p r → Chip v × Board rom v q r × Acquisition q r
+mount rom b x delay init f warm =
+  let p = run b x delay init f in let v = television b p in let r = reset b x delay in
+  let h = computed b x delay init f in let net = (complete rom b x delay init f).0 in
+  let le : threshold v ≤ r = omega only h.0 in
+  let old-law = prepare rom p r h.2.1 warm in
+  let actual = project rom v p r le net.1 net.2 net.3 net.0 old-law in
+  (net.0,actual.0,actual.1)
+
+abbrev pub die : List ℕ → Pads → Pads → ℕ → Init → Rule → Pads
+die rom b x delay init f =
+  let p = run b x delay init f in resolve rom p (effective p (reset b x delay) + 42)
+
+pub restore : (rom : List ℕ) (b p : Pads) (delay : ℕ) (f : Rule) →
+  let r = threshold b + delay in let u = run b p delay raw f in
+  Board rom b p r → Chip b → Acquisition p r → Keeps p (stop p r) f →
+  (u ≡ p) × (television b u ≡ b) × (die rom b p delay raw f ≡ p) ×
+  (reset b p delay ≡ r) × Late rom u (reset b p delay)
+restore rom b p delay f board law silicon keep =
+  let r = threshold b + delay in let u = run b p delay raw f in
+  let h = old rom b p delay board law silicon in
+  let exact = retain b p delay f h.1 (subst (Acquisition p) (sym h.0) silicon)
+    (subst (λ j. Keeps p (stop p j) f) (sym h.0) keep) in
+  let tv = ap (television b) exact ∙ (prior rom b p delay board law silicon).0 in
+  let time = sym (computed b p delay raw f).0 ∙ ap (λ t. threshold t + delay) tv in
+  let q = resolve rom p (effective p r + 42) in
+  let a = previous rom b p r board law silicon in
+  let output : Pads → ℕ → Pads = λ z j. resolve rom z (effective z j + 42) in
+  let t = effective p r in
+  let later : Late rom p r = λ k ge.
+    let P = λ (y : Bool). Circuit p q r (moment r y) (edge r y) in
+    let valid : P (recognized p r) = elim (either (recognized p r)) [
+      inl on ↦ subst P (sym on) (a.1.1 on)
+    | inr off ↦ subst P (sym off) (a.1.0 off) ] in
+    ((valid k).1 ge,(valid k).2) in
+  (exact,tv,ap (output u) time ∙ ap (λ z. output z r) exact ∙ a.0,time,
+    subst (Late rom u) (sym time) (subst (λ z. Late rom z r) (sym exact) later))

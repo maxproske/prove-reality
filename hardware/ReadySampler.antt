@@ -1,0 +1,143 @@
+-- The 865 pass gate connects only to the inverter at 958. While it
+-- stays closed we still require retention. On a qualified closure
+-- either the old charge survives or the new inverter level enters.
+-- E records the origin of the level in the second case.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, not, eqb, [], refl, inl, inr, ◌∷◌,
+  ◌≡◌, ◌⊎◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌||◌
+from std.Path use subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.CpuConduction use Keeps, shut
+from Rattle.dragster.crate.proofs.FirstPower use Before
+from Rattle.dragster.crate.proofs.ReleaseClock use recognized
+from Rattle.dragster.crate.proofs.ReleaseLatch use Slice
+from Rattle.dragster.crate.proofs.InputPhase use late
+from Rattle.dragster.crate.proofs.InputPins use pair
+from Rattle.dragster.crate.proofs.PrechargeLoads use Loads
+from Rattle.dragster.crate.proofs.KeeperCore use Site, Dc, pull-up, pull-down
+from Rattle.dragster.crate.proofs.KeeperOld use ready-high, ready-low, reset
+from Rattle.dragster.crate.proofs.KeeperPrior use rest
+from Rattle.dragster.crate.proofs.KeeperAcquire use Compact, Acquisition, post
+
+abbrev pub Sample : Type 0 → Wire → Wire → Type 0
+Sample E v w =
+  (v 943 ≡ false → w 943 ≡ false → w 865 ≡ v 865) ×
+  (v 943 ≡ true → w 943 ≡ false → (v 89 || v 539 || not (v 1156)) ≡ true →
+    (w 865 ≡ v 865) ⊎ ((w 865 ≡ w 958) × E))
+
+-- The old low-RDY, non-SYNC read remains free. In particular the
+-- new clause does not force every falling edge to hold 865.
+include : (E : Type 0) (v w : Wire) → Dc v v → Keeps v w 865 (rest 865) → Sample E v w
+include E v w old h =
+  let a : v 865 ≡ false → v 943 ≡ false → w 943 ≡ false → w 865 ≡ false =
+    λ x y z. h.0 x (y,refl) (z,refl) in
+  let b : v 865 ≡ false → v 89 ≡ true → w 943 ≡ false → w 865 ≡ false =
+    λ x y z. h.1.0 x (y,refl) (z,refl) in
+  let c : v 865 ≡ true → v 943 ≡ false → w 943 ≡ false → w 865 ≡ true =
+    λ x y z. h.1.1.0 x (y,refl) (z,refl) in
+  let d : v 865 ≡ true → v 539 ≡ true → w 943 ≡ false → w 865 ≡ true =
+    λ x y z. h.1.1.1.0 x (y,refl) (z,refl) in
+  let e : v 865 ≡ true → v 1156 ≡ false → w 943 ≡ false → w 865 ≡ true =
+    λ x y z. h.1.1.1.1.0 x (y,refl) (z,refl) in
+  (λ lo shut. grind_qf only (lo,shut,a,c),
+   λ up shut hit. inl (grind_qf only (shut,hit,b,d,e,ready-high v old up,ready-low v old up)))
+
+pub inverter : (v w : Wire) → Dc v w → w 958 ≡ not (w 89)
+inverter v w d =
+  let lo : w 89 ≡ true → w 958 ≡ false = λ x.
+    pull-down v w 958 [ 558 ] d refl refl (x,refl) in
+  let hi : w 89 ≡ false → w 958 ≡ true = λ x.
+    pull-up v w 958 958 [] [ 865,958 ] d refl refl refl refl refl refl
+      (shut refl (shut (shut x refl) refl)) in
+  grind_qf only (lo,hi)
+
+abbrev pub Valid : Type 0 → Wire → Wire → Type 0
+Valid E v w = v 943 ≡ true → w 943 ≡ false → E → w 89 ≡ v 89
+
+pub recover : (E : Type 0) (v w : Wire) → Dc v v → Dc v w → Valid E v w →
+  Sample E v w → Keeps v w 865 (rest 865)
+recover E v w old dc valid sample =
+  let keep : w 943 ≡ false → (v 943 ≡ true → (v 89 || v 539 || not (v 1156)) ≡ true) →
+    w 865 ≡ v 865 = λ shut hit.
+    let cases : (v 943 ≡ false) ⊎ (v 943 ≡ true) = grind_qf in
+    elim cases [
+      inl lo ↦ sample.0 lo shut
+    | inr up ↦ elim (sample.1 up shut (hit up)) [
+        inl held ↦ held
+      | inr taken ↦
+          let pin = valid up shut taken.1 in
+          grind_qf only (taken.0,pin,inverter v w dc,ready-high v old up,ready-low v old up) ] ] in
+  (λ bit v s. sample.0 v.0 s.0 ∙ bit,
+  (λ bit a s. keep s.0 (λ _. grind_qf only a.0) ∙ bit,
+  (λ bit v s. sample.0 v.0 s.0 ∙ bit,
+  (λ bit a s. keep s.0 (λ _. grind_qf only a.0) ∙ bit,
+  (λ bit a s. keep s.0 (λ _. grind_qf only a.0) ∙ bit,refl)))))
+
+abbrev pub Row : Wire → Wire → ℕ → Type 0
+Row v w i = Site v w i × (eqb i 865 ≡ false → Keeps v w i (rest i))
+
+abbrev pub Law : Type 0 → Bool → Wire → Wire → Type 0
+Law E flip v w = Sample E v w ×
+  (flip ≡ false → (i : ℕ) → Row v w i) ×
+  (flip ≡ true → (i : ℕ) → pair i ≡ false → Row v w i)
+
+pub step : (E : Type 0) (flip : Bool) (v w : Wire) → Dc v v → Valid E v w →
+  Law E flip v w → Compact flip v w
+step E flip v w old valid h =
+  let cases : (flip ≡ false) ⊎ (flip ≡ true) = grind_qf in
+  let dc : Dc v w = λ i p. elim cases [
+    inl idle ↦ (h.1 idle i).0
+  | inr edge ↦ (h.2 edge i p).0 ] in
+  let keep : (i : ℕ) → Row v w i → Keeps v w i (rest i) = λ i row.
+    let which : (eqb i 865 ≡ true) ⊎ (eqb i 865 ≡ false) = grind_qf in
+    elim which [
+      inl hit ↦
+        let eq : 865 ≡ i = grind only hit in
+        subst (λ j. Keeps v w j (rest j)) eq (recover E v w old dc valid h.0)
+    | inr other ↦ row.1 other ] in
+  (λ idle. (λ i. (h.1 idle i).0,λ i. keep i (h.1 idle i)),
+   λ edge i p. ((h.2 edge i p).0,keep i (h.2 edge i p)))
+
+weaken : (E : Type 0) (flip : Bool) (v w : Wire) → Dc v v → Compact flip v w → Law E flip v w
+weaken E flip v w old h =
+  let cases : (flip ≡ false) ⊎ (flip ≡ true) = grind_qf in
+  let law : Keeps v w 865 (rest 865) = elim cases [
+    inl idle ↦ (h.0 idle).1 865
+  | inr edge ↦ (h.1 edge 865 refl).1 ] in
+  (include E v w old law,λ idle i. ((h.0 idle).0 i,λ _. (h.0 idle).1 i),
+   λ edge i p. ((h.1 edge i p).0,λ _. (h.1 edge i p).1))
+
+abbrev pub Circuit : (ℕ → Type 0) → Pads → ℕ → ℕ → (ℕ → Bool) → Type 0
+Circuit E p r t rise = (k : ℕ) →
+  let v = p (k - 1) in let w = p k in
+  ((k < t + 36 → Before k v w) ×
+   (k < t + 36 → (j : ℕ) → 3 ≤ j → t + j ≤ k + 21 → k + 16 ≤ t + j →
+      Slice (rise k) j v w)) ×
+  (t + 36 ≤ k → Law (E (k - 1)) (late p r (k - 1)) v w) ×
+  (t + 103 ≤ k → Loads v w)
+
+abbrev pub Raw : (ℕ → Type 0) → Pads → ℕ → Type 0
+Raw E p r =
+  (recognized p r ≡ false → Circuit E p r r (λ _. false)) ×
+  (recognized p r ≡ true → Circuit E p r (r - 1) (λ k. eqb k (r - 1 + 1)))
+
+-- No old history needs a new off-strobe connection. Even an empty
+-- E suffices because the old law always allows the first alternative.
+pub previous : (E : ℕ → Type 0) (p : Pads) (r : ℕ) → Acquisition p r → Raw E p r
+previous E p r h =
+  let old : (i : ℕ) → Dc (p i) (p i) = λ i.
+    let cases : (recognized p r ≡ false) ⊎ (recognized p r ≡ true) = grind_qf in
+    let active = post (late p r (i - 1)) (p (i - 1)) (p i) in
+    elim cases [
+      inl a ↦
+        let j = h.0 a i in
+        let split : (i < r + 36) ⊎ (r + 36 ≤ i) = omega in
+        elim split [ inl x ↦ reset (p i) (j.0.0 x).0 | inr x ↦ active (j.1 x) ]
+    | inr a ↦
+        let j = h.1 a i in
+        let split : (i < r - 1 + 36) ⊎ (r - 1 + 36 ≤ i) = omega in
+        elim split [ inl x ↦ reset (p i) (j.0.0 x).0 | inr x ↦ active (j.1 x) ] ] in
+  let lift = λ (k : ℕ). weaken (E (k - 1)) (late p r (k - 1)) (p (k - 1)) (p k) (old (k - 1)) in
+  (λ low k. let x = h.0 low k in (x.0,λ ge. lift k (x.1 ge),x.2),
+   λ high k. let x = h.1 high k in (x.0,λ ge. lift k (x.1 ge),x.2))

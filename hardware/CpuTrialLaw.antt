@@ -1,0 +1,134 @@
+-- Decide one transition on a proposed history. Each decision has
+-- both directions. A bad proposal can be discarded without losing
+-- any trajectory admitted by the earlier chip law.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, [], true, false, not, cond, inl, inr, refl,
+  ◌≡◌, ◌⊎◌, ◌<◌, ◌≤◌, ◌++◌, ◌&&◌, ◌||◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use
+  Row, live, Keeps
+from Rattle.unified.specs.Lemmas.EngineUnion use switches, extra
+from Rattle.dragster.crate.proofs.Pick use either
+from Rattle.dragster.crate.proofs.CpuResolve use choose, sound, retract
+from Rattle.dragster.crate.proofs.CpuSheet use bounded
+from Rattle.dragster.crate.proofs.CpuKeeperTest use keep, held, valid
+from Rattle.dragster.crate.proofs.OverflowNet use all, select, empty, no-extra
+from Rattle.dragster.crate.proofs.OverflowGate use Local
+from Rattle.dragster.crate.proofs.KeeperCore use Dc
+from Rattle.dragster.crate.proofs.InputPins use pair
+from Rattle.dragster.crate.proofs.InputShift use Edge, any
+from Rattle.dragster.crate.proofs.InputStep use Law
+from Rattle.dragster.crate.proofs.KeeperAcquire use Compact, compact-step, recover-step
+from Rattle.dragster.crate.proofs.PrechargeLoads use Loads, reduce
+from Rattle.dragster.crate.proofs.CpuGrant use net, grant, open-grant, floating, sharing, back
+
+abbrev equal : Bool → Bool → Bool
+equal x y = cond x y (not y)
+
+abbrev pub row : Wire → Wire → Wire
+row v w i =
+  (not (live (switches i).0) || equal (w i) (choose switches 1725 true v w i (w i))) &&
+  (not (keep v w i (switches i).3) || equal (w i) (v i))
+
+abbrev pub check : Bool → Bool → Wire → Wire → Wire
+check flip load v w i =
+  ((flip && pair i) || row v w i) &&
+  (not (load && not (w 943) && grant net v w i) || w i)
+
+abbrev pub test : Bool → Bool → Wire → Wire → Bool
+test flip load v w = all (check flip load v w) 0 1725
+
+abbrev pub Passed : Bool → Bool → Wire → Wire → Type 0
+Passed flip load v w = Compact flip v w × (load ≡ true → Loads v w)
+
+facts : (a b x y z : Bool) →
+  ((not a || equal x y) && (not b || equal x z)) ≡ true →
+  (a ≡ true → x ≡ y) × (b ≡ true → x ≡ z)
+facts a b x y z ok = (λ on. grind_qf only (ok,on),λ on. grind_qf only (ok,on))
+
+encode : (a b x y z : Bool) → (a ≡ true → x ≡ y) → (b ≡ true → x ≡ z) →
+  ((not a || equal x y) && (not b || equal x z)) ≡ true
+encode a b x y z law keep-bit = grind_qf only (law,keep-bit)
+
+read : (v w : Wire) (i : ℕ) → row v w i ≡ true → Local v w i
+read v w i ok =
+  let h = facts (live (switches i).0) (keep v w i (switches i).3) (w i)
+    (choose switches 1725 true v w i (w i)) (v i) ok in
+  (λ active. sound switches 1725 true v w i (w i) bounded (h.0 active),
+   valid v w i (switches i).3 h.1)
+
+write : (v w : Wire) (i : ℕ) → Local v w i → row v w i ≡ true
+write v w i h =
+  encode (live (switches i).0) (keep v w i (switches i).3) (w i)
+    (choose switches 1725 true v w i (w i)) (v i)
+    (λ alive. retract switches 1725 true v w i bounded (h.0 alive))
+    (held v w i (switches i).3 h.1)
+
+vacant : (v w : Wire) (i : ℕ) → 1725 ≤ i → Local v w i
+vacant v w i ge =
+  let none : (switches i).3 ≡ [] =
+    ap (λ (s : Row). s.3 ++ (extra i).2) (empty i ge) ∙ ap (λ d. d.2) (no-extra i ge) in
+  ((λ live-bit. absurd (grind_qf only (live-bit,bounded i ge))),
+   subst (Keeps v w i) (sym none) refl)
+
+abbrev criterion : Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool
+criterion f l p r c g x = ((f && p) || r) && (not (l && not c && g) || x)
+
+prove : (f l p r c g x : Bool) → (p ≡ false → r ≡ true) → (f ≡ false → r ≡ true) →
+  (l ≡ true → c ≡ false → g ≡ true → x ≡ true) → criterion f l p r c g x ≡ true
+prove f l p r c g x out whole high = grind_qf only (out,whole,high)
+
+parts : (f l p r c g x : Bool) → criterion f l p r c g x ≡ true →
+  (p ≡ false → r ≡ true) × (f ≡ false → r ≡ true) ×
+  (l ≡ true → c ≡ false → g ≡ true → x ≡ true)
+parts f l p r c g x h = (λ away. grind_qf only (h,away),λ off. grind_qf only (h,off),
+  λ yes lo hit. grind_qf only (h,yes,lo,hit))
+
+project : (flip load : Bool) (v w : Wire) (i : ℕ) →
+  test flip load v w ≡ true → check flip load v w i ≡ true
+project flip load v w i ok =
+  let split : (i < 1725) ⊎ (1725 ≤ i) = omega in
+  elim split [
+    inl small ↦ select (check flip load v w) 0 i 1725 ok omega (omega only small)
+  | inr big ↦
+    let on = λ (lo : w 943 ≡ false) (high : grant net v w i ≡ true).
+      (floating v w i (open-grant v w i lo high)).0 in
+    let inactive : live (switches i).0 ≡ false = ap live (bounded i big) in
+    let ok-row = write v w i (vacant v w i big) in
+    prove flip load (pair i) (row v w i) (w 943) (grant net v w i) (w i)
+      (λ _. ok-row) (λ _. ok-row)
+      (λ _ lo hit. absurd (grind_qf only (on lo hit,inactive))) ]
+
+pub accept : (flip load : Bool) (v w : Wire) →
+  test flip load v w ≡ true → Passed flip load v w
+accept flip load v w ok =
+  let proof = λ (i : ℕ). parts flip load (pair i) (row v w i) (w 943) (grant net v w i)
+    (w i) (project flip load v w i ok) in
+  let old = λ (off : flip ≡ false) (i : ℕ). read v w i ((proof i).1 off) in
+  let all-sites : Law flip v w = (
+    (λ off. (λ i. (old off i).0,λ i. (old off i).1)),
+    λ _ i away. read v w i ((proof i).0 away)) in
+  (compact-step flip v w all-sites,λ load-now.
+     reduce v w (sharing v w (λ i. (proof i).2 load-now)))
+
+pub collect : (f : Wire) (i k : ℕ) → ((j : ℕ) → f j ≡ true) → all f i k ≡ true
+collect f i zero each = refl
+collect f i (suc k) each = grind_qf only (each i,collect f (suc i) k each)
+
+pub previous : (flip load : Bool) (v w : Wire) →
+  Dc v v → Passed flip load v w → test flip load v w ≡ true
+previous flip load v w dc old =
+  let rule = recover-step flip v w dc old.0 in
+  let e : Edge v w = elim (either flip) [
+    inl on ↦ rule.1 on
+  | inr off ↦ any v w (rule.0 off) ] in
+  let laws : Dc v w = λ i away. (e i away).0 in
+  collect (check flip load v w) 0 1725 (λ i.
+    let outer = λ (away : pair i ≡ false). write v w i (e i away) in
+    let all-rows = λ (off : flip ≡ false). write v w i ((rule.0 off).0 i,(rule.0 off).1 i) in
+    let high = λ (needed : load ≡ true) (lo : w 943 ≡ false).
+      back v w i lo laws (old.1 needed) in
+    prove flip load (pair i) (row v w i) (w 943) (grant net v w i) (w i)
+      outer all-rows high)

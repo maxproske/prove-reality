@@ -1,0 +1,71 @@
+-- An extensive update of a finite set stabilizes. Membership beyond
+-- the bound need not be false, but the update cannot change it.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  true, cond, ℕ, inl, inr, ◌≡◌, ◌⊎◌, ◌<◌, ◌≤◌, ◌+◌
+from std.Path use ap, fun_ext
+from Rattle.dragster.crate.proofs.Tia use Wire
+
+abbrev mass : Wire → ℕ → ℕ
+mass x zero = 0
+mass x (suc k) = mass x k + cond (x k) 1 0
+
+upper : (x : Wire) (k : ℕ) → mass x k ≤ k
+upper x zero = omega
+upper x (suc k) =
+  let step : cond (x k) 1 0 ≤ 1 = grind_qf in
+  omega only (upper x k,step)
+
+abbrev pub Adds : Wire → Wire → Type 0
+Adds x y = (i : ℕ) → x i ≡ true → y i ≡ true
+
+compare : (x y : Wire) (k : ℕ) → Adds x y →
+  (mass x k ≤ mass y k) ×
+  (mass x k ≡ mass y k → (i : ℕ) → i < k → x i ≡ y i)
+compare x y zero grow = (omega,λ _ i lt. absurd (omega only lt))
+compare x y (suc k) grow =
+  let old = compare x y k grow in
+  let inc : cond (x k) 1 0 ≤ cond (y k) 1 0 = grind_qf only (grow k) in
+  (omega only (inc,old.0),λ same i lt.
+    let cut : (i < k) ⊎ (i ≡ k) = omega only lt in
+    elim cut [
+      inl left ↦ old.1 (omega only (inc,old.0,same)) i left
+    | inr last ↦
+        let bits : cond (y k) 1 0 ≤ cond (x k) 1 0 = omega only (old.0,same,inc) in
+        grind_qf only (last,bits,inc) ])
+
+abbrev pub Local : (Wire → Wire) → ℕ → Type 0
+Local f n = (x : Wire) → Adds x (f x) × ((i : ℕ) → n ≤ i → x i ≡ f x i)
+
+abbrev pub turn : (Wire → Wire) → Wire → ℕ → Wire
+turn f x zero = x
+turn f x (suc k) = f (turn f x k)
+
+growth : (f : Wire → Wire) (x : Wire) (n k : ℕ) → Local f n →
+  let y = turn f x k in
+  (k ≤ mass y n) ⊎ (y ≡ f y)
+growth f x n zero law = inl omega
+growth f x n (suc k) law =
+  let y = turn f x k in
+  elim (growth f x n k law) [
+    inr equal ↦ inr (ap f equal)
+  | inl enough ↦
+      let order = compare y (f y) n (law y).0 in
+      let cases : (suc k ≤ mass (f y) n) ⊎ (mass y n ≡ mass (f y) n) =
+        omega only (order.0,enough) in
+      elim cases [
+        inl more ↦ inl more
+      | inr fixed ↦
+          let same : y ≡ f y = fun_ext (λ i.
+            let parts : (i < n) ⊎ (n ≤ i) = omega in
+            elim parts [
+              inl lo ↦ order.1 fixed i lo
+            | inr hi ↦ (law y).1 i hi ]) in
+          inr (ap f same) ] ]
+
+pub stable : (f : Wire → Wire) (x : Wire) (n : ℕ) → Local f n →
+  turn f x (suc n) ≡ f (turn f x (suc n))
+stable f x n law =
+  elim (growth f x n (suc n) law) [
+    inl bad ↦ absurd (omega only (bad,upper (turn f x (suc n)) n))
+  | inr good ↦ good ]

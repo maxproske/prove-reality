@@ -636,7 +636,13 @@ def signal_terms(inputs, entries, values, requests, boundary, circuit="Circuit",
     for (t, n), why in entries.items():
         label = symbol(t, n)
         public = "pub " if (t, n) in requests else ""
-        ty = f"{public}{label} : (c : ℕ → Wire) → {circuit} c → {boundary} c → c {t} {n} ≡ {bitstr(values[t][n])}"
+        cut = circuit == "ResetCircuit" and boundary == "Aligned"
+        scope = f"Through {cpu_reset.stop(t)}" if cut else circuit
+        ty = f"{public}{label} : (c : ℕ → Wire) → {scope} c → {boundary} c → c {t} {n} ≡ {bitstr(values[t][n])}"
+
+        def prior(node):
+            return cpu_reset.signal(t - 1, node, t) if cut else ref(t - 1, node)
+
         net = f"switches (c {t-1}) (c {t}) {n}"
         rule = f"(h {t-1})" if continuous else f"(h {t-1} refl)"
         reset_step = circuit == "ResetCircuit"
@@ -649,14 +655,14 @@ def signal_terms(inputs, entries, values, requests, boundary, circuit="Circuit",
         elif why[0] == "keep":
             j = why[1]
             b, old, off = ks[n][j]
-            prev = product(ref(t - 1, x) for x, k in old)
+            prev = product(prior(x) for x, k in old)
             after = product(ref(t, g) for g in off)
             field = ".1" * j + ".0"
             latch = f"{rule}.2 {n} refl" if reset_step else f"{rule}.1 {n}"
-            expr = f"({latch}){field} {ref(t-1, n)} {prev} {after}"
+            expr = f"({latch}){field} {prior(n)} {prev} {after}"
         elif why[0] == "isolated":
             held = f"{rule}.1 {n} refl" if reset_step else f"isolated {net} {rule}"
-            expr = f"{held} refl refl refl refl ({closed(t, n, [])}) ∙ {ref(t-1, n)}"
+            expr = f"{held} refl refl refl refl ({closed(t, n, [])}) ∙ {prior(n)}"
         else:
             if reset_step:
                 net = f"switches (c {t}) (c {t}) {n}"

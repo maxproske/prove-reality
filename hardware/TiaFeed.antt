@@ -1,0 +1,152 @@
+-- Evaluate the non-audio TIA contacts before the CPU at this sample.
+-- A prefix of CPU outputs suffices for PH0, then for the closing PHI2
+-- and RDY. The mounted history retains the full startup audio choices.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, Bool, false, cond, eqb, ltb, refl, inl, inr,
+  ◌≡◌, ◌⊎◌, ◌+◌, ◌≤◌, ◌<◌
+from std.Path use ap, sym, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.TiaContacts use member
+from Rattle.dragster.crate.proofs.TiaTotal use first, next, run
+from Rattle.dragster.crate.proofs.TiaBoard use supply, signals, television
+from Rattle.dragster.crate.proofs.TiaVisible use taps, Same, visible
+from Rattle.dragster.crate.proofs.TiaPhase use start, step
+from Rattle.dragster.crate.proofs.TiaDelay use Earlier, Clocks, edge, delayed
+from Rattle.dragster.crate.proofs.BoardCausal use Through
+from Rattle.dragster.crate.proofs.BoardEdge use put, strobe
+from Rattle.dragster.crate.proofs.BoardTiming use observed, known as stop
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.Pick use either, taken, skipped
+
+abbrev pub beam : Pads → Pads → Pads
+beam b p = run (signals b p)
+
+pub match : (b p : Pads) (i : ℕ) → Same (television b p i) (beam b p i)
+match b p = visible (signals b p) 30
+
+-- The observation cutoff and threshold read only projected coordinates.
+abbrev mask : Pads → Pads
+mask a i n = cond (member n taps) (a i n) false
+
+exact : (a : Pads) → (threshold a ≡ threshold (mask a)) × (observed a ≡ observed (mask a))
+exact a = (refl,refl)
+
+pub timing : (b p : Pads) →
+  (threshold (television b p) ≡ threshold (beam b p)) ×
+  (observed (television b p) ≡ observed (beam b p))
+timing b p =
+  let a = television b p in let c = beam b p in
+  let eq : mask a ≡ mask c = fun_ext (λ i. fun_ext (λ n.
+    elim (either (member n taps)) [
+      inl live ↦ taken (member n taps) (a i n) false live ∙ match b p i n live ∙
+        sym (taken (member n taps) (c i n) false live)
+    | inr off ↦ skipped (member n taps) (a i n) false off ∙
+        sym (skipped (member n taps) (c i n) false off) ])) in
+  ((exact a).0 ∙ ap threshold eq ∙ sym (exact c).0,
+   (exact a).1 ∙ ap observed eq ∙ sym (exact c).1)
+
+pub row : (b p q : Pads) (i : ℕ) → Earlier p q i → p i 421 ≡ q i 421 →
+  beam b p i ≡ beam b q i
+row b p q zero prev end = ap first (delayed (supply b) p q 0 prev end)
+row b p q (suc i) prev end =
+  let earlier = row b p q i (λ j lt. prev j (omega only lt))
+    (ap (λ w. w 421) (prev i omega)) in
+  let current = delayed (supply b) p q (suc i) prev end in
+  λ t. next (earlier t) (current t)
+
+pub known : (b p q : Pads) → Through p q (observed (beam b p)) →
+  (threshold (television b p) ≡ threshold (television b q)) ×
+  (observed (beam b p) ≡ observed (beam b q))
+known b p q through =
+  let h = stop (beam b p) (beam b q) (λ j lo hi n.
+    ap (λ w. w n) (row b p q j (λ k lt. through k (omega only (hi,lt)))
+      (ap (λ w. w 421) (through j hi)))) in
+  ((timing b p).0 ∙ h.0 ∙ sym (timing b q).0,h.1)
+
+pub phase : (b p q : Pads) (i : ℕ) → Earlier p q i →
+  beam b p i 1123 ≡ beam b q i 1123
+phase b p q zero prev = start b p q
+phase b p q (suc i) prev =
+  let same = ap (λ w. w 421) (prev i omega) in
+  let prior = row b p q i (λ j lt. prev j (omega only lt)) same in
+  step b p q i (beam b p i) same ∙ ap (λ u. next u (signals b q (suc i)) 1123) prior
+
+pub after : (b p q : Pads) (i : ℕ) → Earlier p q i → p i 421 ≡ q i 421 →
+  beam b p (i + 1) 1123 ≡ beam b q (i + 1) 1123
+after b p q i prev same =
+  let prior = row b p q i prev same in
+  let at : i + 1 ≡ suc i = omega in
+  ap (λ j. beam b p j 1123) at ∙ step b p q i (beam b p i) same ∙
+    ap (λ u. next u (signals b q (suc i)) 1123) prior ∙ sym (ap (λ j. beam b q j 1123) at)
+
+-- Fill unused voltages with zero. The agreement lemmas below apply
+-- to every continuation, independently of these placeholder bits.
+abbrev pub past : Pads → ℕ → Pads
+past p i j n = cond (ltb j i) (p j n) false
+
+abbrev pub clock : Pads → Pads → ℕ → Bool
+clock b p i = beam b (past p i) i 1123
+
+abbrev pub present : Pads → Pads → ℕ → Pads
+present b p i j n = cond (eqb j i) (put (λ _. false) 421 (clock b p i) n) (past p i j n)
+
+abbrev pub following : Pads → Pads → ℕ → Bool
+following b p i = beam b (present b p i) (i + 1) 1123
+
+abbrev pub stall : Pads → Pads → ℕ → Bool
+stall b p i = beam b (present b p i) i 769
+
+abbrev pub closing : Pads → Pads → ℕ → Pads
+closing b p i j n =
+  cond (eqb j (i + 1)) (put (λ _. false) 421 (following b p i) n) (present b p i j n)
+
+abbrev pub fire : Pads → Pads → ℕ → Bool
+fire b p i = strobe (closing b p i) i
+
+abbrev pub ready : Pads → Pads → ℕ → Bool → Bool
+ready b p i spare = cond (fire b p i) (stall b p i) spare
+
+remember : (p q : Pads) (i : ℕ) → Earlier p q i → Earlier (past p i) q i
+remember p q i h j lt =
+  fun_ext (λ n. taken (ltb j i) (p j n) false (grind_qf only lt)) ∙ h j lt
+
+prior : (b p q : Pads) (i : ℕ) → Earlier p q i → Earlier (present b p i) q i
+prior b p q i h j lt =
+  fun_ext (λ n. skipped (eqb j i) (put (λ _. false) 421 (clock b p i) n)
+    (past p i j n) (grind_qf only lt)) ∙ remember p q i h j lt
+
+pub current : (b p : Pads) (i : ℕ) → present b p i i 421 ≡ clock b p i
+current b p i = taken (eqb i i) (clock b p i) (past p i i 421) (grind_qf)
+
+clocks : (b p q : Pads) (i : ℕ) → Earlier p q i → q i 421 ≡ clock b p i →
+  q (i + 1) 421 ≡ following b p i → Clocks (closing b p i) q (i + 1)
+clocks b p q i h now end j le =
+  let up : closing b p i (i + 1) 421 ≡ following b p i =
+    taken (eqb (i + 1) (i + 1)) (following b p i) (present b p i (i + 1) 421) (grind_qf) in
+  let split : (j ≡ i + 1) ⊎ (j ≤ i) = omega only le in
+  elim split [
+    inl last ↦ ap (λ k. closing b p i k 421) last ∙ up ∙ sym end ∙ sym (ap (λ k. q k 421) last)
+  | inr before ↦
+      let off = skipped (eqb j (i + 1)) (following b p i)
+        (present b p i j 421) (grind_qf only before) in
+      let branch : (j < i) ⊎ (j ≡ i) = omega only before in
+      off ∙ elim branch [
+        inl old ↦ ap (λ w. w 421) (prior b p q i h j old)
+      | inr at ↦ ap (λ k. present b p i k 421) at ∙ current b p i ∙ sym now ∙
+           sym (ap (λ k. q k 421) at) ] ]
+
+pub inputs : (b p q : Pads) (i : ℕ) → Earlier p q i →
+  (clock b p i ≡ television b q i 1123) ×
+  (q i 421 ≡ clock b p i →
+    (following b p i ≡ television b q (i + 1) 1123) ×
+    (stall b p i ≡ television b q i 769) ×
+    (q (i + 1) 421 ≡ following b p i → fire b p i ≡ strobe q i))
+inputs b p q i h =
+  (phase b (past p i) q i (remember p q i h) ∙ sym (match b q i 1123 refl),
+   λ now.
+     let eq = current b p i ∙ sym now in
+     let earlier = prior b p q i h in
+     (after b (present b p i) q i earlier eq ∙ sym (match b q (i + 1) 1123 refl),
+      ap (λ w. w 769) (row b (present b p i) q i earlier eq) ∙ sym (match b q i 769 refl),
+      λ end. edge (closing b p i) q i (clocks b p q i h now end)))

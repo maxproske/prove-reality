@@ -14,7 +14,7 @@ from Rattle.dragster.crate.proofs.TiaContacts use all, select, member
 from Rattle.dragster.crate.proofs.TiaLevels use recover, static
 from Rattle.dragster.crate.proofs.TiaFormula use value
 from Rattle.dragster.crate.proofs.TiaRows use Old, decode
-from Rattle.dragster.crate.proofs.TiaReduction use row
+from Rattle.dragster.crate.proofs.TiaReduction use row, Reduced, lift
 from Rattle.dragster.crate.proofs.TiaPropagation use Stage
 from Rattle.dragster.crate.proofs.TiaOrder use cut
 from Rattle.dragster.crate.proofs.TiaRanks use rank, limit, sorted
@@ -150,3 +150,43 @@ earlier x (suc t) i ok le =
 pub verified-at : (x : Pads) (t i : ℕ) → test x t ≡ true → i ≤ t →
   Old (prefix x (i - 1)) (prefix x i) × Pins (x i) (prefix x i)
 verified-at x t i ok le = checked x i (earlier x t i (grind_qf only ok) le)
+
+-- Keep the drive values in the verified equations. In particular they
+-- are the raw choices on a simultaneously released register.
+pub first-rows : (x : Pads) (t : ℕ) → test x t ≡ true →
+  Reduced (seed (x 0)) (x 0) (prefix x 0)
+first-rows x t ok =
+  let u = seed (x 0) in let v = prefix x 0 in
+  let valid = earlier x t 0 (grind_qf only ok) omega in
+  let h = settle rank limit sorted u (x 0) [] (verified u (x 0) valid) in
+  lift u (x 0) v (cold (x 0) v h)
+
+pub next-rows : (x : Pads) (t i : ℕ) → test x t ≡ true → suc i ≤ t →
+  Reduced (prefix x i) (x (suc i)) (prefix x (suc i))
+next-rows x t i ok le =
+  let u = prefix x i in let w = x (suc i) in let v = prefix x (suc i) in
+  let prior = (verified-at x t i ok (omega only le)).0 in
+  let valid = earlier x t (suc i) (grind_qf only ok) le in
+  let h = settle rank limit sorted u w [] (verified u w (right (good x i) (check u w) valid)) in
+  lift u w v (previous (prefix x (i - 1)) u w v prior h)
+
+-- Neither the startup voltage nor the choice of whether to use
+-- it consults any source later than the indicated sample.
+pub prefix-through : (x y : Pads) (t : ℕ) → ((j : ℕ) → j ≤ t → x j ≡ y j) →
+  prefix x t ≡ prefix y t
+prefix-through x y zero h = ap (λ w. prefix (λ _. w) 0) (h 0 omega)
+prefix-through x y (suc t) h =
+  let prev = prefix-through x y t (λ j le. h j (omega only le)) in
+  λ z. (solve rank limit (prev z) (h (suc t) omega z) []).1
+
+good-through : (x y : Pads) (t : ℕ) → ((j : ℕ) → j ≤ t → x j ≡ y j) →
+  good x t ≡ good y t
+good-through x y zero h = ap (λ w. good (λ _. w) 0) (h 0 omega)
+good-through x y (suc t) h =
+  let seen : (j : ℕ) → j ≤ t → x j ≡ y j = λ j le. h j (omega only le) in
+  let prev = prefix-through x y t seen in
+  λ z. good-through x y t seen z && check (prev z) (h (suc t) omega z)
+
+pub test-through : (x y : Pads) (t : ℕ) → ((j : ℕ) → j ≤ t → x j ≡ y j) →
+  test x t ≡ test y t
+test-through x y t h z = good-through x y t h z && ready (prefix-through x y t h z)

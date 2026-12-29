@@ -1,0 +1,65 @@
+-- Monotone two-bit responses reach a fixed point in two steps from
+-- the upper bound. A supplied fixed point is kept, even when several
+-- points are possible.
+from RattleGenerated.Prelude use Bool, true, false, not, cond, refl,
+  ◌≡◌, ◌&&◌, ◌⊎◌, inl, inr
+from std.Path use ap, sym, ◌∙◌
+
+abbrev pub Bits : Type 0
+Bits = Bool × Bool
+
+abbrev pub Below : Bits → Bits → Type 0
+Below a b = (a.0 ≡ true → b.0 ≡ true) × (a.1 ≡ true → b.1 ≡ true)
+
+abbrev pub Increasing : (Bits → Bits) → Type 0
+Increasing f = (a b : Bits) → Below a b → Below (f a) (f b)
+
+abbrev equal : Bool → Bool → Bool
+equal a b = cond a b (not b)
+
+abbrev test : Bits → Bits → Bool
+test a b = equal a.0 b.0 && equal a.1 b.1
+
+abbrev top : Bits
+top = (true,true)
+
+abbrev pub solve : (Bits → Bits) → Bits → Bits
+solve f x = cond (test x (f x)) x (f (f top))
+
+pair : (a b : Bits) → a.0 ≡ b.0 → a.1 ≡ b.1 → a ≡ b
+pair a b x y k = (x k,y k)
+
+last : (f : Bits → Bits) → Increasing f → f (f (f top)) ≡ f (f top)
+last f h =
+  let b = f top in let c = f b in let d = f c in
+  let cb = h b top (λ _. refl,λ _. refl) in
+  let dc = h c b cb in
+  let first : (b.0 ≡ true) × (b.1 ≡ true) → d ≡ c =
+    λ both. ap (λ y. f (f y)) (pair b top both.0 both.1) in
+  let second : (c.0 ≡ b.0) × (c.1 ≡ b.1) → d ≡ c =
+    λ both. ap f (pair c b both.0 both.1) in
+  let a : (b.0 ≡ true) × (b.1 ≡ true) → d.0 ≡ c.0 =
+    λ both. ap (λ z. z.0) (first both) in
+  let z : (b.0 ≡ true) × (b.1 ≡ true) → d.1 ≡ c.1 =
+    λ both. ap (λ z. z.1) (first both) in
+  let u : (c.0 ≡ b.0) × (c.1 ≡ b.1) → d.0 ≡ c.0 =
+    λ both. ap (λ z. z.0) (second both) in
+  let v : (c.0 ≡ b.0) × (c.1 ≡ b.1) → d.1 ≡ c.1 =
+    λ both. ap (λ z. z.1) (second both) in
+  pair d c (grind_qf only (cb.0,cb.1,dc.0,a,u)) (grind_qf only (cb.0,cb.1,dc.1,z,v))
+
+pub fixed : (f : Bits → Bits) (x : Bits) → Increasing f → f (solve f x) ≡ solve f x
+fixed f x h =
+  let split : (test x (f x) ≡ true) ⊎ (test x (f x) ≡ false) = grind_qf in
+  elim split [
+    inl ok ↦
+      let yes = ap (λ p. cond p x (f (f top))) ok in
+      ap f yes ∙ pair (f x) x (grind_qf only ok) (grind_qf only ok) ∙ sym yes
+  | inr off ↦
+      let no = ap (λ p. cond p x (f (f top))) off in
+      ap f no ∙ last f h ∙ sym no ]
+
+pub same : (f : Bits → Bits) (x : Bits) → (f x).0 ≡ x.0 → (f x).1 ≡ x.1 → solve f x ≡ x
+same f x a b =
+  let ok : test x (f x) ≡ true = grind_qf only (a,b) in
+  ap (λ p. cond p x (f (f top))) ok

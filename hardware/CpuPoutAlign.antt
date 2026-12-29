@@ -1,0 +1,87 @@
+-- Count the aligned reset windows, starting on the first regular
+-- PH0. One initial response and one response for each held read
+-- provide the clock and RDY inputs of the generated reset proof.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, true, false, [], refl, ◌∷◌, ◌≡◌, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
+from std.Path use ap, subst, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.ColdEdges use cable
+from Rattle.dragster.crate.proofs.FirstPower use First
+from Rattle.dragster.crate.proofs.ResetBoard use Board, later
+from Rattle.dragster.crate.proofs.FreeClock use skip, shifted, Clock, Hit
+from Rattle.dragster.crate.proofs.GatedClock use Laws, Delay, Group, Seed, first, prefix, clock
+from Rattle.dragster.crate.proofs.ResetOpening use opening
+from Rattle.dragster.crate.proofs.ResetHold use primed
+from Rattle.dragster.crate.proofs.CpuHold use prefix as pins
+from Rattle.dragster.crate.proofs.CpuReset use Aligned
+from Rattle.dragster.crate.proofs.ColdRun use response
+from Rattle.dragster.crate.proofs.EarlyInputs use late
+from Rattle.dragster.crate.proofs.CpuConduction use low
+from Rattle.dragster.crate.proofs.CpuSilicon use switches
+
+abbrev pub Reset : Pads → ℕ → Type 0
+Reset p m = (i : ℕ) → 0 < i → i ≤ 21 + 6 * m → p i 159 ≡ false
+
+abbrev pub Read : Pads → ℕ → Type 0
+Read p m = (i : ℕ) → 12 < i → i ≤ 21 + 6 * m → (p i 402 ≡ false) × (p i 1036 ≡ true)
+
+abbrev pub Reply : Pads → Pads → ℕ → Type 0
+Reply s p m = (s (6 * m + 15) 1482 ≡ false) × (p (6 * m + 15) 89 ≡ true)
+
+abbrev pub Shift : Pads → Pads → ℕ → Type 0
+Shift s p m = Clock (skip (skip s m) 2) × Board (skip (skip s m) 2) (skip (skip p m) 2)
+
+pub move : (s p : Pads) (m : ℕ) → Clock (skip s 2) → Board (skip s 2) (skip p 2) → Shift s p m
+move s p m clk board =
+  let a : skip (skip s 2) m ≡ skip (skip s m) 2 = fun_ext (λ i. ap s omega) in
+  let b : skip (skip p 2) m ≡ skip (skip p m) 2 = fun_ext (λ i. ap p omega) in
+  (subst Clock a (shifted (skip s 2) m clk),
+   subst (Board (skip (skip s m) 2)) b
+     (subst (λ z. Board z (skip (skip p 2) m)) a (later (skip s 2) (skip p 2) m board)))
+
+pub reply : (s p : Pads) (m : ℕ) → Cable s p → Clock (skip s 2) →
+  Board (skip s 2) (skip p 2) → Read p m → Reply s p 0 → Reply s p m
+reply s p zero wire clk board read initial = initial
+reply s p (suc m) wire clk board read initial =
+  let prior = reply s p m wire clk board
+    (λ i lo hi. read i lo (omega only hi)) initial in
+  let slide = move s p m clk board in
+  let edge = response (skip s m) (skip p m) (cable s p (6 * m) wire)
+    slide.0 slide.1 1 omega omega prior.0 (read (6 * m + 15) omega omega).0 in
+  (ap (λ i. s i 1482) omega ∙ edge.0,ap (λ i. p i 89) omega ∙ edge.1)
+
+pub align : (s p : Pads) (m : ℕ) → Cable s p → First p → Laws s → Delay s →
+  Group s → Hit (s 3) → Seed s → Board (skip s 2) (skip p 2) →
+  Reset p m → ((i : ℕ) → 27 + 6 * m ≤ i → p i 159 ≡ true) →
+  Aligned (skip (skip p m) 1)
+align s p m wire dc gates delay group hit seed board reset active =
+  let k = first s in
+  let bound : (0 < k) × (k ≤ 3) = (grind_qf,grind_qf) in
+  let waves = prefix s gates delay group hit seed in
+  let held : Read p m =
+    primed p (21 + 6 * m) k (k + 3) (k + 6) 12 (pins s p (21 + 6 * m) wire dc reset)
+      bound.0 omega omega (omega only bound.1) omega
+      ((wire k).1 ∙ waves.0) ((wire (k + 3)).1 ∙ waves.1) ((wire (k + 6)).1 ∙ waves.2)
+      ((wire 12).1 ∙ waves.3) ((wire 13).1 ∙ waves.4) in
+  let init = opening s p gates delay group hit seed wire
+    (pins s p 21 wire dc (λ i lo hi. reset i lo (omega only hi))) board in
+  let clk = clock s gates delay seed in
+  let next = reply s p m wire clk board held (init.8,init.9) in
+  let h = move s p m clk board in
+  let u = skip s m in let v = skip p m in let c = skip v 1 in
+  let link = cable s p (6 * m) wire in
+  let stage = late u v link h.0 in
+  let w = c 9 in let keep = (held (6 * m + 15) omega omega).1 in
+  let down : w 1395 ≡ true → w 1036 ≡ false = λ bit.
+    low switches w w 1036 [ 67,558 ] (dc (6 * m + 15)).0 refl ((stage 1 omega).0,(bit,refl)) in
+  let high = λ (j : ℕ) (le : 21 ≤ j). active (6 * m + (6 + j)) (omega only le) in
+  (stage,
+   (skip u 1,cable u v 6 link,next.0,response u v link h.0 h.1),
+   λ i le. reset (6 * m + (6 + (3 + i))) omega (omega only le),
+   (high 21 omega,high 24 omega,high 27 omega,high 30 omega,high 33 omega,
+    high 36 omega,high 39 omega,high 42 omega,high 45 omega,high 48 omega,
+    high 51 omega,high 54 omega,high 57 omega,high 59 omega,high 63 omega),
+   λ i lo hi. held (6 * m + (6 + (3 + i))) (omega only lo) (omega only hi),
+   grind_qf only (down,keep),next.1)

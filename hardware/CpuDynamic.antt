@@ -1,0 +1,106 @@
+-- During a low phase the previous value alone does not determine
+-- charge. Both keeper hits and precharge requests depend on the
+-- current conducting component. Rank them with the actual gates.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, cond, inl, inr, ◌≡◌, ◌⊎◌, ◌<◌, ◌&&◌
+from std.Path use ap, sym, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use live, Net, Settled
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.CpuSlice use view, Dark
+from Rattle.dragster.crate.proofs.CpuResolve use choose, sound
+from Rattle.dragster.crate.proofs.CpuRank use Order, fixed
+from Rattle.dragster.crate.proofs.CpuSchedule use
+  Inputs, Local, Ranked, Stable, step, run, settles, still
+from Rattle.dragster.crate.proofs.CpuPair use On
+from Rattle.dragster.crate.proofs.CpuSheet use closed, Complete
+from Rattle.dragster.crate.proofs.CpuGrant use grant, independent as shared
+from Rattle.dragster.crate.proofs.CpuBias use
+  erase, bias, same, independent, Rule, level
+from Rattle.dragster.crate.proofs.CpuUnmask use choose-eq, grant-eq
+from Rattle.dragster.crate.proofs.Pick use either
+
+abbrev pub initial : Wire → Bool → Wire → Wire → Wire → Wire
+initial mask priority v x w i =
+  cond (grant (view switches mask) v w i && priority) true (bias v x (erase mask w) i)
+
+abbrev pub row : Wire → Bool → Wire → Wire → Wire → Wire
+row mask priority v x w i =
+  choose (view switches mask) 1725 true v w i (initial mask priority v x w i)
+
+pub stable : (mask : Wire) (priority : Bool) (r d : Order) (v x : Wire) →
+  Stable (view switches mask) r d (row mask priority v x)
+stable mask priority r d v x k w z i ground agree le =
+  let b = view switches mask in let fin = closed mask in
+  let before = independent mask r d k v x w z i ground agree le in
+  let bus = shared b r d k v w z i fin ground agree le in
+  let eq : initial mask priority v x w i ≡ initial mask priority v x z i =
+    grind_qf only (bus,before) in
+  ap (choose b 1725 true v w i) eq ∙
+  fixed b 1725 r d k w z v i true (initial mask priority v x z i) fin ground agree le
+
+pub original : (mask : Wire) (priority : Bool) (v x w : Wire) (i : ℕ) →
+  Dark mask w → w 943 ≡ false →
+  row mask priority v x w i ≡ choose switches 1725 true v w i (level priority v x w i)
+original mask priority v x w i dark lo =
+  let keeper = ap (λ s. bias v x s i) (same mask w dark) in
+  let eq : initial mask priority v x w i ≡ level priority v x w i =
+    grind_qf only (keeper,grant-eq mask v w i dark lo) in
+  choose-eq mask v w i (initial mask priority v x w i) dark ∙
+  ap (choose switches 1725 true v w i) eq
+
+abbrev pub solve : Wire → Order → ℕ → Wire → (Wire → Wire) → Bool → Wire → Wire → Wire
+solve mask r limit c f priority v x = run r limit c f (row mask priority v x) x
+
+abbrev pub Result : Wire → Wire → (Wire → Wire) → Bool → Wire → Wire → Wire → Type 0
+Result mask c f priority v x w = On c f w ×
+  ((i : ℕ) → live (switches i).0 ≡ false → w i ≡ x i) ×
+  (Dark mask w → w 943 ≡ false → (i : ℕ) → c i ≡ false →
+     live (switches i).0 ≡ true → Rule priority v x w i) ×
+  ((i : ℕ) → c i ≡ false → live (switches i).0 ≡ true →
+    Settled (view switches mask) v w i)
+
+raw-pin : (b : Net) (r d : Order) (limit : ℕ) (c : Wire) (deps : Inputs)
+  (f g : Wire → Wire) (x w : Wire) (i : ℕ) → Ranked b r d limit c deps →
+  r i ≡ 0 → w i ≡ step r c f g x w i → w i ≡ x i
+raw-pin b r d limit c deps f g x w i rank zero eq = grind_qf only (zero,rank i,eq)
+
+value : (r : Order) (c : Wire) (f g : Wire → Wire) (x w : Wire) (i : ℕ) →
+  c i ≡ false → 0 < r i → step r c f g x w i ≡ g w i
+value r c f g x w i regular pos = grind_qf only (regular,pos)
+
+pub valid : (mask : Wire) (r d : Order) (limit : ℕ) (c : Wire) (deps : Inputs)
+  (f : Wire → Wire) (priority : Bool) (v x : Wire) →
+  Ranked (view switches mask) r d limit c deps → Complete r → Local c deps f →
+  Result mask c f priority v x (solve mask r limit c f priority v x)
+valid mask r d limit c deps f priority v x rank full local =
+  let w = solve mask r limit c f priority v x in
+  let eq = settles (view switches mask) r d limit c deps f (row mask priority v x) x
+    (stable mask priority r d v x) rank local in
+  let site = λ (i : ℕ) (bit : c i ≡ false) (alive : live (switches i).0 ≡ true).
+    eq i ∙ value r c f (row mask priority v x) x w i bit (full.0 i alive) in
+  ((λ i bit. grind_qf only (bit,eq i)),
+   (λ i raw. raw-pin (view switches mask) r d limit c deps f (row mask priority v x)
+     x w i rank (full.2 i raw) (eq i)),
+   (λ dark lo i bit alive. site i bit alive ∙ original mask priority v x w i dark lo),
+    λ i bit alive. sound (view switches mask) 1725 true v w i (initial mask priority v x w i)
+      (closed mask) (site i bit alive))
+
+pub restore : (mask : Wire) (r : Order) (limit : ℕ) (c : Wire)
+  (f : Wire → Wire) (priority : Bool) (v w : Wire) →
+  Complete r → Dark mask w → w 943 ≡ false → On c f w →
+  ((i : ℕ) → c i ≡ false → live (switches i).0 ≡ true → Rule priority v w w i) →
+  solve mask r limit c f priority v w ≡ w
+restore mask r limit c f priority v w full dark lo custom rest =
+  let g = row mask priority v w in
+  still (step r c f g w) w limit (fun_ext (λ i.
+    elim (either (c i)) [
+      inl active ↦ grind_qf only (active,custom i active)
+    | inr normal ↦
+      let split : (r i ≡ 0) ⊎ (0 < r i) = omega in
+      elim split [
+        inl raw ↦ grind_qf only (normal,raw)
+      | inr pos ↦
+        let eq : w i ≡ g w i =
+          rest i normal (full.1 i pos) ∙ sym (original mask priority v w w i dark lo) in
+        value r c f g w w i normal pos ∙ sym eq ] ]))

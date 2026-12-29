@@ -1,0 +1,103 @@
+-- Static settlement for the whole die and arbitrary input levels.
+-- The inverse also covers the sixteen capture cells. An exceptional
+-- input edge is possible only when all their gate channels are closed.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, [], cond, refl, inl, inr, ◌≡◌, ◌⊎◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from std.Path use ap, subst, sym, fun_ext, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.physical.specs.Lemmas.CpuConduction use Chip, live, Settled, inside
+from Rattle.physical.specs.Lemmas.CpuSilicon use switches as raw
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.dragster.crate.proofs.Pick use taken, skipped, either
+from Rattle.dragster.crate.proofs.CpuColdLow use build as low, chip as low-chip, fixed as low-fixed, free as low-free
+from Rattle.dragster.crate.proofs.CpuColdHigh use build as high, chip as high-chip, fixed as high-fixed, free as high-free
+from Rattle.dragster.crate.proofs.CpuHighEdge use static, still
+from Rattle.dragster.crate.proofs.CpuHints use floating
+from Rattle.dragster.crate.proofs.KeeperAcquire use Acquisition, Compact, post
+from Rattle.dragster.crate.proofs.ReleaseClock use recognized
+from Rattle.dragster.crate.proofs.InputPhase use late
+from Rattle.dragster.crate.proofs.InputPins use pair, latches, decode
+from Rattle.dragster.crate.proofs.OverflowGate use Every, lookup
+
+abbrev pub build : Wire → Wire
+build x = cond (x 1171) (high x) (low x)
+
+pub chip : (x : Wire) → Chip raw (build x) (build x)
+chip x =
+  let P = λ (w : Wire). Chip raw w w in
+  elim (either (x 1171)) [
+    inl hi ↦ subst P (sym (taken (x 1171) (high x) (low x) hi)) (high-chip x hi)
+  | inr lo ↦ subst P (sym (skipped (x 1171) (high x) (low x) lo)) (low-chip x lo) ]
+
+pub free : (x : Wire) (i : ℕ) → live (switches i).0 ≡ false → build x i ≡ x i
+free x i pin =
+  let at = λ (w : Wire). w i in
+  elim (either (x 1171)) [
+    inl hi ↦ ap at (taken (x 1171) (high x) (low x) hi) ∙ high-free x i pin
+  | inr lo ↦ ap at (skipped (x 1171) (high x) (low x) lo) ∙ low-free x i pin ]
+
+pub fixed : (w : Wire) → Chip raw w w → build w ≡ w
+fixed w law =
+  elim (either (w 1171)) [
+    inl hi ↦ taken (w 1171) (high w) (low w) hi ∙ high-fixed w hi law
+  | inr lo ↦ skipped (w 1171) (high w) (low w) lo ∙ low-fixed w lo law ]
+
+capture : (w : Wire) → w 943 ≡ false → (i : ℕ) → pair i ≡ true → Settled switches w w i
+capture w lo i here =
+  let P = λ (j : ℕ). Settled switches w w j in
+  let a : Every P latches =
+    (floating w w 116 (grind_qf only lo),(floating w w 576 (grind_qf only lo),
+     (floating w w 1485 (grind_qf only lo),(floating w w 1284 (grind_qf only lo),
+     (floating w w 1516 (grind_qf only lo),(floating w w 498 (grind_qf only lo),
+     (floating w w 1537 (grind_qf only lo),(floating w w 529 (grind_qf only lo),refl)))))))) in
+  let b : Every P decode =
+    (floating w w 758 (grind_qf only lo),(floating w w 361 (grind_qf only lo),
+     (floating w w 955 (grind_qf only lo),(floating w w 894 (grind_qf only lo),
+     (floating w w 369 (grind_qf only lo),(floating w w 829 (grind_qf only lo),
+     (floating w w 1669 (grind_qf only lo),(floating w w 1690 (grind_qf only lo),refl)))))))) in
+  elim (either (inside i latches)) [
+    inl left ↦ lookup P latches a i left
+  | inr right ↦ lookup P decode b i (grind_qf only (here,right)) ]
+
+forget : (v w : Wire) (i : ℕ) → Settled switches v w i → Settled switches w w i
+forget v w i h =
+  elim h [
+    inl down ↦ inl down
+  | inr next ↦ elim next [
+      inl up ↦ inr (inl (up.0,up.1,up.2))
+    | inr quiet ↦ inr (inr (quiet.0,quiet.1,λ bit all. (all i ([],refl)).1)) ] ]
+
+pub edge : (flip : Bool) (v w : Wire) → (flip ≡ true → w 943 ≡ false) →
+  Compact flip v w → Chip raw w w
+edge flip v w shut law =
+  let row : (i : ℕ) → live (switches i).0 ≡ true → Settled switches w w i = λ i active.
+    elim (either flip) [
+      inl aperture ↦ elim (either (pair i)) [
+        inl hit ↦ capture w (shut aperture) i hit
+      | inr elsewhere ↦ post flip v w law i elsewhere active ]
+    | inr normal ↦ forget v w i ((law.0 normal).0 i active) ] in
+  ((λ i active. static w i (row i active)),λ i. still w i (raw i).3)
+
+pub history : (p : Pads) (r : ℕ) → Acquisition p r → (i : ℕ) → Chip raw (p i) (p i)
+history p r law i =
+  let after : 0 < i → Compact (late p r (i - 1)) (p (i - 1)) (p i) → Chip raw (p i) (p i) =
+    λ pos. edge (late p r (i - 1)) (p (i - 1)) (p i) (λ tick.
+      let clk : p (i - 1 + 1) 943 ≡ false = grind_qf only tick in
+      ap (λ j. p j 943) (omega only pos) ∙ clk) in
+  elim (either (recognized p r)) [
+    inl first ↦
+      let h = law.1 first i in
+      let order : (i < r - 1 + 36) ⊎ (r - 1 + 36 ≤ i) = omega in
+      elim order [
+        inl lt ↦ (h.0.0 lt).0
+      | inr ge ↦ after (omega only ge) (h.1 ge) ]
+  | inr last ↦
+      let h = law.0 last i in
+      let order : (i < r + 36) ⊎ (r + 36 ≤ i) = omega in
+      elim order [
+        inl lt ↦ (h.0.0 lt).0
+      | inr ge ↦ after (omega only ge) (h.1 ge) ] ]
+
+pub prior : (p : Pads) (r : ℕ) → Acquisition p r → (λ (i : ℕ). build (p i)) ≡ p
+prior p r law = fun_ext (λ i. fixed (p i) (history p r law i))

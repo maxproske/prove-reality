@@ -1,30 +1,79 @@
 # Dragster proof ledger
 
-## 1 open hardware argument in [cold-television](Broadcast.antt)
+## 0 open hardware arguments in [cold-television](Broadcast.antt)
 
-| # | Open argument | What is still assumed |
-| ---: | --- | --- |
-| 1 | [CpuChip](KeeperAcquire.antt) | CPU settling, stored charge, keeper and bus priority rules, including release timing and separate input captures. |
+**None of the 41 hardware premise families at `19c28ce` remains in the
+signature.** Eight proof inputs remain, all checked on the supplied
+data. Seven come from the cartridge check and one from the CPU checker.
+The histories, release delay and initial machine state are universally
+quantified. The indexed frame conclusion still has its frame selectors.
+The finish test at every TV sample has no frame or PC condition.
 
-The model leaves **1 of 41** explicit families, a reduction of
-40 of 41 (97.6%) from the signature at `19c28ce`. The count measures
-only formal premises. It gives no estimate of the time remaining.
-**Seven physical questions remain**. The CPU and TIA laws require
-physical justification. The clock, wiring, reset, memory and receiver
-constructions must also correspond to the actual hardware. Constructing
-a device in the model cannot establish that physical correspondence.
+**Seven physical questions remain.** Does every working NTSC console
+fit the CPU, TIA, clock, wiring, reset, memory and receiver models?
+The count above measures the formal arguments removed. It gives no
+percentage of physical correspondence established.
 
 ### Next steps
 
 [NEXT.md](NEXT.md) has the ranked routes and acceptance procedure.
 
+### Constructing both chips
+
+[FinishLaw.checked](FinishLaw.antt) takes the two executable
+postconditions and constructs both chip histories, their connections
+and the race result for every pair of raw sources and release delay.
+It proves that the sub-5.57 finish test always returns false.
+[FinishLaw.every](FinishLaw.antt) gives the result on **any** joint
+solution of the switch and board equations. The proof uses
+[CpuBoard.prior](CpuBoard.antt) to recover the complete solution at
+every node and sample. It does not require the physical chips to use
+the constructor's choice of internal charge or feedback resolution.
+
+* [CpuDrive](CpuDrive.antt) tests the proposed startup through a
+  bounded window. [CpuPrime](CpuPrime.antt) supplies a valid startup
+  for the same external inputs if that test fails. A successful trial
+  can continue until [CpuFollow](CpuFollow.antt) needs to take over.
+  [CpuRecovery](CpuRecovery.antt) derives the needed control and
+  decimal conditions from the preceding cycles. [CpuInduction](CpuInduction.antt)
+  covers the case where the proposed history never needs repair.
+* [CpuTick](CpuTick.antt) constructs both phases, including the ALU,
+  isolated nodes, feedback, priority and the sixteen input captures.
+  [DataLive](DataLive.antt) connects memory and propagates each
+  corrected row. [CpuBoard.restore](CpuBoard.antt) preserves both
+  mounted histories from the preceding theorem by reinserting those
+  histories as sources. A raw suggestion on an overwritten pin need
+  not produce the same internal choices.
+* [CpuOrigins](CpuOrigins.antt) traces the external contacts to the
+  original sources. From sample 38 after effective release, the eight
+  data inputs on high-phase peripheral reads and read stalls come
+  from the unmodified source. Before that, the output enable matters.
+  Peripheral data are arbitrary. The model permits more byte histories
+  than a particular TIA or RIOT might produce.
+* [CpuWindow](CpuWindow.antt) bounds the inputs needed for output
+  through sample `n`. For `m = max(delay + 615, n + 15)`, CPU sources
+  through `m` and TIA sources through `m + 1` suffice. This is finite
+  lookahead. The construction makes no claim of online causality.
+
+The clean export matched all 878 stock inputs. Its manifest SHA-256 is
+`14cea36c502f36353b9d83a6f0752ee0630e4a7838c8c728a29373c122f2bff4`.
+The checked cards have SHA-256
+`88a763778f9e863eb1df10da9ca5a0ae47b99e103a2e5646e68d5875a730d7b3`.
+The uncached native check accepted 163,144 declarations in 852
+modules. All 26 changes to the switch, continuation and finish
+proofs were rejected, as were nine additional changes to the
+lookahead, pin origins and combined result. These included a shorter
+startup check, reversed phase selection, switching lanes and changing
+557 to 558. Stock Rattle built in 645 seconds. The CPU checker returned
+`all paths accepted` in 401 seconds. On the original 2,048-byte cartridge
+the display checker returned `screen: proved` in 495 seconds.
+
 ### Constructing the video chip
 
 [TiaBoard.mounted](TiaBoard.antt) supplies the TIA switch law and all
 board connections for arbitrary raw sources and release delay. It
-uses no CPU law. The cold theorems now take only the CPU argument
-besides the eight checked obligations. The race, lane, timing and
-voltage conclusions are unchanged.
+uses no CPU law. At `3372b31` this left only the CPU argument
+besides the eight checked obligations.
 
 * The generated equations are checked in both directions against
   the 2,660 nodes and 4,535 switches. [TiaSolve](TiaSolve.antt)
@@ -100,7 +149,7 @@ display checker returned `screen: proved` in 478 seconds.
 The seven checked cartridge arguments are `Bound`, `Lift`, `Fastest 167`,
 `Stages × Kernel`, `Font`, `Program` and `Hardware`. The separate
 [total CPU checker](../driver/src/lib.rt) supplies the eighth checked
-argument [Certified](../driver/specs/Lib.antt). There are 9 outer
+argument [Certified](../driver/specs/Lib.antt). There are 8 outer
 proof inputs in all, with no extra nested hardware family. The two
 binaries must both accept. The three conditions on `i`, `n` and their
 program counters select a frame in the indexed theorem.
@@ -129,7 +178,7 @@ input and verdict reporting remain trusted.
 ### Earlier revisions
 
 The sections below describe the arguments at the time of each change.
-The table at the top records the current signature.
+The count at the top records the current signature.
 
 #### Direct finish test, TIA storage and ALU loads
 
