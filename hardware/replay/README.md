@@ -43,6 +43,76 @@ This checks all 549 numeric strips, including the live 5.51s, using
 the digital colour levels as input. The other 117 strips include
 the G in GO, which the numeric reader doesn't recognize.
 
+## Find the floating wires
+
+[islands.py](islands.py) searches every bit lane for the five
+[charge-sharing shapes](../ISLANDS.md). It needs the same
+[Visual6502 revision](https://github.com/trebonian/visual6502/tree/d8ecc129b34e0eaf320e0400fcf33329475bdb1e)
+as the proof generator. It checks the switch file digest. Use
+Python 3.10 or later. From the project root, with `V` and
+`REPLAY_DIR` set to absolute paths, try these.
+
+    uv run --offline --no-project python -B hardware/replay/test_islands.py
+    VISUAL6502="$V" uv run --offline --no-project python -B hardware/replay/test_islands.py
+    uv run --offline --no-project python -B hardware/replay/islands.py "$V" "$REPLAY_DIR/boot.bin" --query A0
+    uv run --offline --no-project python -B hardware/replay/islands.py "$V" "$REPLAY_DIR/nodes.bin"
+
+The first test uses a small synthetic graph. The second enumerates
+all 16 previous bit patterns, eight switch settings and each
+individual outside gate on the real lanes, comparing both scanners
+with a graph walk. It also checks word and block boundaries,
+partial final groups, flipped results and broken inputs.
+
+The optional query name ends in the lane number, 0–7. `A0` is
+the t53 pair. `B5` is the right pair on bit 5. `AC` and `CB`
+are triples. `ACB7` includes all four nodes of the last lane.
+By default the first tested sample is 712. Use `--start` to set
+this for other release delays. `--stop` is exclusive. The row
+before the first tested sample supplies the old bits. Each file
+stands alone, so the first row of a late window is never tested
+as a transition from an earlier capture.
+
+`--probe` defaults to sample 18,424. The report shows how many
+matches came before the probe, whether the probe matched, and
+the number of matches with at least one unexpected low output.
+A probe outside the tested range always reports zero. The bitmap
+digest includes one bit per row up to the stop, starting at the
+file's first row. Untested bits and unused high bits are zero.
+
+### Optional packed history
+
+The full-length measurements use a separate private witness
+recording. `run.sh` produces two shorter raw windows. Its
+controller file named `keys` is unrelated to the packed columns.
+Set `FILM` to the directory with the original packed `keys` and
+`columns`. Both hashes and lengths are pinned in the script.
+The first word contains 61 samples and subsequent words contain
+64. Each index points at a 57-word column. The final sample
+closes the CPU loop. The packed reader requires a little-endian
+machine. The RIOT anchor and cartridge are unnecessary for the
+mask search.
+
+    uv run --offline --no-project python -B hardware/replay/islands.py "$V" "$FILM"
+    uv run --offline --no-project python -B hardware/replay/rotate.py "$V" "$FILM" "$ROM"
+
+[rotate.py](rotate.py) independently selects `ROR zp,X` fetches,
+checks the matching instruction starts, addresses, gate levels,
+carry and RAM writes, and compares all predicted four-node hits
+with the scanner. For the two gear locations it also checks the
+preceding shift and carry command. It flips observations in
+memory to test the checks. The original files stay read-only.
+
+To compare throughput, first verify the files. Use `--skip-hash`
+only for timing unchanged, already-checked inputs. Both searches
+check the resulting pin levels as well as the candidate positions.
+
+    scan="uv run --offline --no-project python -B hardware/replay/islands.py '$V' '$FILM'"
+    hyperfine --warmup 1 --runs 4 "$scan --check"
+    hyperfine --warmup 1 --runs 4 \
+        "$scan --skip-hash --query A0 --scalar" \
+        "$scan --skip-hash --query A0" \
+        "$scan --skip-hash"
+
 ## What I checked
 
 [link.c](link.c) drives the CPU clock from TIA PH0 and connects RDY.
