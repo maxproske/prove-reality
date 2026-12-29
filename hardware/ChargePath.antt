@@ -1,0 +1,94 @@
+-- At most four capacitors in order A, SB, IDB, B. Shorter connected
+-- paths are padded at their ends by zero capacitance at the voltage
+-- of the nearest live node. No charge or current crosses a missing link.
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, 𝟘, In, neg, ◌*◌, ◌+◌, ◌-◌, ◌≤◌, ◌≤±◌,
+  atom, lin, square, of_≡, multiple, ◌&◌, ◌✕◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from reals.Field.CompleteField use abs
+from reals.Field.Size use ≤±-abs, ≤±-mul
+from std.Path use ◌≡◌
+
+pub record Four : Type 1 where
+  pub a : ℝ
+  pub s : ℝ
+  pub d : ℝ
+  pub b : ℝ
+
+abbrev pub four : ℝ → ℝ → ℝ → ℝ → Four
+four a s d b = record { a = a; s = s; d = d; b = b }
+
+abbrev pub Each : (ℝ → Type 0) → Four → Type 0
+Each P x = P x.a × P x.s × P x.d × P x.b
+
+abbrev pub Nonnegative : Four → Type 0
+Nonnegative = Each (λ x. 𝟘 ≤ x)
+
+abbrev pub total : Four → ℝ
+total c = c.a + c.s + c.d + c.b
+
+abbrev pub charge : Four → Four → ℝ
+charge c v = c.a * v.a + c.s * v.s + c.d * v.d + c.b * v.b
+
+abbrev pub sq : ℝ → ℝ
+sq x = x * x
+
+abbrev pub energy : Four → Four → ℝ → ℝ
+energy c v m =
+  c.a * sq (v.a - m) + c.s * sq (v.s - m) + c.d * sq (v.d - m) + c.b * sq (v.b - m)
+
+abbrev pub power : Four → Four → Four → ℝ → ℝ
+power c v dv m =
+  (v.a - m) * (c.a * dv.a) + (v.s - m) * (c.s * dv.s) +
+  (v.d - m) * (c.d * dv.d) + (v.b - m) * (c.b * dv.b)
+
+abbrev pub drops : Four → ℝ
+drops v = sq (v.a - v.s) + sq (v.s - v.d) + sq (v.d - v.b)
+
+abbrev pub magnitude : Four → ℝ
+magnitude i = abs i.a + abs i.s + abs i.d + abs i.b
+
+-- Current is positive into the chain at an external port and
+-- positive from left to right in a pass device.
+abbrev pub Kirchhoff : Four → Four → Four → ℝ → ℝ → ℝ → Type 1
+Kirchhoff c dv i x y z =
+  (c.a * dv.a ≡ i.a - x) × (c.s * dv.s ≡ i.s + x - y) ×
+  (c.d * dv.d ≡ i.d + y - z) × (c.b * dv.b ≡ i.b + z)
+
+-- No constant resistance assumption. Each conducting device can
+-- have a different instantaneous conductance above the lower limit.
+abbrev pub Network : Four → Four → Four → ℝ → ℝ → Type 1
+Network c v dv g leak =
+  (i : Four) × (x y z : ℝ) ×
+  (magnitude i ≤ leak) × (g ≤ x) × (g ≤ y) × (g ≤ z) ×
+  Kirchhoff c dv i (x * (v.a - v.s)) (y * (v.s - v.d)) (z * (v.d - v.b))
+
+pub current : (c v dv : Four) (g leak : ℝ) → Network c v dv g leak → neg leak ≤ charge c dv
+current c v dv g leak (i,_,_,_,small,_,_,_,k) =
+  lin (of_≡ k.0 & of_≡ k.1 & of_≡ k.2 & of_≡ k.3 & small &
+       (≤±-abs i.a).0 & (≤±-abs i.s).0 & (≤±-abs i.d).0 & (≤±-abs i.b).0)
+    (reify atom) unfold follows in tt
+
+port : (u v m i : ℝ) → In 𝟘 u m → In 𝟘 u v → (v - m) * i ≤ u * abs i
+port u v m i mean rail =
+  let span : v - m ≤± u = lin (mean & rail) (reify atom) unfold follows in tt in
+  (≤±-mul _ _ _ _ span (≤±-abs i)).1
+
+-- Internal currents cancel in the charge sum. In the energy sum
+-- each link instead dissipates conductance times squared voltage drop.
+pub dissipate : (c v dv : Four) (g leak u m : ℝ) →
+  Network c v dv g leak → In 𝟘 u m → Each (In 𝟘 u) v →
+  power c v dv m + g * drops v ≤ u * leak
+dissipate c v dv g leak u m (i,x,y,z,small,l,r,s,k) mean rail =
+  let upper : 𝟘 ≤ u = lin mean (reify atom) unfold follows in tt in
+  let ports : (v.a - m) * i.a + (v.s - m) * i.s + (v.d - m) * i.d + (v.b - m) * i.b ≤ u * leak =
+    lin (port u v.a m i.a mean rail.0 & port u v.s m i.s mean rail.1 &
+         port u v.d m i.d mean rail.2 & port u v.b m i.b mean rail.3 &
+         upper ✕ small) (reify atom) unfold follows in tt in
+  let loss : g * drops v ≤ x * sq (v.a - v.s) + y * sq (v.s - v.d) + z * sq (v.d - v.b) =
+    lin (l ✕ square (v.a - v.s) & r ✕ square (v.s - v.d) & s ✕ square (v.d - v.b))
+      (reify atom) unfold follows in tt in
+  lin (ports & loss &
+       multiple (v.a - m) (of_≡ k.0) & multiple (v.s - m) (of_≡ k.1) &
+       multiple (v.d - m) (of_≡ k.2) & multiple (v.b - m) (of_≡ k.3))
+    (reify atom) unfold follows in tt

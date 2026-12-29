@@ -1,0 +1,105 @@
+-- Static conditions on 16 bus/load pairs. Charge on the ALU inputs
+-- is never credited. Each pair can pay for the whole leakage budget,
+-- so closing the switch between two buses also works.
+from RattleGenerated.Prelude use ℕ, Bool, true, false, inl, inr, refl, ◌≡◌, ◌⊎◌, ◌&&◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.engine.specs.Law use precharge
+from Rattle.dragster.crate.proofs.PrechargeLoads use row
+from Rattle.dragster.crate.proofs.ChargeLane use front, back, sideA, sideB, Row
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, 𝟘, In, ◌*◌, ◌+◌, ◌<◌, ◌≤◌, atom, lin, ◌&◌, ◌✕◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.ChargePath use
+  Four, four, Nonnegative, Each, total
+from Rattle.dragster.crate.proofs.ChargeWindow use Limits, Rated, Ready
+from reals.Field.FieldLaws use ≤_of_<, <_of_<_of_≤
+
+abbrev pub Pair : Limits → ℝ → ℝ → Type 0
+Pair h bus load =
+  (bus + load) * (h.safe + h.delta) + h.leak * h.late ≤ bus * h.pre
+
+abbrev pub Fit : Limits → Four → Type 0
+Fit h c =
+  Each (λ u. h.small ≤ u) c × (total c ≤ h.large) × Pair h c.s c.a × Pair h c.d c.b
+
+abbrev pub Caps : Type 1
+Caps = ℕ → ℝ
+
+abbrev pub layout : Caps → Row → Four
+layout c r = four (c r.0) (c r.1) (c r.2) (c r.3)
+
+abbrev pub Layout : Limits → Caps → Type 0
+Layout h c = (m : ℕ) → precharge m ≡ true → Fit h (layout c (row m))
+
+abbrev pub keep : Bool → ℝ → ℝ
+keep true c = c
+keep false c = 𝟘
+
+abbrev pub present : Four → Wire → ℕ → Four
+present c w m =
+  four (keep (sideA w m) c.a) (keep (front w m) c.s)
+       (keep (back w m) c.d) (keep (sideB w m) c.b)
+
+sub : (x : Bool) (c : ℝ) → 𝟘 ≤ c → In 𝟘 c (keep x c)
+sub true c ok = lin ok (reify atom) unfold follows in tt
+sub false c ok = lin ok (reify atom) unfold follows in tt
+
+abbrev Reserve : Limits → ℝ → ℝ → Type 0
+Reserve h bus load = (bus + load) * (h.safe + h.delta) ≤ bus * h.pre
+
+branch : (h : Limits) (bus load : ℝ) (live gate : Bool) → Rated h →
+  h.small ≤ bus → h.small ≤ load → Pair h bus load →
+  let s = keep live bus in let a = keep (live && gate) load in
+  Reserve h s a × (live ≡ true → (h.small ≤ s) × Pair h s a)
+branch h bus load true gate ok big cap fit =
+  let size = sub gate load (lin (cap & ≤_of_< _ _ ok.min) (reify atom) unfold follows in tt) in
+  let v : 𝟘 ≤ h.safe + h.delta =
+    lin (ok.threshold & ≤_of_< _ _ ok.spread) (reify atom) unfold follows in tt in
+  let fine : Pair h bus (keep gate load) =
+    lin (fit & v ✕ size.1) (reify atom) unfold follows in tt in
+  let time : 𝟘 ≤ h.late = lin ok.clock (reify atom) unfold follows in tt in
+  (lin (fine & ok.loss ✕ time) (reify atom) unfold follows in tt,λ _. (big,fine))
+branch h bus load false gate ok big cap fit =
+  (lin tt (reify atom) unfold follows in tt,λ bad. absurd (grind_qf only bad))
+
+abbrev pub Supported : Limits → Four → Type 0
+Supported h c =
+  Nonnegative c × (𝟘 < total c) × (total c ≤ h.large) ×
+  (total c * (h.safe + h.delta) + h.leak * h.late ≤ (c.s + c.d) * h.pre)
+
+pub combine : (h : Limits) (c : Four) (w : Wire) (m : ℕ) →
+  Rated h → Fit h c → Supported h (present c w m)
+combine h c w m ok fit =
+  let p = present c w m in
+  let size : (gate : Bool) (x : ℝ) → h.small ≤ x → In 𝟘 x (keep gate x) =
+    λ gate x hx. sub gate x (lin (hx & ≤_of_< _ _ ok.min) (reify atom) unfold follows in tt) in
+  let a = size (sideA w m) c.a fit.0.0 in let b = size (sideB w m) c.b fit.0.3 in
+  let s = size (front w m) c.s fit.0.1 in let d = size (back w m) c.d fit.0.2 in
+  let left = branch h c.s c.a (front w m) (w 549) ok fit.0.1 fit.0.0 fit.2 in
+  let right = branch h c.d c.b (back w m) (w 859) ok fit.0.2 fit.0.3 fit.3 in
+  let cases : (front w m ≡ true) ⊎ (back w m ≡ true) = grind_qf in
+  let lower : (h.small ≤ total p) ×
+      (total p * (h.safe + h.delta) + h.leak * h.late ≤ (p.s + p.d) * h.pre) =
+    elim cases [
+      inl live ↦
+        (lin (a.0 & d.0 & b.0 & (left.1 live).0) (reify atom) unfold follows in tt,
+         lin ((left.1 live).1 & right.0) (reify atom) unfold follows in tt)
+    | inr live ↦
+        (lin (a.0 & s.0 & b.0 & (right.1 live).0) (reify atom) unfold follows in tt,
+         lin ((right.1 live).1 & left.0) (reify atom) unfold follows in tt) ] in
+  ((a.0,s.0,d.0,b.0),<_of_<_of_≤ _ _ _ ok.min lower.0,
+   lin (a.1 & s.1 & d.1 & b.1 & fit.1) (reify atom) unfold follows in tt,lower.1)
+
+credit : (h : Limits) (live : Bool) (c x : ℝ) →
+  𝟘 ≤ keep live c → (live ≡ true → h.pre ≤ x) → keep live c * h.pre ≤ keep live c * x
+credit h true c x nonneg high = lin (nonneg ✕ high refl) (reify atom) unfold follows in tt
+credit h false c x nonneg high = lin tt (reify atom) unfold follows in tt
+
+pub ready : (h : Limits) (c v : Four) (w : Wire) (m : ℕ) →
+  Supported h (present c w m) → Each (In 𝟘 h.rail) v →
+  (front w m ≡ true → h.pre ≤ v.s) → (back w m ≡ true → h.pre ≤ v.d) →
+  Ready h (present c w m) v
+ready h c v w m good rail sb idb =
+  let a = good.0 in
+  lin (good.3 & credit h (front w m) c.s v.s a.1 sb & credit h (back w m) c.d v.d a.2 idb &
+       a.0 ✕ rail.0.0 & a.3 ✕ rail.3.0) (reify atom) unfold follows in tt

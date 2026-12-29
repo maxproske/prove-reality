@@ -1,0 +1,174 @@
+-- Identify the exact conducting part of a lane, in both directions.
+-- The gate of one load says nothing about the other load.
+from RattleGenerated.Prelude use
+  ℕ, List, Bool, true, false, eqb, cond, not, [], refl, inl, inr,
+  ◌∷◌, ◌≡◌, ◌⊎◌, ◌&&◌, ◌||◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.physical.specs.Lemmas.CpuConduction use Edges, Walk, Joined, inside, on
+from Rattle.unified.specs.Lemmas.EngineUnion use switches
+from Rattle.engine.specs.Law use precharge
+from Rattle.dragster.crate.proofs.PrechargePhase use strobes, enabled
+from Rattle.dragster.crate.proofs.OverflowGate use lookup
+from Rattle.dragster.crate.proofs.PrechargeLoads use
+  a, b, left, row, group, component, check, each, ends, Load
+
+abbrev pub Row : Type 0
+Row = ℕ × ℕ × ℕ × ℕ
+
+abbrev pub front : Wire → ℕ → Bool
+front w m = w 1060 || left m
+
+abbrev pub back : Wire → ℕ → Bool
+back w m = w 1060 || not (left m)
+
+abbrev pub sideA : Wire → ℕ → Bool
+sideA w m = front w m && w 549
+
+abbrev pub sideB : Wire → ℕ → Bool
+sideB w m = back w m && w 859
+
+abbrev pub Active : Wire → ℕ → ℕ → Type 0
+Active w m j =
+  let r = row m in
+  ((j ≡ r.0) × (sideA w m ≡ true)) ⊎ ((j ≡ r.1) × (front w m ≡ true)) ⊎
+  ((j ≡ r.2) × (back w m ≡ true)) ⊎ ((j ≡ r.3) × (sideB w m ≡ true))
+
+abbrev pub Island : Wire → ℕ → Type 0
+Island w m = (j : ℕ) → Joined switches w m j → inside j (component w m) ≡ true
+
+abbrev pub Loaded : Wire → Wire → ℕ → Type 0
+Loaded v w m =
+  ((sideA w m ≡ true) × (v (row m).0 ≡ false)) ⊎ (sideB w m ≡ true)
+
+abbrev pub Charged : Wire → Wire → ℕ → Type 0
+Charged v w m =
+  (front w m ≡ true → v (row m).1 ≡ true) ×
+  (back w m ≡ true → v (row m).2 ≡ true)
+
+abbrev tap : ℕ → ℕ → ℕ → Bool
+tap i g j = on (eqb g) j (switches i).0 false
+
+abbrev verify : ℕ → Bool
+verify m =
+  let r = row m in
+  cond (left m) (eqb m r.1) (eqb m r.2) &&
+  a r.0 && not (b r.0) && b r.3 && not (a r.3) &&
+  precharge r.1 && precharge r.2 && not (a r.1 || b r.1 || a r.2 || b r.2) &&
+  tap r.1 549 r.0 && tap r.1 1060 r.2 && tap r.2 1060 r.1 && tap r.2 859 r.3
+
+table : check verify strobes ≡ true
+table = refl
+
+pins : (m : ℕ) → precharge m ≡ true → verify m ≡ true
+pins m hit = lookup (λ n. verify n ≡ true) strobes (each verify strobes table)
+  m (sym (enabled m) ∙ hit)
+
+gate : (w : Wire) (g j : ℕ) (es : Edges) (low high : Bool) →
+  w g ≡ true → (low ≡ true → high ≡ true) →
+  on (eqb g) j es low ≡ true → on w j es high ≡ true
+gate w g j [] low high open_ le h = le h
+gate w g j (e ∷ es) low high open_ le h =
+  let allow : eqb g e.0 ≡ true → w e.0 ≡ true = λ lit.
+    ap w (grind only lit) ∙ open_ in
+  gate w g j es (cond (eqb j e.1) (low || eqb g e.0) low)
+    (cond (eqb j e.1) (high || w e.0) high) open_
+    (λ ok. grind_qf only (le,allow,ok)) h
+
+append : (w : Wire) (i m j : ℕ) (xs : List ℕ) →
+  Walk switches w i m xs → Joined switches w m j → Joined switches w i j
+append w i m j [] h rest = subst (λ n. Joined switches w n j) (sym h) rest
+append w i m j (n ∷ ns) h rest =
+  let more = append w n m j ns h.1 rest in
+  (n ∷ more.0,(h.0,more.1))
+
+step : (w : Wire) (i m g j : ℕ) → Joined switches w i m → w g ≡ true →
+  tap m g j ≡ true → Joined switches w i j
+step w i m g j root open_ edge =
+  append w i m j root.0 root.1 ([ j ],(gate w g j (switches m).0 false false open_ (λ h. h) edge,refl))
+
+pub reached : (w : Wire) (m : ℕ) → precharge m ≡ true → (j : ℕ) →
+  Active w m j → Joined switches w m j
+reached w m hit j active =
+  let r = row m in let ok = pins m hit in
+  let side : cond (left m) (eqb m r.1) (eqb m r.2) ≡ true = grind_qf only ok in
+  let sb : front w m ≡ true → Joined switches w m r.1 = λ live.
+    let cases : (m ≡ r.1) ⊎ ((m ≡ r.2) × (w 1060 ≡ true)) = grind only (side,live) in
+    elim cases [
+      inl here ↦ ([],here)
+    | inr other ↦ step w m r.2 1060 r.1 ([],other.0) other.1 (grind_qf only ok) ] in
+  let idb : back w m ≡ true → Joined switches w m r.2 = λ live.
+    let cases : (m ≡ r.2) ⊎ ((m ≡ r.1) × (w 1060 ≡ true)) = grind only (side,live) in
+    elim cases [
+      inl here ↦ ([],here)
+    | inr other ↦ step w m r.1 1060 r.2 ([],other.0) other.1 (grind_qf only ok) ] in
+  let get = Joined switches w m in
+  elim active [
+    inl h ↦ subst get (sym h.0) (step w m r.1 549 r.0 (sb (grind_qf only h.1))
+      (grind_qf only h.1) (grind_qf only ok))
+  | inr (inl h) ↦ subst get (sym h.0) (sb h.1)
+  | inr (inr (inl h)) ↦ subst get (sym h.0) (idb h.1)
+  | inr (inr (inr h)) ↦ subst get (sym h.0) (step w m r.2 859 r.3 (idb (grind_qf only h.1))
+      (grind_qf only h.1) (grind_qf only ok)) ]
+
+abbrev Region : Bool → Bool → Row → ℕ → Type 0
+Region cross side r j =
+  (((j ≡ r.0) ⊎ (j ≡ r.1)) × ((cross || side) ≡ true)) ⊎
+  (((j ≡ r.2) ⊎ (j ≡ r.3)) × ((cross || not side) ≡ true))
+
+region : (cross side : Bool) (r : Row) (j : ℕ) →
+  inside j (group cross side r) ≡ true → Region cross side r j
+region true side r j h = grind only h
+region false true r j h = grind only h
+region false false r j h = grind only h
+
+pub connected : (w : Wire) (m : ℕ) → precharge m ≡ true →
+  (i : ℕ) → Joined switches w i m →
+  ((k : ℕ) → Joined switches w i k → inside k (component w m) ≡ true) →
+  (j : ℕ) → Joined switches w i j → Active w m j
+connected w m hit i root bounds j path =
+  let ok = pins m hit in let gates = ends w i m j hit bounds root path in
+  elim (region (w 1060) (left m) (row m) j (bounds j path)) [
+    inl l ↦ elim l.0 [
+      inl eq ↦ let enabled = gates.0 (ap a eq ∙ (grind_qf only ok)) in
+        inl (eq,grind_qf only (l.1,enabled))
+    | inr eq ↦ inr (inl (eq,l.1)) ]
+  | inr r ↦ elim r.0 [
+      inl eq ↦ inr (inr (inl (eq,r.1)))
+    | inr eq ↦ let enabled = gates.1 (ap b eq ∙ (grind_qf only ok)) in
+        inr (inr (inr (eq,grind_qf only (r.1,enabled)))) ] ]
+
+pub need : (v w : Wire) (m : ℕ) → precharge m ≡ true →
+  (n : ℕ) → Active w m n → Load v w n → Loaded v w m
+need v w m hit n position load =
+  let ok = pins m hit in
+  let either : (a n ≡ true) ⊎ (b n ≡ true) = elim load [
+    inl l ↦ inl l.0
+  | inr r ↦ inr r.0 ] in
+  elim position [
+    inl h ↦ elim load [
+      inl l ↦ inl (h.1,sym (ap v h.0) ∙ l.2)
+    | inr r ↦ absurd (grind_qf only (r.0,ap b h.0,ok)) ]
+  | inr (inl h) ↦ absurd (grind_qf only (either,ap a h.0,ap b h.0,ok))
+  | inr (inr (inl h)) ↦ absurd (grind_qf only (either,ap a h.0,ap b h.0,ok))
+  | inr (inr (inr h)) ↦ inr h.1 ]
+
+-- Recover the full physical case using the existing priority guard.
+-- In particular both buses have to be old-high if 1060 is on.
+pub locate : (v w : Wire) (m : ℕ) → precharge m ≡ true →
+  (i : ℕ) → Joined switches w i m →
+  ((j : ℕ) → Joined switches w i j → inside j (component w m) ≡ true) →
+  ((j : ℕ) → Joined switches w i j → precharge j ≡ true → v j ≡ true) →
+  (n : ℕ) → Joined switches w i n → Load v w n →
+  Island w m × Loaded v w m × Charged v w m × Active w m i
+locate v w m hit i root bounds old n path load =
+  let ok = pins m hit in let r = row m in
+  let more = append w i m in
+  let connected-to : (j : ℕ) → Active w m j → Joined switches w i j =
+    λ j live. more j root.0 root.1 (reached w m hit j live) in
+  let sites = connected w m hit i root bounds in
+  (λ j edge. bounds j (more j root.0 root.1 edge),
+   need v w m hit n (sites n path) load,
+   (λ s. old r.1 (connected-to r.1 (inr (inl (refl,s)))) (grind_qf only ok),
+    λ d. old r.2 (connected-to r.2 (inr (inr (inl (refl,d))))) (grind_qf only ok)),
+   sites i ([],refl))

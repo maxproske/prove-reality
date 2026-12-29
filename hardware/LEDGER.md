@@ -21,6 +21,35 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### When can the CPU read a floating bit?
+
+[ChargeCircuit.every](ChargeCircuit.antt) replaces the sampled CPU's
+`Loads` premise with a [continuous electrical model](CHARGE.md).
+It retains both effective reset orders and the ordinary startup,
+drive and storage laws. After sample 103 relative to effective reset,
+the 16 ALU inputs share two buses per lane. An isolated loaded group
+may contain two, three or four terminals.
+
+[ChargeWindow.window](ChargeWindow.antt) proves a voltage bound at
+**every real time** in the read interval. It uses the actual connected
+subset, a capacitance bound for each terminal, internal currents,
+signed external disturbances, precharge and the sampling aperture.
+[ChargeSense.loads](ChargeSense.antt) handles the comparator error
+and supplies the old digital decision. Physical measurements are still
+needed to justify the new hypotheses on silicon.
+
+The uncached native check accepted 164,529 declarations in 930 modules.
+It rejected 23 mutations, including reversing a current, removing the
+central conductance bound, sampling before the aperture, and charging
+leakage only until its start. The restored files passed.
+
+The 900 generated inputs matched before and after the stock run.
+Inventory SHA-256 was
+`b7e435661d819fa2a3ab1a4dbb709b2e7e4f9384682054d7e298d62be09894f0`.
+The build took 646 seconds. The CPU reported `all paths accepted`
+in 304 seconds and the cartridge reported `screen: proved` in 413.
+The checks ran together.
+
 ### Which turn crossed the line
 
 [FinishPicture.every](FinishPicture.antt) starts with the same chip,

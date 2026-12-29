@@ -1,0 +1,119 @@
+-- Turn a continuous voltage margin into the switch decision. All
+-- reads of a given lane and sample refer to the same four curves.
+from RattleGenerated.Prelude use ℕ, Bool, true, false, inl, inr, ◌≡◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.engine.specs.Law use precharge
+from Rattle.dragster.crate.proofs.PrechargeLoads use row, Loads
+from Rattle.dragster.crate.proofs.ChargeLane use
+  Row, Active, Island, Loaded, Charged, front, back, sideA, sideB, locate
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, 𝟘, Trace, In, ◌+◌, ◌<◌, ◌≤◌, ◌≤±◌, atom, lin, ◌&◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.ChargePath use Four
+from Rattle.dragster.crate.proofs.ChargeFlow use Path, Motion, values
+from Rattle.dragster.crate.proofs.ChargeWindow use Limits, Rated, Above, window
+from Rattle.dragster.crate.proofs.ChargeLayout use
+  Caps, Fit, Layout, layout, present, combine, ready, keep
+from reals.Field.FieldLaws use not-≤_of_<
+
+-- A comparator may resolve either way at equality. Its threshold
+-- and aperture may vary by terminal. Error includes offset and noise.
+pub record Reading (h : Limits) (f : Trace h.late) (bit : Bool) : Type 1 where
+  pub when : ℝ
+  pub trip : ℝ
+  pub error : ℝ
+  pub tolerance : ℝ
+  pub clock : In h.early h.late when
+  pub threshold : In 𝟘 h.rail trip
+  pub bounded : error ≤± tolerance
+  pub margin : trip + tolerance < h.safe
+  pub low : bit ≡ false → f.value when + error ≤ trip
+  pub high : bit ≡ true → trip ≤ f.value when + error
+
+pub sense : (h : Limits) (f : Trace h.late) (bit : Bool) → Reading h f bit →
+  ((t : ℝ) → In h.early h.late t → h.safe ≤ f.value t) → bit ≡ true
+sense h f bit sample high =
+  let cases : (bit ≡ true) ⊎ (bit ≡ false) = grind_qf in
+  elim cases [
+    inl one ↦ one
+  | inr zero ↦ absurd (not-≤_of_< _ _ sample.margin
+      (lin (sample.low zero & sample.bounded & high sample.when sample.clock)
+        (reify atom) unfold follows in tt)) ]
+
+-- Missing endpoints copy their nearest connected neighbour only
+-- inside the analytic calculation. They carry zero capacitance and
+-- no comparator is attached to such a copy.
+abbrev choose : {b : ℝ} → Bool → Trace b → Trace b → Trace b
+choose true x y = x
+choose false x y = y
+
+abbrev pub pad : {b : ℝ} → Wire → ℕ → Path b → Path b
+pad w m p =
+  let s = choose (front w m) p.sb p.idb in
+  let d = choose (back w m) p.idb p.sb in
+  record {
+    left = choose (sideA w m) p.left s; sb = s; idb = d; right = choose (sideB w m) p.right d;
+  }
+
+abbrev pub Signals : Limits → Type 1
+Signals h = Row → Path h.late
+
+abbrev pub Readings : (h : Limits) → Wire → ℕ → Path h.late → Type 1
+Readings h w m p =
+  let r = row m in
+  (sideA w m ≡ true → Reading h p.left (w r.0)) ×
+  (front w m ≡ true → Reading h p.sb (w r.1)) ×
+  (back w m ≡ true → Reading h p.idb (w r.2)) ×
+  (sideB w m ≡ true → Reading h p.right (w r.3))
+
+abbrev pub Precharged : (h : Limits) → Wire → ℕ → Path h.late → Type 0
+Precharged h w m p =
+  (front w m ≡ true → h.pre ≤ p.sb.value 𝟘) ×
+  (back w m ≡ true → h.pre ≤ p.idb.value 𝟘)
+
+abbrev pub Pulse : (h : Limits) → Four → Wire → ℕ → Path h.late → Type 1
+Pulse h c w m p =
+  Motion (present c w m) p h.conductance h.leak h.rail ×
+  Precharged h w m p × Readings h w m p
+
+-- The digital guard selects the experiments to which the continuous
+-- model must apply. It does not inspect the new sampled data bits.
+abbrev pub Physics : (h : Limits) → Caps → Signals h → Wire → Wire → Type 1
+Physics h c f v w = w 943 ≡ false → (m : ℕ) → precharge m ≡ true →
+  Island w m → Loaded v w m → Charged v w m →
+  let r = row m in Pulse h (layout c r) w m (pad w m (f r))
+
+pub measured : (h : Limits) (c : Four) (w : Wire) (m : ℕ) (p : Path h.late) →
+  Rated h → Fit h c → Motion (present c w m) p h.conductance h.leak h.rail →
+  Precharged h w m p → (t : ℝ) → In h.early h.late t → Above h (present c w m) (values p t)
+measured h c w m p ok fit law high =
+  let caps = combine h c w m ok fit in
+  let first : In 𝟘 h.late 𝟘 = lin ok.clock (reify atom) unfold follows in tt in
+  window h (present c w m) p ok caps.0 caps.1 caps.2 law
+    (ready h c (values p 𝟘) w m caps (law 𝟘 first).0 high.0 high.1)
+
+pin : (h : Limits) (c : ℝ) (gate : Bool) → h.small ≤ c → gate ≡ true → h.small ≤ keep gate c
+pin h c gate ok live = subst (λ b. h.small ≤ keep b c) (sym live) ok
+
+pub sample : (h : Limits) (c : Four) (w : Wire) (m : ℕ) (p : Path h.late) →
+  Rated h → Fit h c → Pulse h c w m p → (i : ℕ) → Active w m i → w i ≡ true
+sample h c w m p ok fit pulse i live =
+  let holds = measured h c w m p ok fit pulse.0 pulse.1 in let r = row m in
+  elim live [
+    inl a ↦ ap w a.0 ∙ sense h p.left (w r.0) (pulse.2.0 a.1)
+      (λ t during. (holds t during).0 (pin h c.a (sideA w m) fit.0.0 a.1))
+  | inr (inl s) ↦ ap w s.0 ∙ sense h p.sb (w r.1) (pulse.2.1 s.1)
+      (λ t during. (holds t during).1 (pin h c.s (front w m) fit.0.1 s.1))
+  | inr (inr (inl d)) ↦ ap w d.0 ∙ sense h p.idb (w r.2) (pulse.2.2 d.1)
+      (λ t during. (holds t during).2 (pin h c.d (back w m) fit.0.2 d.1))
+  | inr (inr (inr b)) ↦ ap w b.0 ∙ sense h p.right (w r.3) (pulse.2.3 b.1)
+      (λ t during. (holds t during).3 (pin h c.b (sideB w m) fit.0.3 b.1)) ]
+
+pub loads : (h : Limits) (c : Caps) (f : Signals h) (v w : Wire) →
+  Rated h → Layout h c → Physics h c f v w → Loads v w
+loads h c f v w ok fit law off m hit i root bounds old n path load =
+  let selected = locate v w m hit i root bounds old n path load in
+  let r = row m in
+  sample h (layout c r) w m (pad w m (f r)) ok (fit m hit)
+    (law off m hit selected.0 selected.1 selected.2) i selected.3

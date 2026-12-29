@@ -1,0 +1,92 @@
+-- Construct the charge, mean voltage and energy curves from the four
+-- terminal voltages. Their slopes follow by differentiation.
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, 𝟘, 𝟙, neg, In, whole, rat, ◌//◌, ◌*◌, ◌+◌, ◌<◌, ◌≤◌,
+  Trace, add, scale, product, drain, relax, exp, ℝ_archimedean, ℝ_complete,
+  atom, lin, of_≡, to_≡, multiple, ◌&◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.ChargePath use
+  Four, four, Each, Nonnegative, total, charge, sq, energy, power, Network, current, dissipate
+from Rattle.dragster.crate.proofs.ChargeEnergy use rails, initial, rate
+from reals.Field.CompleteField use inv
+from reals.Field.FieldLaws use mul-inv
+from std.Path use ◌≡◌
+from std.Logic use inr
+
+pub record Path (b : ℝ) : Type 1 where
+  pub left : Trace b
+  pub sb : Trace b
+  pub idb : Trace b
+  pub right : Trace b
+
+abbrev pub values : {b : ℝ} → Path b → ℝ → Four
+values p t = four (p.left.value t) (p.sb.value t) (p.idb.value t) (p.right.value t)
+
+abbrev pub slopes : {b : ℝ} → Path b → ℝ → Four
+slopes p t = four (p.left.slope t) (p.sb.slope t) (p.idb.slope t) (p.right.slope t)
+
+abbrev pub weigh : {b : ℝ} → Four → Path b → Trace b
+weigh c p = add (add (add (scale c.a p.left) (scale c.s p.sb)) (scale c.d p.idb)) (scale c.b p.right)
+
+abbrev pub average : {b : ℝ} (c : Four) → 𝟘 < total c → Path b → Trace b
+average c pos p = scale (inv (total c) (inr pos)) (weigh c p)
+
+pub mean : {b : ℝ} (c : Four) (pos : 𝟘 < total c) (p : Path b) (t : ℝ) →
+  total c * (average c pos p).value t ≡ charge c (values p t)
+mean c pos p t =
+  to_≡ (lin (multiple (charge c (values p t)) (of_≡ (mul-inv (total c) (inr pos))))
+    (reify atom) unfold follows in tt)
+
+abbrev offset : {b : ℝ} → Trace b → Trace b → Trace b
+offset x m = let d = add x (scale (neg 𝟙) m) in product d d
+
+abbrev pub variance : {b : ℝ} → Four → Path b → Trace b → Trace b
+variance c p m = weigh c (record {
+  left = offset p.left m; sb = offset p.sb m; idb = offset p.idb m; right = offset p.right m;
+})
+
+pub level : {b : ℝ} (c : Four) (p : Path b) (m : Trace b) (t : ℝ) →
+  (variance c p m).value t ≡ energy c (values p t) (m.value t)
+level c p m t = to_≡ (lin tt (reify atom) unfold follows in tt)
+
+-- The derivative of the mean contributes nothing, because the
+-- weighted deviations sum to zero.
+pub change : {b : ℝ} (c : Four) (p : Path b) (m : Trace b) (t : ℝ) →
+  total c * m.value t ≡ charge c (values p t) →
+  (variance c p m).slope t ≡ whole 2 * power c (values p t) (slopes p t) (m.value t)
+change c p m t eq = to_≡ (lin (multiple (m.slope t) (of_≡ eq)) (reify atom) unfold follows in tt)
+
+abbrev pub Motion : {b : ℝ} → Four → Path b → ℝ → ℝ → ℝ → Type 1
+Motion {b} c p g leak u = (t : ℝ) → In 𝟘 b t →
+  Each (In 𝟘 u) (values p t) × Network c (values p t) (slopes p t) g leak
+
+pub retained : {b : ℝ} (c : Four) (p : Path b) (g leak u : ℝ) →
+  Motion c p g leak u → (t : ℝ) → In 𝟘 b t →
+  charge c (values p 𝟘) ≤ charge c (values p t) + leak * t
+retained c p g leak u law =
+  drain (weigh c p) leak (λ t h. current c (values p t) (slopes p t) g leak (law t h).1)
+
+pub cooling : {b : ℝ} (c : Four) (p : Path b) (g leak u r floor : ℝ)
+  (pos : 𝟘 < total c) →
+  Nonnegative c → Motion c p g leak u → 𝟘 ≤ r → 𝟘 ≤ floor →
+  whole 5 * total c * r ≤ whole 8 * g → whole 2 * u * leak ≤ r * floor →
+  (x : ℝ) → In 𝟘 b x →
+  energy c (values p x) ((average c pos p).value x) ≤
+    floor + total c * sq u * rat (1 // 4) * exp (neg (r * x))
+cooling {b} c p g leak u r floor pos ok law speed base fast quiet x room =
+  let m = average c pos p in let E = variance c p m in
+  let start : In 𝟘 b 𝟘 = lin room (reify atom) unfold follows in tt in
+  let first = initial c (values p 𝟘) u (m.value 𝟘) ok (law 𝟘 start).0 (mean c pos p 𝟘) in
+  let begins : E.value 𝟘 ≤ floor + total c * sq u * rat (1 // 4) =
+    lin (of_≡ (level c p m 𝟘) & first & base) (reify atom) unfold follows in tt in
+  let falling : (t : ℝ) → In 𝟘 b t → E.slope t + r * E.value t ≤ r * floor =
+    λ t inside.
+    let v = values p t in let dv = slopes p t in let mid = m.value t in
+    let state = law t inside in let eq = mean c pos p t in
+    let limits = rails c v u mid ok pos state.0 eq in
+    let loss = dissipate c v dv g leak u mid state.1 limits state.0 in
+    let mix = rate c v mid r g ok eq speed fast in
+    lin (mix & loss & quiet & of_≡ (change c p m t eq) & multiple r (of_≡ (level c p m t)))
+      (reify atom) unfold follows in tt in
+  let end = relax E r floor (total c * sq u * rat (1 // 4)) speed begins falling x room in
+  lin (end & of_≡ (level c p m x)) (reify atom) unfold follows in tt

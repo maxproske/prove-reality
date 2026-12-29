@@ -1,0 +1,87 @@
+-- A lossy store, between samples. Time, voltages and rates here are
+-- Dedekind reals. Deriv includes a uniform quadratic remainder on the
+-- whole closed interval, not just agreement at its endpoints.
+pub from reals.Dedekind use ℝ
+pub from reals.Dedekind.Real use ℝ_field, ℝ_archimedean, ℝ_complete
+pub from reals.Field.CompleteField use
+  In, whole, rat, neg, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≤±◌
+pub from reals.Rational.Rat use ◌//◌
+pub from reals.Analysis.Deriv use Deriv
+from reals.Analysis.Deriv use rises, antitone, after, identity, scaled, times, plus, constant
+pub from reals.Analysis.Exp use exp, exp_nonneg
+from reals.Analysis.Exp use exp_deriv, exp_mono, exp-neg, exp-zero, exp-neg-≤
+from reals.Field.FieldLaws use ≤_refl
+pub from RattleFloats.Solve.Real use atom, lin, square, of_≡, to_≡, multiple, ◌&◌, ◌✕◌
+unfoldable pub from RattleFloats.Solve.Real use follows
+from Prim.Native.Nat use ℕ, ◌^◌
+from std.Path use ap, ◌∙◌, ◌≡◌
+from reals.Field.Size use whole_nonneg
+
+pub record Trace (stop : ℝ) : Type 1 where
+  pub value : ℝ → ℝ
+  pub slope : ℝ → ℝ
+  pub smooth : Deriv 𝟘 stop value slope
+
+abbrev pub fixed : {b : ℝ} → ℝ → Trace b
+fixed c = record { value = λ _. c; slope = λ _. 𝟘; smooth = constant c }
+
+abbrev pub scale : {b : ℝ} → ℝ → Trace b → Trace b
+scale c f = record {
+  value = λ t. c * f.value t;
+  slope = λ t. c * f.slope t;
+  smooth = scaled c f.smooth;
+}
+
+abbrev pub add : {b : ℝ} → Trace b → Trace b → Trace b
+add f g = record {
+  value = λ t. f.value t + g.value t;
+  slope = λ t. f.slope t + g.slope t;
+  smooth = plus f.smooth g.smooth;
+}
+
+abbrev pub product : {b : ℝ} → Trace b → Trace b → Trace b
+product f g = record {
+  value = λ t. f.value t * g.value t;
+  slope = λ t. f.slope t * g.value t + f.value t * g.slope t;
+  smooth = times f.smooth g.smooth;
+}
+
+-- Bound the total loss from a pointwise bound on the current.
+pub drain : {b : ℝ} (f : Trace b) (loss : ℝ) →
+  ((t : ℝ) → In 𝟘 b t → neg loss ≤ f.slope t) →
+  (x : ℝ) → In 𝟘 b x → f.value 𝟘 ≤ f.value x + loss * x
+drain {b} f loss h x room =
+  let start : In 𝟘 b 𝟘 = (≤_refl _,lin room (reify atom) unfold follows in tt) in
+  let bound = rises f.smooth (neg loss) 𝟘 x start room room.0
+    (λ t inside. h t (inside.0,lin (inside & room) (reify atom) unfold follows in tt)) in
+  lin bound (reify atom) unfold follows in tt
+
+-- The integrating factor proof only assumes a differential
+-- inequality. It works with time-varying disturbances and conductance.
+pub relax : {b : ℝ} (f : Trace b) (rate floor budget : ℝ) →
+  𝟘 ≤ rate → f.value 𝟘 ≤ floor + budget →
+  ((t : ℝ) → In 𝟘 b t → f.slope t + rate * f.value t ≤ rate * floor) →
+  (x : ℝ) → In 𝟘 b x → f.value x ≤ floor + budget * exp (neg (rate * x))
+relax {b} f rate floor budget positive initially decrease x room =
+  let start : In 𝟘 b 𝟘 = (≤_refl _,lin room (reify atom) unfold follows in tt) in
+  let factor : Deriv 𝟘 b (λ t. exp (rate * t)) (λ t. exp (rate * t) * (rate * 𝟙)) =
+    after (exp_deriv 𝟘 (rate * b)) (scaled rate identity) (λ t range.
+      lin (positive ✕ range) (reify atom) unfold follows in tt) in
+  let weighted = times factor (plus f.smooth (constant (neg floor))) in
+  let bound = antitone weighted 𝟘 x start room room.0 (λ t inside.
+    let full : In 𝟘 b t = (inside.0,lin (inside & room) (reify atom) unfold follows in tt) in
+    lin (exp_nonneg (rate * t) ✕ decrease t full) (reify atom) unfold follows in tt) in
+  let unit : rate * 𝟘 ≡ 𝟘 = to_≡ (lin tt (reify atom) unfold follows in tt) in
+  let one = ap exp unit ∙ exp-zero in
+  let small : exp (rate * x) * (f.value x - floor) ≤ budget =
+    lin (bound & initially & multiple (f.value 𝟘 - floor) (of_≡ one)) (reify atom) unfold follows in tt in
+  lin (exp_nonneg (neg (rate * x)) ✕ small &
+       multiple (f.value x - floor) (of_≡ (exp-neg (rate * x)))) (reify atom) unfold follows in tt
+
+-- Integer-only certificates for exponential settling. k time
+-- constants buy at least k halvings, with no floating-point math.
+pub halves : (k : ℕ) (x : ℝ) → whole k ≤ x → exp (neg x) * whole (2 ^ k) ≤ 𝟙
+halves k x h =
+  let smaller : neg x ≤ neg (whole k) = lin h (reify atom) unfold follows in tt in
+  let mult = exp_mono _ _ smaller in
+  lin (whole_nonneg ℝ (2 ^ k) ✕ mult & exp-neg-≤ ℝ k) (reify atom) unfold follows in tt

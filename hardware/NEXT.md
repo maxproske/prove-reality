@@ -34,7 +34,10 @@ without establishing that a real chip can take that path.
 
 1. **CPU.** Test the sixteen ALU inputs at the closing edge. Separate
    DC consistency, retention and drive priority from the relative
-   charge of each bus and input. Polygon area or contact count alone
+   charge of each bus and input. [The continuous proof](CHARGE.md)
+   now gives sufficient inequalities. Measure the weakest conducting
+   path, actual precharge, load capacitances and read times on the
+   same device. Polygon area or contact count alone
    cannot establish a capacitance inequality. Check the 6507 pin
    bonds against the 6502 extraction.
 2. **Wiring.** Vary the order of the CPU clock and RDY edges on a

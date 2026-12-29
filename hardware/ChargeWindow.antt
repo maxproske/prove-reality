@@ -1,0 +1,107 @@
+-- A checkable timing window for any conducting subpath of one bit
+-- lane. All parameters are bounds in a single consistent unit system.
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, 𝟘, ℝ_archimedean, ℝ_complete, In, whole, rat, neg, ◌//◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌,
+  atom, lin, square, of_≡, ◌&◌, ◌✕◌, exp, exp_nonneg, halves
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.ChargePath use Four, Nonnegative, sq, total, charge, energy
+from Rattle.dragster.crate.proofs.ChargeFlow use Path, Motion, average, mean, values, retained, cooling
+from Rattle.dragster.crate.proofs.ChargeEnergy use spread
+from reals.Analysis.Exp use exp_mono
+from reals.Field.FieldLaws use not-≤_of_<, ≤_of_<
+from reals.Field.Size use mul_cancel
+from Prim.Native.Nat use ℕ, ◌^◌
+
+pub record Limits : Type 1 where
+  pub rail : ℝ          -- voltage ceiling
+  pub pre : ℝ           -- minimum precharge at connection
+  pub safe : ℝ          -- sufficient pin voltage, including read error
+  pub delta : ℝ         -- allowed deficit below the common mean
+  pub small : ℝ         -- minimum capacitance of a populated node
+  pub large : ℝ         -- maximum capacitance of the entire path
+  pub conductance : ℝ   -- minimum across each enabled pass device
+  pub leak : ℝ          -- bound on the sum of absolute external currents
+  pub rate : ℝ          -- certified decay rate for energy
+  pub floor : ℝ         -- residual energy allowance
+  pub early : ℝ         -- earliest permitted read
+  pub late : ℝ          -- last permitted read
+
+abbrev pub budget : Limits → ℝ
+budget h = h.large * sq h.rail * rat (1 // 4)
+
+abbrev pub room : Limits → ℝ
+room h = h.small * sq h.delta - h.floor
+
+pub record Rated (h : Limits) : Type 0 where
+  pub chargeable : In 𝟘 h.rail h.pre
+  pub threshold : In 𝟘 h.rail h.safe
+  pub loss : 𝟘 ≤ h.leak
+  pub min : 𝟘 < h.small
+  pub max : h.small ≤ h.large
+  pub spread : 𝟘 < h.delta
+  pub clock : In 𝟘 h.late h.early
+  pub decay : 𝟘 < h.rate
+  pub mix : whole 5 * h.large * h.rate ≤ whole 8 * h.conductance
+  pub base : 𝟘 ≤ h.floor
+  pub heat : whole 2 * h.rail * h.leak ≤ h.rate * h.floor
+  pub settle : budget h * exp (neg (h.rate * h.early)) ≤ room h
+
+-- A sufficient test for the last clause using just whole numbers
+-- and the other bounds. No numerical evaluation of exp is needed.
+pub after : (h : Limits) (k : ℕ) →
+  whole k ≤ h.rate * h.early → 𝟘 ≤ room h → budget h ≤ whole (2 ^ k) * room h →
+  budget h * exp (neg (h.rate * h.early)) ≤ room h
+after h k enough space fits =
+  lin (space ✕ halves k (h.rate * h.early) enough & fits ✕ exp_nonneg (neg (h.rate * h.early)))
+    (reify atom) unfold follows in tt
+
+abbrev pub Ready : Limits → Four → Four → Type 0
+Ready h c v = total c * (h.safe + h.delta) + h.leak * h.late ≤ charge c v
+
+abbrev pub Safe : Limits → ℝ → ℝ → Type 0
+Safe h c v = h.small ≤ c → h.safe ≤ v
+
+abbrev pub Above : Limits → Four → Four → Type 0
+Above h c v = Safe h c.a v.a × Safe h c.s v.s × Safe h c.d v.d × Safe h c.b v.b
+
+pub settled : (h : Limits) (c : Four) (p : Path h.late) (pos : 𝟘 < total c) →
+  Rated h → Nonnegative c → total c ≤ h.large → Motion c p h.conductance h.leak h.rail →
+  (x : ℝ) → In h.early h.late x →
+  energy c (values p x) ((average c pos p).value x) ≤ h.small * sq h.delta
+settled h c p pos ok good size law x during =
+  let speed = ≤_of_< _ _ ok.decay in
+  let full : In 𝟘 h.late x = lin (ok.clock & during) (reify atom) unfold follows in tt in
+  let fast : whole 5 * total c * h.rate ≤ whole 8 * h.conductance =
+    lin (speed ✕ size & ok.mix) (reify atom) unfold follows in tt in
+  let limit = cooling c p h.conductance h.leak h.rail h.rate h.floor pos
+    good law speed ok.base fast ok.heat x full in
+  let less : neg (h.rate * x) ≤ neg (h.rate * h.early) =
+    lin (speed ✕ during.0) (reify atom) unfold follows in tt in
+  let large : 𝟘 ≤ h.large = lin (≤_of_< _ _ ok.min & ok.max) (reify atom) unfold follows in tt in
+  let cap : 𝟘 ≤ budget h = lin (large ✕ square h.rail) (reify atom) unfold follows in tt in
+  let fits : total c * sq h.rail * rat (1 // 4) ≤ budget h =
+    lin (size ✕ square h.rail) (reify atom) unfold follows in tt in
+  lin (limit & fits ✕ exp_nonneg (neg (h.rate * x)) & cap ✕ exp_mono _ _ less & ok.settle)
+    (reify atom) unfold follows in tt
+
+-- Earliest sampling is limited by dissipation. Latest sampling
+-- is limited by loss of charge. Both bounds hold at every real time
+-- in the aperture, so different terminals need not sample together.
+pub window : (h : Limits) (c : Four) (p : Path h.late) →
+  Rated h → Nonnegative c → 𝟘 < total c → total c ≤ h.large →
+  Motion c p h.conductance h.leak h.rail → Ready h c (values p 𝟘) →
+  (x : ℝ) → In h.early h.late x → Above h c (values p x)
+window h c p ok good pos size law start x during =
+  let full : In 𝟘 h.late x = lin (ok.clock & during) (reify atom) unfold follows in tt in
+  let m = (average c pos p).value x in
+  let charge-left = retained c p h.conductance h.leak h.rail law x full in
+  let high : h.safe + h.delta ≤ m =
+    mul_cancel (total c) _ _ (not-≤_of_< _ _ pos)
+      (lin (charge-left & start & of_≡ (mean c pos p x) & ok.loss ✕ during.1)
+        (reify atom) unfold follows in tt) in
+  let close = spread c (values p x) m h.delta h.small good ok.spread ok.min
+    (settled h c p pos ok good size law x during) in
+  (λ cap. lin (high & close.0 cap) (reify atom) unfold follows in tt,
+   λ cap. lin (high & close.1 cap) (reify atom) unfold follows in tt,
+   λ cap. lin (high & close.2 cap) (reify atom) unfold follows in tt,
+   λ cap. lin (high & close.3 cap) (reify atom) unfold follows in tt)

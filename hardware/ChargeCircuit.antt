@@ -1,0 +1,58 @@
+-- An alternate top level. Replace the CPU priority decision after
+-- reset with local, continuous circuit equations. Startup, ordinary
+-- drive and retention, TIA and board assumptions are unchanged.
+from RattleGenerated.Prelude use
+  ℕ, List, Bool, true, false, eqb, ◌≡◌, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.engine.types use net-Net
+from Rattle.driver.specs use Exact
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Continuous use Machine
+from Rattle.dragster.crate.proofs.ReleaseClock use recognized
+from Rattle.dragster.crate.proofs.InputPhase use late
+from Rattle.dragster.crate.proofs.KeeperAcquire use Start, Compact, Acquisition
+from Rattle.dragster.crate.proofs.ChargeWindow use Limits, Rated
+from Rattle.dragster.crate.proofs.ChargeLayout use Caps, Layout
+from Rattle.dragster.crate.proofs.ChargeSense use Signals, Physics, loads
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold
+from Rattle.dragster.crate.proofs.BoardSocket use Board
+from Rattle.dragster.crate.proofs.CpuBoard use television, processor, prior
+from Rattle.dragster.crate.proofs.FinishLaw use Cartridge
+from Rattle.dragster.crate.proofs.FinishPicture use Conclusion, every as race
+
+abbrev pub Circuit : (h : Limits) → Caps → (ℕ → Signals h) →
+  Pads → ℕ → ℕ → (ℕ → Bool) → Type 1
+Circuit h c f p r t rise = (k : ℕ) →
+  let v = p (k - 1) in let w = p k in
+  Start rise t k v w ×
+  (t + 36 ≤ k → Compact (late p r (k - 1)) v w) ×
+  (t + 103 ≤ k → Physics h c (f k) v w)
+
+abbrev pub Electrical : (h : Limits) → Caps → (ℕ → Signals h) → Pads → ℕ → Type 1
+Electrical h c f p r =
+  Rated h × Layout h c ×
+  (recognized p r ≡ false → Circuit h c f p r r (λ _. false)) ×
+  (recognized p r ≡ true → Circuit h c f p r (r - 1) (λ k. eqb k (r - 1 + 1)))
+
+pub acquire : (h : Limits) (c : Caps) (f : ℕ → Signals h) (p : Pads) (r : ℕ) →
+  Electrical h c f p r → Acquisition p r
+acquire h c f p r law =
+  (λ low k. let step = law.2 low k in
+    (step.0,step.1,λ time. loads h c (f k) (p (k - 1)) (p k) law.0 law.1 (step.2 time)),
+   λ high k. let step = law.3 high k in
+    (step.0,step.1,λ time. loads h c (f k) (p (k - 1)) (p k) law.0 law.1 (step.2 time)))
+
+-- All samples, including stalls and both reset orders. Recover the
+-- complete chip histories and the particular crossing for each score.
+pub every : (rom : List ℕ) (net : net-Net) (ts : List ℕ) →
+  Cartridge rom → Exact net ts →
+  (initial : Machine) (tv die : Pads) (delay : ℕ) →
+  (h : Limits) (c : Caps) (f : ℕ → Signals h) →
+  let r = threshold tv + delay in
+  Chip tv → Board rom tv die r → Electrical h c f die r →
+  (television rom tv die delay ≡ tv) × (processor rom tv die delay ≡ die) ×
+  Conclusion rom initial tv die delay
+every rom net ts tests proof initial tv die delay h c f chip board law =
+  let digital = acquire h c f die (threshold tv + delay) law in
+  let both = prior rom tv die delay board chip digital in
+  (both.0,both.1,race rom net ts tests proof initial tv die delay chip board digital)
