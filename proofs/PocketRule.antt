@@ -1,0 +1,67 @@
+-- Count turns without acceleration. The other turns add exactly
+-- two to speed. For each count k we only need a ceiling on speed
+-- and a ceiling on the tachometer at each speed and engine phase.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, cond, min, max, eqb, leb, ltb, ◌&&◌, ◌||◌, ◌≡◌,
+  ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.dragster.specs.Rules use ceiling, period
+
+abbrev pub cap : ℕ → ℕ
+cap k =
+  cond (eqb k 0) 0 (cond (eqb k 1) 32 (cond (eqb k 2) 64
+  (cond (eqb k 3) 111 (cond (eqb k 4) 165 (cond (eqb k 5) 189
+  (cond (eqb k 6) 205 (cond (eqb k 7) 221 (cond (eqb k 8) 237 253))))))))
+
+abbrev pub gear : ℕ → ℕ
+gear k = cond (eqb k 3) 3 4
+
+abbrev pub prev : ℕ → ℕ
+prev p = (p + 7) % 8
+
+-- An entry is zero for an unreachable cell, or one more than
+-- the largest allowed tachometer. Store only six rows of eight.
+abbrev pub Table : Type 0
+Table = ℕ → ℕ → ℕ → ℕ
+
+abbrev pub bump : ℕ → ℕ → ℕ
+bump g p = cond (eqb (p % period g) 0) 1 0
+
+abbrev pub spin : ℕ → ℕ → ℕ → ℕ
+spin g p old = min 31 (old - 1 + bump g p)
+
+-- A two-unit gain from speed s, allowing every lower tach.
+-- Even with the one-unit penalty the result is monotone in
+-- revs: crossing the penalty threshold can erase only one unit.
+abbrev pub gain : ℕ → ℕ → ℕ → ℕ → ℕ
+gain g s p old =
+  let r = spin g p old in let top = ceiling g r in
+  cond (ltb 0 old && ltb s top)
+    (r + 1 - cond (leb (s + 16) top) 1 0) 0
+
+-- Free revs on entering the third gear. Also grant them on
+-- entering fourth after more than three missed accelerations.
+-- Coasting or shifting can add at most three revs. Braking from
+-- s+1 leaves at most floor(s/8) revs in fourth.
+abbrev pub pause : ℕ → ℕ → ℕ → ℕ
+pause s k lower =
+  cond (eqb k 3) (cond (leb s 64) 32 0)
+    (cond (leb 5 k && leb s 127) 32
+      (cond (leb s (cap (k - 1))) (max (s / 8 + 1) (min 32 (lower + 3))) 0))
+
+abbrev pub cell : Table → ℕ → ℕ → ℕ → ℕ
+cell a s k p =
+  let q = prev p in
+  max (pause s k (a s (k - 1) q))
+    (cond (ltb s 2) 0 (gain (gear k) (s - 2) p (a (s - 2) k q)))
+
+abbrev pub ok : Table → ℕ → ℕ → ℕ → Bool
+ok a s k p =
+  let t = a s k p in
+  eqb (cell a s k p) t && leb t 32 && (leb s (cap k) || eqb t 0)
+
+abbrev pub Safe : Table → Type 0
+Safe a = (s k p : ℕ) → s ≤ 253 → 3 ≤ k → k ≤ 8 → p < 8 → ok a s k p ≡ true
+
+pub speed : (a : Table) → Safe a →
+  (s k p r : ℕ) → s ≤ 253 → 3 ≤ k → k ≤ 8 → p < 8 → r < a s k p → s ≤ cap k
+speed a h s k p r top lo hi small revs = grind_qf only (h s k p top lo hi small,revs)

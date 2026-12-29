@@ -1,5 +1,6 @@
 # Cool things
 
+- [What if I let you switch cars every turn?](#what-if-i-let-you-switch-cars-every-turn)
 - [The CPU asked the fire button for its next instruction](#the-cpu-asked-the-fire-button-for-its-next-instruction)
 - [How does the Atari write a one by turning a switch off?](#how-does-the-atari-write-a-one-by-turning-a-switch-off)
 - [How many clutches to draw a decimal point?](#how-many-clutches-to-draw-a-decimal-point)
@@ -18,6 +19,21 @@
 - [Where do I park the Atari near a black hole?](#where-do-i-park-the-atari-near-a-black-hole)
 - [Can I get a genuine 5.51 after the finish?](#can-i-get-a-genuine-551-after-the-finish)
 - [How many bits away is 5.51?](#how-many-bits-away-is-551)
+
+## What if I let you switch cars every turn?
+
+Take the fastest first turn from one driver. Steal the best
+second turn from somebody else. Keep doing that for 166 turns.
+You can swap gears, engine speed and even the phase of the
+engine between turns. You keep all the distance.
+
+Then I round some of the speeds up in your favour.
+
+You get at most **24,816**. The line is at **24,832**.
+
+That gap of 16 makes it possible to replace an exhaustive
+search over hundreds of thousands of states with a
+[proof small enough for the Atari](tools/pocket/README.md).
 
 ## The CPU asked the fire button for its next instruction
 

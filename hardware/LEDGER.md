@@ -21,6 +21,27 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### A ten-number proof of the minimum
+
+[PocketProof.distance](../proofs/PocketProof.antt) permits a
+different maximizing car each turn and still gets at most
+24,816 after 166 turns. [PocketResult](../proofs/PocketResult.antt)
+uses the existing winning tape and discharges the minimum at
+build time in [the standard check](../src/lowest.rt). The old
+search remains executable. The cartridge checks are unchanged.
+
+All 1,123 inputs matched. Inventory SHA-256 was
+`dbec56d6d51b007f4717479633657aa9fb916f290f0e80be80315acd865e8fb5`.
+A native run without the proof cache checked 166,541 declarations
+in 1,153 modules in 48.59 s. All 47 proof perturbations failed
+and the original files passed again. The stock build took
+711 s, the CPU check 321 s (`all paths accepted`) and
+the screen check 461 s (`screen: proved`). An all-zero
+image was refused. The independent `search` returned `proved`.
+The separate [witness](../tools/lowest.sh) ran 6,738,479
+instructions, used 48,523 replies and proved the minimum on
+picture 1,614 in 359 s.
+
 ### Can the Atari hear itself?
 
 [SoundReport](SoundReport.antt) follows the two TIA volume

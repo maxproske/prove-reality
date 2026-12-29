@@ -1,0 +1,71 @@
+from RattleGenerated.Prelude use
+  ℕ, Bool, Some, inl, inr, ◌≡◌, ◌+◌, ◌<◌, ◌≤◌, ◌⊎◌
+from Rattle.dragster.specs.Rules use State, step, revs
+from Rattle.dragster.crate.proofs.PocketRule use
+  Table, Safe, cap, gear, prev, pause, spin, gain, speed
+from Rattle.dragster.crate.proofs.PocketStep use
+  Base, Up, Down, basic, rise, rest, higher, lower
+
+-- Gear 3 is the only one that can escape 64 with three
+-- lost turns. From the fourth lost turn on, we track gear 4.
+abbrev pub Tracked : State → ℕ → Type 0
+Tracked s k = ((k ≡ 3) × (s.gear ≡ 3)) ⊎ ((4 ≤ k) × (k ≤ 8) × (s.gear ≡ 4))
+
+abbrev pub Holds : Table → State → ℕ → Type 0
+Holds a s k = Base s k × (Tracked s k → s.tach < a s.speed k s.frame)
+
+pub limit : (a : Table) → Safe a → (s : State) (k : ℕ) → Holds a s k → s.speed ≤ cap k
+limit a h s k holds =
+  let must : (s.speed ≤ cap k) ⊎ Tracked s k = grind_qf only holds.0 in
+  elim must [
+    inl done ↦ done
+  | inr track ↦ speed a h s.speed k s.frame s.tach holds.0.6
+      (grind_qf only track) (grind_qf only track) holds.0.0.0 (holds.1 track) ]
+
+advance : (s t : State) (r old : ℕ) → Up s t r → s.tach < old → t.tach < gain s.gear s.speed t.frame old
+advance s t r old u ok =
+  let fast : r ≤ spin s.gear t.frame old = grind_qf only (u.3,u.4,ok) in
+  grind_qf only (fast,u.5,u.6,ok)
+
+up : (a : Table) → Safe a → (s t : State) (k r : ℕ) → Holds a s k → Base t k →
+  prev t.frame ≡ s.frame → Up s t r → Tracked t k → t.tach < a t.speed k t.frame
+up a h s t k r holds v frame u track =
+  let old : Tracked s k = grind_qf only (track,u.1) in
+  let out = advance s t r (a s.speed k s.frame) u (holds.1 old) in
+  let good = h t.speed k t.frame v.6 (grind_qf only track) (grind_qf only track) v.0.0 in
+  let g : gear k ≡ s.gear = grind_qf only old in
+  grind_qf only (g,u.0,frame,out,good)
+
+coast : (a : Table) → Safe a → (s t : State) (k : ℕ) → Holds a s k → Base t (k + 1) →
+  Down s t → Tracked t (k + 1) → t.tach < pause t.speed (k + 1) (a t.speed k s.frame)
+coast a h s t k holds v d track =
+  let b = limit a h s k holds in
+  let alt : (t.tach < pause t.speed (k + 1) (a t.speed k s.frame))
+      ⊎ (Tracked s k × (t.speed ≡ s.speed)) =
+    grind_qf only (b,holds.0,v.0.3,d,track) in
+  elim alt [
+    inl done ↦ done
+  | inr need ↦ grind_qf only (need.1,holds.1 need.0,b,d.3,v.0.3,track,need.0) ]
+
+down : (a : Table) → Safe a → (s t : State) (k : ℕ) → Holds a s k → Base t (k + 1) →
+  prev t.frame ≡ s.frame → Down s t → Tracked t (k + 1) → t.tach < a t.speed (k + 1) t.frame
+down a h s t k holds v frame d track =
+  let out = coast a h s t k holds v d track in
+  let good = h t.speed (k + 1) t.frame v.6 (grind_qf only track) (grind_qf only track) v.0.0 in
+  grind_qf only (frame,out,good)
+
+pub preserve : (a : Table) → Safe a → (s t : State) (k : ℕ) (gas clutch : Bool) →
+  Holds a s k → step s gas clutch ≡ Some t →
+  (l : ℕ) × Holds a t l × (t.speed + l + l ≤ s.speed + k + k + 2)
+preserve a h s t k gas clutch holds e =
+  let v = basic s t gas clutch holds.0.0 e in
+  let split : (s.speed < t.speed) ⊎ (t.speed ≤ s.speed) = omega in
+  elim split [
+    inl inc ↦
+      let u = rise s t gas clutch holds.0.0 e inc in
+      let b = higher s t k (revs s gas) holds.0 v.0 u in
+      (k,(b,up a h s t k (revs s gas) holds b v.1 u),omega only u.0)
+  | inr non ↦
+      let d = rest s t gas clutch holds.0.0 e non in
+      let b = lower s t k holds.0 v.0 d in
+      (k + 1,(b,down a h s t k holds b v.1 d),omega only non) ]

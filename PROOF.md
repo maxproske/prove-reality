@@ -21,7 +21,7 @@ How it gets there:
 
 1. `cpu/` is a 6507 whose code is proved to match a readable spec, every bus access included.
 2. `src/lift.rt` and `src/play.rt` check that the cartridge's code does what `specs/Frame.antt` says the game does. 40 blocks of code, 22.6 million cases.
-3. `src/search.rt` searches the car's rules from all 512 possible starts. The fewest turns to the finish is 167, and 167 x 0.0334 = 5.5778.
+3. [A ten-number certificate](tools/pocket/README.md) covers all 512 starts. Even a driver who can swap cars every turn falls 16 units short after 166 turns. One tape wins in 167, and 167 × 0.0334 = 5.5778. Rattle checks this at build time. `dragster search` still runs the independent [exhaustive search](src/search.rt).
 4. `src/met.rt` plays the 5.57 run on the 6507.
 
 The checkers are themselves proved, so a "yes" from them is a theorem about the bytes you fed in. No axioms and no holes.
@@ -38,7 +38,7 @@ These routes are covered by the game proof. They all feed into `game-half` in [p
 
 | Route | Why it doesn't help | Lemma |
 | --- | --- | --- |
-| Odd state when the clock starts | All 512 starts are searched | `ahead-start` |
+| Odd state when the clock starts | The speed limits cover all 512 starts | [`distance`](proofs/PocketProof.antt) |
 | Shifting or moving during the countdown | The car stays put, and shifting early disqualifies it | `waited` |
 | Clock starts late or not at zero | The countdown zeroes both clocks | `fair-started` |
 | Clock counts slow or rolls over | Always 0.0334 a turn, and a full clock stops the car short of the line | `ticks-next`, `raced` |
@@ -46,7 +46,7 @@ These routes are covered by the game proof. They all feed into `game-half` in [p
 | Reset or stick right mid-race | Distance is cleared, new countdown | `held-reset` |
 | Select, held or tapped | Both cars off, clocks blank | `held-chosen`, `selected-shape` |
 | The other player's inputs | Each car only takes its own turns, and the proof allows any inputs on both | `kept-frame` |
-| Game 2 steering, scraping the wall | The search already allows any gas pattern | `steered-shape` |
+| Game 2 steering, scraping the wall | The bound already allows any gas pattern | `steered-shape` |
 | Blowing the engine at the line | Disqualified, and it stays that way | `turn-blown`, `drove-out` |
 | The game falling asleep mid-race | No car moves until Reset or Select | `fair-asleep`, `held-played-one` |
 | The random byte hitting 0, which would turn Reset into Select | It never does | `shuffled-byte` |

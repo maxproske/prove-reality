@@ -52,7 +52,7 @@ How much of the rest of reality would I have to prove?
 
 ### Level 3 - Have the Atari check my work
 
-- [ ] Prove the proof checker works.
+- [x] Prove [a small certificate checker](tools/pocket/README.md) establishes the 167-turn minimum for every start and input tape.
 - [ ] Put a proof checker on a cartridge and have the Atari check the proof that it can't beat 5.57.
 - [ ] Prove the Atari checked it properly.
 
