@@ -1,0 +1,86 @@
+-- Follow a command through the flag, the first floating sample of
+-- the rotate, the address strobe and the car projected from RAM.
+from RattleGenerated.Prelude use ℕ, List, Bool, true, false, refl, ◌≡◌, ◌+◌, ◌-◌, ◌≤◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.MemoryBoard use Installed
+from Rattle.dragster.crate.proofs.Fetch use ir
+from Rattle.dragster.crate.proofs.KeeperAcquire use Acquisition
+from Rattle.dragster.crate.proofs.PrechargeLoads use row
+from Rattle.dragster.crate.proofs.ChargeLane use front, back
+from Rattle.dragster.crate.proofs.ChargePatterns use request, four
+from Rattle.dragster.crate.proofs.ChargeFlow use Path
+from Rattle.dragster.crate.proofs.ChargeBench use bench
+from Rattle.dragster.crate.proofs.ChargeSense use Signals, pad
+from Rattle.dragster.crate.proofs.ChargeCircuit use Electrical
+from Rattle.dragster.crate.proofs.ChargeFixture use caps, model, signals
+from Rattle.dragster.crate.proofs.ChargeWitness use traces, consistent
+from Rattle.dragster.crate.proofs.RotateMemory use step
+from Rattle.dragster.crate.proofs.ClutchContact use Action, Instructions, Contact, play
+from Rattle.dragster.crate.proofs.ClutchGear use pack, Disconnected, clutch
+from Rattle.dragster.crate.proofs.ClutchStock use Stock, bounds, group
+from Rattle.dragster.crate.proofs.ClutchCost use Bill, bill
+from Rattle.dragster.crate.proofs.ClutchHeat use curve, Formula, exact
+
+abbrev pub before : ℕ → ℕ
+before k = k + 6 + 18 + 6
+
+abbrev pub active : Pads → ℕ → Type 0
+active p k = request four (p (before k)) (p (before k + 1)) 1001 ≡ true
+
+abbrev pub pulse : (ℕ → Signals bench) → Pads → ℕ → Path bench.late
+pulse f p k =
+  let s = before k + 1 in
+  pad (p s) 1001 (f s (row 1001))
+
+pub first : (p : Pads) (k x : ℕ) → Action p k x → ir (p k) ≡ 0x38 → active p k
+first p k x act sec =
+  let a = k + 6 + 18 in
+  let tick = ap p (let e : before k + 1 ≡ a + 7 = omega in e) in
+  ap (λ w. request four (p (a + 6)) w 1001) tick ∙ act.0.0.0.0 ∙ act.0.1 ∙ act.2 sec
+
+abbrev pub Seen : Pads → ℕ → ℕ → (ℕ → Signals bench) → Type 1
+Seen p k x f =
+  let path = pulse f p k in
+  Action p k x × active p k × Stock path × Bill path ×
+  ((rom : List ℕ) (ram : Installed rom p) → Disconnected (car (pack (ram.0 (k + 6 + 31))) x))
+
+pub every : (p : Pads) (r k x : ℕ)
+  (f : ℕ → Signals bench) → Electrical bench caps f p r → r + 104 ≤ k →
+  Instructions p k → Contact p k x → ir (p k) ≡ 0x38 → Seen p k x f
+every p r k x f law le control pins sec =
+  let act = play bench caps f p r k x law le control pins in
+  let hit = first p k x act sec in
+  let s = before k in
+  let analog = (step bench caps f p r law s (omega only le)).1 in
+  let test = group (p s) (p (s + 1)) (f (s + 1)) analog hit in
+  (act,hit,bounds (pulse f p k) test,bill (pulse f p k) test,
+   λ rom ram. (clutch rom p k x ram act).0 sec)
+
+both : (old : Bool) → model true true true old ≡ curve old
+both true = refl
+both false = refl
+
+pub example : (v w : Wire) → request four v w 1001 ≡ true →
+  pad w 1001 (signals v w (row 1001)) ≡ curve (v 1522)
+example v w hit =
+  let a : w 549 ≡ true = grind_qf only hit in
+  let b : w 859 ≡ true = grind_qf only hit in
+  let c : w 1060 ≡ true = grind_qf only hit in
+  let s : front w 1001 ≡ true = grind_qf only hit in
+  let d : back w 1001 ≡ true = grind_qf only hit in
+  let same : pad w 1001 (signals v w (row 1001)) ≡ model true true true (v 1522) =
+    rw (s,d,c,a,b) in
+  same ∙ both (v 1522)
+
+pub checked : (p : Pads) (r k x : ℕ) →
+  Acquisition p r → r + 104 ≤ k → Instructions p k → Contact p k x → ir (p k) ≡ 0x38 →
+  Seen p k x (traces p) × Formula (p (before k) 1522) (pulse (traces p) p k)
+checked p r k x digital le control pins sec =
+  let f = traces p in let s = before k in let w = p (s + 1) in
+  let seen = every p r k x f (consistent p r digital) le control pins sec in
+  let same = ap (λ i. pad w 1001 (signals (p i) w (row 1001)))
+    (let e : s + 1 - 1 ≡ s = omega in e) ∙ example (p s) w seen.1 in
+  (seen,subst (Formula (p s 1522)) (sym same) (exact (p s 1522)))

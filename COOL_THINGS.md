@@ -2,6 +2,7 @@
 
 - [The CPU asked the fire button for its next instruction](#the-cpu-asked-the-fire-button-for-its-next-instruction)
 - [How does the Atari write a one by turning a switch off?](#how-does-the-atari-write-a-one-by-turning-a-switch-off)
+- [How many clutches to draw a decimal point?](#how-many-clutches-to-draw-a-decimal-point)
 - [How long does a zero take to become a one and then forget?](#how-long-does-a-zero-take-to-become-a-one-and-then-forget)
 - [Can you make Dragster run your own code?](#can-you-make-dragster-run-your-own-code)
 - [The decimal point is a ball](#the-decimal-point-is-a-ball)
@@ -77,6 +78,26 @@ I checked the recording the other way round too. I went looking
 for the instruction, found 577 rotates of that kind with the
 carry set, and predicted exactly which three samples each one
 would use. All 1,731 matched.
+
+## How many clutches to draw a decimal point?
+
+*Two model experiments, same units*
+
+Twelve of those rotates wrote to the car's gear. Dragster shifts the
+gear left, sets the carry, then rotates it right again. It gets the
+same gear back with the top bit on. That's the clutch.
+
+I put a heat meter on the three switches that share the charge for
+that one bit. In [a leaky test circuit](hardware/CLUTCH.md), the
+reading is **89.49 to 89.50 femtojoules**. That's about as much
+energy as **44 electrons** from the [TV's electron gun](hardware/BEAM.md).
+
+The [decimal point](hardware/ELECTRONS.md) gets millions of them.
+Even the dimmest one in the experiment gets at least **518,000
+times** that much energy at the glass.
+
+That meter misses most of the Atari. It doesn't even count the
+energy it took to charge the wires in the first place.
 
 ## How long does a zero take to become a one and then forget?
 

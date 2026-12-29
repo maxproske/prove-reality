@@ -1,0 +1,72 @@
+-- Decode a carry command at k. Run the rotate window at k + 6.
+-- Its final falling edge addresses one of the two gear bytes.
+from RattleGenerated.Prelude use
+  ℕ, true, false, ◌≡◌, ◌+◌, ◌-◌, ◌%◌, ◌≤◌, ◌<◌
+from std.Path use ap, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Ready use pads
+from Rattle.dragster.crate.proofs.KeeperCore use Dc
+from Rattle.dragster.crate.proofs.KeeperOld use erase
+from Rattle.dragster.crate.proofs.InputShift use Edge
+from Rattle.dragster.crate.proofs.IoSelect use address, chips
+from Rattle.dragster.crate.proofs.MemoryBoard use falling, write, select as chosen
+from Rattle.dragster.crate.proofs.ChargeSense use Signals
+from Rattle.dragster.crate.proofs.ChargeWindow use Limits
+from Rattle.dragster.crate.proofs.ChargeLayout use Caps
+from Rattle.dragster.crate.proofs.ChargeCircuit use Electrical
+from Rattle.dragster.crate.proofs.RotateMemory use window, step, Controls, Transfer, rotate
+from Rattle.dragster.crate.proofs.RotateSequence use Steps
+from Rattle.dragster.crate.proofs.ClutchFlag use Phase, both
+from Rattle.dragster.crate.proofs.Fetch use ir
+
+abbrev pub slot : ℕ → ℕ
+slot x = (0xCC + x) % 128
+
+abbrev pub Contact : Pads → ℕ → ℕ → Type 0
+Contact p k x =
+  let j = k + 6 + 30 in
+  (x < 2) × (falling p j ≡ true) × (pads (p j) ≡ 0xCC + x)
+
+abbrev pub Instructions : Pads → ℕ → Type 0
+Instructions p k = Phase (window p k) × Controls p (k + 6)
+
+abbrev pub Action : Pads → ℕ → ℕ → Type 0
+Action p k x =
+  Transfer p (k + 6) × (write p (k + 6 + 30) (slot x) ≡ true) ×
+  (ir (p k) ≡ 0x38 → p (k + 6) 32 ≡ true) × (ir (p k) ≡ 0x18 → p (k + 6) 32 ≡ false)
+
+select : (v : Wire) (x : ℕ) → x < 2 → pads v ≡ 0xCC + x →
+  chosen v (slot x) ≡ true
+select v x lt same =
+  let row = (address v).1 in let ram = (chips v).2 in
+  grind only (row,ram,lt,same)
+
+pub contact : (p : Pads) (k x : ℕ) → Contact p k x → Controls p (k + 6) →
+  write p (k + 6 + 30) (slot x) ≡ true
+contact p k x pins op =
+  let j = k + 6 + 30 in
+  let low : p j 1156 ≡ false =
+    ap (λ i. p i 1156) (let e : j ≡ k + 6 + 18 + 12 = omega in e) ∙ op.2.10 in
+  grind_qf only (low,pins.1,select (p j) x pins.0 pins.2)
+
+-- Both reset orders are covered. The extra predecessor supplies the
+-- settled state at the beginning of the control window.
+pub play : (h : Limits) (c : Caps) (f : ℕ → Signals h) (p : Pads) (r k x : ℕ) →
+  Electrical h c f p r → r + 104 ≤ k → Instructions p k → Contact p k x →
+  Action p k x
+play h c f p r k x law le control pins =
+  let z = window p k in
+  let edge : Steps z = λ i.
+    subst (λ j. Edge (z i) (p j)) (let e : k + i + 1 ≡ k + (i + 1) = omega in e)
+      (step h c f p r law (k + i) (omega only le)).0 in
+  let present : (i : ℕ) → Dc (z i) (z i) = λ i.
+    let j = k + i - 1 in
+    let leg = (step h c f p r law j (omega only le)).0 in
+    subst (λ m. Dc (p m) (p m)) (let e : j + 1 ≡ k + i = omega only le in e)
+      (erase (p j) (p (j + 1)) (λ n ok. (leg n ok).0)) in
+  let flag = both z present edge control.0 in
+  let code : ir (z 0) ≡ ir (p k) =
+    ap (λ j. ir (p j)) (let e : k + 0 ≡ k = omega in e) in
+  (rotate h c f p r (k + 6) law (omega only le) control.1,contact p k x pins control.1,
+   λ op. flag.0 (code ∙ op),λ op. flag.1 (code ∙ op))

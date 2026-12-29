@@ -1,0 +1,72 @@
+-- For the exponential fixture, integrate the actual voltage drops
+-- across the pass devices and the power leaving through the ports.
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, ℝ_archimedean, ℝ_complete, In, 𝟘, 𝟙, neg, whole, rat, ◌//◌, ◌*◌,
+  ◌+◌, ◌-◌, ◌≤◌, Trace, scale, product, add, exp, exp_nonneg, halves,
+  atom, lin, square, of_≡, multiple, to_≡, ◌&◌, ◌✕◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.ChargePath use Four, sq
+from Rattle.dragster.crate.proofs.ChargeFlow use Path, weigh
+from Rattle.dragster.crate.proofs.ChargeBench use bench, decay, wave
+from Rattle.dragster.crate.proofs.ChargeProfiles use Checks, mode, current, sink, budget
+from Rattle.dragster.crate.proofs.ChargeHeat use
+  field, balance, dissipation, Meter, joule, power, work, read
+from reals.Analysis.Exp use exp-zero
+from std.Path use ap, ◌≡◌, ◌∙◌
+
+-- A common additive voltage drops out of each difference.
+-- The slope of this meter is in fJ per 10 ns.
+abbrev pub amount : Four → ℝ → ℝ → ℝ → ℝ
+amount v x y z = rat (1 // 40) * dissipation v x y z
+
+abbrev pub meter : ℝ → Trace bench.late
+meter h = scale (neg h) (product decay decay)
+
+pub integrate : (m : ℝ) (v : Four) (x y z t : ℝ) →
+  (meter (amount v x y z)).slope t ≡ (joule (wave m v) x y z).value t
+integrate m v x y z t = to_≡ (lin tt (reify atom) unfold follows in tt)
+
+pub valid : (c : Four) (m : ℝ) (v : Four) (x y z : ℝ) → Checks c m v x y z →
+  Meter c (wave m v) bench.conductance bench.leak (meter (amount v x y z))
+valid c m v x y z ok t room =
+  (sink c,x,y,z,budget c ok.0.2 ok.0.3,ok.1.0,ok.1.1,ok.1.2,
+   current c m v x y z (mode c m v x y z ok) t,
+   integrate m v x y z t ∙ power (wave m v) t x y z)
+
+abbrev pub leak : Four → Path bench.late → Trace bench.late
+leak c p = scale (neg (whole 10)) (weigh (sink c) p)
+
+pub account : (c : Four) (m : ℝ) (v : Four) (x y z : ℝ) → Checks c m v x y z →
+  (t : ℝ) (h : In 𝟘 bench.late t) →
+  let p = wave m v in let e = field c p in
+  work (joule p x y z) t h + work (leak c p) t h ≡ e.value 𝟘 - e.value t
+account c m v x y z ok t h =
+  let p = wave m v in let e = field c p in let a = amount v x y z in
+  let net = scale (neg 𝟙) (add e (meter a)) in
+  let rule : (s : ℝ) → In 𝟘 bench.late s → net.slope s ≡ (leak c p).value s = λ s inside.
+    let k = current c m v x y z (mode c m v x y z ok) s in
+    let b = balance c p s x y z (sink c) k in
+    let j = integrate m v x y z s ∙ power p s x y z in
+    to_≡ (lin (of_≡ b & of_≡ j) (reify atom) unfold follows in tt) in
+  let ports = read net (leak c p) rule t h in
+  let pass = read (meter a) (joule p x y z) (λ s _. integrate m v x y z s) t h in
+  to_≡ (lin (of_≡ pass & of_≡ ports) (reify atom) unfold follows in tt)
+
+pub initial : decay.value 𝟘 ≡ 𝟙
+initial = ap exp (let eq : neg (whole 20 * 𝟘) ≡ 𝟘 {R = ℝ} =
+  to_≡ (lin tt (reify atom) unfold follows in tt) in eq) ∙ exp-zero
+
+pub total : (m : ℝ) (v : Four) (x y z t : ℝ) (h : In 𝟘 bench.late t) →
+  work (joule (wave m v) x y z) t h ≡ amount v x y z * (𝟙 - sq (decay.value t))
+total m v x y z t h =
+  let a = amount v x y z in
+  let heat = read (meter a) (joule (wave m v) x y z) (λ s _. integrate m v x y z s) t h in
+  to_≡ (lin (of_≡ heat & multiple (a * (decay.value 𝟘 + 𝟙)) (of_≡ initial))
+    (reify atom) unfold follows in tt)
+
+pub fraction : (t : ℝ) → bench.early ≤ t → In 𝟘 (rat (1 // 1000000)) (sq (decay.value t))
+fraction t h =
+  let x = whole 20 * t in
+  let p = exp_nonneg (neg x) in
+  let upper = halves 10 x (lin h (reify atom) unfold follows in tt) in
+  lin (square (decay.value t) & p ✕ upper & upper) (reify atom) unfold follows in tt

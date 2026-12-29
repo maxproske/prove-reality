@@ -1,0 +1,57 @@
+-- The byte stored at $CC + x is the one projected by Frame.car.
+-- Its lower seven bits need not have a legal gear value.
+from RattleGenerated.Prelude use
+  ℕ, List, Bool, true, false, not, leb, ◌≡◌, ◌+◌, ◌≤◌, ◌<◌
+from std.Path use ◌∙◌
+from Rattle.dragster.types use frame-Car as Car, frame-Input as Input
+from Rattle.dragster.specs.Frame use car, engine, pull
+from Rattle.dragster.crate.proofs.Car use revved-rest
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Pla use opcode
+from Rattle.dragster.crate.proofs.Fetch use ir
+from Rattle.dragster.crate.proofs.MemoryBoard use Installed
+from Rattle.dragster.crate.proofs.RotateMemory use committed
+from Rattle.dragster.crate.proofs.ClutchContact use slot, Action
+
+abbrev pub Row : Type 0
+Row = ℕ → ℕ → Bool
+
+abbrev pub pack : Row → ℕ → ℕ
+pack q i =
+  let b = q i in
+  opcode (not (b 0)) (not (b 1)) (not (b 2)) (not (b 3))
+         (not (b 4)) (not (b 5)) (not (b 6)) (not (b 7))
+
+pub gear : (q : Row) (x : ℕ) →
+  leb 128 (car (pack q) x).gear ≡ q (slot x) 7
+gear q x = grind_qf
+
+abbrev pub Disconnected : Car → Type 0
+Disconnected c = (128 ≤ c.gear) × (pull c ≡ 0) ×
+  ((t : ℕ) (keys : Input) → (engine t keys c).speed ≡ c.speed)
+
+pub neutral : (c : Car) → leb 128 c.gear ≡ true → Disconnected c
+neutral c high =
+  let low : pull c ≡ 0 = grind_qf only high in
+  (grind only high,low,λ t keys. grind_qf only (low,(revved-rest t keys c).0))
+
+abbrev pub Effect : Car → Bool → Type 0
+Effect c bit =
+  (leb 128 c.gear ≡ bit) × (bit ≡ true → Disconnected c) ×
+  (bit ≡ false → (c.gear < 128) × (pull c ≡ c.gear))
+
+pub effect : (q : Row) (x : ℕ) (bit : Bool) → q (slot x) 7 ≡ bit → Effect (car (pack q) x) bit
+effect q x bit written =
+  let h = gear q x ∙ written in
+  (h,λ hit. neutral (car (pack q) x) (h ∙ hit),
+   λ miss. (grind only (h,miss),grind_qf only (h,miss)))
+
+pub clutch : (rom : List ℕ) (p : Pads) (k x : ℕ) (ram : Installed rom p) →
+  Action p k x →
+  let c = car (pack (ram.0 (k + 6 + 31))) x in
+  (ir (p k) ≡ 0x38 → Disconnected c) ×
+  (ir (p k) ≡ 0x18 → (c.gear < 128) × (pull c ≡ c.gear))
+clutch rom p k x ram act =
+  let bit = committed rom p (k + 6) (slot x) ram act.0 (grind only) act.1 in
+  let out = effect (ram.0 (k + 6 + 31)) x (p (k + 6) 32) bit in
+  (λ set. out.1 (act.2 set),λ clear. out.2 (act.3 clear))

@@ -127,6 +127,10 @@ The entire predicted bitmap agreed, with no extra or missing
 samples. That's a fact about one recording. For the CPU's general
 obligation we still need all five patterns.
 
+The twelve writes at `$144C` [put the clutch in](CLUTCH.md).
+The replay also checks that ALUA7 was high before each set-carry
+pulse, selecting one of the two electrical profiles.
+
 ### Back to the fire button
 
 The [t53 experiment](../COOL_THINGS.md#one-transistor) at 18,424

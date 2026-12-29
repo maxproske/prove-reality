@@ -1,0 +1,57 @@
+-- From the PLA sample to the next opcode fetch, six half ticks.
+-- The old carry, old ALU result, and unrelated status bits are free.
+from RattleGenerated.Prelude use ℕ, Bool, true, false, [], refl, ◌∷◌, ◌≡◌
+from std.Path use ◌∙◌
+from Rattle.dragster.crate.proofs.Tia use Wire
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.Fetch use ir
+from Rattle.dragster.crate.proofs.InputShift use Edge
+from Rattle.dragster.crate.proofs.KeeperCore use Dc, pull-up as up, pull-down as down
+from Rattle.dragster.crate.proofs.RotateSequence use Steps
+from Rattle.dragster.crate.proofs.ClutchSet use Command, sec, clc, decoded, keep, flag, copy
+
+-- Control bit stored inverted. Recover both feedback levels from
+-- the last sample before applying the keeper rule for node 1609.
+retain : (v w : Wire) → Dc v v → Edge v w → v 879 ≡ false → w 879 ≡ false →
+  w 1609 ≡ v 1609
+retain v w d step old off =
+  let k = (step 1609 refl).1 in
+  let zero : v 1609 ≡ false → w 1609 ≡ false = λ bit.
+    let inv = up v v 1329 1329 [] [ 1329 ] d refl refl refl refl refl refl (grind_qf only bit) in
+    let fb = down v v 1394 [ 558 ] d refl refl (inv,refl) in
+    k.0 bit (inv,(fb,refl)) (off,refl) in
+  let one : v 1609 ≡ true → w 1609 ≡ true = λ bit.
+    let inv = down v v 1329 [ 558 ] d refl refl (bit,refl) in
+    let fb = up v v 1394 1394 [] [ 1394,1609 ] d refl refl refl refl refl refl
+      (grind_qf only (old,inv)) in
+    k.1.1.0 bit (inv,(fb,refl)) (off,refl) in
+  grind_qf only (zero,one)
+
+abbrev pub Phase : Pads → Type 0
+Phase p =
+  (p 0 1536 ≡ false) × (p 0 943 ≡ true) ×
+  (p 0 879 ≡ false) × (p 1 879 ≡ false) × (p 2 879 ≡ false) × (p 3 879 ≡ false) ×
+  (p 0 89 ≡ true) × (p 1 89 ≡ true) × (p 2 89 ≡ true) ×
+  (p 1 943 ≡ false) × (p 2 943 ≡ false) × (p 3 943 ≡ false) ×
+  (p 3 710 ≡ true) × (p 3 507 ≡ false) × (p 3 954 ≡ false) ×
+  (p 4 943 ≡ true) × (p 5 943 ≡ true) × (p 6 943 ≡ true)
+
+pub next : (p : Pads) (set : Bool) → ((i : ℕ) → Dc (p i) (p i)) → Steps p →
+  Phase p → Command (p 0) set → p 6 32 ≡ set
+next p set d steps h opcode =
+  let choose = decoded (p 0) (p 0) set (d 0) opcode h.0 h.1 in
+  let a = keep (p 0) (p 1) (steps 0) choose.1 h.6 h.9 in
+  let b = keep (p 1) (p 2) (steps 1) a h.7 h.10 in
+  let c = keep (p 2) (p 3) (steps 2) b h.8 h.11 in
+  let select = retain (p 2) (p 3) (d 2) (steps 2) h.4 h.5 ∙
+    retain (p 1) (p 2) (d 1) (steps 1) h.3 h.4 ∙
+    retain (p 0) (p 1) (d 0) (steps 0) h.2 h.3 ∙ opcode.5 in
+  let bit = flag (p 3) (p 3) set (d 3) c h.12 h.11 h.13 h.14 select in
+  copy (p 5) (p 6) (λ i ok. (steps 5 i ok).0) h.17 ∙
+  copy (p 4) (p 5) (λ i ok. (steps 4 i ok).0) h.16 ∙
+  copy (p 3) (p 4) (λ i ok. (steps 3 i ok).0) h.15 ∙ bit
+
+pub both : (p : Pads) → ((i : ℕ) → Dc (p i) (p i)) → Steps p → Phase p →
+  (ir (p 0) ≡ 0x38 → p 6 32 ≡ true) × (ir (p 0) ≡ 0x18 → p 6 32 ≡ false)
+both p d steps h =
+  (λ op. next p true d steps h (sec (p 0) op),λ op. next p false d steps h (clc (p 0) op))

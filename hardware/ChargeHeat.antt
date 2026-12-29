@@ -1,0 +1,72 @@
+-- Instantaneous conservation of energy on a four-terminal path.
+-- One unit of time is 10 ns. C in 10 fF, I in µA, G in µS, E in fJ.
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, In, 𝟘, 𝟙, neg, whole, ◌*◌, ◌+◌, ◌-◌, ◌≤◌,
+  Trace, scale, fixed, add, product, atom, lin, square, of_≡, multiple, to_≡, ◌&◌, ◌✕◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.RealArea use area, net
+from Rattle.dragster.crate.proofs.ChargePath use Four, sq, charge, magnitude, Kirchhoff
+from Rattle.dragster.crate.proofs.ChargeFlow use Path, values, slopes, variance
+from reals.Analysis.Deriv use narrow
+from reals.Field.FieldLaws use ≤_refl
+from std.Path use ◌≡◌
+
+abbrev pub dissipation : Four → ℝ → ℝ → ℝ → ℝ
+dissipation v x y z =
+  whole 10 * (x * sq (v.a - v.s) + y * sq (v.s - v.d) + z * sq (v.d - v.b))
+
+abbrev pub field : {b : ℝ} → Four → Path b → Trace b
+field c p = scale (whole 5) (variance c p (fixed 𝟘))
+
+pub balance : {b : ℝ} (c : Four) (p : Path b) (t x y z : ℝ) (i : Four) →
+  let v = values p t in
+  Kirchhoff c (slopes p t) i (x * (v.a - v.s)) (y * (v.s - v.d)) (z * (v.d - v.b)) →
+  (field c p).slope t + dissipation v x y z ≡ whole 10 * charge i v
+balance c p t x y z i k =
+  let v = values p t in
+  to_≡ (lin (multiple v.a (of_≡ k.0) & multiple v.s (of_≡ k.1) &
+             multiple v.d (of_≡ k.2) & multiple v.b (of_≡ k.3)) (reify atom) unfold follows in tt)
+
+-- A meter integrates only the three pass devices. Each reading has
+-- to belong to a valid solution of KCL at that instant.
+abbrev pub Meter : {b : ℝ} → Four → Path b → ℝ → ℝ → Trace b → Type 1
+Meter {b} c p g leak m = (t : ℝ) → In 𝟘 b t →
+  let v = values p t in
+  (i : Four) × (x y z : ℝ) ×
+  (magnitude i ≤ leak) × (g ≤ x) × (g ≤ y) × (g ≤ z) ×
+  Kirchhoff c (slopes p t) i (x * (v.a - v.s)) (y * (v.s - v.d)) (z * (v.d - v.b)) ×
+  (m.slope t ≡ dissipation v x y z)
+
+pub rises : {b : ℝ} (c : Four) (p : Path b) (g leak : ℝ) (m : Trace b) →
+  𝟘 ≤ g → Meter c p g leak m → (t : ℝ) → In 𝟘 b t → 𝟘 ≤ m.slope t
+rises c p g leak m good law t h =
+  let v = values p t in
+  let ok = law t h in
+  lin (of_≡ ok.9 & (good & ok.5) ✕ square (v.a - v.s) &
+       (good & ok.6) ✕ square (v.s - v.d) & (good & ok.7) ✕ square (v.d - v.b))
+    (reify atom) unfold follows in tt
+
+abbrev drop : {b : ℝ} → Trace b → Trace b → Trace b
+drop a s = let d = add a (scale (neg 𝟙) s) in product d d
+
+abbrev pub joule : {b : ℝ} → Path b → ℝ → ℝ → ℝ → Trace b
+joule p x y z = scale (whole 10)
+  (add (add (scale x (drop p.left p.sb)) (scale y (drop p.sb p.idb))) (scale z (drop p.idb p.right)))
+
+pub power : {b : ℝ} (p : Path b) (t x y z : ℝ) →
+  (joule p x y z).value t ≡ dissipation (values p t) x y z
+power p t x y z = to_≡ (lin tt (reify atom) unfold follows in tt)
+
+abbrev pub prefix : {b : ℝ} (t : ℝ) → t ≤ b → Trace b → Trace t
+prefix t h f = record {
+  value = f.value; slope = f.slope;
+  smooth = narrow 𝟘 t (≤_refl _) h f.smooth;
+}
+
+abbrev pub work : {b : ℝ} (f : Trace b) (t : ℝ) → In 𝟘 b t → ℝ
+work f t h = area h.0 (prefix t h.1 f)
+
+pub read : {b : ℝ} (m f : Trace b) → ((u : ℝ) → In 𝟘 b u → m.slope u ≡ f.value u) →
+  (t : ℝ) (h : In 𝟘 b t) → work f t h ≡ m.value t - m.value 𝟘
+read m f law t h = net h.0 (prefix t h.1 m) (prefix t h.1 f)
+  (λ u inside. law u (inside.0,lin (inside.1 & h.1) (reify atom) unfold follows in tt))

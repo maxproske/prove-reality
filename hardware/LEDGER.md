@@ -21,6 +21,28 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### How hot does the clutch get?
+
+[ClutchContact](ClutchContact.antt) follows the carry command to
+a gear write for either player. [ClutchReport](ClutchReport.antt)
+charges the first sample of the rotate to that operation.
+[ClutchPrice](ClutchPrice.antt) compares [the three switch losses](CLUTCH.md)
+with the energy incident on the decimal point in both receiver paths.
+The rotating instruction window is a premise. The twelve clutch
+writes and their initial A levels were checked in the private
+recording. All 37 altered replay observations were rejected.
+
+All 1,068 inputs matched. Inventory SHA-256 was
+`2e76f5eec901429c1b2ec6466ad47f6bff50e47e9bf29a2f6a1dfb38ef08e60c`.
+An uncached native run checked 166,051 declarations in 1,095
+modules in 48.55 s. All 47 mutations were rejected. These included
+swapping the two opcodes, changing the write address, moving the
+strobe, adding one elementary charge, increasing either heat bound
+by 0.01 fJ and narrowing the comparison to the dot. The restored
+sources passed. The stock build took 694 s, the CPU check 330 s
+(`all paths accepted`) and the screen check 451 s
+(`screen: proved`).
+
 ### How does the Atari write a one by turning off a switch?
 
 [ChargeBlock](ChargeBlock.antt) proves the packed search and the
