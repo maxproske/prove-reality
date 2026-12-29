@@ -126,3 +126,10 @@ available at one point. No link budget, survival of the
 hardware, stress in the support, self-gravity or back reaction
 is modeled. The metric and orbit equations are physical inputs.
 The game still draws its own digits.
+
+## Could the Atari fall too?
+
+[Put the driver and Atari together and send a watch the other
+way](BORROW.md). Spin breaks the symmetry. Both paths can be
+stable and in free fall, and both clocks can keep the original
+readings. There is still a price for making the hole smaller.

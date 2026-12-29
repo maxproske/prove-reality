@@ -106,6 +106,7 @@ modules+=(WatchLight WatchApproach WatchFlyby WatchSignal WatchTiming WatchEcho 
 modules+=(WatchOrder WatchGlass WatchFloor WatchReport)
 modules+=(HoleOrbit HoleLap HoleScale HoleGeo HoleWell HoleSupport)
 modules+=(HoleTower HoleRay HoleLink HoleGlass HoleReport)
+modules+=(KerrPair KerrLoad OldLight OldGlass SkyFinish)
 modules+=(SoundGates SoundVolume SoundStrobe SoundMeter SoundLoad SoundRC SoundCap)
 modules+=(SoundSeries SoundSense SoundPickup SoundBoard SoundReport SoundDuet)
 modules+=(SoundPower SoundEnergy SoundTally SoundFilm SoundPrice)

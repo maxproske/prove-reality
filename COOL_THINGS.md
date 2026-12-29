@@ -334,6 +334,11 @@ The living room has to withstand **4.94 million g**.
 I can fix that with a bigger black hole. At one g, the race
 takes most of a year.
 
+Or I can [take the Atari with me](hardware/BORROW.md).
+Send just the watch the other way around a spinning hole. On
+the third meeting it reads 5.51, without either clock needing
+a support. The TV is unimpressed. It still reads 5.57.
+
 ## Can I get a genuine 5.51 after the finish?
 
 At 18,000 km, I can receive an entire 5.51 after the car crosses

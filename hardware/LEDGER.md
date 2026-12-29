@@ -21,6 +21,21 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### Can Todd travel with the Atari?
+
+[SkyFinish.checked](SkyFinish.antt) joins the clock and telescope
+experiments to the settled display. [A freely falling cabin](BORROW.md)
+meets the two-metre tidal budget at the third conjunction if the
+other clock is small. A faithful telescope preserves the original
+answer. Neither route changes a digit.
+
+The integrated check accepted all paths and proved `screen`. All
+1,181 build inputs matched. Inventory SHA-256 was
+`c17acadb05766f33dc55f821afc960d250b1b19fd5e0eafda631b98fc64f3777`.
+The isolated proof check rejected eight changes covering orbital
+direction, spin, tides, mass, collection, path delay, aperture and
+threshold calibration. Restoring the inputs passed.
+
 ### Can two identical clock crops belong to opposite sides of the line?
 
 [CellReport.experiment](CellReport.antt) connects [two 150 fC
