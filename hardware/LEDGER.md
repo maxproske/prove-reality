@@ -21,6 +21,28 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### How big a telescope would I need on the Moon?
+
+[AiryWave](AiryWave.antt) adds real and imaginary amplitudes across
+a circular pupil. [AiryNull](AiryNull.antt) locates the first zero
+of the resulting integral. [AiryReport](AiryReport.antt) applies
+the [diffraction test](DIFFRACTION.md) to the ball and the paper
+directly above it. The 4 mm pupil at five metres resolves that pair
+in blue and misses in yellow. At three metres the centres of all
+the landing spots clear the test. Two points at opposite edges of
+neighbouring spots can fail in both colours.
+
+All 1,045 inputs matched. Inventory SHA-256 was
+`a91d5ea9f5260a1d9736f6c2ab07651bd56fe12441075abc8b87246fa65f97a1`.
+An uncached native run checked 165,853 declarations in 1,072 modules
+in 49.21 s. All 52 mutations were rejected. These included changing
+the sign in the derivative, raising the lower bound on π, tightening
+the root enclosure, changing each lunar diameter bound by 0.001 mm,
+reversing the ink assignment and widening the beam. The restored
+sources passed. The stock build took 671 s, the CPU check 314 s
+(`all paths accepted`) and the screen check 428 s
+(`screen: proved`).
+
 ### Can I see the score if I watch for a year from the Moon?
 
 [PhotonReport](PhotonReport.antt) compares two last digits and

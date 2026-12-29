@@ -10,6 +10,7 @@
 - [Can I cheat by turning the camera sideways?](#can-i-cheat-by-turning-the-camera-sideways)
 - [Can I see the decimal point from the Moon?](#can-i-see-the-decimal-point-from-the-moon)
 - [What if I leave the TV on for a year?](#what-if-i-leave-the-tv-on-for-a-year)
+- [How big a telescope would I need?](#how-big-a-telescope-would-i-need)
 - [How many bits away is 5.51?](#how-many-bits-away-is-551)
 
 ## The CPU asked the fire button for its next instruction
@@ -191,6 +192,18 @@ Give the observer a separate counter for each of the 320 positions on the clock.
 I can tell you in advance which two videos I might play. If I pick one by flipping a fair coin, the best program you can write to identify it from those 605 billion measurements will get it wrong at least 47.5% of the time.
 
 Back on Earth, there's a simple trick for telling a seven from a one. Put the nine places the seven has ink and the one doesn't on one counter. Put the twelve places where it's the other way round on a second counter. Compare photons per spot. Three metres away, with known polarity and independent Poisson counts, the chance of error with a perfect detector is at most **one in 10⁸⁰**. That's assuming I can get the light into the right counter.
+
+## How big a telescope would I need?
+
+*Proved for an ideal circular aperture and the Rayleigh criterion*
+
+To separate the top of the decimal point from the empty space above it at the distance of the Moon, the telescope would need to be **331 kilometres across** in yellow light. I could save about 73 km by using the blue light from the very same phosphor.
+
+I went looking for the 1.22 in the diffraction formula. [The proof starts with waves arriving across a disk](hardware/DIFFRACTION.md) and finds the first ring where they cancel. It uses the same bit of mathematics that figured out when the CPU would forget a one.
+
+At **exactly** 1.22, there's still light.
+
+You can do a smaller version of this experiment by sitting five metres from the TV. With a 4 mm opening, the blue component of the dot clears the resolution test and the yellow component fails it.
 
 ## How many bits away is 5.51?
 

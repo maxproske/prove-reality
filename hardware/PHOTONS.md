@@ -172,4 +172,6 @@ that finishes in 5.51.
 These are guarantees about the stated light and count models.
 They don't measure a human visual threshold or a particular CRT.
 At the couch the most unrealistic feature may be the ability
-to keep the light from neighbouring positions apart.
+to keep the light from neighbouring positions apart. The
+[diffraction calculation](DIFFRACTION.md) puts that assumption
+to a separate test.

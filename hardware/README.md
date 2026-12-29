@@ -18,6 +18,8 @@ also covers partial exposures and moving curtains.
 [The pupil calculation](PUPIL.md) integrates the light admitted
 through a finite opening as the beam moves. [Counting photons](PHOTONS.md)
 gives distances at which even the best reader will get the digit wrong.
+[The diffraction proof](DIFFRACTION.md) locates the first dark ring
+of the pupil and compares it with every pair of positions.
 
 The generated proofs use pinned local copies of
 [Visual6502](https://github.com/trebonian/visual6502/tree/d8ecc129b34e0eaf320e0400fcf33329475bdb1e)
