@@ -1,0 +1,93 @@
+-- Recover the whole 40 by 8 voltage strip at the precise event
+-- selected by an owner. The owner depends on CPU writes only.
+from RattleGenerated.Prelude use
+  ℕ, List, true, inl, inr, refl, ◌≡◌, ◌⊎◌, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.cpu.types use Cpu
+from Rattle.cpu.specs.Step use run
+from Rattle.dragster.specs.Frame use car, mine, view
+from Rattle.dragster.crate.proofs.Continuous use Machine, Inputs, bus
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.SocketBus use Ram, memory, samples
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.ColdRun use
+  running, registers, AtReload, ScreenFor, from-chip-frame, windows, startup-waits
+from Rattle.dragster.crate.proofs.StartupLock use anchor as epoch
+from Rattle.dragster.crate.proofs.StartupMatch use initial as cold-state
+from Rattle.dragster.crate.proofs.Readout use Lane
+from Rattle.dragster.crate.proofs.StripTime use release
+from Rattle.dragster.crate.proofs.StripPins use Marker
+from Rattle.dragster.crate.proofs.ScreenRows use source
+from Rattle.dragster.crate.proofs.ScreenIdentity use Owner
+from Rattle.dragster.crate.proofs.InputObservations use Visible, reverse
+from Rattle.dragster.crate.proofs.InputReadings use state
+from Rattle.dragster.crate.proofs.FinishVisits use select
+from Rattle.dragster.crate.proofs.VoltageSignal use voltage
+from Rattle.dragster.crate.proofs.ReleaseHistory use screen-at
+from Rattle.dragster.crate.proofs.ReleaseScreen use ReportFor, physical
+from Rattle.dragster.crate.proofs.TubeGrid use face, Printed
+
+abbrev pub Row : List ℕ → Pads → Pads → Ram → ℕ → ℕ → ℕ → Type 0
+Row rom beam cpu m q t x =
+  Owner cpu m q t x → let f = car (memory cpu m t) x in
+  f.out ≡ 0 → 0x61 ≤ f.far → Printed (voltage beam) q (face rom f)
+
+abbrev pub All : List ℕ → Pads → Pads → Ram → Type 0
+All rom b p m = (q t x : ℕ) → x < 2 → Row rom b p m q t x
+
+pub strip : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine)
+  (v beam : Pads) (g n : Stream) (q t : ℕ) →
+  let cpu = running v in Chip beam →
+  ((u w : ℕ) → Marker cpu u w → epoch rom keys c d ≤ u) →
+  AtReload rom keys c d v beam g n t → (x : ℕ) → x < 2 → Row rom beam cpu d.ram q t x
+strip rom keys c d v beam g n q t chip late h x small =
+  let cpu = running v in let b = bus rom keys in
+  let frame = from-chip-frame rom keys c d v beam g n _ chip h.1 in
+  let j = frame.4 in let m = frame.5 in let r = run Machine b j c d in
+  let at : (a : ℕ) → a < 2 → (lane : Lane rom keys c d j (m - j) a) →
+    ScreenFor true rom keys c d j (m - j) a lane beam cpu g n →
+    Row rom beam cpu d.ram q t a =
+    λ a side lane screen owned clean over.
+      let f = car (memory cpu d.ram t) a in
+      let same : car r.1.ram a ≡ f =
+        sym (select r.1.ram a side) ∙ ap (λ s. mine s a) (sym h.5 ∙ ap view h.4) ∙
+        select (memory cpu d.ram t) a side in
+      let good = ap (λ s. s.out) same ∙ clean in
+      let done = subst (λ s. 0x61 ≤ s.far) (sym same) over in
+      let o = release (run Machine b (lane.0.0.3 good done).0 r.0 r.1).1.beam in
+      let marks = h.8 a lane.0 good done in
+      let u = owned.0 in let w = owned.1 in let hit = owned.2 in
+      let when = marks.1 u w (late u w hit.0) hit.0 hit.1 hit.2 in
+      let eq : 6 * o + 1 + 3648 ≡ q = omega only (when,owned.3) in
+      let tape = ((screen good done).7 true true).0 refl in
+      subst (λ z. Printed (voltage beam) q (face rom z)) same
+        (subst (λ k. Printed (voltage beam) k (face rom (car r.1.ram a))) eq (tape.5 refl)) in
+  let P = Row rom beam cpu d.ram q t in
+  let cases : (x ≡ 0) ⊎ (x ≡ 1) = omega only small in
+  elim cases [
+    inl left ↦ subst P (sym left) (at 0 omega frame.12.1 frame.12.3)
+  | inr right ↦ subst P (sym right) (at 1 omega frame.12.2 frame.12.4) ]
+
+-- Only the observed pins are needed to move the event and its car
+-- back to the unadjusted CPU history.
+pub recorded : (rom : List ℕ) (initial : Machine) (b : Pads) (g z : Stream)
+  (n extra : ℕ) (v p : Pads) →
+  let beam = screen-at b n in let d = cold-state initial extra beam in
+  Chip b → ReportFor rom initial b g z n extra v → Visible (running v) p →
+  All rom beam p d.ram
+recorded rom initial b g z n extra v p chip report visible q t x side owner clean over =
+  let beam = screen-at b n in let d = cold-state initial extra beam in
+  let cpu = running v in let keys = samples cpu in let c = registers (cpu 5) in
+  let pre = windows cpu (startup-waits extra) report.2 in
+  let late : (u w : ℕ) → Marker cpu u w → epoch rom keys c d ≤ u = λ u w mark.
+    omega only (pre.3 u w mark,report.1) in
+  let row = source p cpu d.ram t x owner.0 owner.1 (reverse cpu p visible) owner.2 in
+  let hit = row.1.1 in let eq = state cpu p visible d.ram t x in
+  elim (report.0.0.6 t hit) [
+    inl early ↦ absurd (omega only (pre.2 t hit,early,report.1))
+  | inr h ↦
+    let direct = strip rom keys c d v beam g z q t (physical b n chip) late h x side
+      (owner.0,owner.1,row,owner.3) (ap (λ a. a.out) eq ∙ clean)
+      (subst (λ a. 0x61 ≤ a.far) (sym eq) over) in
+    subst (λ a. Printed (voltage beam) q (face rom a)) eq direct ]

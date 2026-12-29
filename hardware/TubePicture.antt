@@ -1,0 +1,108 @@
+-- Both directions connect the 320 physical terminal samples to
+-- the same reload, lane, CPU crossing and value as the decoder.
+from RattleGenerated.Prelude use
+  ℕ, List, Some, true, ◌≡◌, ◌+◌, ◌/◌, ◌<◌
+from Rattle.engine.types use net-Net
+from Rattle.driver.specs use Exact, certify
+from Rattle.dragster.specs.Bound use time
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.crate.proofs.Continuous use Machine
+from Rattle.dragster.crate.proofs.Processor use Pads, pin
+from Rattle.dragster.crate.proofs.SocketBus use Ram, memory, samples
+from Rattle.dragster.crate.proofs.TimerWrites use reload
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.FilterMargin use included
+from Rattle.dragster.crate.proofs.VoltageSignal use voltage, gain, offset, bounds
+from Rattle.dragster.crate.proofs.Filter use output
+from Rattle.dragster.crate.proofs.ReceiverTrim use gain as trim, noise
+from Rattle.dragster.crate.proofs.Calibration use display
+from Rattle.dragster.crate.proofs.RaceResult use lane, qualifies
+from Rattle.dragster.crate.proofs.StartupMatch use initial as cold-state
+from Rattle.dragster.crate.proofs.ColdRun use running, registers
+from Rattle.dragster.crate.proofs.TiaNetwork use Chip
+from Rattle.dragster.crate.proofs.BoardNet use cut
+from Rattle.dragster.crate.proofs.BoardSocket use Board
+from Rattle.dragster.crate.proofs.KeeperAcquire use Acquisition
+from Rattle.dragster.crate.proofs.OscillatorPhase use threshold, phase
+from Rattle.dragster.crate.proofs.ReleaseHistory use start, index, waits, vector-at, screen-at
+from Rattle.dragster.crate.proofs.InputStep use sampled, preserve
+from Rattle.dragster.crate.proofs.InputBoard use suffix
+from Rattle.dragster.crate.proofs.InputObservations use observed, reverse
+from Rattle.dragster.crate.proofs.FinishLaw use Cartridge
+from Rattle.dragster.crate.proofs.ScreenSignal use aligned
+from Rattle.dragster.crate.proofs.FinishTurn use Finished
+from Rattle.dragster.crate.proofs.FinishVisits use program, stamp
+from Rattle.dragster.crate.proofs.FinishHistory use Run
+from Rattle.dragster.crate.proofs.FinishPicture use
+  Identified, Pictures, Conclusion as Races, every as finishes
+from Rattle.dragster.crate.proofs.CpuBoard use television, processor, mounted
+from Rattle.dragster.crate.proofs.TubeEvent use All, recorded
+from Rattle.dragster.crate.proofs.TubeReader use Plate, exhibit
+
+abbrev pub Scene : List ℕ → (ℕ → ℕ) → (ℕ → ℕ) → Pads → Stream → Pads → Ram →
+  ℕ → ℕ → ℕ → ℕ → Type 0
+Scene rom pc at b s p m q t x v =
+  Identified pc at s p m q t x v × Plate rom (car (memory p m t) x) (voltage b) q
+
+abbrev pub Scenes : List ℕ → (ℕ → ℕ) → (ℕ → ℕ) → Pads → Stream → Pads → Ram → Type 0
+Scenes rom pc at b s p m =
+  ((q t v : ℕ) → display s q ≡ Some v → qualifies p m q t ≡ true →
+    Scene rom pc at b s p m q t (lane p m q) v) ×
+  ((t x : ℕ) → reload (pin p t) ≡ true → x < 2 →
+    let f = car (memory p m t) x in Finished f →
+    (q : ℕ) × Scene rom pc at b s p m q t x (time f / 100))
+
+pub assemble : (rom : List ℕ) (pc at : ℕ → ℕ) (b : Pads) (s : Stream) (p : Pads) (m : Ram) →
+  All rom b p m → Pictures pc at s p m → Scenes rom pc at b s p m
+assemble rom pc at b s p m all rows =
+  let print : (q t x v : ℕ) → Identified pc at s p m q t x v →
+        Scene rom pc at b s p m q t x v =
+    λ q t x v h. (h,exhibit rom (car (memory p m t) x) (voltage b) q
+      (all q t x h.0 h.2.0 h.3.0 h.3.1)) in
+  (λ q t v seen valid. print q t (lane p m q) v (rows.0 q t v seen valid),
+   λ t x write side done.
+    let row = rows.1 t x write side done in
+    (row.0,print row.0 t x _ row.1))
+
+abbrev pub Channels : List ℕ → (ℕ → ℕ) → (ℕ → ℕ) → Pads → Pads → Ram → Type 0
+Channels rom pc at b p m =
+  let a = voltage b in
+  All rom b p m × Scenes rom pc at b a p m ×
+  ((e : Pads) → Scenes rom pc at b (output a (trim e) (noise e)) p m)
+
+abbrev pub Conclusion : List ℕ → Machine → Pads → Pads → ℕ → Type 0
+Conclusion rom initial tv die delay =
+  Races rom initial tv die delay × Run rom initial tv die delay (Channels rom)
+
+pub every : (rom : List ℕ) (net : net-Net) (ts : List ℕ) →
+  Cartridge rom → Exact net ts →
+  (initial : Machine) (tv die : Pads) (delay : ℕ) →
+  let r = threshold tv + delay in
+  Chip tv → Board rom tv die r → Acquisition die r → Conclusion rom initial tv die delay
+every rom net ts h proof initial tv die delay chip board law =
+  let r = threshold tv + delay in let k = phase tv in let b = cut tv k in
+  let q = sampled die r in let p = cut die k in let c = cut q k in
+  let t = start b p delay in let n = index b t in let beam = screen-at b n in
+  let v = vector-at b c n in let raw = running (vector-at b p n) in
+  let report = aligned rom h (certify net ts proof) initial tv die delay chip board law
+    gain (offset beam) (λ a. included a gain (offset beam) (bounds beam)) in
+  let both = suffix die q k (preserve die r) in
+  let all = recorded rom initial b gain (offset beam) n (waits b t) v raw report.0 report.1
+    (reverse raw (running v) (observed b p c n both)) in
+  let races = finishes rom net ts h proof initial tv die delay chip board law in
+  let cpu = running v in let keys = samples cpu in let reset = registers (cpu 5) in
+  let d = cold-state initial (waits b t) beam in
+  let collect = assemble rom (program rom keys reset d) (stamp rom keys reset d) beam in
+  (races,(all,collect (voltage beam) raw d.ram all races.2.0,
+   λ e. collect (output (voltage beam) (trim e) (noise e)) raw d.ram all (races.2.1 e)))
+
+pub checked : (rom : List ℕ) (net : net-Net) (ts : List ℕ) →
+  Cartridge rom → Exact net ts →
+  (initial : Machine) (b x : Pads) (delay : ℕ) →
+  let tv = television rom b x delay in let die = processor rom b x delay in
+  let r = threshold tv + delay in
+  Chip tv × Board rom tv die r × Acquisition die r × Conclusion rom initial tv die delay
+checked rom net ts h proof initial b x delay =
+  let tv = television rom b x delay in let die = processor rom b x delay in
+  let a = mounted rom b x delay in
+  (a.0,a.1,a.2,every rom net ts h proof initial tv die delay a.0 a.1 a.2)

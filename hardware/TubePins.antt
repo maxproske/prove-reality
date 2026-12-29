@@ -1,0 +1,66 @@
+-- Preserve the terminal levels that the digital decoder normally
+-- throws away. One palette is shared by all 320 cell centres.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, false, inl, inr, refl,
+  ◌⊎◌, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌<◌
+from native.Bits use test_bit_def
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.types use frame-Car as Car
+from Rattle.dragster.crate.proofs.Graphics use Wire
+from Rattle.dragster.crate.proofs.Spectrum use Pins, Panel, Separator
+from Rattle.dragster.crate.proofs.TopPalette use Choice
+from Rattle.dragster.crate.proofs.Glass use light
+from Rattle.dragster.crate.proofs.Ports use Output, Pixel
+from Rattle.dragster.crate.proofs.Positioning use Setup
+from Rattle.dragster.crate.proofs.Carrier use level, Path, Line, raw
+from Rattle.dragster.crate.proofs.Composite use mix
+from Rattle.dragster.crate.proofs.TubeGrid use
+  Tile, face, index, Hit, Paint, code, Printed
+
+abbrev pub paint : (flip mask : ℕ) → Choice flip mask → Paint
+paint flip mask choice = record {
+  paper = level flip mask false;
+  ink = level flip mask true;
+  palette = grind only (choice,test_bit_def flip 1,test_bit_def flip 2,test_bit_def mask 3);
+}
+
+level-code : (flip mask : ℕ) (h : Choice flip mask) (b : Bool) →
+  level flip mask b ≡ code (paint flip mask h) b
+level-code flip mask h true = refl
+level-code flip mask h false = refl
+
+abbrev pub Original : List ℕ → Car → (ℕ → Wire) → ℕ → Type 0
+Original rom c b start = Printed (λ k. mix (b k)) (start + 1 + 3648) (face rom c)
+
+pub source : (rom : List ℕ) (c : Car) (b : ℕ → Wire) (start : ℕ) (s : Setup)
+  (flip mask : ℕ) →
+  let w = Line b start in
+  Path b start s → Choice flip mask → Output w → Panel rom c w flip mask →
+  Pixel (light w 202) → Separator w c.mid flip mask → Original rom c b start
+source rom c b start s flip mask path choice drivers panel centre dot =
+  let a = λ (k : ℕ). mix (b k) in let w = Line b start in let q = start + 1 + 3648 in
+  let p = paint flip mask choice in
+  let Contact = λ (j : ℕ) (f : Tile). (y i : ℕ) → y < 8 → i < 8 →
+    Hit a (index q j y i) (code p (f y i)) in
+  let trace : (j : ℕ) (f : Tile) → j < 5 →
+    let k = 170 + 16 * j in Pixel (light w k) →
+    ((y i : ℕ) → y < 8 → i < 8 → Pins (w y (k + 2 * i + 3)) flip mask (f y i)) →
+    Contact j f =
+    λ j f tile powered pins y i low col.
+      let t = 170 + 16 * j + 2 * i + 3 in
+      let h = raw b start s flip mask y t (f y i) path choice low
+        (omega only) (omega only (tile,col)) (omega only) (powered y i low col) (pins y i low col) in
+      let pos : index q j y i ≡ start + 456 * y + (t + 1) = omega only in
+      let prev : index q j y i - 1 ≡ start + 456 * y + t = omega only in
+      (ap a pos ∙ h.0 ∙ level-code flip mask choice (f y i),
+       omega only (ap a prev,h.1),omega only (ap a prev,h.2)) in
+  let cell = λ (j : ℕ). Contact j (face rom c j) in
+  let pick : (j : ℕ) → j < 5 → cell j = λ j le.
+    let choices : (j ≡ 0) ⊎ ((j ≡ 1) ⊎ ((j ≡ 2) ⊎ ((j ≡ 3) ⊎ (j ≡ 4)))) = omega only le in
+    elim choices [
+      inl u ↦ subst cell (sym u) (trace 0 (face rom c 0) omega drivers.0 panel.0)
+    | inr (inl u) ↦ subst cell (sym u) (trace 1 (face rom c 1) omega drivers.1 panel.1)
+    | inr (inr (inl u)) ↦ subst cell (sym u) (trace 2 (face rom c 2) omega centre dot)
+    | inr (inr (inr (inl u))) ↦ subst cell (sym u) (trace 3 (face rom c 3) omega drivers.2 panel.2)
+    | inr (inr (inr (inr u))) ↦ subst cell (sym u) (trace 4 (face rom c 4) omega drivers.3 panel.3) ] in
+  (omega only,p,λ j y i tile. pick j tile y i)

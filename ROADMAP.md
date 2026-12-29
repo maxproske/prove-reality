@@ -9,6 +9,7 @@
 - [x] [Identify the lane and timer reload](hardware/ScreenIdentity.antt) independently of the digits.
 - [x] Trace any qualifying number to [the turn that crossed the finish line](hardware/FinishPicture.antt), including a final picture with no next frame.
 - [x] Prove that [the direct and filtered pictures agree](hardware/ScreenAgreement.antt) on each qualifying row, including blanks.
+- [x] Recover [all 320 score samples](hardware/RASTER.md) through the two-tap filter, even when the controls change at every sample.
 - [x] Discharge all [41 original hardware premise families](hardware/LEDGER.md) in the sampled theorem.
 - [x] Prove [when a precharged bus can drive the ALU inputs high](hardware/CHARGE.md) from time, current and capacitance bounds.
 

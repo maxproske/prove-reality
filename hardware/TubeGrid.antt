@@ -1,0 +1,100 @@
+-- A 40 by 8 patch of the raster. The five cells are tens, units,
+-- ball, tenths and hundredths. The value carried by an ink pixel
+-- can be either higher or lower than the surrounding paper.
+from Prim.Native.Nat use zero, suc
+from RattleGenerated.Prelude use
+  ℕ, List, Bool, true, false, cond, eqb,
+  ◌≡◌, ◌⊎◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌≤◌, ◌<◌, ◌&&◌, ◌||◌
+from std.Path use ap, ◌∙◌
+from Rattle.dragster.types use frame-Car as Car
+from Rattle.dragster.specs.Bound use Recorded
+from Rattle.dragster.specs.Video use row, tens_index
+from Rattle.dragster.crate.proofs.Graphics use bit
+from Rattle.dragster.crate.proofs.Point use mark, decimal, level, blank
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+
+abbrev pub Tile : Type 0
+Tile = ℕ → ℕ → Bool
+
+abbrev pub Grid : Type 0
+Grid = ℕ → Tile
+
+abbrev pub digit : List ℕ → ℕ → Tile
+digit rom d y i = bit (row rom d y) i
+
+abbrev pub dot : Tile
+dot y i = (eqb i 3 || eqb i 4) && level false y
+
+abbrev pub face : List ℕ → Car → Grid
+face rom c zero = digit rom (tens_index c.high)
+face rom c (suc zero) = digit rom (c.high % 16)
+face rom c (suc (suc zero)) = mark c.mid false
+face rom c (suc (suc (suc zero))) = digit rom (c.mid / 16)
+face rom c (suc (suc (suc (suc _)))) = digit rom (c.mid % 16)
+
+pub centre : (rom : List ℕ) (c : Car) → Recorded c →
+  (y i : ℕ) → face rom c 2 y i ≡ dot y i
+centre rom c done y i = decimal c.mid false y i done.1.0
+
+pub clear : (rom : List ℕ) (c : Car) → c.mid ≡ 170 →
+  (y i : ℕ) → y < 8 → face rom c 2 y i ≡ false
+clear rom c h y i low = ap (λ m. mark m false y i) h ∙ blank y i low
+
+-- q is the event index in the existing causal receiver. The
+-- unadjusted strip starts one sample before its 3648-sample window.
+abbrev pub offset : ℕ → ℕ → ℕ
+offset j i = 170 + 16 * j + 2 * i + 3 + 1
+
+abbrev pub index : ℕ → ℕ → ℕ → ℕ → ℕ
+index q j y i = q - 3649 + 456 * y + offset j i
+
+abbrev pub Each : (ℕ → ℕ → ℕ → Type 0) → Type 0
+Each P = (j y i : ℕ) → j < 5 → y < 8 → i < 8 → P j y i
+
+pub coordinates : (q j y i : ℕ) → 3649 ≤ q → j < 5 → y < 8 → i < 8 →
+  (q - 3649 + 456 * y + 174 + 2 * (8 * j + i) ≡ index q j y i) ×
+  (q - 3649 + 174 ≤ index q j y i) × (index q j y i + 204 ≤ q - 1)
+coordinates q j y i after tile low col =
+  (omega only,omega only,omega only (after,tile,low,col))
+
+pub unique : (q j y i u v w : ℕ) →
+  j < 5 → y < 8 → i < 8 → u < 5 → v < 8 → w < 8 →
+  index q j y i ≡ index q u v w → (j ≡ u) × (y ≡ v) × (i ≡ w)
+unique q j y i u v w a b c d e f eq =
+  let same : y ≡ v = omega only (a,c,d,f,eq) in
+  let left : j ≡ u = omega only (c,f,eq,same) in
+  (left,same,omega only (left,same,eq))
+
+-- Exactly the five permitted pairs of scalar levels.
+abbrev pub Colours : ℕ → ℕ → Type 0
+Colours paper ink =
+  ((paper ≡ 156) × (ink ≡ 84)) ⊎
+  (((paper ≡ 108) × (ink ≡ 84)) ⊎
+  (((paper ≡ 120) × (ink ≡ 96)) ⊎
+  (((paper ≡ 84) × (ink ≡ 108)) ⊎ ((paper ≡ 96) × (ink ≡ 120)))))
+
+pub record Paint : Type 0 where
+  pub paper : ℕ
+  pub ink : ℕ
+  pub palette : Colours paper ink
+
+abbrev pub code : Paint → Bool → ℕ
+code p b = cond b p.ink p.paper
+
+pub contrast : (p : Paint) →
+  ((p.ink + 72 ≡ p.paper) ⊎ (p.ink + 24 ≡ p.paper)) ⊎ (p.paper + 24 ≡ p.ink)
+contrast p = omega only p.palette
+
+pub range : (p : Paint) (b : Bool) → (84 ≤ code p b) × (code p b ≤ 156)
+range p true = omega only p.palette
+range p false = omega only p.palette
+
+-- Keep the previous tap for the two-tap receiver. It need not have
+-- the same colour, and this statement does not reconstruct a full
+-- composite waveform between samples.
+abbrev pub Hit : Stream → ℕ → ℕ → Type 0
+Hit a k l = (a k ≡ l) × (52 ≤ a (k - 1)) × (a (k - 1) ≤ 168)
+
+abbrev pub Printed : Stream → ℕ → Grid → Type 0
+Printed a q f = (3649 ≤ q) × (p : Paint) ×
+  Each (λ j y i. Hit a (index q j y i) (code p (f j y i)))

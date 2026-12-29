@@ -21,6 +21,26 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### Can a receiver undo its own noise?
+
+[TubePicture.every](TubePicture.antt) connects [all 320 score
+samples](RASTER.md) to the particular owner, timer reload and
+crossing. [TubeContrast.recover](TubeContrast.antt) reconstructs the
+original mixer level independently at each of those positions for
+any receiver trim. [TubeReader](TubeReader.antt) classifies foreground
+without assuming the polarity of the display. The physical duration
+and transfer of these levels are separate questions.
+
+The uncached native check accepted 164,722 declarations in 948 modules.
+It rejected 26 mutations, including the wrong digit, lane, polarity,
+dot, release, previous tap or threshold. The restored files passed.
+All 918 generated inputs matched in the two environments. The
+inventory SHA-256 was
+`56d00c156a29ab80ecf696687ac69384cd7b85271cc81ab247cd2da5dc5ed034`.
+Stock Rattle passed in 650 s. The CPU checker returned
+`all paths accepted` in 304 s and the original cartridge returned
+`screen: proved` in 414 s.
+
 ### How long can the CPU wait?
 
 [ChargeWitness.checked](ChargeWitness.antt) constructs continuous

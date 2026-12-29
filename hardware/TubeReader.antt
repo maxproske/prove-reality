@@ -1,0 +1,94 @@
+-- A single absolute threshold, followed by automatic polarity.
+-- The upper left of the ball cell is paper even for a blank clock.
+-- Use three such samples so one wrong reference cannot invert the strip.
+from RattleGenerated.Prelude use
+  ℕ, Bool, List, true, false, ltb, not, cond, ◌≡◌, ◌≤◌, ◌&&◌, ◌||◌
+from std.Path use ap, ◌∙◌
+from Rattle.dragster.types use frame-Car as Car
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.ReceiverTrim use gain, noise
+from Rattle.dragster.crate.proofs.Filter use output
+from Rattle.dragster.crate.proofs.TubeGrid use
+  Grid, Each, index, Paint, code, face, Printed
+from Rattle.dragster.crate.proofs.TubeContrast use
+  Band, Raster, raw, trim, restore, recover
+
+-- There is a gap between codes 101 and 103. The five allowed
+-- palettes always put paper and ink on opposite sides.
+abbrev pub hot : ℕ → Bool
+hot x = ltb 102 x
+
+abbrev pub invert : Bool → Bool → Bool
+invert p b = cond p (not b) b
+
+pub undo : (p b : Bool) → invert p (invert p b) ≡ b
+undo p b = grind_qf
+
+pub sides : (p : Paint) (b : Bool) (z : ℕ) → Band (code p b) z →
+  let high = invert (hot p.paper) b in
+  (high ≡ false → z ≤ 101) × (high ≡ true → 103 ≤ z) × (hot z ≡ high)
+sides p true z h = grind only (p.palette,h)
+sides p false z h = grind only (p.palette,h)
+
+abbrev pub triplet : Bool → Bool → Bool → Bool
+triplet a b c = (a && b) || (b && c) || (c && a)
+
+pub majority : (a b c p : Bool) →
+  (a ≡ p → b ≡ p → triplet a b c ≡ p) ×
+  (b ≡ p → c ≡ p → triplet a b c ≡ p) ×
+  (c ≡ p → a ≡ p → triplet a b c ≡ p)
+majority a b c p = (λ u v. grind_qf only (u,v),λ u v. grind_qf only (u,v),
+                    λ u v. grind_qf only (u,v))
+
+abbrev pub reference : Grid → Bool
+reference g = triplet (g 2 0 0) (g 2 3 7) (g 2 7 0)
+
+abbrev pub read : Grid → Grid
+read g j y i = invert (reference g) (g j y i)
+
+-- This form also applies to a photograph or other binary sensor.
+abbrev pub Binary : Grid → Grid → Bool → Type 0
+Binary g f paper = Each (λ j y i. g j y i ≡ invert paper (f j y i))
+
+pub reference-ok : (rom : List ℕ) (c : Car) (g : Grid) (paper : Bool) →
+  Binary g (face rom c) paper → reference g ≡ paper
+reference-ok rom c g paper h =
+  let base : invert paper false ≡ paper = grind_qf in
+  (majority (g 2 0 0) (g 2 3 7) (g 2 7 0) paper).0
+    (h 2 0 0 omega omega omega ∙ base) (h 2 3 7 omega omega omega ∙ base)
+
+pub exact : (rom : List ℕ) (c : Car) (g : Grid) (paper : Bool) →
+  Binary g (face rom c) paper → Each (λ j y i. read g j y i ≡ face rom c j y i)
+exact rom c g paper h j y i tile low col =
+  ap (λ b. invert b (g j y i)) (reference-ok rom c g paper h) ∙
+  ap (invert paper) (h j y i tile low col) ∙ undo paper (face rom c j y i)
+
+abbrev pub scan : Stream → ℕ → Grid
+scan s q j y i = hot (s (index q j y i))
+
+abbrev pub Sheet : List ℕ → Car → Stream → ℕ → Paint → Type 0
+Sheet rom c a q p =
+  Raster a q (face rom c) p ×
+  Binary (scan a q) (face rom c) (hot p.paper) ×
+  Each (λ j y i. read (scan a q) j y i ≡ face rom c j y i)
+
+pub sheet : (rom : List ℕ) (c : Car) (a : Stream) (q : ℕ) (p : Paint) →
+  Raster a q (face rom c) p → Sheet rom c a q p
+sheet rom c a q p raster =
+  let image : Binary (scan a q) (face rom c) (hot p.paper) =
+    λ j y i tile low col. (sides p (face rom c j y i) _ (raster j y i tile low col)).2 in
+  (raster,image,exact rom c (scan a q) (hot p.paper) image)
+
+abbrev pub Plate : List ℕ → Car → Stream → ℕ → Type 0
+Plate rom c a q =
+  (h : Printed a q (face rom c)) × Sheet rom c a q h.1 ×
+  ((e : Pads) → let s = output a (gain e) (noise e) in
+    Sheet rom c s q h.1 × Each (λ j y i. let k = index q j y i in restore (s k) ≡ a k))
+
+pub exhibit : (rom : List ℕ) (c : Car) (a : Stream) (q : ℕ) →
+  Printed a q (face rom c) → Plate rom c a q
+exhibit rom c a q h =
+  (h,sheet rom c a q h.1 (raw a q (face rom c) h),
+   λ e. (sheet rom c (output a (gain e) (noise e)) q h.1 (trim a q (face rom c) h e),
+         recover a q (face rom c) h e))

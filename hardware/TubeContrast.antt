@@ -1,0 +1,83 @@
+-- The two-tap filter need not be invertible on general video. It
+-- *is* invertible on the 320 sampled levels, without knowing the
+-- game, scanline, palette, gain, noise or preceding sample.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, cond, ltb, inl, inr,
+  ◌+◌, ◌-◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from std.Path use sym, subst, ◌∙◌
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.ReceiverTrim use gain, noise, settings, Settings
+from Rattle.dragster.crate.proofs.Filter use fir, output
+from Rattle.dragster.crate.proofs.TubeGrid use
+  Grid, Each, index, Paint, code, Printed
+
+abbrev pub Level : ℕ → Type 0
+Level x = (x ≡ 84) ⊎ ((x ≡ 96) ⊎ ((x ≡ 108) ⊎ ((x ≡ 120) ⊎ (x ≡ 156))))
+
+pub colour : (p : Paint) (b : Bool) → Level (code p b)
+colour p true = omega only p.palette
+colour p false = omega only p.palette
+
+abbrev pub Band : ℕ → ℕ → Type 0
+Band x z =
+  ((x ≡ 84) × (80 ≤ z) × (z ≤ 89)) ⊎
+  (((x ≡ 96) × (92 ≤ z) × (z ≤ 101)) ⊎
+  (((x ≡ 108) × (103 ≤ z) × (z ≤ 113)) ⊎
+  (((x ≡ 120) × (115 ≤ z) × (z ≤ 125)) ⊎
+   ((x ≡ 156) × (150 ≤ z) × (z ≤ 161)))))
+
+pub direct : (x : ℕ) → Level x → Band x x
+direct x h = omega only h
+
+pub filtered : (x p g n : ℕ) → Level x → 52 ≤ p → p ≤ 168 → Settings g n →
+  Band x (fir g 2 n x p)
+filtered x p g n h lo hi ok =
+  let claim = λ (k : ℕ). Band k (fir g 2 n k p) in
+  elim h [
+    inl a ↦ subst claim (sym a) (omega only (lo,hi,ok))
+  | inr (inl b) ↦ subst claim (sym b) (omega only (lo,hi,ok))
+  | inr (inr (inl c)) ↦ subst claim (sym c) (omega only (lo,hi,ok))
+  | inr (inr (inr (inl d))) ↦ subst claim (sym d) (omega only (lo,hi,ok))
+  | inr (inr (inr (inr e))) ↦ subst claim (sym e) (omega only (lo,hi,ok)) ]
+
+abbrev pub restore : ℕ → ℕ
+restore z = cond (ltb z 91) 84 (cond (ltb z 102) 96
+  (cond (ltb z 114) 108 (cond (ltb z 138) 120 156)))
+
+pub invert : (x z : ℕ) → Band x z → restore z ≡ x
+invert x z h = grind only h
+
+pub bounds : (x z : ℕ) → Band x z →
+  (80 ≤ z) × (z ≤ 161) × (x ≤ z + 6) × (z ≤ x + 5)
+bounds x z h = omega only h
+
+pub spread : (x a b : ℕ) → Band x a → Band x b → (a ≤ b + 11) × (b ≤ a + 11)
+spread x a b h k = omega only (h,k)
+
+pub ordered : (x y a b : ℕ) → Band x a → Band y b → x + 24 ≤ y → a + 14 ≤ b
+ordered x y a b h k gap = omega only (h,k,gap)
+
+-- One common palette for the entire patch, including the ball.
+abbrev pub Raster : Stream → ℕ → Grid → Paint → Type 0
+Raster a q f p = Each (λ j y i. Band (code p (f j y i)) (a (index q j y i)))
+
+pub raw : (a : Stream) (q : ℕ) (f : Grid) (h : Printed a q f) → Raster a q f h.1
+raw a q f h j y i tile low col =
+  let c = code h.1 (f j y i) in
+  subst (Band c) (sym (h.2 j y i tile low col).0) (direct c (colour h.1 (f j y i)))
+
+pub trim : (a : Stream) (q : ℕ) (f : Grid) (h : Printed a q f) (e : Pads) →
+  Raster (output a (gain e) (noise e)) q f h.1
+trim a q f h e j y i tile low col =
+  let k = index q j y i in let r = h.2 j y i tile low col in
+  let b = f j y i in let g = gain e k in let n = noise e k in
+  let ok = subst Level (sym r.0) (colour h.1 b) in
+  subst (λ x. Band x (output a (gain e) (noise e) k)) r.0
+    (filtered (a k) (a (k - 1)) g n ok r.1 r.2 (settings (e k)))
+
+pub recover : (a : Stream) (q : ℕ) (f : Grid) (h : Printed a q f) (e : Pads) →
+  let s = output a (gain e) (noise e) in
+  Each (λ j y i. let k = index q j y i in restore (s k) ≡ a k)
+recover a q f h e j y i tile low col =
+  invert _ _ (trim a q f h e j y i tile low col) ∙ sym (h.2 j y i tile low col).0
