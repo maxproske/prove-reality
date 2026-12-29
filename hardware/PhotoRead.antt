@@ -1,0 +1,71 @@
+-- The decimal point calibrates a camera with unknown gain and
+-- black level. Neither the calibration nor the reader takes a car,
+-- a finish flag, a palette or a lower bound as input.
+from RattleGenerated.Prelude use ℕ, List, true, false, ◌≡◌, ◌≤◌, ◌/◌
+from std.Path use subst, ap
+from Rattle.dragster.types use frame-Car as Car
+from Rattle.dragster.specs.Bound use Recorded, time
+from Rattle.dragster.specs.Video use Font
+from Rattle.dragster.specs.Photograph use Counts, exposed, plate, photo_value
+from Rattle.dragster.crate.proofs.RealTime use ℝ, ℝ_field, 𝟘, ◌<◌
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.TubeGrid use Paint, code, face, centre, index, Each
+from Rattle.dragster.crate.proofs.TubeContrast use Raster, bounds
+from Rattle.dragster.crate.proofs.BeamScan use Address
+from Rattle.dragster.crate.proofs.GlowFrame use Patch
+from Rattle.dragster.crate.proofs.GlowDot use Brightness
+from Rattle.dragster.crate.proofs.GlowDecode use Exact, Reads, number
+from Rattle.dragster.crate.proofs.GlowReport use Optics, Instrument
+from Rattle.dragster.crate.proofs.GlowRead use Optical, recover
+from Rattle.dragster.crate.proofs.PhotoSignal use Observed, Envelope, window
+from Rattle.dragster.crate.proofs.PhotoThreshold use resolve, detect
+from Rattle.dragster.crate.proofs.PhotoBench use test-gain, works, fixture, sample
+
+abbrev pub Camera : Patch → ℝ → ℝ → Counts → Type 0
+Camera n b g m = (𝟘 < g) × ((j y i : ℕ) (a : Address j y i) →
+  Observed b g (n j y i a) (m j y i))
+
+abbrev pub Correct : List ℕ → Car → Counts → Type 0
+Correct rom c m = Exact rom c (exposed m) × (Font rom → Reads c (exposed m))
+
+pub value : (rom : List ℕ) (c : Car) (v : List ℕ) → Font rom → Correct rom c (plate v) →
+  (photo_value v ≡ time c / 100) × (557 ≤ photo_value v)
+value rom c v font h = h.1 font
+
+pub build : (rom : List ℕ) (c : Car) (s : Stream) (q : ℕ) (p : Paint) (n : Patch) →
+  Raster s q (face rom c) p → Brightness s q n →
+  Camera n 𝟘 test-gain (fixture s q) × Each (λ j y i. fixture s q j y i ≤ 11881)
+build rom c s q p n raster bright =
+  let test = λ (j y i : ℕ) (a : Address j y i).
+    let h = bounds _ _ (raster j y i a.0 a.1 a.2) in
+    sample (s (index q j y i)) (n j y i a) h.0 h.1 (bright j y i a) in
+  ((works,λ j y i a. (test j y i a).0),λ j y i tile row col. (test j y i (tile,row,col)).1)
+
+pub develop : (rom : List ℕ) (c : Car) (s : Stream) (q : ℕ) (p : Paint) (n : Patch) →
+  Recorded c → Raster s q (face rom c) p → Brightness s q n →
+  (b g : ℝ) (m : Counts) → Camera n b g m → Correct rom c m
+develop rom c s q p n done raster bright b g m law =
+  let view = λ (j y i : ℕ) (a : Address j y i).
+    window b g (n j y i a) (code p (face rom c j y i)) (s (index q j y i)) (m j y i)
+      law.0 (raster j y i a.0 a.1 a.2) (bright j y i a) (law.1 j y i a) in
+  let paper = m 2 0 0 in let ink = m 2 5 3 in
+  let clear : face rom c 2 0 0 ≡ false = centre rom c done 0 0 in
+  let dot : face rom c 2 5 3 ≡ true = centre rom c done 5 3 in
+  let ok = resolve b g p paper ink law.0
+    (subst (λ x. Envelope b g x paper) (ap (code p) clear) (view 2 0 0 (omega,omega,omega)))
+    (subst (λ x. Envelope b g x ink) (ap (code p) dot) (view 2 5 3 (omega,omega,omega))) in
+  let exact : Exact rom c (exposed m) = λ j y i tile row col.
+    detect b g p paper ink ok (m j y i) (face rom c j y i) (view j y i (tile,row,col)) in
+  (exact,number rom c (exposed m) done exact)
+
+abbrev pub Photograph : Optics
+Photograph rom c s q p n =
+  Optical rom c s q p n ×
+  Camera n 𝟘 test-gain (fixture s q) × Each (λ j y i. fixture s q j y i ≤ 11881) ×
+  ((b g : ℝ) (m : Counts) → Camera n b g m → Correct rom c m)
+
+pub photograph : Instrument Photograph
+photograph rom c s q p n done sheet bright =
+  let test = build rom c s q p n sheet.0 bright in
+  (recover rom c s q p n done sheet bright,test.0,test.1,
+   develop rom c s q p n done sheet.0 bright)

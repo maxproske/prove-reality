@@ -1,0 +1,101 @@
+//! Check shape and separation on the supplied cartridge. No font table here.
+ghost { from Rattle.dragster.specs.Lettering use Apart, Stripe, Lettering, ink, loss, eight, removed, strokes };
+
+#[total]
+fn bit(rom: &Vec<u8>, d: usize, y: usize, i: usize) -> bool
+    requires { length rom.now ≡ 2048 }
+    requires { d < 11 }
+    requires { y < 8 }
+    requires { i < 8 }
+    ensures { result ≡ ink rom.now d y i }
+{
+    let x = rom[0x700 + 8 * d + (7 - y)];
+    (x >> (7 - i)) % 2 == 1
+}
+
+#[total]
+fn lost(rom: &Vec<u8>, a: usize, b: usize, y: usize, i: usize) -> u8
+    requires { length rom.now ≡ 2048 }
+    requires { a < 11 }
+    requires { b < 11 }
+    requires { y < 8 }
+    requires { i < 8 }
+    ensures { result ≡ loss (ink rom.now a y i) (ink rom.now b y i) }
+    ensures { result ≤ 1 }
+{
+    if bit(rom, a, y, i) && !bit(rom, b, y, i) { 1 } else { 0 }
+}
+
+#[total]
+fn row(rom: &Vec<u8>, a: usize, b: usize, y: usize) -> u8
+    requires { length rom.now ≡ 2048 }
+    requires { a < 11 }
+    requires { b < 11 }
+    requires { y < 8 }
+    ensures { result ≡ eight (λ i. loss (ink rom.now a y i) (ink rom.now b y i)) }
+    ensures { result ≤ 8 }
+{
+    lost(rom, a, b, y, 0) + lost(rom, a, b, y, 1) + lost(rom, a, b, y, 2) + lost(rom, a, b, y, 3) +
+        lost(rom, a, b, y, 4) + lost(rom, a, b, y, 5) + lost(rom, a, b, y, 6) + lost(rom, a, b, y, 7)
+}
+
+#[total]
+fn missing(rom: &Vec<u8>, a: usize, b: usize) -> u8
+    requires { length rom.now ≡ 2048 }
+    requires { a < 11 }
+    requires { b < 11 }
+    ensures { result ≡ removed (ink rom.now a) (ink rom.now b) }
+    ensures { result ≤ 64 }
+{
+    row(rom, a, b, 0) + row(rom, a, b, 1) + row(rom, a, b, 2) + row(rom, a, b, 3) +
+        row(rom, a, b, 4) + row(rom, a, b, 5) + row(rom, a, b, 6) + row(rom, a, b, 7)
+}
+
+#[total]
+fn distance(rom: &Vec<u8>, a: usize, b: usize) -> u8
+    requires { length rom.now ≡ 2048 }
+    requires { a < 11 }
+    requires { b < 11 }
+    ensures { result ≡ strokes rom.now a b }
+{
+    missing(rom, a, b) + missing(rom, b, a)
+}
+
+#[total]
+fn apart(rom: &Vec<u8>, k: usize) -> bool
+    requires { length rom.now ≡ 2048 }
+    requires { k < 121 }
+    ensures { result ≡ true → Apart rom.now k }
+{
+    let a = k / 11;
+    let b = k % 11;
+    if a == b { return true; }
+    let n = distance(rom, a, b);
+    n >= 6 && (a != 7 || n >= 16)
+}
+
+#[total]
+fn stripe(rom: &Vec<u8>) -> bool
+    requires { length rom.now ≡ 2048 }
+    ensures { result ≡ true → Stripe rom.now }
+{
+    bit(rom, 5, 0, 6) &&
+        bit(rom, 7, 0, 1) && bit(rom, 7, 0, 2) && bit(rom, 7, 0, 3) &&
+        bit(rom, 7, 0, 4) && bit(rom, 7, 0, 5) &&
+        !bit(rom, 1, 0, 1) && !bit(rom, 1, 0, 2) && bit(rom, 1, 0, 3) &&
+        bit(rom, 1, 0, 4) && !bit(rom, 1, 0, 5)
+}
+
+#[total]
+pub fn glyphs(rom: &Vec<u8>) -> bool
+    ensures { result ≡ true → Lettering rom.now }
+{
+    if rom.len() != 2048 { return false; }
+    let mut k = 0;
+    while k < 121 {
+        if !apart(rom, k) { return false; }
+        k += 1;
+    }
+    distance(rom, 0, 6) == 6 && distance(rom, 7, 3) == 16 &&
+        missing(rom, 7, 1) == 9 && missing(rom, 1, 7) == 12 && stripe(rom)
+}

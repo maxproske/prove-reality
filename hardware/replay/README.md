@@ -32,6 +32,17 @@ The script builds the solver locally. The [controller tape](../../tools/timing.s
 and cartridge are the gameplay inputs. The Gopher2600 frames are for
 comparison only. Keep the cartridge, netlists and generated files local.
 
+You can also feed the same capture to the [verified photograph
+reader](../PHOTO.md). From the project root, set `REPLAY_DIR` to
+the output directory and `ROM` to the original dump.
+
+    uv run --no-project python -B hardware/replay/photograph.py \
+        --rom "$ROM" --capture "$REPLAY_DIR" -- bazel-bin/dragster
+
+This checks all 549 numeric strips, including the live 5.51s, using
+the digital colour levels as input. The other 117 strips include
+the G in GO, which the numeric reader doesn't recognize.
+
 ## What I checked
 
 [link.c](link.c) drives the CPU clock from TIA PH0 and connects RDY.

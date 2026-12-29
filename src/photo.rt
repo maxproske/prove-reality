@@ -1,0 +1,91 @@
+//! Read the clock from an 8 by 40 array of registered light measurements.
+//! A reading identifies an image. It cannot establish that the race was over.
+use crate::video::identify;
+
+#[total]
+fn signal(paper: u16, ink: u16, value: u16) -> u8
+    ensures { result ≡ cond (specs.signal paper ink value) 1 0 }
+    ensures { result ≤ 1 }
+{
+    let p = paper as u32;
+    let i = ink as u32;
+    let x = 7 * value as u32;
+    let on = if p < i { 4 * p + 3 * i < x } else { x < 4 * i + 3 * p };
+    if on { 1 } else { 0 }
+}
+
+#[total]
+fn mark(v: &Vec<u16>, j: usize, y: usize, i: usize) -> u8
+    requires { length v.now ≡ 320 }
+    requires { j < 5 }
+    requires { y < 8 }
+    requires { i < 8 }
+    ensures { result ≡ specs.mark v.now j y i }
+    ensures { result ≤ 1 }
+{
+    signal(v[16], v[219], v[40 * y + 8 * j + i])
+}
+
+#[total]
+fn digit(v: &Vec<u16>, j: usize) -> u8
+    requires { length v.now ≡ 320 }
+    requires { j < 5 }
+    ensures { result ≡ specs.photo_digit v.now j }
+{
+    let n = mark(v, j, 1, 2) + 2 * mark(v, j, 6, 2) + 4 * mark(v, j, 4, 3) + 8 * mark(v, j, 1, 5);
+    identify(n)
+}
+
+#[total]
+pub fn value(v: &Vec<u16>) -> u32
+    requires { length v.now ≡ 320 }
+    ensures { result ≡ specs.photo_value v.now }
+{
+    let tens = digit(v, 0) as u32;
+    let high = if tens == 10 { 0 } else { tens };
+    high * 1000 + digit(v, 1) as u32 * 100 + digit(v, 3) as u32 * 10 + digit(v, 4) as u32
+}
+
+#[total]
+pub fn readable(v: &Vec<u16>) -> bool
+    requires { length v.now ≡ 320 }
+    ensures { result ≡ specs.readable v.now }
+{
+    let high = digit(v, 0);
+    0 < high && high <= 10 && digit(v, 1) < 10 && digit(v, 3) < 10 && digit(v, 4) < 10
+}
+
+#[total]
+fn agrees(rom: &Vec<u8>, v: &Vec<u16>, j: usize, y: usize, i: usize) -> bool
+    requires { length rom.now ≡ 2048 }
+    requires { length v.now ≡ 320 }
+    requires { j < 5 }
+    requires { y < 8 }
+    requires { i < 8 }
+    ensures { result ≡ specs.agrees rom.now v.now j y i }
+{
+    let x = mark(v, j, y, i);
+    if j == 2 {
+        let dot = if y >= 5 && (i == 3 || i == 4) { 1 } else { 0 };
+        return x == dot;
+    }
+    let d = digit(v, j) as usize;
+    if d >= 11 { return false; }
+    let row = rom[0x700 + 8 * d + (7 - y)];
+    x == (row >> (7 - i)) % 2
+}
+
+#[total]
+pub fn matches(rom: &Vec<u8>, v: &Vec<u16>) -> bool
+    requires { length rom.now ≡ 2048 }
+    requires { length v.now ≡ 320 }
+    ensures { result ≡ true → specs.Matches rom.now v.now }
+    ensures { specs.Matches rom.now v.now → result ≡ true }
+{
+    let mut k = 0;
+    while k < 320 {
+        if !agrees(rom, v, k % 40 / 8, k / 40, k % 8) { return false; }
+        k += 1;
+    }
+    true
+}

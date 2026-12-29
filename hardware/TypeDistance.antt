@@ -1,0 +1,58 @@
+-- A character is an error-correcting code. Distance is measured
+-- after segmentation, between two 8 by 8 masks. The observer can
+-- damage the strokes in an arbitrary correlated way.
+from RattleGenerated.Prelude use
+  ℕ, List, Bool, ◌≡◌, ◌≢◌, ◌≤◌, ◌<◌, ◌+◌, ◌*◌, ◌/◌, ◌%◌
+from std.Path use subst
+from Rattle.dragster.specs.Lettering use
+  Tile, eight, loss, removed, distance, ink, strokes, Lettering
+
+pub triangle-bit : (u v w : Bool) → loss u w ≤ loss u v + loss v w
+triangle-bit u v w = grind_qf
+
+pub sum : (u v w : ℕ → ℕ) →
+  ((i : ℕ) → i < 8 → u i ≤ v i + w i) → eight u ≤ eight v + eight w
+sum u v w h = omega only
+  (h 0 omega,h 1 omega,h 2 omega,h 3 omega,h 4 omega,h 5 omega,h 6 omega,h 7 omega)
+
+pub triangle-one : (u v w : Tile) → removed u w ≤ removed u v + removed v w
+triangle-one u v w =
+  let bits = λ (x y : Tile) (j i : ℕ). loss (x j i) (y j i) in
+  let lines = λ (x y : Tile) (j : ℕ). eight (bits x y j) in
+  sum (lines u w) (lines u v) (lines v w)
+    (λ j low. sum (bits u w j) (bits u v j) (bits v w j)
+      (λ i col. triangle-bit (u j i) (v j i) (w j i)))
+
+pub triangle : (u v w : Tile) → distance u w ≤ distance u v + distance w v
+triangle u v w = omega only (triangle-one u v w,triangle-one w v u)
+
+abbrev pub Closer : Tile → Tile → ℕ → Type 0
+Closer u v radius = (x : Tile) → distance u x ≤ radius → distance u x < distance v x
+
+pub separate : (u v : Tile) (n : ℕ) → 2 * n < distance u v → Closer u v n
+separate u v n h x e = omega only (h,e,triangle u x v)
+
+abbrev pub Nearest : List ℕ → ℕ → ℕ → Type 0
+Nearest rom a n = (b : ℕ) → b < 11 → a ≢ b → Closer (ink rom a) (ink rom b) n
+
+pub margin : (rom : List ℕ) → Lettering rom → (a b : ℕ) → a < 11 → b < 11 → a ≢ b →
+  (6 ≤ strokes rom a b) × (a ≡ 7 → 16 ≤ strokes rom a b)
+margin rom cert a b s t different =
+  let k = 11 * a + b in
+  let P = λ (i j : ℕ). i ≢ j → (6 ≤ strokes rom i j) × (i ≡ 7 → 16 ≤ strokes rom i j) in
+  let i : k / 11 ≡ a = omega only t in let j : k % 11 ≡ b = omega only t in
+  subst (P a) j (subst (λ l. P l (k % 11)) i (cert.0 k (omega only (s,t)))) different
+
+pub any : (rom : List ℕ) → Lettering rom → (a : ℕ) → a < 11 → Nearest rom a 2
+any rom cert a s b t h =
+  separate (ink rom a) (ink rom b) 2 (omega only (margin rom cert a b s t h).0)
+
+pub seven : (rom : List ℕ) → Lettering rom → Nearest rom 7 7
+seven rom cert b t h =
+  separate (ink rom 7) (ink rom b) 7 (omega only ((margin rom cert 7 b omega t h).1 omega))
+
+pub one : (rom : List ℕ) → Lettering rom →
+  (strokes rom 7 1 ≡ 21) × Closer (ink rom 7) (ink rom 1) 10 × Closer (ink rom 1) (ink rom 7) 10
+one rom cert = (omega only (cert.3,cert.4),
+  separate (ink rom 7) (ink rom 1) 10 (omega only (cert.3,cert.4)),
+  separate (ink rom 1) (ink rom 7) 10 (omega only (cert.3,cert.4)))

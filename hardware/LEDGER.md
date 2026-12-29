@@ -21,6 +21,38 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### What can a photograph prove?
+
+[PhotoAudit](PhotoAudit.antt) recovers all 320 positions from a
+[registered photograph](PHOTO.md) using two references in the middle
+cell, and [TypeProbe](TypeProbe.antt) distinguishes a quick reading
+from a [complete match](GLYPHS.md). The new checks are separate
+from the original `screen` obligations.
+
+All 971 inputs matched. Inventory SHA-256 was
+`faa068bb5b59acdcceb604d528034977433b21aeb532d395a9305b492675ef11`.
+The uncached native check accepted 165,223 declarations in 998 modules
+in 43.76 s. It rejected 35 camera and 16 font mutations. The restored
+inputs passed. At 0.972 the detector's lower bound still passed by a
+small margin, as expected from 0.972 × 0.988 = 0.960336. At 0.971
+it failed. Targeted Rattle checks rejected 11 changes to the readers.
+Omitting just pair 120 from the loop passed because equal blank glyphs
+impose no distance obligation. Omitting 119 as well failed. A first
+whole build caught a misplaced import in the loop invariants. After
+moving the import, stock Rattle passed in 651 s. The CPU checker
+returned `all paths accepted` in 316 s and the cartridge returned
+`screen: proved` in 424 s.
+
+The original also returned `glyphs: proved`. Six negative cartridge
+controls failed and a change outside the font still passed. The
+[reader tests](replay/photograph.py) passed all 27 cases and rejected
+every one of the 320 single-position changes. The fresh [switch
+replay](replay/README.md) matched all 549 ordinary clocks in the
+reader, including four 5.51s. Gopher2600 agreed on all 213,120 score
+samples including the GO strips. The 12,848 differences elsewhere
+remain. The switch run took 743.76 s. SHA-256 of its `dual.bin` was
+`64cfc1a802d1ca5748401a937977994675fa731bfbb060cb6aca5ea9c5866ef7`.
+
 ### What comes out of the glass?
 
 [GlowRead](GlowRead.antt) recovers both the digits and the whole

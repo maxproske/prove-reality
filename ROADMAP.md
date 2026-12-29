@@ -31,6 +31,8 @@ How much of the rest of reality would I have to prove?
 - [x] [Send an electron from rest to every score position](hardware/BEAM.md) in a model CRT. Bound its flight time and the tolerance on the steering field.
 - [x] Count [how many electrons draw the decimal point](hardware/ELECTRONS.md) for a given transfer curve.
 - [x] Follow [two phosphor components through a shutter interval](hardware/LIGHT.md) and read the time from the light.
+- [x] [Read a photograph using the decimal point](hardware/PHOTO.md) and check the shape of every digit against the cartridge.
+- [x] Count [how many wrong pixels turn a seven into a one](hardware/GLYPHS.md) for three ways of reading the clock.
 - [ ] Work out how many photons make it to the couch.
 - [ ] How far back can I sit and still tell a 7 from a 1?
 - [ ] If I took a picture of a 5.57 on a CRT with a camera I could buy in 1982, is there a shutter speed, angle etc. where I'd get a perfectly good picture of a 5.51?

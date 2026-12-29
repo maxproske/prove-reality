@@ -1,0 +1,80 @@
+//! Text input and reporting for the photograph experiment.
+//! The total functions in photo.rt start at the parsed arrays.
+#![dialect(Rust)]
+
+use crate::photo::{matches, readable, value};
+
+/// Read exactly 320 decimal samples, optionally preceded by 2048 ROM bytes.
+/// Reject bad tokens and out-of-range values instead of rounding or wrapping.
+#[unconfined]
+fn samples() -> Vec<u16> {
+    let mut v: Vec<u16> = Vec::new();
+    let text = match std::io::read_to_string(std::io::stdin()) {
+        Ok(text) => text,
+        Err(_) => return v,
+    };
+    let bytes = text.as_bytes();
+    let mut k = 0;
+    let mut n: u32 = 0;
+    let mut inside = false;
+    while k < bytes.len() {
+        let c = bytes[k];
+        if c >= b'0' && c <= b'9' {
+            n = n * 10 + (c - b'0') as u32;
+            if n > 65535 { return Vec::new(); }
+            inside = true;
+        } else if c == b' ' || c == b'\n' || c == b'\r' || c == b'\t' {
+            if inside {
+                v.push(n as u16);
+                if v.len() > 2368 { return Vec::new(); }
+                n = 0;
+                inside = false;
+            }
+        } else {
+            return Vec::new();
+        }
+        k += 1;
+    }
+    if inside { v.push(n as u16); }
+    v
+}
+
+#[unconfined]
+pub fn run() {
+    let input = samples();
+    let mut v: Vec<u16> = Vec::new();
+    let mut rom: Vec<u8> = Vec::new();
+    let mut k = 0;
+    while k < input.len() {
+        let x = input[k];
+        if input.len() == 2368 && k < 2048 {
+            if x > 255 {
+                println!("photo refused. Cartridge byte out of range.");
+                return;
+            }
+            rom.push(x as u8);
+        } else {
+            v.push(x);
+        }
+        k += 1;
+    }
+    if v.len() != 320 {
+        println!("photo refused. Expected 320 readings from 0 to 65535, optionally preceded by 2048 cartridge bytes.");
+        return;
+    }
+    if v[16] == v[219] || !readable(&v) {
+        println!("photo refused. Missing contrast or unrecognized digits.");
+        return;
+    }
+    let t = value(&v);
+    if rom.len() == 2048 && !matches(&rom, &v) {
+        println!("photo refused. Four samples suggest {}.{}{} but the full image disagrees.", t / 100, t / 10 % 10, t % 10);
+        return;
+    }
+    println!("clock {}.{}{}", t / 100, t / 10 % 10, t % 10);
+    if rom.len() == 2048 {
+        println!("all 320 positions match the supplied font and decimal point");
+    } else {
+        println!("four samples per digit. Prefix the cartridge bytes to check all 320 positions.");
+    }
+}

@@ -1,0 +1,90 @@
+-- A one-position error can deceive the fast recognizer. The
+-- whole-image comparison rejects every such 7-to-1 alteration.
+from RattleGenerated.Prelude use
+  ℕ, Bool, true, false, List, eqb, cond, ◌≡◌, ◌<◌, ◌+◌, ◌*◌, ◌&&◌
+from std.Path use ap, ◌∙◌
+from Rattle.dragster.specs.Video use Font, identify
+from Rattle.dragster.specs.Photograph use plate, exposed, photo_digit, Matches
+from Rattle.dragster.specs.Lettering use Tile, ink, distance, eight, removed, loss, Lettering
+from Rattle.dragster.crate.proofs.Graphics use asNat
+from Rattle.dragster.crate.proofs.Scan use readout, recognize
+from Rattle.dragster.crate.proofs.TypeDistance use one
+from Rattle.dragster.crate.proofs.PhotoAudit use coordinate
+
+abbrev pub read : Tile → ℕ
+read t = readout (λ y i. asNat (t y i))
+
+abbrev pub extra : Tile → Tile
+extra t y i = cond (eqb y 1 && eqb i 2) true (t y i)
+
+pub normal : (rom : List ℕ) → Font rom → (d : ℕ) → d < 11 → read (ink rom d) ≡ d
+normal rom font d ok = recognize rom font d ok (λ y i. asNat (ink rom d y i))
+  (λ y i row col. grind)
+
+pub code : (a b c d : Bool) → identify (asNat a + 2 * asNat b + 4 * asNat c + 8 * asNat d) ≡ 7 →
+  (a ≡ false) × (identify (1 + 2 * asNat b + 4 * asNat c + 8 * asNat d) ≡ 1)
+code a b c d h = grind only h
+
+pub attack : (rom : List ℕ) → Font rom → let t = ink rom 7 in
+  (t 1 2 ≡ false) × (extra t 1 2 ≡ true) × (read t ≡ 7) × (read (extra t) ≡ 1)
+attack rom font =
+  let t = ink rom 7 in let ok = normal rom font 7 omega in
+  let h = code (t 1 2) (t 6 2) (t 4 3) (t 1 5) ok in
+  (h.0,grind,ok,h.1)
+
+abbrev pub Same : Tile → Tile → Type 0
+Same u v = (y i : ℕ) → y < 8 → i < 8 → u y i ≡ v y i
+
+pub agree : (f g : ℕ → ℕ) → ((i : ℕ) → i < 8 → f i ≡ g i) → eight f ≡ eight g
+agree f g h = omega only
+  (h 0 omega,h 1 omega,h 2 omega,h 3 omega,h 4 omega,h 5 omega,h 6 omega,h 7 omega)
+
+pub cost : (t : Tile) → t 1 2 ≡ false → distance t (extra t) ≡ 1
+cost t h =
+  let a = λ (y i : ℕ). loss (t y i) (extra t y i) in
+  let b = λ (y i : ℕ). loss (extra t y i) (t y i) in
+  let k : ℕ → ℕ → ℕ = λ y i. cond (eqb y 1 && eqb i 2) 1 0 in
+  let z : ℕ → ℕ = λ _. 0 in
+  let front : removed t (extra t) ≡ 0 =
+    agree (λ y. eight (a y)) z (λ y r. agree (a y) z (λ i c. grind_qf)) in
+  let back : removed (extra t) t ≡ 1 =
+    agree (λ y. eight (b y)) (λ y. eight (k y))
+      (λ y r. agree (b y) (k y) (λ i c. grind only h)) in
+  omega only (front,back)
+
+pub transfer : (u v w : Tile) → Same v w → distance u v ≡ distance u w
+transfer u v w h =
+  let front = λ (x : Tile) (y i : ℕ). loss (u y i) (x y i) in
+  let back = λ (x : Tile) (y i : ℕ). loss (x y i) (u y i) in
+  let a : removed u v ≡ removed u w =
+    agree (λ y. eight (front v y)) (λ y. eight (front w y)) (λ y r.
+      agree (front v y) (front w y) (λ i k. ap (loss (u y i)) (h y i r k))) in
+  let b : removed v u ≡ removed w u =
+    agree (λ y. eight (back v y)) (λ y. eight (back w y)) (λ y r.
+      agree (back v y) (back w y) (λ i k. ap (λ z. loss z (u y i)) (h y i r k))) in
+  omega only (a,b)
+
+abbrev pub last : List ℕ → Tile
+last v = exposed (plate v) 4
+
+pub shape : (rom v : List ℕ) (d : ℕ) → Matches rom v → photo_digit v 4 ≡ d →
+  Same (last v) (ink rom d)
+shape rom v d ok h y i r c =
+  let hit = coordinate rom v 4 y i ok omega r c in
+  grind only (hit,h)
+
+pub require : (rom v : List ℕ) → Lettering rom → Matches rom v → photo_digit v 4 ≡ 1 →
+  distance (ink rom 7) (last v) ≡ 21
+require rom v cert ok h = transfer (ink rom 7) (last v) (ink rom 1) (shape rom v 1 ok h) ∙ (one rom cert).0
+
+pub refused : (rom v : List ℕ) → Lettering rom → Font rom →
+  Same (last v) (extra (ink rom 7)) →
+  (photo_digit v 4 ≡ 1) × (Matches rom v → ⊥)
+refused rom v cert font h =
+  let old = ink rom 7 in
+  let price = cost old (attack rom font).0 in
+  let a = transfer old (last v) (extra old) h in
+  let changed : read (last v) ≡ read (extra old) = grind_qf only
+    (h 1 2 omega omega,h 6 2 omega omega,h 4 3 omega omega,h 1 5 omega omega) in
+  let misread : photo_digit v 4 ≡ 1 = changed ∙ (attack rom font).3 in
+  (misread,λ ok. omega only (price,a,require rom v cert ok misread))

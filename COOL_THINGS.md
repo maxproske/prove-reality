@@ -4,6 +4,9 @@
 - [How long does a zero take to become a one and then forget?](#how-long-does-a-zero-take-to-become-a-one-and-then-forget)
 - [Can you make Dragster run your own code?](#can-you-make-dragster-run-your-own-code)
 - [The decimal point is a ball](#the-decimal-point-is-a-ball)
+- [The decimal point can save 35 million electrons](#the-decimal-point-can-save-35-million-electrons)
+- [Can one electron overtake another on the way to the screen?](#can-one-electron-overtake-another-on-the-way-to-the-screen)
+- [The decimal point calibrates its own photograph](#the-decimal-point-calibrates-its-own-photograph)
 - [How many bits away is 5.51?](#how-many-bits-away-is-551)
 
 ## The CPU asked the fire button for its next instruction
@@ -139,6 +142,16 @@ Some electrons have farther to go. During a 100 ns exposure the TV is already st
 [The flight calculation](hardware/BeamOrder.antt) says a later electron can gain at most **one eight-thousandth** of the time between launches. If the first has a 100 ns head start, the second can close the gap by at most 12.5 picoseconds. This holds even for two launches arbitrarily close together inside that exposure.
 
 The phosphor takes its time by comparison. [One shutter opening of 696.867 µs](hardware/LIGHT.md) catches at least 99.99% of the light from all 320 exposures in the score. The dot alone contributes between 1.55 and 7.01 billion photon equivalents at the nominal settings.
+
+## The decimal point calibrates its own photograph
+
+*Proved for a registered photograph with bounded errors*
+
+Give [the reader](hardware/PHOTO.md) a row of digits as 320 shades of grey. You can leave out which player it is, the brightness setting and even whether the digits are lighter or darker than the background. One of the six dots drawn by the ball tells the reader what counts as ink. A nearby gap tells it what counts as paper.
+
+I tried it on [both lanes of a race](hardware/replay/README.md), using the digital levels as the shades of grey. Every one of the 549 numeric clocks passed. That includes four perfectly good pictures of **5.51**.
+
+I also gave it a 5.57 with **one** wrong pixel. The quick reader said 5.51. Give it the cartridge as well and it objects. [A convincing one costs 21 pixels](hardware/GLYPHS.md). You have to erase nine parts of the seven and put twelve more in exactly the right places.
 
 ## How many bits away is 5.51?
 
