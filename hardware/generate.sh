@@ -129,6 +129,7 @@ modules+=(CoastWindow CoastRest CoastStay CoastFuture CoastForever CoastOdds Coa
 modules+=(ChargeLimit ChargeLimitPeak ChargeLimitNoise ChargeLimitSafe CoastPulse)
 modules+=(CoastHands LightSpotSum LightSpotGuide LightSpotRead LightSpotReport)
 modules+=(FibreSites FibreMeasure FibreRoute FibreFloor FibreLower FibreLevel FibreRead FibreMatch FibreReport)
+modules+=(BridgeSky BridgeWindow BridgeProjection BridgeLens BridgeDelay BridgeFlux BridgeCounts BridgeReport)
 modules+=(HighCold HighWarm IdbDriver IdbEdge IdbGate IdbLow)
 modules+=(IdbMachine IdbRun IdbSeed IdbStages IdbTiming IdbTransfer)
 modules+=(LowProbe LowQuiet ReadyClock ReadyFirst ReadySampler RunFlags)
