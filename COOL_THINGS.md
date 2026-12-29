@@ -13,6 +13,8 @@
 - [Can I see the decimal point from the Moon?](#can-i-see-the-decimal-point-from-the-moon)
 - [What if I leave the TV on for a year?](#what-if-i-leave-the-tv-on-for-a-year)
 - [How big a telescope would I need?](#how-big-a-telescope-would-i-need)
+- [How fast do I have to drive past the Atari?](#how-fast-do-i-have-to-drive-past-the-atari)
+- [Can I get a genuine 5.51 after the finish?](#can-i-get-a-genuine-551-after-the-finish)
 - [How many bits away is 5.51?](#how-many-bits-away-is-551)
 
 ## The CPU asked the fire button for its next instruction
@@ -244,6 +246,33 @@ I went looking for the 1.22 in the diffraction formula. [The proof starts with w
 At **exactly** 1.22, there's still light.
 
 You can do a smaller version of this experiment by sitting five metres from the TV. With a 4 mm opening, the blue component of the dot clears the resolution test and the yellow component fails it.
+
+## How fast do I have to drive past the Atari?
+
+To make 5.57 seconds in my living room take 5.51 seconds on my
+watch, I need to drive at about **43,884 km/s**.
+
+This creates a parking problem. If I pass the TV at the right
+moment, I can also make it 5.51 between receiving two flashes
+that left the TV 5.57 seconds apart. But even if I scrape the
+glass as I go by, I'm at least **122,218 km away** when I see each flash.
+
+Alternatively, I can just drive towards it. The second flash
+has less distance to cover, so [3,247 km/s will do](hardware/WATCH.md).
+
+## Can I get a genuine 5.51 after the finish?
+
+At 18,000 km, I can receive an entire 5.51 after the car crosses
+the line, while the Atari is still getting ready to draw 5.57.
+
+[The score is real](hardware/ECHO.md). It's the one the game
+drew while I was still racing. Light reporting the finish is
+at least 59 milliseconds behind it.
+
+There is one small problem with the photograph. Under the
+[photon budget](hardware/PHOTONS.md), a 4 mm pupil has at most
+**12 chances in a billion** of collecting a single score photon
+from that scan.
 
 ## How many bits away is 5.51?
 

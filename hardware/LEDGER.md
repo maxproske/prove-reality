@@ -21,6 +21,28 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### How fast do I have to drive past the Atari?
+
+[WatchLimit](WatchLimit.antt) and [WatchLight](WatchLight.antt)
+give different sharp [speed limits](WATCH.md) for a synchronized
+watch and one triggered by arriving flashes. [WatchReport](WatchReport.antt)
+applies the proper-time bound and the order of the impact events
+to both receiver paths. [WatchDark](WatchDark.antt) uses the
+timed run to separate the [receipt of the running 5.51](ECHO.md)
+from the arrival of news of the finish.
+
+All 1,086 inputs matched. Inventory SHA-256 was
+`ceaacad7251b76ad92f13b759b2a36ccde2cb25d2aaba52d94a63530b08b04ed`.
+An uncached native run checked 166,201 declarations in 1,113
+modules in 51.33 s. All 62 mutations were rejected. These included
+dropping the third dimension, changing the boost sign, reversing
+a delay, raising the speed by 0.001 m/s, switching digits,
+omitting the last sample and lowering the photon budget.
+The restored sources passed. The timed replay passed and was
+refused with all switches released. The stock build took 701 s,
+the CPU check 336 s (`all paths accepted`) and the screen check
+455 s (`screen: proved`).
+
 ### How hot does the clutch get?
 
 [ClutchContact](ClutchContact.antt) follows the carry command to

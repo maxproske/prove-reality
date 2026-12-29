@@ -24,6 +24,10 @@ through a finite opening as the beam moves. [Counting photons](PHOTONS.md)
 gives distances at which even the best reader will get the digit wrong.
 [The diffraction proof](DIFFRACTION.md) locates the first dark ring
 of the pupil and compares it with every pair of positions.
+[The moving watch](WATCH.md) checks what can happen to the
+timing and order of the impacts when you drive past the TV.
+[The light delay](ECHO.md) compares reception of two scores
+with the actual crossing write in a timed run.
 
 The generated proofs use pinned local copies of
 [Visual6502](https://github.com/trebonian/visual6502/tree/d8ecc129b34e0eaf320e0400fcf33329475bdb1e)

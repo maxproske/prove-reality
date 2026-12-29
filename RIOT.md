@@ -128,6 +128,8 @@ of TIA reads follow the normalized [Gopher2600](https://github.com/JetSetIlly/Go
 run. Only the ports, divider and read addresses needed by this run are
 modeled. Oscillator tolerance and analog video are outside this model.
 
+[WatchTiming.run](hardware/WatchTiming.antt) uses this execution to compare [wristwatch time and light travel time](hardware/WATCH.md) for a driver passing the console.
+
 ## From writes to digits
 
 In the timed replay, [Video](specs/Video.antt) checks two sets of 56
