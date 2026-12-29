@@ -1,0 +1,81 @@
+-- A superposition integral over emission times. Different
+-- particles reach the phosphor at different laboratory times.
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, ℝ_archimedean, ℝ_complete, 𝟘, In, whole, rat, ◌//◌,
+  ◌*◌, ◌+◌, ◌-◌, ◌≤◌, atom, lin, of_≡, to_≡, ◌&◌, ◌✕◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.BeamWindow use gate
+from Rattle.dragster.crate.proofs.BeamCurrent use duration
+from Rattle.dragster.crate.proofs.BeamDose use Packet, dose
+from Rattle.dragster.crate.proofs.BeamArrival use Clock
+from Rattle.dragster.crate.proofs.GlowDecay use Life
+from Rattle.dragster.crate.proofs.GlowClock use fraction, continuous, fresh, mature, more
+from reals.Analysis.Continuous use Uniform, Uniform-scale
+from reals.Analysis.Integral use ∫, ∫_mono
+from reals.Analysis.Limits use ∫-scale
+from reals.Analysis.Nets use Uniform-of_Deriv
+from reals.Analysis.Rules use Uniform-mul
+from std.Path use ◌≡◌
+
+abbrev pub Nonnegative : Packet → Type 1
+Nonnegative b = (t : ℝ) → In 𝟘 gate t → 𝟘 ≤ b.power.value t
+
+abbrev pub Samples : (ℝ → ℝ) → Type 1
+Samples f = Uniform 𝟘 gate f
+
+abbrev pub collect : Packet → (f : ℝ → ℝ) → Samples f → ℝ
+collect b f u = ∫ 𝟘 gate (λ t. f t * b.power.value t) duration
+  (Uniform-mul 𝟘 gate f b.power.value duration u (Uniform-of_Deriv 𝟘 gate _ _ b.power.smooth))
+
+pub weigh : (b : Packet) (f : ℝ → ℝ) (u : Samples f) (c : ℝ) →
+  ((t : ℝ) → In 𝟘 gate t → c * b.power.value t ≤ f t * b.power.value t) →
+  c * dose b ≤ collect b f u
+weigh b f u c h =
+  let w = Uniform-of_Deriv 𝟘 gate _ _ b.power.smooth in
+  let v = Uniform-scale 𝟘 gate c _ w in
+  let integral = ∫_mono 𝟘 gate _ _ duration v (Uniform-mul 𝟘 gate _ _ duration u w) h in
+  lin (integral & of_≡ (∫-scale 𝟘 gate c _ duration w v)) (reify atom) unfold follows in tt
+
+pub enclose : (b : Packet) (f : ℝ → ℝ) (u : Samples f) (l r : ℝ) → Nonnegative b →
+  ((t : ℝ) → In 𝟘 gate t → In l r (f t)) → In (l * dose b) (r * dose b) (collect b f u)
+enclose b f u l r pos h =
+  let w = Uniform-of_Deriv 𝟘 gate _ _ b.power.smooth in
+  let v = Uniform-scale 𝟘 gate r _ w in
+  let integral = ∫_mono 𝟘 gate _ _ duration (Uniform-mul 𝟘 gate _ _ duration u w) v
+    (λ t time. lin (pos t time ✕ (h t time).1) (reify atom) unfold follows in tt) in
+  (weigh b f u l (λ t time. lin (pos t time ✕ (h t time).0) (reify atom) unfold follows in tt),
+   lin (integral & of_≡ (∫-scale 𝟘 gate r _ duration w v)) (reify atom) unfold follows in tt)
+
+-- Light energy in pJ that has left the faceplate by time T.
+abbrev pub emitted : (b : Packet) (d : ℝ → ℝ) → Clock b d →
+  (r a T : ℝ) → 𝟘 ≤ r → ℝ
+emitted b d h r a T pos =
+  collect b (fraction d r a T) (continuous b d h r a T pos)
+
+pub early : (b : Packet) (d : ℝ → ℝ) (h : Clock b d) (r a T : ℝ) (pos : 𝟘 ≤ r) →
+  Nonnegative b → T ≤ 𝟘 → emitted b d h r a T pos ≡ 𝟘
+early b d h r a T pos hi before =
+  let g = enclose b (fraction d r a T) (continuous b d h r a T pos) 𝟘 𝟘 hi
+    (λ t time. lin (of_≡ (fresh b d h r a T t before time)) (reify atom) unfold follows in tt) in
+  to_≡ (lin g (reify atom) unfold follows in tt)
+
+pub rising : (b : Packet) (d : ℝ → ℝ) (h : Clock b d) (r a T U : ℝ) (pos : 𝟘 ≤ r) →
+  Nonnegative b → 𝟘 ≤ a → T ≤ U → emitted b d h r a T pos ≤ emitted b d h r a U pos
+rising b d h r a T U pos hi eff order =
+  let w = Uniform-of_Deriv 𝟘 gate _ _ b.power.smooth in
+  ∫_mono 𝟘 gate _ _ duration
+    (Uniform-mul 𝟘 gate _ _ duration (continuous b d h r a T pos) w)
+    (Uniform-mul 𝟘 gate _ _ duration (continuous b d h r a U pos) w)
+    (λ t time. lin (hi t time ✕ more d r a T U t pos eff order) (reify atom) unfold follows in tt)
+
+abbrev pub capture : (b : Packet) (d : ℝ → ℝ) → Clock b d →
+  (r a T U : ℝ) → 𝟘 ≤ r → ℝ
+capture b d h r a T U pos = emitted b d h r a U pos - emitted b d h r a T pos
+
+pub full : (b : Packet) (d : ℝ → ℝ) (h : Clock b d) (l r a T U : ℝ) (law : Life l r) →
+  Nonnegative b → 𝟘 ≤ a → T ≤ 𝟘 → whole 4 * l + whole 105 ≤ U →
+  In (rat (9999 // 10000) * a * dose b) (a * dose b) (capture b d h r a T U law.0)
+full b d h l r a T U law pos eff before after =
+  let signal = enclose b (fraction d r a U) (continuous b d h r a U law.0)
+    (rat (9999 // 10000) * a) a pos (λ t time. mature b d h l r a U t law eff after time) in
+  lin (signal & of_≡ (early b d h r a T law.0 pos before)) (reify atom) unfold follows in tt

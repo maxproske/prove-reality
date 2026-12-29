@@ -1,0 +1,43 @@
+-- Use the cartridge's existing four-sample font recognizer after
+-- classifying the glass. The value is computed from the image,
+-- without looking at the finish flag, clock bytes or lower bound.
+from RattleGenerated.Prelude use ℕ, List, ◌≡◌, ◌%◌, ◌/◌, ◌<◌, ◌≤◌
+from std.Path use ap, ◌∙◌
+from Rattle.dragster.types use frame-Car as Car
+from Rattle.dragster.specs.Bound use Recorded, time
+from Rattle.dragster.specs.Video use Font, tens_index, row
+from Rattle.dragster.crate.proofs.Scan use pixel, recognize, readout
+from Rattle.dragster.crate.proofs.Graphics use asNat, bit
+from Rattle.dragster.crate.proofs.Picture use value
+from Rattle.dragster.crate.proofs.TubeGrid use Grid, face, Each
+
+abbrev pub glyph : Grid → ℕ → ℕ
+glyph f j = readout (λ y i. asNat (f j y i))
+
+abbrev pub score : Grid → ℕ
+score f = value (glyph f 0) (glyph f 1) (glyph f 3) (glyph f 4)
+
+abbrev pub Exact : List ℕ → Car → Grid → Type 0
+Exact rom c f = Each (λ j y i. f j y i ≡ face rom c j y i)
+
+pub digit : (rom : List ℕ) (f : Grid) (j d : ℕ) → Font rom → d < 11 →
+  ((y i : ℕ) → y < 8 → i < 8 → f j y i ≡ bit (row rom d y) i) → glyph f j ≡ d
+digit rom f j d font ok h =
+  let blink : (v i : ℕ) → asNat (bit v i) ≡ pixel v i = λ v i. grind in
+  recognize rom font d ok (λ y i. asNat (f j y i))
+    (λ y i low col. ap asNat (h y i low col) ∙ blink _ _)
+
+abbrev pub Reads : Car → Grid → Type 0
+Reads c f = (score f ≡ time c / 100) × (557 ≤ score f)
+
+pub number : (rom : List ℕ) (c : Car) (f : Grid) → Recorded c → Exact rom c f →
+  Font rom → Reads c f
+number rom c f h exact font =
+  let pos : 0 < c.high = omega only (h.1.0,h.1.1,h.2.0,h.2.1,h.3) in
+  let a = digit rom f 0 (tens_index c.high) font (grind only (pos,h.0.0))
+    (λ y i. exact 0 y i omega) in
+  let b = digit rom f 1 (c.high % 16) font (omega only h.0.1) (λ y i. exact 1 y i omega) in
+  let d = digit rom f 3 (c.mid / 16) font (omega only h.1.0) (λ y i. exact 3 y i omega) in
+  let e = digit rom f 4 (c.mid % 16) font (omega only h.1.1) (λ y i. exact 4 y i omega) in
+  let same : score f ≡ time c / 100 = grind only (a,b,d,e,pos,h.0.0,h.2.0,h.2.1) in
+  (same,omega only (same,h.3))

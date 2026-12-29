@@ -1,0 +1,85 @@
+-- From a recorded game clock to the light from the glass.
+-- An optical instrument needs only the last interface, which
+-- gives the light in each cell and the bounds on the signal.
+from RattleGenerated.Prelude use ℕ, Bool, List
+from Rattle.engine.types use net-Net
+from Rattle.driver.specs use Exact
+from Rattle.dragster.types use frame-Car as Car
+from Rattle.dragster.specs.Bound use Recorded
+from Rattle.dragster.crate.proofs.RealTime use ℝ, ℝ_field, whole, neg, ◌≤±◌
+from Rattle.dragster.crate.proofs.Continuous use Machine
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.ReceiverTrim use gain, noise
+from Rattle.dragster.crate.proofs.Filter use output
+from Rattle.dragster.crate.proofs.TubeGrid use Paint, face, Printed, code
+from Rattle.dragster.crate.proofs.TubeReader use Sheet
+from Rattle.dragster.crate.proofs.TubeLab use Question, Answer, Result, checked as test
+from Rattle.dragster.crate.proofs.FinishLaw use Cartridge
+from Rattle.dragster.crate.proofs.CpuBoard use television, processor
+from Rattle.dragster.crate.proofs.BeamExposure use Exposure, Drive, Steered, Nominal, studio
+from Rattle.dragster.crate.proofs.BeamReport use Bill, bill
+from Rattle.dragster.crate.proofs.GlowFrame use
+  Patch, at, Schedule, schedule, Covers, shutter, light, Lit, expose
+from Rattle.dragster.crate.proofs.GlowDot use
+  Brightness, visible, Difference, compare, Colours, six-pixels, rectangle
+
+abbrev pub Optics : Type 2
+Optics = List ℕ → Car → Stream → ℕ → Paint → Patch → Type 1
+
+abbrev pub Instrument : Optics → Type 1
+Instrument P = (rom : List ℕ) (c : Car) (s : Stream) (q : ℕ) (p : Paint) (n : Patch) →
+  Recorded c → Sheet rom c s q p → Brightness s q n → P rom c s q p n
+
+abbrev pub Observation : Optics → List ℕ → Car → Stream → ℕ → Paint → ℝ →
+  (e : Exposure) → Schedule e → Patch → Patch → Type 1
+Observation P rom c s q p base e h L H =
+  let n = light q e h L H in
+  Bill s q p base e × Lit q e h L H × Brightness s q n × Difference p n ×
+  P rom c s q p n
+
+abbrev pub Picture : Optics → List ℕ → Car → Stream → ℕ → Paint → Type 1
+Picture P rom c s q p =
+  ((base : ℝ) (offset : base ≤± whole 84) →
+    let e = studio s q base offset in
+    Drive s q e × Steered base e × Nominal s q e × Schedule e) ×
+  ((base : ℝ) (e : Exposure) (h : Schedule e) (L H : Patch) →
+    Drive s q e → Steered base e → Covers q L H → Observation P rom c s q p base e h L H)
+
+pub picture : (P : Optics) → Instrument P →
+  (rom : List ℕ) (c : Car) (s : Stream) (q : ℕ) (p : Paint) →
+  Recorded c → Sheet rom c s q p → Picture P rom c s q p
+picture P lens rom c s q p done sheet =
+  let meter = bill rom c s q p done sheet.0 in
+  (λ base offset. let g = meter.0 base offset in
+     (g.0,g.1,g.2,schedule s q base offset),
+   λ base e h L H drive steer cover.
+     let input = meter.1 base e drive steer in
+     let output = expose s q base e h L H drive steer cover in
+     let bright = visible s q base e h L H input.0 output in
+     (input,output,bright,compare s q p base e h L H input.0 output input.3,
+      lens rom c s q p (light q e h L H) done sheet bright))
+
+abbrev pub Report : Optics → Question
+Report P rom c s q =
+  (print : Printed s q (face rom c)) × Covers q (at (neg (whole 50))) (at (whole 696817)) ×
+  Picture P rom c s q print.1 ×
+  ((base : ℝ) (e : Exposure) (h : Schedule e) (L H : Patch) →
+    Drive s q e → Steered base e → Covers q L H → Nominal s q e →
+    (b : Bool) → Colours (code print.1 b) (rectangle (light q e h L H) b)) ×
+  ((trim : Pads) → Picture P rom c (output s (gain trim) (noise trim)) q print.1)
+
+pub report : (P : Optics) → Instrument P → Answer (Report P)
+report P lens rom c s q done plate =
+  let direct = picture P lens rom c s q plate.0.1 done plate.1 in
+  (plate.0,shutter q plate.0.0,direct,
+   λ base e h L H drive steer cover flat.
+     let view = direct.1 base e h L H drive steer cover in
+     six-pixels rom c s q base e h L H done plate.0 flat view.0.0 view.1,
+   λ trim. picture P lens rom c (output s (gain trim) (noise trim)) q plate.0.1 done (plate.2 trim).0)
+
+pub checked : (P : Optics) → Instrument P → (rom : List ℕ) (net : net-Net) (ts : List ℕ) →
+  Cartridge rom → Exact net ts → (initial : Machine) (b x : Pads) (delay : ℕ) →
+  Result (Report P) rom initial (television rom b x delay) (processor rom b x delay) delay
+checked P lens rom net ts tests cert initial b x delay =
+  (test (Report P) (report P lens) rom net ts tests cert initial b x delay).3

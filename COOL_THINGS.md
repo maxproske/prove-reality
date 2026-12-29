@@ -130,6 +130,16 @@ It depends on the palette. In three of the five possible palettes the Atari draw
 
 [The calculation](hardware/ELECTRONS.md) starts with the ball hardware and ends on the glass. It uses a chosen current curve. We haven't measured the beam of a 1982 television.
 
+## Can one electron overtake another on the way to the screen?
+
+*Proved for the moving scan in the model CRT*
+
+Some electrons have farther to go. During a 100 ns exposure the TV is already steering them towards the next pixel. On the part of the screen where the score is, the path can be getting shorter.
+
+[The flight calculation](hardware/BeamOrder.antt) says a later electron can gain at most **one eight-thousandth** of the time between launches. If the first has a 100 ns head start, the second can close the gap by at most 12.5 picoseconds. This holds even for two launches arbitrarily close together inside that exposure.
+
+The phosphor takes its time by comparison. [One shutter opening of 696.867 µs](hardware/LIGHT.md) catches at least 99.99% of the light from all 320 exposures in the score. The dot alone contributes between 1.55 and 7.01 billion photon equivalents at the nominal settings.
+
 ## How many bits away is 5.51?
 
 *Proved for stored clock values, with separate runs checked under RAM faults*

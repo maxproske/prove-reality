@@ -21,6 +21,23 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### What comes out of the glass?
+
+[GlowRead](GlowRead.antt) recovers both the digits and the whole
+shape from a [two-component light model](LIGHT.md). The shutter
+can vary across the panel. The result accounts for flight times and
+decay within the exposure. Light from outside the selected beam
+intervals and the efficiency of a real phosphor need separate tests.
+
+All 958 inputs matched. Inventory SHA-256 was
+`ce85061423f2da6bd3026b04b10affae040b77a26a1a81617910bbf6c719d238`.
+The uncached native check accepted 165,128 declarations in 988 modules.
+It rejected 36 mutations including the direction of time, decay law,
+wavelength, shutter edges, integration, dot, threshold, recovered
+digits and lower bound. The restoration passed. Stock Rattle passed
+in 669 s. The CPU checker returned `all paths accepted` in 320 s
+and the original cartridge returned `screen: proved` in 405 s.
+
 ### How many electrons draw the time?
 
 [TubeLab](TubeLab.antt) connects the same CPU history, owner and

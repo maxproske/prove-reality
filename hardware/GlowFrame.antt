@@ -1,0 +1,84 @@
+-- Allow a separate opening and closing time at every cell.
+-- Times are ns relative to the first sampled score position.
+from RattleGenerated.Prelude use ℕ, ◌≤◌ as ◌≤ℕ◌
+from Rattle.dragster.crate.proofs.RealTime use
+  ℝ, ℝ_field, 𝟘, In, whole, neg, ◌-◌, ◌≤◌, ◌≤±◌,
+  atom, lin, of_≡, ◌&◌
+unfoldable from Rattle.dragster.crate.proofs.RealTime use follows
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.BeamScan use Address, col, frame, moment, raster
+from Rattle.dragster.crate.proofs.BeamArrival use Clock, timed, lag
+from Rattle.dragster.crate.proofs.BeamDose use dose
+from Rattle.dragster.crate.proofs.BeamExposure use Exposure, Each, Level, Drive, Steered, studio
+from Rattle.dragster.crate.proofs.GlowLight use
+  Long, blue, yellow, Spectrum, spectrum, Yield, count, both, radiant
+from Rattle.dragster.crate.proofs.GlowResponse use incident
+from reals.Field.Size use whole_mono, whole_nonneg
+
+abbrev pub Patch : Type 1
+Patch = (j y i : ℕ) → Address j y i → ℝ
+
+abbrev pub at : ℝ → Patch
+at s j y i a = s
+
+abbrev pub launch : ℕ → ℕ → ℕ → ℕ → ℝ
+launch q j y i = moment q j y i 𝟘
+
+abbrev pub Covers : ℕ → Patch → Patch → Type 0
+Covers q L H = (j y i : ℕ) (a : Address j y i) →
+  let t = launch q j y i in Long (L j y i a - t) (H j y i a - t)
+
+pub spread : (q j y i : ℕ) → 3649 ≤ℕ q → Address j y i →
+  In (neg (whole 50)) (whole 456712) (launch q j y i)
+spread q j y i after a =
+  let eq = (raster 𝟘 𝟘 q j y i after a).0 in
+  let u = whole_mono ℝ y 7 (omega only a) in
+  let v = whole_mono ℝ (col j i) 39 (omega only a) in
+  lin (of_≡ eq & u & v & whole_nonneg ℝ y & whole_nonneg ℝ (col j i))
+    (reify atom) unfold follows in tt
+
+-- One global exposure, 696867 ns long, suffices even for the
+-- slow component on the last scanned line.
+pub shutter : (q : ℕ) → 3649 ≤ℕ q →
+  Covers q (at (neg (whole 50))) (at (whole 696817))
+shutter q after j y i a = lin (spread q j y i after a) (reify atom) unfold follows in tt
+
+pub longer : (q : ℕ) (L H : Patch) → 3649 ≤ℕ q →
+  ((j y i : ℕ) (a : Address j y i) →
+    (L j y i a ≤ neg (whole 50)) × (whole 696817 ≤ H j y i a)) → Covers q L H
+longer q L H after h j y i a =
+  lin (spread q j y i after a & h j y i a) (reify atom) unfold follows in tt
+
+pub record Schedule (e : Exposure) : Type 1 where
+  pub delay : (j y i : ℕ) → Address j y i → ℝ → ℝ
+  pub elapsed : Each (λ j y i a. Clock (e j y i a) (delay j y i a))
+
+abbrev pub schedule : (s : Stream) (q : ℕ) (base : ℝ) (offset : base ≤± whole 84) →
+  Schedule (studio s q base offset)
+schedule s q base offset = record {
+  delay = λ j y i a. lag base (whole y) (whole (col j i)) (frame base j y i offset a);
+  elapsed = λ j y i a. timed base (whole y) (whole (col j i))
+    (frame base j y i offset a) (Level s q j y i);
+}
+
+abbrev pub light : ℕ → (e : Exposure) → Schedule e → Patch → Patch → Patch
+light q e h L H j y i a =
+  let t = launch q j y i in both (e j y i a) (h.delay j y i a) (h.elapsed j y i a)
+    (L j y i a - t) (H j y i a - t)
+
+abbrev pub Lit : ℕ → (e : Exposure) → Schedule e → Patch → Patch → Type 1
+Lit q e h L H = Each (λ j y i a.
+  let t = launch q j y i in let b = e j y i a in
+  let band = radiant b (h.delay j y i a) (h.elapsed j y i a) (L j y i a - t) (H j y i a - t) in
+  let n = light q e h L H j y i a in
+  Spectrum (dose b) (band blue) (band yellow) n × Yield (dose b) n)
+
+pub expose : (s : Stream) (q : ℕ) (base : ℝ) (e : Exposure) (h : Schedule e) (L H : Patch) →
+  Drive s q e → Steered base e → Covers q L H → Lit q e h L H
+expose s q base e h L H drive position cover j y i a =
+  let t = launch q j y i in let b = e j y i a in
+  let pos = incident base (whole y) (whole (col j i)) (Level s q j y i)
+    (frame base j y i position.0 a) b (drive j y i a) (position.1 j y i a) in
+  let hit = spectrum b (h.delay j y i a) (h.elapsed j y i a) (L j y i a - t) (H j y i a - t)
+    pos (cover j y i a) in
+  (hit,count _ _ _ _ hit)
