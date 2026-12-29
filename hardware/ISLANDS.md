@@ -162,9 +162,16 @@ checking the resulting levels and hashing the bitmaps.
 | --- | ---: | ---: |
 | One lane and shape, scalar | 32.924 s | 2.81 million |
 | Same inputs and result, packed | 0.403 s | 230 million |
-| All 40 masks, packed | 4.607 s | 803 million |
+| All 40 masks, scalar | 1,488.302 s | 2.485 million |
+| All 40 masks, packed | 4.716 s | 784.2 million |
 
-That's **81.7×** for the single matching task. The recording
-and the original column compression cost extra. No timing here
-includes proof checking or claims a comparable speedup for the
-whole project. The [ledger](LEDGER.md) records the separate checks.
+That's **81.7×** on one query and **315.6×** over all 40.
+The complete scalar search took nearly 25 minutes. With bitmaps
+the same 3,698,055,280 candidate tests fit in five seconds.
+The reports, including all 40 bitmap hashes, matched byte for byte.
+There were 42,344,066 matches and no unexpected low levels.
+
+The [commands](replay/README.md#optional-packed-history) time the
+search on a prepared history. Recording the history, compressing
+it and checking the proof cost extra. The [ledger](LEDGER.md)
+has the individual times and the separate proof checks.

@@ -136,8 +136,18 @@ check the resulting pin levels as well as the candidate positions.
     hyperfine --warmup 1 --runs 4 "$scan --check"
     hyperfine --warmup 1 --runs 4 \
         "$scan --skip-hash --query A0 --scalar" \
-        "$scan --skip-hash --query A0" \
-        "$scan --skip-hash"
+        "$scan --skip-hash --query A0"
+    hyperfine --warmup 1 --runs 4 \
+        "$scan --skip-hash --scalar" "$scan --skip-hash"
+
+The full scalar batch takes about two hours including the warmup
+on the machine used for the [comparison](../ISLANDS.md#how-fast).
+Compare the reports themselves from the project root.
+
+    out=$(mktemp -d)
+    uv run --offline --no-project python -B hardware/replay/islands.py "$V" "$FILM" --scalar > "$out/scalar"
+    uv run --offline --no-project python -B hardware/replay/islands.py "$V" "$FILM" > "$out/packed"
+    cmp "$out/scalar" "$out/packed"
 
 ## What I checked
 

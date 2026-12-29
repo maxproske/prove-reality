@@ -21,6 +21,19 @@ test the physical assumptions most likely to affect execution.
 The [proof guide](../PROOF.md#what-you-still-have-to-trust) describes
 the model and toolchain boundaries.
 
+### How fast can we look for a floating wire?
+
+[Search](ISLANDS.md#how-fast) on the same packed inputs.
+Hash check and preparation 0.518 s, then one warmup and four
+timed runs with hyperfine. For all 40 masks the scalar wall times
+in seconds were 1,481.530, 1,457.370, 1,466.979 and 1,547.330.
+The packed times were 4.72834, 4.72858, 4.72390 and 4.68144.
+The machine was also doing other work and hyperfine flagged an
+outlier on the packed runs. Keeping all four gives **315.61 ± 8.74×**.
+The entire text reports matched, down to the 40 SHA-256 digests of
+the hit maps. Both checked all 3,698,055,280 candidates and 42,344,066
+accepted positions. This comparison excludes Rattle.
+
 ### Can the Atari check its own proof?
 
 The [2K proof cartridge](../tools/pocket/README.md) checks the
