@@ -32,7 +32,7 @@ from Rattle.dragster.crate.proofs.PhaseLock use Origin, lock
 from Rattle.dragster.crate.proofs.RasterLock use aligned
 from Rattle.dragster.crate.proofs.Readout use origin
 from Rattle.dragster.crate.proofs.RasterCircuit use
-  During, RequestCell, Ports, ports, selected, clear-select, retain, clock, horizontal, entering, timing,
+  During, RequestCell, unopposed, Ports, ports, selected, clear-select, retain, clock, horizontal, entering, timing,
   Equations
 from Rattle.dragster.crate.proofs.Graphics use
   Wire, reduceStartMove, reduceSampleMove, reduceMotionCount, reduceCarry
@@ -178,21 +178,27 @@ relay w z t ph req edge hi =
   (fire,grind_qf only (fire,r.5,on))
 
 latch : (w : Pads) (z t : ℕ) → Request w z → 1 ≤ t → t ≤ z →
+  unopposed 984 2106 (w (t - 1)) (w t) ≡ true →
   w t 1044 ≡ (not (w t 2106) && (w t 984 || w (t - 1) 1044))
-latch w z t req lo hi =
-  let r = req t lo hi in grind_qf only (r.3,r.0.0,r.0.1)
+latch w z t req lo hi stable =
+  let r = req t lo hi in grind_qf only (r.3 stable,r.0.0,r.0.1)
 
 -- In the absence of a strobe, a high latch must already have been
 -- high. No initial value is needed for the following feedback proof.
-older : (w : Pads) (z a : ℕ) → Request w z → (n : ℕ) → a + n ≤ z →
+older : (w : Pads) (z a : ℕ) → Request w z → w (a + 1) 2057 ≡ false → (n : ℕ) → a + n ≤ z →
   ((i : ℕ) → a < i → i ≤ a + n → w i 984 ≡ false) →
   w (a + n) 1044 ≡ true → w a 1044 ≡ true
-older w z a req zero hi quiet on = ap (λ j. w j 1044) omega ∙ on
-older w z a req (suc n) hi quiet on =
+older w z a req off zero hi quiet on = ap (λ j. w j 1044) omega ∙ on
+older w z a req off (suc n) hi quiet on =
   let t = a + suc n in
+  let stable : unopposed 984 2106 (w (t - 1)) (w t) ≡ true =
+    let cases : (t ≡ a + 1) ⊎ (a < t - 1) = omega in
+    elim cases [
+      inl first ↦ grind only (first,off,(req t omega hi).5)
+    | inr late ↦ grind_qf only (quiet (t - 1) late omega) ] in
   let prev : w (t - 1) 1044 ≡ true =
-    grind_qf only (latch w z t req omega hi,on,quiet t omega omega) in
-  older w z a req n (omega only hi) (λ i lo le. quiet i lo (omega only le))
+    grind_qf only (latch w z t req omega hi stable,on,quiet t omega omega) in
+  older w z a req off n (omega only hi) (λ i lo le. quiet i lo (omega only le))
     (ap (λ j. w j 1044) omega ∙ prev)
 
 -- If none of the eight half-clocks in the preceding group
@@ -205,9 +211,10 @@ idle w z t ph req edge lo hi quiet =
   let past = relay w z a ph req (omega only (edge,lo)) (omega only (lo,hi)) in
   let next = relay w z (a + 8) ph req (omega only (edge,lo)) (omega only (lo,hi)) in
   let no : w (a + 8) 1044 ≡ true → ⊥ = λ on.
-    let prev = older w z a req 8 (omega only (lo,hi))
+    let prev = older w z a req (grind only (edge,lo,(ph (a + 1)).0)) 8 (omega only (lo,hi))
       (λ i l r. quiet i l (omega only (lo,r))) on in
-    grind_qf only (latch w z (a + 8) req omega (omega only (lo,hi)),past.1,prev,on) in
+    grind_qf only (latch w z (a + 8) req omega (omega only (lo,hi))
+      (grind_qf only (quiet (a + 8 - 1) omega (omega only lo))),past.1,prev,on) in
   ap (λ j. w j 420) (omega only lo) ∙ next.0 ∙ grind_qf only no
 
 local-request : (b : Pads) (u z : ℕ) → During b (u + 1) (u + z) RequestCell →
@@ -296,7 +303,9 @@ fire w ph req cmd t lo hi edge =
       let first : w 176 2106 ≡ false = grind_qf only (r.5,(ph 176).0,off176) in
       let last : w 177 2106 ≡ false = grind_qf only (s.5,(ph 177).0,off177) in
       let set = λ (i : ℕ) (a : 173 ≤ i) (z : i ≤ 177).
-        latch w 264 i req (omega only a) (omega only z) in
+        latch w 264 i req (omega only a) (omega only z)
+          (grind only (cmd.0,keep 173 omega omega,keep 174 omega omega,
+            keep 175 omega omega,first,a,z)) in
       let stored : w 177 1044 ≡ true =
         grind_qf only (cmd.0,set 173 omega omega,set 174 omega omega,set 175 omega omega,
           set 176 omega omega,set 177 omega omega,keep 173 omega omega,

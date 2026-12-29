@@ -212,6 +212,11 @@ def paths(xs):
     return "[" + ", ".join(f"({list(p)}, {m})" for p, m in xs) + "]"
 
 
+def relaxed(n):
+    a, b = sorted((n, backs[n]))
+    return f"(interlock {a} {b} {enabled(n)})"
+
+
 def terminal(n):
     if n in (G, V):
         return "rail " + ("true" if n == V else "false")
@@ -219,7 +224,7 @@ def terminal(n):
         return "terminal"
     links = paths(routes(n))
     if n in backs:
-        return f"pair {links} {paths(other(n))} {paths(other(backs[n]))} {enabled(n)}"
+        return f"pair {links} {paths(other(n))} {paths(other(backs[n]))} {relaxed(n)}"
     if n in returns:
         return f"loop {links} {sorted(g for _, g, _ in adj[n])} {returns[n]}"
     if n in plates:
@@ -273,6 +278,11 @@ closed g u v = not (v g)
 
 abbrev pub always : Wire → Wire → Bool
 always u v = true
+
+-- A pair whose two plates were discharged simultaneously has no
+-- previously high side to preserve on simultaneous release.
+abbrev pub interlock : ℕ → ℕ → (Wire → Wire → Bool) → Wire → Wire → Bool
+interlock a b test u v = (u a || u b) && test u v
 
 abbrev pub shielded : ℕ → ℕ → Wire → Wire → Bool
 shielded clock inhibit u v =
@@ -410,6 +420,22 @@ def facts(n):
     out = [f"(h t {k}).0" for k in dict.fromkeys(now)]
     if n in returns:
         out.append(f"(h (t - 1) {returns[n]}).0")
+    if n in backs and n in feedback:
+        # Recover the preceding DC state from both arms, including
+        # the input to each clock driver and any inverted slave bit
+        # that clears a reset latch. No stored value is assumed.
+        m = backs[n]
+        gates = drivers(n) | drivers(m)
+        control = controls(n) | controls(m)
+        previous = {n, m} | gates | control
+        for gate in control & driven:
+            previous.update(inputs(gate))
+        for gate in gates:
+            if inverter(gate):
+                for k in inputs(gate) & backs.keys():
+                    previous.add(backs[k])
+                    previous.update(drivers(k))
+        out.extend(f"(h (t - 1) {k}).0" for k in sorted(previous))
     return ",".join(out)
 
 
@@ -529,6 +555,7 @@ if __name__ == "__main__":
             print("from std.Path use subst")
         old = runpy.run_path(str(Path(__file__).with_name(target + ".py")))
         assert old["ts"] == ts
+        feedback = old.get("cross", backs)
         if target == "ports":
             emit_pads(old)
         else:

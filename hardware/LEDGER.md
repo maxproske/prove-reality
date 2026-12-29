@@ -17,8 +17,42 @@ those five devices does not prove that correspondence.
 
 ### Next steps
 
-[NEXT.md](NEXT.md) has the ranked routes, the known defect in the TIA
-rule, the unmerged experiments and how to accept a change.
+[NEXT.md](NEXT.md) has the ranked routes and acceptance procedure.
+
+### Joint release of TIA latches
+
+The two chip arguments remain. [TiaStorage.relax](TiaStorage.antt)
+shows that the new TIA rule admits **every** history admitted by the
+previous rule. Both members of each of the 121 reciprocal pairs use
+the same guard. If neither side was high at the previous sample,
+there is no high side to preserve. Both static discharge equations
+and every conducting contact remain in force.
+
+[TiaTrigger](TiaTrigger.antt) proves why this matters. On either
+trigger, letting go just as VBLANK bit 6 rises can release both sides
+of a low latch together. The old rule denies every resolution. The
+module checks two consistent sets of external pad levels for the two
+writes and proves that no old chip history can realize that sequence.
+It checks both local resolutions on **each** revised trigger latch.
+This is a test of the chip model. No claim is made that the cartridge
+can issue this sequence. No restriction on its writes is needed.
+
+The clock, WSYNC, player and ball proofs use earlier electrical facts
+where they previously relied on unconditional retention. When
+[TiaClock.laws](TiaClock.antt) needs the PHI2 return delay, it comes
+from the existing cable. [OscillatorLimit.ceiling](OscillatorLimit.antt)
+retains its standalone statement.
+
+Across eight 801-sample simulation runs the unmodified TIA matched
+the recording at all 2,660 nodes. In the six stimulus runs the latch
+resolved to 10 or 01 according to input order, with no violation of
+the new rule. Native negative controls rejected the old hold, both
+invalid resolutions, altered timing and missing electrical evidence.
+The clean stock export has 691 inputs and SHA-256 manifest
+`c9b9fe849979f8dc843f510cdec2ee9fa9a0e7e6a7586554ceacc019b60466f5`.
+Stock Rattle built it in 564 seconds. On the original cartridge the
+CPU checker returned `all paths accepted` in 381 seconds and the
+display checker returned `screen: proved` in 478 seconds.
 
 ### Where the other arguments went
 

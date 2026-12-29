@@ -44,12 +44,16 @@ from Rattle.dragster.crate.proofs.TiaNetwork use
   Chip, closed, always, stable, shielded, single, motion, unblanked
 from Rattle.dragster.crate.proofs.TiaContacts use empty
 from Rattle.dragster.crate.proofs.TiaStorage use
-  Role, free, isolated, returning, reciprocal, Check, Assigned, State, implement, preserve
+  Role, free, isolated, returning, reciprocal, Check, Assigned, State, implement, preserve,
+  release, relax
 
-abbrev pub role : ℕ → Role
-role n = cond (leb n 2659)
+abbrev pub original : ℕ → Role
+original n = cond (leb n 2659)
   (""" + cases(sorted(roles)) + """)
   free
+
+abbrev pub role : ℕ → Role
+role n = release n (original n)
 
 abbrev Group : ℕ → ℕ → Type 0
 Group s zero = ⊤
@@ -76,7 +80,9 @@ pick s (suc k) i batches ge lt =
   | inr next ↦ pick (s + 32) k i batches.1 next (omega only lt) ]
 
 outside : (n : ℕ) → 2660 ≤ n → role n ≡ free
-outside n ge = grind only ge
+outside n ge =
+  let old : original n ≡ free = grind only ge in
+  subst (λ r. release n r ≡ free) (sym old) refl
 
 all : Groups 0 84
 all =
@@ -97,6 +103,9 @@ verified n =
 
 abbrev pub Physical : Pads → Type 0
 Physical = State role
+
+pub previous : (b : Pads) → State original b → Physical b
+previous = relax original
 
 pub chip : (b : Pads) → Physical b → Chip b
 chip = implement role verified

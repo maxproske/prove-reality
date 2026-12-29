@@ -95,18 +95,19 @@ abbrev Twice : (ℕ → Bool) → (ℕ → Bool) → ℕ → Type 0
 Twice k m t = k t ≡ true → k (suc t) ≡ true → (m t ≡ true) × (m (suc t) ≡ true)
 
 edge : (u v : Wire) → BallDivider u → BallDivider v → Memory u v →
-  u 1977 ≡ false → v 1977 ≡ true → v 387 ≡ false → Rise u v
-edge u v first last mem off on safe =
-  let loops = mem.1 off on in let h = reduceBallDivider v last in
+  u 1977 ≡ false → v 1977 ≡ true → u 387 ≡ false → v 387 ≡ false → Rise u v
+edge u v first last mem off on previous safe =
+  let loops = mem.1 off on previous in let h = reduceBallDivider v last in
   (first,last,off,on,safe,
    grind_qf only (on,safe,loops.0,h.4,h.5),
    grind_qf only (on,safe,loops.1,h.10,h.11))
 
 move : (u v : Wire) (k m : ℕ → Bool) (s : ℕ → Pair) (t : ℕ) →
   BallDivider u → BallDivider v → Memory u v → Hold u v → Step k s t → Twice k m t →
-  u 1977 ≡ k t → v 1977 ≡ k (suc t) → u 1047 ≡ m t → v 1047 ≡ m (suc t) → v 387 ≡ false →
+  u 1977 ≡ k t → v 1977 ≡ k (suc t) → u 1047 ≡ m t → v 1047 ≡ m (suc t) →
+  (u 1977 ≡ false → u 387 ≡ false) → v 387 ≡ false →
   state u ≡ s t → state v ≡ s (suc t)
-move u v k m s t first last mem hold next two a z ma mz safe start =
+move u v k m s t first last mem hold next two a z ma mz previous safe start =
   let cases : (v 1977 ≡ false) ⊎ (v 1977 ≡ true) = grind_qf in
   elim cases [
     inl off ↦
@@ -119,7 +120,7 @@ move u v k m s t first last mem hold next two a z ma mz safe start =
       let before : (u 1977 ≡ false) ⊎ (u 1977 ≡ true) = grind_qf in
       elim before [
         inl off ↦
-          rise u v (edge u v first last mem off on safe) ∙ ap turn start ∙
+          rise u v (edge u v first last mem off on (previous off) safe) ∙ ap turn start ∙
             sym (next ∙ grind_qf only (a,z,on,off))
       | inr up ↦
           let both = two (sym a ∙ up) (sym z ∙ on) in
@@ -144,20 +145,26 @@ Idle b a x z = (t : ℕ) → x < t → t ≤ z → b (a + t) 387 ≡ false
 walk : (b : Pads) (a : ℕ) (k m : ℕ → Bool) (s : ℕ → Pair) (x z : ℕ) → Circuit b →
   ((t : ℕ) → x ≤ t → t < z → Hold (b (a + t)) (b (a + suc t))) →
   ((t : ℕ) → x ≤ t → t < z → Step k s t × Twice k m t) →
-  Clock b a k m x z → Idle b a x z → state (b (a + x)) ≡ s x →
+  Clock b a k m x z → Idle b a x z →
+  (b (a + x) 1977 ≡ false → b (a + x) 387 ≡ false) → state (b (a + x)) ≡ s x →
   (d : ℕ) → x + d ≤ z → state (b (a + (x + d))) ≡ s (x + d)
-walk b a k m s x z net hold laws clk idle start zero le =
+walk b a k m s x z net hold laws clk idle first start zero le =
   let p : a + (x + 0) ≡ a + x = omega in let q : x ≡ x + 0 = omega in
   ap (λ j. state (b j)) p ∙ start ∙ ap s q
-walk b a k m s x z net hold laws clk idle start (suc d) le =
+walk b a k m s x z net hold laws clk idle first start (suc d) le =
   let t = x + d in
   let lo : x ≤ t = omega in let hi : t < z = omega only le in
   let g = clk t lo (omega only hi) in let h = clk (suc t) (omega only lo) hi in
   let l = laws t lo hi in
+  let previous : b (a + t) 1977 ≡ false → b (a + t) 387 ≡ false =
+    let split : (x ≡ t) ⊎ (x < t) = omega only lo in
+    elim split [
+      inl equal ↦ subst (λ j. b (a + j) 1977 ≡ false → b (a + j) 387 ≡ false) equal first
+    | inr late ↦ λ _. idle t late (omega only hi) ] in
   let r = move (b (a + t)) (b (a + suc t)) k m s t (net.1.2 (a + t)) (net.1.2 (a + suc t))
     (subst (Memory (b (a + t))) (ap b omega) (net.1.3 (a + t))) (hold t lo hi) l.0 l.1
-    g.0 h.0 g.1 h.1 (idle (suc t) (omega only lo) hi)
-    (walk b a k m s x z net hold laws clk idle start d (omega only le)) in
+    g.0 h.0 g.1 h.1 previous (idle (suc t) (omega only lo) hi)
+    (walk b a k m s x z net hold laws clk idle first start d (omega only le)) in
   let p : a + (x + suc d) ≡ a + suc t = omega in let q : suc t ≡ x + suc d = omega in
   ap (λ j. state (b j)) p ∙ r ∙ ap s q
 
@@ -168,12 +175,13 @@ Tones b a s x z = (t : ℕ) → x ≤ t → t ≤ z →
 tones : (b : Pads) (a : ℕ) (k m : ℕ → Bool) (s : ℕ → Pair) (x z : ℕ) → Circuit b →
   ((t : ℕ) → x ≤ t → t < z → Hold (b (a + t)) (b (a + suc t))) →
   ((t : ℕ) → x ≤ t → t < z → Step k s t × Twice k m t) →
-  Clock b a k m x z → Idle b a x z → state (b (a + x)) ≡ s x → Tones b a s x z
-tones b a k m s x z net hold laws clk idle start t lo hi =
+  Clock b a k m x z → Idle b a x z →
+  (b (a + x) 1977 ≡ false → b (a + x) 387 ≡ false) → state (b (a + x)) ≡ s x → Tones b a s x z
+tones b a k m s x z net hold laws clk idle first start t lo hi =
   let d = t - x in
   let p : a + t ≡ a + (x + d) = omega only lo in let q : x + d ≡ t = omega only lo in
   let e = ap (λ j. state (b j)) p ∙
-    walk b a k m s x z net hold laws clk idle start d (omega only (lo,hi)) ∙ ap s q in
+    walk b a k m s x z net hold laws clk idle first start d (omega only (lo,hi)) ∙ ap s q in
   (e,decoded (b (a + t)) (net.1.2 (a + t)) ∙ ap decode e)
 
 -- The reset latch is free once 245 is low and holds while RESBL is
@@ -367,7 +375,7 @@ carry b a net width line start =
   let first : state (b (a + 0)) ≡ phase 0 = ap (λ j. state (b j)) omega ∙ start.0.1 in
   let ph = tones b a signal never phase 0 456 net
     (λ t lo hi. λ p q. absurd (grind only (p,off t (omega only hi))))
-    (λ t lo hi. plain-step t) clk idle first in
+    (λ t lo hi. plain-step t) clk idle (λ _. (line 0 omega).2) first in
   let low : b (a + 0) 245 ≡ false = ap (λ q. q.0) first in
   let up = clear b a 0 456 net idle
     (free (b (a + 0)) (net.2.0 (a + 0)) low (line 0 omega).2) in
@@ -480,7 +488,7 @@ moved b a net width holds line start =
   let first : state (b (a + 0)) ≡ eight 0 = ap (λ j. state (b j)) omega ∙ start.0.1 in
   let ph = tones b a (both 100) (motion 100) eight 0 456 net
     (λ t lo hi. subst (Hold (b (a + t))) (ap b omega) (holds (a + t)))
-    (λ t lo hi. (eight-step t,twice 100 t fit)) clk idle first in
+    (λ t lo hi. (eight-step t,twice 100 t fit)) clk idle (λ _. (line 0 omega).5) first in
   let low : b (a + 0) 245 ≡ false = ap (λ q. q.0) first in
   let up = clear b a 0 456 net idle
     (free (b (a + 0)) (net.2.0 (a + 0)) low (line 0 omega).5) in
@@ -560,7 +568,8 @@ launch b a net width holds stopped line strobe after =
   let idle1 : Idle b a 205 456 = λ t lo hi. (line t hi).2 lo in
   let ph1 = tones b a signal never struck 205 456 net
     (λ t lo hi. λ p q. absurd (grind only (p,off t (omega only hi))))
-    (λ t lo hi. struck-step t lo) clk1 idle1 r.0 in
+    (λ t lo hi. struck-step t lo) clk1 idle1
+    (λ low. absurd (grind_qf only (low,(clk1 205 omega omega).0))) r.0 in
   let tone1 = λ (t : ℕ) (lo : 205 ≤ t) (hi : t ≤ 456). (ph1 t lo hi).1 in
   let stopped2 : b (a + 456) 137 ≡ true = (stay b a net beatline stopped 456 omega).0 in
   let clk2 = clocks 108 b (a + 456) fit net after stopped2 in
@@ -569,7 +578,7 @@ launch b a net width holds stopped line strobe after =
     ap (λ j. state (b j)) omega ∙ (ph1 456 omega omega).0 in
   let ph2 = tones b (a + 456) (both 108) (motion 108) nine 0 456 net
     (λ t lo hi. subst (Hold (b (a + 456 + t))) (ap b omega) (holds (a + 456 + t)))
-    (λ t lo hi. (nine-step t,twice 108 t fit)) clk2 idle2 first2 in
+    (λ t lo hi. (nine-step t,twice 108 t fit)) clk2 idle2 (λ _. (after 0 omega).5) first2 in
   let tone2 = λ (t : ℕ) (hi : t ≤ 456). (ph2 t omega hi).1 in
   let x206 : b (a + 206) 245 ≡ true = ap (λ q. q.0) (ph1 206 omega omega).0 in
   let l206 : b (a + 206) 1702 ≡ false =

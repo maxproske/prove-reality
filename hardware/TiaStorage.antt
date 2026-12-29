@@ -3,13 +3,13 @@
 -- the cross-coupled discharges, including the old sample's own DC law.
 from Prim.Native.Nat use zero
 from RattleGenerated.Prelude use ℕ, Bool, [], ◌∷◌, true, false, not,
-  eqb, ◌&&◌, ◌≡◌, ◌⊎◌, inl, inr, refl, ⊤, ◌-◌
+  eqb, leb, cond, ◌&&◌, ◌≡◌, ◌⊎◌, inl, inr, refl, ⊤, ◌-◌
 from std.Path use ap, sym, subst, ◌∙◌
 from Rattle.dragster.crate.proofs.Graphics use Wire
 from Rattle.dragster.crate.proofs.Processor use Pads
 from Rattle.dragster.crate.proofs.TiaNetwork use
   Cell, terminal, rail, pulled, driver, plate, loop, pair, Routes, charged,
-  device, apply, Chip
+  device, apply, Chip, interlock
 from Rattle.dragster.crate.proofs.TiaCircuit use DC
 from Rattle.dragster.crate.proofs.TiaTopology use verified, correct, topology
 from Rattle.dragster.crate.proofs.TiaLevels use
@@ -33,6 +33,28 @@ retain u v n (reciprocal m guard) =
 abbrev pub State : (ℕ → Role) → Pads → Type 0
 State role b = (t : ℕ) → DC (b t) ×
   ((n : ℕ) → retain (b (t - 1)) (b t) n (role n))
+
+-- Both orientations use exactly the same guard. Keep every old
+-- history, even if a pair had no high side before it was released.
+abbrev pub release : ℕ → Role → Role
+release n free = free
+release n (isolated g test) = isolated g test
+release n (returning k g) = returning k g
+release n (reciprocal m test) =
+  reciprocal m (cond (leb n m) (interlock n m test) (interlock m n test))
+
+weaken : (u v : Wire) (n : ℕ) (r : Role) →
+  retain u v n r → retain u v n (release n r)
+weaken u v n free h = h
+weaken u v n (isolated g test) h = h
+weaken u v n (returning k g) h = h
+weaken u v n (reciprocal m test) h = λ high ok quiet.
+  h high (grind_qf only ok) quiet
+
+pub relax : (role : ℕ → Role) (b : Pads) →
+  State role b → State (λ n. release n (role n)) b
+relax role b h t =
+  ((h t).0,λ n. weaken (b (t - 1)) (b t) n (role n) ((h t).1 n))
 
 abbrev index : Role → ℕ
 index free = 0

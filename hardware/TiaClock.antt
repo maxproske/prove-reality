@@ -4,10 +4,12 @@ from Prim.Native.Nat use suc
 from RattleGenerated.Prelude use
   ℕ, true, false, refl, not, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌&&◌, ◌||◌
 from std.Path use ap, subst, sym, ◌∙◌
-from Rattle.dragster.crate.proofs.Tia use Wire, high, HoldA, HoldB
+from Rattle.dragster.crate.proofs.Tia use Wire, high, HoldA, HoldB, cpu-low
 from Rattle.dragster.crate.proofs.Processor use Pads
 from Rattle.dragster.crate.proofs.TiaNetwork use Chip
-from Rattle.dragster.crate.proofs.GatedClock use Net, Low, Gate, Laws
+from Rattle.dragster.crate.proofs.GatedClock use Net, Low, Gate, Laws, Delay
+from Rattle.dragster.crate.proofs.ClockRun use Cable
+from Rattle.dragster.crate.proofs.ClockPad use phi2
 
 abbrev pub Oscillator : Pads → Type 0
 Oscillator b = (i : ℕ) → (b (1 + 2 * i) 2461 ≡ false) × (b (2 + 2 * i) 2461 ≡ true)
@@ -112,44 +114,123 @@ low b c t off =
        grind_qf only ((p 406).0.0 on,(p 1131).0));
   }
 
+-- CLK2 is the CPU clock output on the preceding board sample.
+pub link : (b p : Pads) → Cable b p → Delay b
+link b p c i = (c i).2 ∙ (phi2 (p i) (c i).0).0 ∙ (c i).1
+
+-- With both outgoing gates low, the held address is the whole
+-- RSYNC test. Each bit goes through its own transmission gate.
+abbrev Sync : Wire → Wire → Type 0
+Sync u v = (u 1817 ≡ false → u 1123 ≡ false →
+  v 1817 ≡ false → v 1123 ≡ false → v 826 ≡ u 826)
+
+held : (b : Pads) → Chip b → (t : ℕ) → Sync (b (t - 1)) (b t)
+held b c t a b0 d e =
+  let q = c (t - 1) in let p = c t in
+  let clk : b t 801 ≡ true = grind_qf only (d,(p 801).0) in
+  let x : b t 947 ≡ b (t - 1) 947 = grind_qf only
+    (d,clk,(p 1813).0,(p 1563).0,(q 1563).0,(p 947).0,(q 947).0) in
+  let y : b t 2304 ≡ b (t - 1) 2304 = grind_qf only
+    (d,clk,(p 2126).0,(p 437).0,(q 437).0,(p 2304).0,(q 2304).0) in
+  let z : b t 2659 ≡ b (t - 1) 2659 = grind_qf only
+    (d,clk,(p 449).0,(p 517).0,(q 517).0,(p 2659).0,(q 2659).0) in
+  let f : b t 2099 ≡ b (t - 1) 2099 = grind_qf only
+    (d,clk,(p 2509).0,(p 1405).0,(q 1405).0,(p 954).0,(q 954).0,(p 2099).0,(q 2099).0) in
+  let g : b t 1917 ≡ b (t - 1) 1917 = grind_qf only
+    (d,clk,(p 2559).0,(p 97).0,(q 97).0,(p 2470).0,(q 2470).0,(p 1917).0,(q 1917).0) in
+  let h : b t 465 ≡ b (t - 1) 465 = grind_qf only
+    (d,clk,(p 883).0,(p 318).0,(q 318).0,(p 465).0,(q 465).0) in
+  let i : b t 2454 ≡ b (t - 1) 2454 = grind_qf only
+    (d,clk,(p 349).0,(p 2045).0,(q 2045).0,(p 2454).0,(q 2454).0) in
+  grind_qf only (a,b0,d,e,x,y,z,f,g,h,i,(p 826).0,(q 826).0)
+
+-- RSYNC cannot disappear on the following high sample. If it was
+-- active, PH0 was low. CLK2 and PH0 therefore stay low there.
+unchanged : (u h : Wire) → Low u → Net h → Sync u h →
+  (u 826 ≡ true → h 1817 ≡ u 1123) → h 1151 ≡ u 1151 → h 826 ≡ false → u 826 ≡ false
+unchanged u h old next sync cable master idle =
+  let e = cpu-low u old.net.cpu old.pin in
+  let p = next.cpu in
+  let on : u 826 ≡ true → (u 1817 ≡ false) × (u 1123 ≡ false) =
+    λ active. grind_qf only (active,old.net.rs) in
+  let keep : u 1123 ≡ false → h 1123 ≡ false =
+    λ off. grind_qf only (off,e.4,e.2,master,p.18,p.20,p.22,p.23) in
+  grind_qf only (sync,cable,idle,on,keep)
+
+-- An asynchronous CPU reset that drops at the low sample must
+-- coincide with a new RSYNC. In that case the previous CLK2 was
+-- high, preventing the two slave latch pairs from both being low.
+abbrev Stable : Wire → Wire → Type 0
+Stable h v = v 1849 ≡ false → (h 846 || h 1465) ≡ true × (h 1968 || h 1288) ≡ true
+
+safe : (u h v : Wire) → Low u → Net h → Low v → Sync h v →
+  (v 826 ≡ true → (h 1817 ≡ u 1123) × (v 1817 ≡ h 1123)) →
+  h 1151 ≡ u 1151 → h 174 ≡ u 174 → h 2461 ≡ true →
+  (v 826 ≡ false → (v 56 ≡ h 56) × (v 398 ≡ h 398) × (v 56 ≡ true → v 58 ≡ h 58)) →
+  (v 693 ≡ true → h 1899 ≡ v 1899) → Stable h v
+safe u h v old high low sync delay master start pin same decode quiet =
+  let p = high.cpu in let q = low.net.cpu in
+  let e = cpu-low u old.net.cpu old.pin in
+  let gate : h 1849 ≡ true → h 693 ≡ true = λ on. grind_qf only (on,p.2,p.3) in
+  let idle : h 1849 ≡ true → h 826 ≡ false =
+    λ on. grind_qf only (gate on,high.div.17,high.div.3,high.div.4,high.div.7) in
+  let off : h 1849 ≡ true → v 826 ≡ true = λ on.
+    let enable : v 826 ≡ false → v 693 ≡ true =
+      λ no. grind_qf only (gate on,high.div.17,(same no).0,(same no).1,low.net.div.17) in
+    grind_qf only (on,p.2,p.3,high.mask,enable,decode,low.net.mask,q.2,q.3,quiet) in
+  let pattern : h 1849 ≡ true → (h 1817 ≡ true) × (h 1123 ≡ false) =
+    λ on. grind_qf only (idle on,off on,sync,low.net.rs,(delay (off on)).1) in
+  let loaded : h 1849 ≡ true → (h 174 ≡ false) × (h 1151 ≡ false) =
+    λ on. grind_qf only (pattern on,(delay (off on)).0,e.0,e.2,e.4,start,master,p.18,p.20,p.22,p.23,
+      p.0,p.1,pin,p.10,p.11,p.3,p.2) in
+  (grind_qf only (loaded,p.10,p.11,p.4,p.5),grind_qf only (loaded,p.12,p.13,p.14,p.15))
+
 -- On the high sample the first CPU latch bank is isolated. RSYNC
 -- can still discharge the horizontal input bank and set node 58.
 abbrev Rise : Wire → Wire → Type 0
 Rise u h =
   ((h 174 ≡ u 174) × (h 109 ≡ u 109) × (h 1151 ≡ u 1151) × (h 1367 ≡ u 1367)) ×
-  (h 826 ≡ false → (h 615 ≡ u 615) × (h 487 ≡ u 487) × (h 56 ≡ true → h 58 ≡ u 58))
+  (h 826 ≡ false → (h 615 ≡ u 615) × (u 826 ≡ false → h 487 ≡ u 487) × (h 56 ≡ true → h 58 ≡ u 58))
 
 rise : (b : Pads) → Chip b → (t : ℕ) → b t 2461 ≡ true → Rise (b (t - 1)) (b t)
 rise b c t hi =
-  let h = b t in let p = c t in
+  let h = b t in let p = c t in let q = c (t - 1) in
   let on : h 1132 ≡ true = grind_qf only ((p 1942).0,(p 1132).0,hi) in
-  ((grind_qf only ((p 174).0,(p 798).0,(p 1654).0,on),
-    grind_qf only ((p 109).0,(p 798).0,(p 1654).0,on),
-    grind_qf only ((p 1151).0,(p 2557).0,(p 381).0,on),
-    grind_qf only ((p 1367).0,(p 2557).0,(p 381).0,on)),
+  let left : (b (t - 1) 109 || b (t - 1) 174) ≡ true =
+    grind_qf only ((q 109).0,(q 174).0,(q 798).0,(q 1654).0,(q 1671).0,(q 1997).0) in
+  let right : (b (t - 1) 1151 || b (t - 1) 1367) ≡ true =
+    grind_qf only ((q 1151).0,(q 1367).0,(q 2557).0,(q 381).0,(q 846).0) in
+  ((grind_qf only ((p 174).0,(p 798).0,(p 1654).0,on,left),
+    grind_qf only ((p 109).0,(p 798).0,(p 1654).0,on,left),
+    grind_qf only ((p 1151).0,(p 2557).0,(p 381).0,on,right),
+    grind_qf only ((p 1367).0,(p 2557).0,(p 381).0,on,right)),
    λ idle.
-    (grind_qf only ((p 615).0,(p 1642).0,(p 512).0,on,idle),
-     grind_qf only ((p 487).0,(p 2012).0,(p 2614).0,on,idle),
-     λ high. grind_qf only ((p 58).0,(p 674).0,high,idle)))
+    (grind_qf only ((p 615).0,(p 1642).0,(p 512).0,on,idle,
+       (q 615).0,(q 597).0,(q 1642).0,(q 512).0,(q 398).0,(q 567).0),
+     λ before. grind_qf only ((p 487).0,(p 2012).0,(p 2614).0,on,idle,before,
+       (q 487).0,(q 575).0,(q 2012).0,(q 2614).0,(q 56).0),
+     λ high. grind_qf only ((p 58).0,(p 674).0,high,idle,
+       (q 58).0,(q 2629).0,(q 674).0,(q 56).0,(q 1043).0,(q 615).0)))
 
 -- On the low sample the slave bank retains unless its asynchronous
 -- discharge conducts. The PH0 and horizontal banks have distinct gates.
 abbrev Fall : Wire → Wire → Type 0
 Fall h v =
-  (v 1849 ≡ false → (v 846 ≡ h 846) × (v 1968 ≡ h 1968)) ×
+  (Stable h v → v 1849 ≡ false → (v 846 ≡ h 846) × (v 1968 ≡ h 1968)) ×
   (v 826 ≡ false → (v 56 ≡ h 56) × (v 398 ≡ h 398) × (v 56 ≡ true → v 58 ≡ h 58))
 
 fall : (b : Pads) → Chip b → (t : ℕ) → b t 2461 ≡ false → Fall (b (t - 1)) (b t)
 fall b c t lo =
-  let v = b t in let p = c t in
+  let v = b t in let p = c t in let q = c (t - 1) in
   let off : v 1132 ≡ false = grind_qf only ((p 1942).0,(p 1132).0,lo) in
-  (λ quiet.
-    (grind_qf only ((p 846).0,off,quiet),
-     grind_qf only ((p 1968).0,off,quiet)),
+  (λ ok quiet.
+    (grind_qf only ((p 846).0,off,quiet,(ok quiet).0),
+     grind_qf only ((p 1968).0,off,quiet,(ok quiet).1)),
    λ idle.
-    (grind_qf only ((p 56).0,off,idle),
-     grind_qf only ((p 398).0,off,idle),
-     λ high. grind_qf only ((p 58).0,(p 674).0,high,idle)))
+    (grind_qf only ((p 56).0,off,idle,(q 56).0,(q 1043).0,(q 615).0),
+     grind_qf only ((p 398).0,off,idle,(q 398).0,(q 567).0,(q 487).0),
+     λ high. grind_qf only ((p 58).0,(p 674).0,high,idle,
+       (q 58).0,(q 2629).0,(q 674).0,(q 56).0,(q 1043).0,(q 615).0)))
 
 retain-a : (b : Pads) → Chip b → (t : ℕ) → b t 2057 ≡ false → HoldA (b (t - 1)) (b t)
 retain-a b c t off =
@@ -189,10 +270,12 @@ selection b c t =
   (grind_qf only (x,y,(p 2057).0.0),grind_qf only (p 693).0.0,
    λ reset. grind_qf only (reset,(p 1043).0.0,(p 567).0.0,(p 2057).0.0))
 
--- Transport the two one-sample holds across the intervening high.
--- Both selection signals stay fixed if the final low has no RSYNC.
-pub laws : (b : Pads) → Chip b → Oscillator b → Laws b
-laws b c clock i =
+-- Without either low sample in RSYNC the divider argument is local.
+-- For the asynchronous cases use the board return on these two edges.
+pub step : (b : Pads) → Chip b → Oscillator b → (i : ℕ) →
+  let u = b (1 + 2 * i) in let h = b (2 + 2 * i) in let v = b (3 + 2 * i) in
+  ((u 826 || v 826) ≡ true → (h 124 ≡ u 1123) × (v 124 ≡ h 1123)) → Gate u h v
+step b c clock i wire =
   let j = 1 + 2 * i in let k = 2 + 2 * i in let l = 3 + 2 * i in
   let u = b j in let h = b k in let v = b l in
   let before = (clock i).0 in let top = (clock i).1 in
@@ -204,15 +287,26 @@ laws b c clock i =
   let a = selection b c k in let d = selection b c l in
   let final-a : v 2057 ≡ false → HoldA h v = λ off.
     subst (λ w. HoldA w v) middle (retain-a b c l off) in
+  let sync : Sync u h = subst (λ w. Sync w h) previous (held b c k) in
+  let next : Sync h v = subst (λ w. Sync w v) middle (held b c l) in
+  let delay : (u 826 || v 826) ≡ true → (h 1817 ≡ u 1123) × (v 1817 ≡ h 1123) =
+    λ active. (grind_qf only ((c k 1817).0,(c k 2648).0,(wire active).0),
+      grind_qf only ((c l 1817).0,(c l 2648).0,(wire active).1)) in
+  let decode : v 693 ≡ true → h 1899 ≡ v 1899 =
+    λ on. sym (final-a (grind_qf only (on,d.0,d.1))).6 in
+  let signal = low b c j before in let high = net b c k in let last = low b c l after in
+  let old = unchanged u h signal high sync (λ on. (delay (grind_qf only on)).0) r.0.2 in
+  let ready = safe u h v signal high last next (λ on. delay (grind_qf only on))
+    r.0.2 r.0.0 top f.1 decode in
   record {
-    before = low b c j before;
-    top = net b c k;
-    after = low b c l after;
+    before = signal;
+    top = high;
+    after = last;
     pin = top;
     clock = (grind_qf only (c k 2648).0,grind_qf only (c k 1817).0);
     masters = r.0;
-    slaves = f.0;
-    rise = r.1;
+    slaves = f.0 ready;
+    rise = λ idle. ((r.1 idle).0,(r.1 idle).1 (old idle),(r.1 idle).2);
     fall = f.1;
     a = λ off.
       let idle : v 826 ≡ false = grind_qf only (off,d.2) in
@@ -229,5 +323,29 @@ laws b c clock i =
       let new : HoldB h v = subst (λ w. HoldB w v) middle (retain-b b c l off) in
       (new.0 ∙ old.0,new.1 ∙ old.1,new.2 ∙ old.2,new.3 ∙ old.3,
        new.4 ∙ old.4,new.5 ∙ old.5,new.6 ∙ old.6);
-    decode = λ on. sym (final-a (grind_qf only (on,d.0,d.1))).6;
+    decode = decode;
   }
+
+pub laws : (b : Pads) → Chip b → Oscillator b → Delay b → Laws b
+laws b c clock wire i = step b c clock i (λ _.
+  (ap (λ t. b t 124) omega ∙ wire (1 + 2 * i),
+   ap (λ t. b t 124) omega ∙ wire (2 + 2 * i)))
+
+-- A low 56 after a quiet fall rules out RSYNC at both prior samples.
+-- This uses only the 615 arm, whose two plates never discharge together.
+pub prior : (b : Pads) → Chip b → Oscillator b → (i : ℕ) →
+  let u = b (1 + 2 * i) in let h = b (2 + 2 * i) in let v = b (3 + 2 * i) in
+  v 826 ≡ false → v 56 ≡ false → (u 826 ≡ false) × (h 826 ≡ false)
+prior b c clock i quiet bit =
+  let j = 1 + 2 * i in let k = 2 + 2 * i in let l = 3 + 2 * i in
+  let u = b j in let h = b k in let v = b l in
+  let after : v 2461 ≡ false = ap (λ t. b t 2461) omega ∙ (clock (suc i)).0 in
+  let f : Fall h v = subst (λ w. Fall w v) (ap b omega) (fall b c l after) in
+  let r : Rise u h = subst (λ w. Rise w h) (ap b omega) (rise b c k (clock i).1) in
+  let lo = sym (f.1 quiet).0 ∙ bit in
+  let p = c k in
+  let on : h 1132 ≡ true = grind_qf only ((p 1942).0,(p 1132).0,(clock i).1) in
+  let mid : h 826 ≡ false = grind_qf only (lo,(p 56).0,(p 1043).0,(p 615).0) in
+  let before : h 615 ≡ true =
+    grind_qf only (lo,on,mid,(p 56).0,(p 1043).0,(p 597).0,(p 512).0) in
+  (grind_qf only (before,(r.1 mid).0,(c j 615).0),mid)

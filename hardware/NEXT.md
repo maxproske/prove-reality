@@ -1,95 +1,56 @@
 # Next steps
 
-Written 2026-12-28, when work stopped. The [ledger](LEDGER.md) has the
-evidence behind each claim here.
+The [ledger](LEDGER.md) counts open physical arguments in
+`Broadcast.cold-television`. The trigger counterexample is now a
+checked regression in [TiaTrigger](TiaTrigger.antt).
 
-## Where it stands
+## 1. Construct the TIA
 
-`Broadcast.cold-television` still takes **two physical arguments**, down
-from 41. They are `CpuChip` (how the 6507 settles and holds charge) and
-`TiaChip` (how the TIA does). The clock, reset, wiring, memory and
-receiver are constructed in the proof. Whether those five constructions
-match a real console is a separate open question that the count of two
-does not include.
+Recompute the die from its external contacts and free initial charges.
+For a pair released while both sides were low, use one bit for the
+two complementary levels. Check both directions of the compilation
+against the physical contacts. Solve horizontal sync and audio feedback
+and prove existence on arbitrary inputs. Prove that every previously
+admitted pair of complete chip histories survives, including the start
+of reset and simultaneous audio phases. This can remove one argument.
 
-The original goal of zero premises is not met.
+## 2. Construct the CPU
 
-## 1. Fix the TIA rule first
+The static dependency order computes 1,498 of 1,694 active terminals,
+leaving 155 feedback nodes and 41 interface or capture sites. The
+experiment is on `cold-experiments`. Split by the external clock and
+check each proposed order against all conducting paths. Account for
+charge sharing and gated feedback, the two reset release orders,
+the input sampling aperture and arbitrary read stalls. A partial
+solver alone leaves a CPU argument.
 
-The current TIA rule is too strong. An unmerged proof,
-`TiaTrigger.no-history`, gives a sequence of external pad levels for
-which **no TIA history satisfies the rule**. The sequence is two VBLANK
-writes six samples apart, D6 low then high, with the I4 trigger pad (436)
-rising on the falling clock edge of the second write. Both inputs to the
-trigger latch (152 and 1677) let go in the same sample, and the rule then
-asks for a state that cannot exist.
+Start by testing for impossible feedback states. For the carry network
+some combinations of operation selectors and operands have no stable
+solution. Determine which combinations are actually reachable from the
+preceding transistors. A static contradiction in an isolated block
+does not establish a counterexample on a console.
 
-* In simulation the order of the two signals decides between two stable
-  outcomes. The rule rejects both.
-* The recorded race never does this. It has 1,017 VBLANK writes and none
-  set D6.
-* `single` needs just one D6 write when the earlier D6 latch is low, so
-  this is not confined to the two-write example.
-* Whether the cartridge can ever write D6 high is **not proved**. Until
-  it is, a real history could be excluded by the premise.
+## 3. Test physical correspondence independently
 
-There are two ways out. Either prove from the program that every VBLANK
-write has D6 low, or weaken the rule to allow both outcomes when both
-inputs release together. The second is better because it doesn't lean on
-the cartridge. The attempt at it is unfinished. The last native run had 8
-modules with errors and 36 rejected declarations, mostly in `RegisterNet`,
-which leaned on the old retention clause.
-
-## 2. Finish and accept the CPU solver
-
-Ten new modules compute the CPU from its switches instead of assuming the
-whole chip law. They evaluate 1,498 of the 1,694 nodes with active
-channels in a checked dependency order. That leaves 155 feedback nodes
-and 41 board or capture nodes. `CpuResidual.represent` shows that every
-previously allowed history is kept, and `CpuMounted` shows the board
-contacts are unchanged.
-
-This passed the native checker with no rejected declarations. It has had
-**no negative controls, no stock build and no `screen` run**. `CpuChip`
-becomes a smaller `Feedback` argument, so the count stays at two.
-
-## 3. Replace the bus priority rule with charge sharing
-
-`ChargeRule` and `ChargeBounds` derive the ALU-input rule from a
-two-to-one comparison of contact counts, polygon counts or drawn area. It
-passed the native checker, and it made no wrong prediction on the recorded
-history. None of those weights is a measured capacitance, so this swaps
-one physical assumption for a more checkable one. It needs controls and a
-stock run.
-
-## 4. Construct the TIA the same way
-
-A patch solves the TIA in dependency order, and a second one handles the
-six pads the TIA can drive. Both passed the native checker on an older
-base. Do step 1 first, because they build on the defective rule.
-
-## 5. Still open for both chips
-
-* Static levels plus the keeper rules allow two different discharges for
-  the same external inputs. Something physical has to pick, either a
-  charge comparison or an order for the pass gate closing and precharge.
-* A RDY change between the external strobe and an internal gate closing
-  breaks the keeper at node 865 when the CPU is simulated alone. Nobody
-  has shown whether a connected TIA can cause it.
-* The netlists, the sampling model and the pin identities are trusted.
+Check the input gate at node 865 against the actual WSYNC and RDY
+timing. Test ALU input charge sharing against both discharge orders.
+The contact count, polygon count and drawn area experiments do not
+measure capacitance. Keep the physical questions about the two dies,
+clock, wiring, reset, memory and receiver explicit even when an argument
+has disappeared from the theorem.
 
 ## Where things are
 
 | What | Where |
 | --- | --- |
 | Accepted proof | `hardware-checks` and `cold-verified-28` |
-| One history satisfying both premises together | `cold-witness-28`, in `witness/` |
-| Steps 1 to 4, unaccepted | `cold-experiments`, in `experiments/` |
+| One joint history at the previous revision | `cold-witness-28`, in `witness/` |
+| Earlier experiments, unaccepted | `cold-experiments`, in `experiments/` |
 | Recording used by the witness (1.35 GB, not in Git) | `~/dev/rattle-dragster-checkpoints/2026-12-28-film` |
 | Pinned netlists | `~/dev/rattle-dragster-checkpoints/2026-12-27-handoff/netlists` |
 
 The witness shows the two premises can hold together on one run. It says
-nothing about whether they hold on every run, which is why step 1 matters.
+nothing about whether every real run satisfies those equations.
 
 ## Accepting a change
 

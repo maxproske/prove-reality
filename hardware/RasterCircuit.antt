@@ -360,9 +360,15 @@ all-times t claim = claim
 abbrev supplied : ℕ → Type 0 → Type 0
 supplied i law = ⊤
 
--- 1044/498 is the request latch. With neither set nor clear active
--- its cross-coupled gates must keep the old fixed point. At 1391
--- the pad pin is supplied by Located, independently of these laws.
+-- A pair with set and clear both high has two low plates. The
+-- two-step update only follows if these inputs do not both let go.
+abbrev pub unopposed : ℕ → ℕ → Wire → Wire → Bool
+unopposed set clear a v = not (a set && a clear) || v set || v clear
+
+abbrev RequestLatch : Wire → Wire → Type 0
+RequestLatch a v = unopposed 984 2106 a v ≡ true → Loop a v 1044 node1044 498 node498
+
+-- At 1391 the pad pin is supplied by Located, independently of these laws.
 abbrev RequestWiresAt : (ℕ → Type 0 → Type 0) → Setup → Type 0
 RequestWiresAt guard s =
   guard 1391 (MotionPorts (scan s 3 23)) ×
@@ -370,8 +376,8 @@ RequestWiresAt guard s =
   ((t : ℕ) → 4 ≤ t → t ≤ stop s →
     let a = s.beam (t - 1) in let v = s.beam t in
     Request v × SampleMove v × StartMove v ×
-    Loop a v 1044 node1044 498 node498 ×
-    guard t (v 984 ≡ true → (1391 ≤ t) × (t < 1408)))
+    RequestLatch a v ×
+    guard t (v 984 ≡ true → (1391 ≤ t) × (t ≤ 1393)))
 
 abbrev RequestWires : Setup → Type 0
 RequestWires = RequestWiresAt all-times
@@ -391,7 +397,7 @@ tail-wire beam first i = beam (6 * first - 16 + i)
 abbrev TailWith : (ℕ → Type 0 → Type 0) → (ℕ → Wire) → Type 0
 TailWith guard w = (i : ℕ) → 1 ≤ i → i ≤ 19 →
   let a = w (i - 1) in let v = w i in
-  guard i (v 984 ≡ false) × Loop a v 1044 node1044 498 node498 × SampleMove v × StartMove v ×
+  guard i (v 984 ≡ false) × RequestLatch a v × SampleMove v × StartMove v ×
   (v 1738 ≡ cond (v 2057) (v 1044) (a 1738)) ×
   (v 2106 ≡ cond (v 2057) (v 420) (a 2106)) ×
   (v 2324 ≡ cond (v 693) (v 1557) (a 2324))
@@ -402,7 +408,7 @@ Tail = TailWith all-times
 abbrev ClearStep : Wire → Wire → ℕ → Type 0
 ClearStep a v i =
   let phi = eqb (i % 8 / 2) 0 in let psi = eqb (i % 8 / 2) 2 in
-  (v 1044 ≡ (a 1044 && not (v 2106))) ×
+  (1 < i → v 1044 ≡ (a 1044 && not (v 2106))) ×
   (v 1738 ≡ cond phi (v 1044) (a 1738)) ×
   (v 2324 ≡ cond psi (not (v 1738)) (a 2324)) ×
   (v 2106 ≡ cond phi (not (v 2324)) (a 2106))
@@ -413,7 +419,8 @@ clear-step w h i lo hi phase =
   let r = h i lo hi in let v = w i in
   let phi : v 2057 ≡ eqb (i % 8 / 2) 0 = grind only phase.2 in
   let psi : v 693 ≡ eqb (i % 8 / 2) 2 = grind only phase.3 in
-  (grind_qf only (r.0,r.1),grind_qf only (phi,r.4),
+  (λ later. grind_qf only (r.0,r.1 (grind_qf only (h (i - 1) (omega only later) (omega only hi)).0)),
+   grind_qf only (phi,r.4),
    grind_qf only (psi,reduceSampleMove v r.2,r.6),grind_qf only (phi,reduceStartMove v r.3,r.5))
 
 -- The last half of phi captures the request. The next psi
@@ -426,10 +433,10 @@ clear-cycle w init step =
   let d = step 3 omega omega in let e = step 4 omega omega in let f = step 5 omega omega in
   let g = step 6 omega omega in let h = step 7 omega omega in let i = step 8 omega omega in
   let earlier : w 8 1044 ≡ true → w 0 1044 ≡ true =
-    grind_qf only (b.0,c.0,d.0,e.0,f.0,g.0,h.0,i.0) in
+    grind_qf only (b.0 omega,c.0 omega,d.0 omega,e.0 omega,f.0 omega,g.0 omega,h.0 omega,i.0 omega) in
   let done : w 8 2106 ≡ w 0 1738 =
     grind_qf only (b.1,c.1,d.1,e.1,e.2,f.2,g.2,h.2,i.2,i.3) in
-  let low : w 8 1044 ≡ false = grind_qf only (earlier,done,init,i.0) in
+  let low : w 8 1044 ≡ false = grind_qf only (earlier,done,init,i.0 omega) in
   (low,grind_qf only (i.1,low),done)
 
 clear-shift : (w : ℕ → Wire) →
@@ -443,7 +450,7 @@ clear-shift w h base phase small =
     let g = h (base + i) (omega only lo) (omega only (small,hi)) in
     let e : base + i - 1 ≡ base + (i - 1) = omega only lo in
     let same : (base + i) % 8 ≡ (i + 1) % 8 = omega only phase in
-    (grind only (g.0,e),grind only (g.1,e,same),grind only (g.2,e,same),grind only (g.3,e,same)))
+    (λ _. grind only (g.0 (omega only (phase,lo)),e),grind only (g.1,e,same),grind only (g.2,e,same),grind only (g.3,e,same)))
 
 cleared-request : (w : ℕ → Wire) →
   ((i : ℕ) → 1 ≤ i → i ≤ 19 → ClearStep (w (i - 1)) (w i) i) →
@@ -451,7 +458,7 @@ cleared-request : (w : ℕ → Wire) →
 cleared-request w g =
   let a = clear-shift w g 1 refl omega in let b = clear-shift w g 9 refl omega in
   let c = g 18 omega omega in let d = g 19 omega omega in
-  let off : ClearRequest (w 19) = (grind_qf only (b.0,c.0,d.0),
+  let off : ClearRequest (w 19) = (grind_qf only (b.0,c.0 omega,d.0 omega),
     grind_qf only (a.1,b.2,c.3,d.3),grind_qf only (b.1,c.1,d.1)) in
   let z = g 17 omega omega in
   (off,grind_qf only (a.1,b.2,z.3,c.2,d.2))
@@ -482,14 +489,15 @@ RequestState v t =
 request-step : (a v : Wire) (t : ℕ) → 4 ≤ t → Phase v (t - 4) →
   RequestState a (t - 1) →
   Request v → SampleMove v → StartMove v →
-  Loop a v 1044 node1044 498 node498 →
-  (v 984 ≡ true → (1391 ≤ t) × (t < 1408)) →
+  RequestLatch a v →
+  (1394 < t → a 984 ≡ false) →
+  (v 984 ≡ true → (1391 ≤ t) × (t ≤ 1393)) →
   (t ≡ 1391 → v 984 ≡ true) →
   (v 1738 ≡ cond (v 2057) (v 1044) (a 1738)) →
   (v 2106 ≡ cond (v 2057) (v 420) (a 2106)) →
   (v 2324 ≡ cond (v 693) (v 1557) (a 2324)) →
   RequestState v t
-request-step a v t lo ph prev r u w keep quiet hit l m n =
+request-step a v t lo ph prev r u w keep recent quiet hit l m n =
   let sample = reduceSampleMove v u in
   let start = reduceStartMove v w in
   let alt : v 693 ≡ true → v 2057 ≡ false = grind only (ph.2,ph.3) in
@@ -499,7 +507,7 @@ request-step a v t lo ph prev r u w keep quiet hit l m n =
     grind only (lo,flip,prev.2,prev.3,ph.3) in
   let clear : v 2106 ≡ between 1400 1408 t = grind only (lo,start,m,out,ph.2,prev.1) in
   let set : v 1044 ≡ (not (v 2106) && (v 984 || a 1044)) =
-    grind_qf only (keep,r.0,r.1) in
+    grind_qf only (keep (grind only (recent,prev.1)),r.0,r.1) in
   let q : v 1044 ≡ between 1391 1400 t = grind only (set,clear,quiet,hit,prev.0,lo) in
   (q,clear,grind only (lo,q,l,ph.2,prev.2),λ _. out)
 
@@ -524,7 +532,9 @@ request s clk pins h (suc k) lo hi =
       let eq : k ≡ t - 1 = omega in
       request-step (s.beam (t - 1)) (s.beam t) t l (clk t l)
         (subst (λ i. RequestState (s.beam i) i) eq prev)
-        f.0 f.1 f.2 f.3 f.4 hit (h.0.1 t l hi) (h.0.2 t l hi) (h.0.3 t l hi) ]
+        f.0 f.1 f.2 f.3
+        (λ late. grind only (late,(h.0.4 (t - 1) (omega only late) (omega only hi)).4))
+        f.4 hit (h.0.1 t l hi) (h.0.2 t l hi) (h.0.3 t l hi) ]
 
 pub pulse : (s : Setup) → Clock s → Located s → RequestPath s →
   (t : ℕ) → 4 ≤ t → t ≤ stop s → s.beam t 420 ≡ between 1396 1404 t
@@ -536,7 +546,7 @@ pulse s clk pins h t lo hi =
 -- One request-latch circuit per adjacent pair of half-clocks, with
 -- no assumptions on its data, command timing or initial charge.
 abbrev pub RequestCell : Wire → Wire → Type 0
-RequestCell a v = Request v × SampleMove v × StartMove v × Loop a v 1044 node1044 498 node498 ×
+RequestCell a v = Request v × SampleMove v × StartMove v × RequestLatch a v ×
   (v 1738 ≡ cond (v 2057) (v 1044) (a 1738)) ×
   (v 2106 ≡ cond (v 2057) (v 420) (a 2106)) ×
   (v 2324 ≡ cond (v 693) (v 1557) (a 2324))
@@ -577,7 +587,9 @@ request-window s end size clk net active start t lo hi =
           let prev = go seed i l (omega only high) in let eq : i ≡ k - 1 = omega in
           request-step (s.beam (k - 1)) (s.beam k) k (omega only l) (clk k (omega only l))
             (subst (λ j. RequestState (s.beam j) j) eq prev)
-            r.0 r.1 r.2 r.3 (λ hit.
+            r.0 r.1 r.2 r.3
+            (λ late. grind only (late,active (k - 1) (omega only late) (omega only high)))
+            (λ hit.
               let on = active k (omega only l) high hit in (on.0,omega only on.1))
             (λ e. ap (λ j. s.beam j 984) e ∙ start) r.4 r.5 r.6 ]
 
@@ -592,15 +604,16 @@ RequestStateLate late v t =
 request-step-late : (late : Bool) → (a v : Wire) → (t : ℕ) → 4 ≤ t → Phase v (t - 4) →
   RequestStateLate late a (t - 1) →
   Request v → SampleMove v → StartMove v →
-  Loop a v 1044 node1044 498 node498 →
-  (v 984 ≡ true → (1391 ≤ t) × (t < 1408)) →
+  RequestLatch a v →
+  (1394 < t → a 984 ≡ false) →
+  (v 984 ≡ true → (1391 ≤ t) × (t ≤ 1393)) →
   (v 984 ≡ true → late ≡ true) →
   (t ≡ 1391 → v 984 ≡ late) →
   (v 1738 ≡ cond (v 2057) (v 1044) (a 1738)) →
   (v 2106 ≡ cond (v 2057) (v 420) (a 2106)) →
   (v 2324 ≡ cond (v 693) (v 1557) (a 2324)) →
   RequestStateLate late v t
-request-step-late late a v t lo ph prev r u w keep quiet when-true hit l m n =
+request-step-late late a v t lo ph prev r u w keep recent quiet when-true hit l m n =
   let sample = reduceSampleMove v u in
   let start = reduceStartMove v w in
   let alt : v 693 ≡ true → v 2057 ≡ false = grind only (ph.2,ph.3) in
@@ -610,7 +623,7 @@ request-step-late late a v t lo ph prev r u w keep quiet when-true hit l m n =
     grind only (lo,flip,prev.2,prev.3,ph.3) in
   let clear : v 2106 ≡ late && between 1400 1408 t = grind only (lo,start,m,out,ph.2,prev.1) in
   let set : v 1044 ≡ (not (v 2106) && (v 984 || a 1044)) =
-    grind_qf only (keep,r.0,r.1) in
+    grind_qf only (keep (grind only (recent,prev.1)),r.0,r.1) in
   let q : v 1044 ≡ late && between 1391 1400 t = grind only (set,clear,quiet,when-true,hit,prev.0,lo) in
   (q,clear,grind only (lo,q,l,ph.2,prev.2),λ _. out)
 
@@ -651,7 +664,9 @@ request-window-late s late end size clk net active start t lo hi =
           let prev = go seed i l (omega only high) in let eq : i ≡ k - 1 = omega in
           request-step-late late (s.beam (k - 1)) (s.beam k) k (omega only l) (clk k (omega only l))
             (subst (λ j. RequestStateLate late (s.beam j) j) eq prev)
-            r.0 r.1 r.2 r.3 (λ hit.
+            r.0 r.1 r.2 r.3
+            (λ late. grind only (late,active (k - 1) (omega only late) (omega only high)))
+            (λ hit.
               let on = active k (omega only l) high hit in (on.0,omega only on.1))
             (λ hit. (active k (omega only l) high hit).2)
             (λ e. ap (λ j. s.beam j 984) e ∙ start) r.4 r.5 r.6 ]
@@ -696,7 +711,9 @@ BlankingWith plate guard wire s =
   Always s NormalGate × Always s Normal ×
   ((t : ℕ) → 4 ≤ t → t ≤ stop s →
     let v = s.beam t in
-    guard t (TerminalBuffer v) × Loop (s.beam (t - 1)) v 1412 node1412 1205 node1205)
+    guard t (TerminalBuffer v) ×
+    (unopposed 420 232 (s.beam (t - 1)) v ≡ true →
+      Loop (s.beam (t - 1)) v 1412 node1412 1205 node1205))
 
 abbrev pub BlankInputs : Setup → Type 0
 BlankInputs = BlankingWith HighPlate supplied Leaf
@@ -848,13 +865,27 @@ late-retained s tr clk h y i late bound ok pulse off =
             grind only (pulse i t (omega only ok) (omega only (low,old))
               (omega only (low,old)),pulse i (t - 1) (omega only ok)
               (omega only (low,old)) (omega only (low,old))) in
-          grind_qf only (c.1,c.2,d.1,d.2,d232,d420,g.1)
+          grind_qf only (c.1,c.2,d.1,d.2,d232,d420,g.1 (grind_qf only d420))
       | inr new ↦
           let reset = (blank-flat s clk h t b l r omega hi (omega only (new,high))).0 ∙ no in
           let quiet : s.beam t 420 ≡ false =
             grind only (pulse (suc i) t ok (omega only (new,high))
               (omega only (new,high)),pulse (suc i) b ok omega omega,off) in
-          grind_qf only (g.1,reset,quiet) ] in
+          let old : unopposed 420 232 (s.beam (t - 1)) (s.beam t) ≡ true =
+            let cases : (t ≡ slave y (suc i)) ⊎ (slave y (suc i) < t) = omega only new in
+            elim cases [
+              inl first ↦
+                let flat = (blank-flat s clk h (t - 1) a (omega only low)
+                  (omega only r) omega (omega only hi) (omega only first)).0 in
+                let bit = (decode w (tr y) i (omega only ok)
+                  (h.5 a omega (omega only hi) omega)).0 in
+                grind only (flat,bit,pulse i (t - 1) (omega only ok)
+                  (omega only first) (omega only first))
+            | inr later ↦
+                let clear = (blank-flat s clk h (t - 1) b (omega only low)
+                  (omega only r) omega hi (omega only (later,high))).0 ∙ no in
+                grind_qf only clear ] in
+          grind_qf only (g.1 old,reset,quiet) ] in
   retain Bool (λ t. s.beam t 1412) a b omega run
 
 pub blank-row : (s : Setup) → Scanning s → Clock s → Blanking s →
@@ -1682,7 +1713,8 @@ Wheel0At guard s =
     Divider0 v × Resp v × (v 185 ≡ sense v ((13,185,2229) ∷ []) 9999 185)) ×
   ((k : ℕ) → reset p0 < k → k < stop s →
     let a = s.beam (k - 1) in let v = s.beam k in
-    guard k (v 1307 ≡ false) × Feedback a v 69 node69 2523 node2523 × Loop a v 373 node373 750 node750 ×
+    guard k (v 1307 ≡ false) × Feedback a v 69 node69 2523 node2523 ×
+    (a 1307 ≡ false → Loop a v 373 node373 750 node750) ×
     Feedback a v 13 node13 1384 node1384 × Loop a v 685 node685 642 node642 ×
     Loop a v 1569 node1569 2153 node2153)
 
@@ -1691,29 +1723,33 @@ Wheel0 = Wheel0At all-times
 
 -- With the clock high both master pull-downs are off. With it
 -- low the slaves retain their states through their feedback paths.
-wheel-hold0 : (s : Setup) → Wheel0 s → (k : ℕ) → reset p0 < k → k < stop s →
+wheel-hold0 : (s : Setup) → Clocked s p0 → Wheel0 s → (k : ℕ) → reset p0 < k → k < stop s →
   let a = s.beam (k - 1) in let v = s.beam k in
   (v 1307 ≡ false) ×
   (v 90 ≡ true → (v 69 ≡ a 69) × (v 373 ≡ a 373)) ×
   (v 90 ≡ false → pair0 v ≡ pair0 a) ×
   (v 185 ≡ false → v 1569 ≡ a 1569)
-wheel-hold0 s h k lo hi =
+wheel-hold0 s clk h k lo hi =
   let d = reduceDivider0 (s.beam k) (h.0 k (omega only lo) hi).0 in
   let prev = reduceDivider0 (s.beam (k - 1)) (h.0 (k - 1) (omega only lo) (omega only hi)).0 in
   let l = h.1 k lo hi in
   (l.0,λ high.
+     let earlier : reset p0 < k - 1 =
+       let first : s.beam 176 90 ≡ false = clk 176 omega omega ∙ refl in
+       grind only (first,lo,high) in
+     let old = (h.1 (k - 1) earlier (omega only hi)).0 in
      let kept = l.1 (grind_qf only (high,d.5,l.0)) in
      (grind_qf only (high,d.4,kept,prev.2,prev.3,prev.4,prev.5,prev.6,prev.7),
-      grind_qf only (high,d.10,d.11,l.0,l.2)),
+      grind_qf only (high,d.10,d.11,l.0,l.2 old)),
    λ low.
      let kept = l.3 (grind_qf only (low,l.0)) in
      grind only (low,l.0,kept,prev.0,prev.1,prev.3,l.4),
    λ off. grind_qf only (off,l.0,l.5))
 
-rise-at0 : (s : Setup) → Wheel0 s → (k : ℕ) → reset p0 < k → k < stop s →
+rise-at0 : (s : Setup) → Clocked s p0 → Wheel0 s → (k : ℕ) → reset p0 < k → k < stop s →
   s.beam k 90 ≡ true → s.beam (k - 1) 90 ≡ false → Rise0 (s.beam (k - 1)) (s.beam k)
-rise-at0 s h k lo hi on off =
-  let e = wheel-hold0 s h k lo hi in let held = e.1 on in
+rise-at0 s clk h k lo hi on off =
+  let e = wheel-hold0 s clk h k lo hi in let held = e.1 on in
   ((h.0 (k - 1) (omega only lo) (omega only hi)).0,(h.0 k (omega only lo) hi).0,
    off,on,e.0,held.0,held.1)
 
@@ -1727,15 +1763,15 @@ high-hold0 v d high off =
   let b : v 685 ≡ v 373 = grind_qf only (high,off,u.6,u.7,u.9,u.11) in
   grind only (a,b)
 
-spin0 : (s : Setup) → Wheel0 s → Port (scan s 0 172) (scan s 0 175) 16 →
+spin0 : (s : Setup) → Clocked s p0 → Wheel0 s → Port (scan s 0 172) (scan s 0 175) 16 →
   Spin s p0 × ResetLatch s p0
-spin0 s h port =
+spin0 s clk h port =
   let d = h.0 (reset p0) omega omega in
   let pin = resp0 (scan s 0 172) (scan s 0 175) port.0 port.1 port.2 d.1 in
   ((reset0 (scan s 0 175) d.0 pin,
     λ k lo hi. decode0 (s.beam k) (h.0 k lo hi).0,
     λ k lo hi.
-      let e = wheel-hold0 s h k lo hi in
+      let e = wheel-hold0 s clk h k lo hi in
       (e.2,
        λ on prev earlier.
          let same = e.1 on in
@@ -1743,10 +1779,10 @@ spin0 s h port =
          let b = high-hold0 (s.beam (k - 1)) (h.0 (k - 1) (omega only lo) (omega only hi)).0
            prev (h.1 (k - 1) earlier (omega only hi)).0 in
          a ∙ (grind only (same.0,same.1)) ∙ sym b,
-       λ on off. rise0 (s.beam (k - 1)) (s.beam k) (rise-at0 s h k lo hi on off))),
+       λ on off. rise0 (s.beam (k - 1)) (s.beam k) (rise-at0 s clk h k lo hi on off))),
    (λ k lo hi. (h.0 k lo hi).2,
     λ k lo hi.
-      let e = wheel-hold0 s h k lo hi in let r = (h.0 k (omega only lo) hi).1 in
+      let e = wheel-hold0 s clk h k lo hi in let r = (h.0 k (omega only lo) hi).1 in
       grind_qf only (e.0,e.3,r.2,r.3)))
 
 abbrev Wheel1At : (ℕ → Type 0 → Type 0) → Setup → Type 0
@@ -1756,36 +1792,41 @@ Wheel1At guard s =
     Divider1 v × Resp v × (v 2262 ≡ sense v ((1613,2262,2229) ∷ []) 9999 2262)) ×
   ((k : ℕ) → reset p1 < k → k < stop s →
     let a = s.beam (k - 1) in let v = s.beam k in
-    guard k (v 1335 ≡ false) × Feedback a v 1266 node1266 1581 node1581 × Loop a v 1637 node1637 1920 node1920 ×
+    guard k (v 1335 ≡ false) × Feedback a v 1266 node1266 1581 node1581 ×
+    (a 1335 ≡ false → Loop a v 1637 node1637 1920 node1920) ×
     Feedback a v 1613 node1613 2563 node2563 × Loop a v 1028 node1028 1406 node1406 ×
     Loop a v 827 node827 879 node879)
 
 abbrev pub Wheel1 : Setup → Type 0
 Wheel1 = Wheel1At all-times
 
-wheel-hold1 : (s : Setup) → Wheel1 s → (k : ℕ) → reset p1 < k → k < stop s →
+wheel-hold1 : (s : Setup) → Clocked s p1 → Wheel1 s → (k : ℕ) → reset p1 < k → k < stop s →
   let a = s.beam (k - 1) in let v = s.beam k in
   (v 1335 ≡ false) ×
   (v 1219 ≡ true → (v 1266 ≡ a 1266) × (v 1637 ≡ a 1637)) ×
   (v 1219 ≡ false → pair1 v ≡ pair1 a) ×
   (v 2262 ≡ false → v 827 ≡ a 827)
-wheel-hold1 s h k lo hi =
+wheel-hold1 s clk h k lo hi =
   let d = reduceDivider1 (s.beam k) (h.0 k (omega only lo) hi).0 in
   let prev = reduceDivider1 (s.beam (k - 1)) (h.0 (k - 1) (omega only lo) (omega only hi)).0 in
   let l = h.1 k lo hi in
   (l.0,λ high.
+     let earlier : reset p1 < k - 1 =
+       let first : s.beam 1088 1219 ≡ false = clk 1088 omega omega ∙ refl in
+       grind only (first,lo,high) in
+     let old = (h.1 (k - 1) earlier (omega only hi)).0 in
      let kept = l.1 (grind_qf only (high,d.5,l.0)) in
      (grind_qf only (high,d.4,kept,prev.2,prev.3,prev.4,prev.5,prev.6,prev.7),
-      grind_qf only (high,d.10,d.11,l.0,l.2)),
+      grind_qf only (high,d.10,d.11,l.0,l.2 old)),
    λ low.
      let kept = l.3 (grind_qf only (low,l.0)) in
      grind only (low,l.0,kept,prev.0,prev.1,prev.3,l.4),
    λ off. grind_qf only (off,l.0,l.5))
 
-rise-at1 : (s : Setup) → Wheel1 s → (k : ℕ) → reset p1 < k → k < stop s →
+rise-at1 : (s : Setup) → Clocked s p1 → Wheel1 s → (k : ℕ) → reset p1 < k → k < stop s →
   s.beam k 1219 ≡ true → s.beam (k - 1) 1219 ≡ false → Rise1 (s.beam (k - 1)) (s.beam k)
-rise-at1 s h k lo hi on off =
-  let e = wheel-hold1 s h k lo hi in let held = e.1 on in
+rise-at1 s clk h k lo hi on off =
+  let e = wheel-hold1 s clk h k lo hi in let held = e.1 on in
   ((h.0 (k - 1) (omega only lo) (omega only hi)).0,(h.0 k (omega only lo) hi).0,
    off,on,e.0,held.0,held.1)
 
@@ -1799,15 +1840,15 @@ high-hold1 v d high off =
   let b : v 1028 ≡ v 1637 = grind_qf only (high,off,u.6,u.7,u.9,u.11) in
   grind only (a,b)
 
-spin1 : (s : Setup) → Wheel1 s → Port (scan s 2 172) (scan s 2 175) 17 →
+spin1 : (s : Setup) → Clocked s p1 → Wheel1 s → Port (scan s 2 172) (scan s 2 175) 17 →
   Spin s p1 × ResetLatch s p1
-spin1 s h port =
+spin1 s clk h port =
   let d = h.0 (reset p1) omega omega in
   let pin = resp1 (scan s 2 172) (scan s 2 175) port.0 port.1 port.2 d.1 in
   ((reset1 (scan s 2 175) d.0 pin,
     λ k lo hi. decode1 (s.beam k) (h.0 k lo hi).0,
     λ k lo hi.
-      let e = wheel-hold1 s h k lo hi in
+      let e = wheel-hold1 s clk h k lo hi in
       (e.2,
        λ on prev earlier.
          let same = e.1 on in
@@ -1815,10 +1856,10 @@ spin1 s h port =
          let b = high-hold1 (s.beam (k - 1)) (h.0 (k - 1) (omega only lo) (omega only hi)).0
            prev (h.1 (k - 1) earlier (omega only hi)).0 in
          a ∙ (grind only (same.0,same.1)) ∙ sym b,
-       λ on off. rise1 (s.beam (k - 1)) (s.beam k) (rise-at1 s h k lo hi on off))),
+       λ on off. rise1 (s.beam (k - 1)) (s.beam k) (rise-at1 s clk h k lo hi on off))),
    (λ k lo hi. (h.0 k lo hi).2,
     λ k lo hi.
-      let e = wheel-hold1 s h k lo hi in let r = (h.0 k (omega only lo) hi).1 in
+      let e = wheel-hold1 s clk h k lo hi in let r = (h.0 k (omega only lo) hi).1 in
       grind_qf only (e.0,e.3,r.4,r.5)))
 
 -- The six polynomial-counter branches and the clear branch each
@@ -2002,7 +2043,7 @@ feed0 s h wheel poly end bound =
      let r : edge p0 i < stop s = omega only (sep,next) in
      let a = high-at s p0 h.0 h.1 i r in
      let b = low-at s p0 h.0 h.1 i (finite i (omega only lt)) in
-     (rise-at0 s wheel (edge p0 i) (omega only (after p0 h.0 i)) r a b,
+     (rise-at0 s h.1 wheel (edge p0 i) (omega only (after p0 h.0 i)) r a b,
       low-at s p0 h.0 h.1 (suc i) next,
       interval s p0 h.0 h.1 h.2 i (before p0 (suc i)) (omega only sep) omega next),
    λ i lt.
@@ -2029,7 +2070,7 @@ feed1 s h wheel poly end bound =
      let r : edge p1 i < stop s = omega only (sep,next) in
      let a = high-at s p1 h.0 h.1 i r in
      let b = low-at s p1 h.0 h.1 i (finite i (omega only lt)) in
-     (rise-at1 s wheel (edge p1 i) (omega only (after p1 h.0 i)) r a b,
+     (rise-at1 s h.1 wheel (edge p1 i) (omega only (after p1 h.0 i)) r a b,
       low-at s p1 h.0 h.1 (suc i) next,
       interval s p1 h.0 h.1 h.2 i (before p1 (suc i)) (omega only sep) omega next),
    λ i lt.
@@ -2257,7 +2298,7 @@ rows s tr clk pins circuit players modes left right move room =
   let dark = blank s tr clk fire circuit.3 in
   let drive = drives s clk fire circuit.2 dark move in
   let clocks = player-clocks s dark drive move in
-  let a = spin0 s players.0 left in let b = spin1 s players.1 right in
+  let a = spin0 s clocks.0 players.0 left in let b = spin1 s clocks.1 players.1 right in
   let l : Pairs s p0 = ((omega,omega),clocks.0,a.0,a.1) in
   let r : Pairs s p1 = ((omega,omega),clocks.1,b.0,b.1) in
   let bursts = totals (row s 3) (dark 3 omega) (drive 3 omega) move in
@@ -2551,7 +2592,7 @@ Ring0 s =
     PortGate (s.beam k) 185 [(13,185,2229)]) ×
   ((k : ℕ) → reset p0 < k → k < stop s →
     let a = s.beam (k - 1) in let v = s.beam k in
-    (SingleSource a v 2407 → Loop a v 373 node373 750 node750) × Loop a v 685 node685 642 node642 ×
+    (SingleSource a v 2407 → a 1307 ≡ false → Loop a v 373 node373 750 node750) × Loop a v 685 node685 642 node642 ×
     Loop a v 1569 node1569 2153 node2153)
 
 abbrev pub Ring1 : Setup → Type 0
@@ -2560,7 +2601,7 @@ Ring1 s =
     PortGate (s.beam k) 2262 [(1613,2262,2229)]) ×
   ((k : ℕ) → reset p1 < k → k < stop s →
     let a = s.beam (k - 1) in let v = s.beam k in
-    (SingleSource a v 1944 → Loop a v 1637 node1637 1920 node1920) × Loop a v 1028 node1028 1406 node1406 ×
+    (SingleSource a v 1944 → a 1335 ≡ false → Loop a v 1637 node1637 1920 node1920) × Loop a v 1028 node1028 1406 node1406 ×
     Loop a v 827 node827 879 node879)
 
 -- The remaining score-specific switches use the single continuous
