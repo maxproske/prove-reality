@@ -74,16 +74,22 @@ the Visual6502 credits to Greg James, Brian Silverman and Barry Silverman.
 
 ## What the top-level proof requires
 
-Start with [FinishLaw.checked](FinishLaw.antt). Its inputs are the
+Start with [FinishScreen.checked](FinishScreen.antt). Its inputs are the
 two successful checker postconditions, the initial machine, arbitrary
 raw sources for both chips and a reset delay. For every such input,
 [CpuBoard.mounted](CpuBoard.antt) constructs a complete switch-level
 run and the proof rules out a legitimate reading below 5.57 at every
-sample. [FinishLaw.every](FinishLaw.antt) covers *every* solution of
+sample. [FinishScreen.every](FinishScreen.antt) covers *every* solution of
 the joint equations, including other resolutions of internal feedback.
 The construction alone cannot establish that those equations cover
 all physical consoles. See [NEXT.md](NEXT.md) for the seven places
 where an actual console or television could differ.
+
+[ScreenTest](ScreenTest.antt) gives the test at an arbitrary sample
+and timer write. [ScreenLane](ScreenLane.antt) provides the converse,
+from a reload and either clean completed lane to a unique row. The
+direct terminal decoder and every setting of the filtered receiver
+[agree](ScreenAgreement.antt) there, including when the row is blank.
 
 [Broadcast.television](Broadcast.antt) applies the digital proof to
 one pair of CPU and TIA histories and a single scalar receiver stream

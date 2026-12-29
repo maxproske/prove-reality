@@ -18,6 +18,40 @@ percentage of physical correspondence established.
 
 [NEXT.md](NEXT.md) has the ranked routes and acceptance procedure.
 
+### Which lane owns the reading
+
+[FinishScreen.checked](FinishScreen.antt) and `every` extend the
+constructed and arbitrary solutions below. [ScreenRows](ScreenRows.antt)
+links a score row to its WSYNC write, the stalls, byte 42 at that
+write, and the first following timer reload on the original CPU
+pins. Every reload and each clean completed lane have a unique such
+row. The proof includes a final picture with no subsequent VSYNC.
+
+* [ScreenIdentity.unique](ScreenIdentity.antt) determines the lane
+  and reload from the row time alone, before checking either car or
+  decoding the signal. A numeric row has no competing decoding whose
+  active samples overlap it. A blank row has no recorded time. It
+  rules out a candidate number if any of that candidate's centre
+  samples on lines 5 through 7 falls in the row.
+* [ScreenTest.actual](ScreenTest.antt) starts with any sample, any
+  candidate reload, a number and the finite qualification test.
+  It proves that the sample is exactly the selected row end, the
+  reload is the first after it, and the clean completed car is off
+  with the displayed time of at least 557 hundredths. The converse
+  selection works for blank rows too.
+* [ScreenAgreement](ScreenAgreement.antt) proves agreement of the
+  terminal decoder and every [receiver setting](ReceiverTrim.antt)
+  on the same selected row. This includes agreement on blanks.
+
+The clean export matched all 885 stock inputs, with inventory SHA-256
+`6c0b2c9fe644387709313de0e412ff2c176fb09228630ff82fe9405e4397d7aa`.
+The uncached native check accepted 163,186 declarations in 859
+modules. It rejected 20 mutations including changing the lane, row
+time, disqualification flag and bound. The restored proof passed.
+Stock Rattle built in 746 seconds. The CPU checker returned
+`all paths accepted` in 361 seconds and the original cartridge
+returned `screen: proved` in 456 seconds.
+
 ### Constructing both chips
 
 [FinishLaw.checked](FinishLaw.antt) takes the two executable

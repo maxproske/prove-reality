@@ -45,9 +45,11 @@ result where a test finds a real gap.
    where those samples fall in the decoder's sync and contrast
    margins, or extend the decoder for the missing signals.
 
-An additional internal check is to prove that the direct and filtered
-receivers assign each number to exactly the same lane and reload in
-both directions, without supplying a program counter or frame index.
+[FinishScreen](FinishScreen.antt) now identifies the same lane and
+reload in the direct and filtered pictures. Follow the result back
+through consecutive visits to the picture loop. Locate the turn
+that crossed the line, prove the timer and distance were preserved
+until the displayed result and rule out a second such turn.
 
 ## Where things are
 

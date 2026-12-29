@@ -124,13 +124,17 @@ decoded rom bound lift fastest checks font program hw initial die tv delay signa
 -- The report is the same physical catalogue for either alignment.
 -- It contains the epoch equality and all clearing samples, including
 -- the two early writes to the vertical sync register.
-abbrev pub Report : List ℕ → Machine → Pads → Stream → ℕ → ℕ → Pads → Type 0
-Report rom initial tv signal n extra vector =
+abbrev pub ReportFor : List ℕ → Machine → Pads → Stream → Stream → ℕ → ℕ → Pads → Type 0
+ReportFor rom initial tv gain noise n extra vector =
   let beam = screen-at tv n in let cpu = running vector in
   let d = cold-state initial extra beam in let w = startup-waits extra in
   let keys = samples cpu in let c = registers (cpu 5) in
-  Catalogue rom keys c d vector beam (gains beam signal) (errors beam signal) ×
+  Catalogue rom keys c d vector beam gain noise ×
   (epoch rom keys c d ≡ elapsed w 67 + 13) × Clearing cpu w
+
+abbrev pub Report : List ℕ → Machine → Pads → Stream → ℕ → ℕ → Pads → Type 0
+Report rom initial tv signal n =
+  let beam = screen-at tv n in ReportFor rom initial tv (gains beam signal) (errors beam signal) n
 
 abbrev pub Readings : Machine → Pads → Stream → ℕ → ℕ → Pads → Type 0
 Readings initial tv signal n extra vector =
@@ -144,14 +148,13 @@ physical tv n io =
 
 -- Each marker selects the same unique lane as the converse
 -- direction at every reload. Clearing excludes all earlier markers.
-receiver : (rom : List ℕ) (initial : Machine) (tv : Pads) (signal : Stream)
-  (n extra : ℕ) (v : Pads) → TiaChip tv → Report rom initial tv signal n extra v →
+pub receiver : (rom : List ℕ) (initial : Machine) (tv : Pads) (gain noise : Stream)
+  (n extra : ℕ) (v : Pads) → TiaChip tv → ReportFor rom initial tv gain noise n extra v →
   let beam = screen-at tv n in let cpu = running v in let d = cold-state initial extra beam in
-  ReceiverFor true beam cpu (gains beam signal) (errors beam signal) d.ram
+  ReceiverFor true beam cpu gain noise d.ram
     (elapsed (startup-waits extra) 67 + 13)
-receiver rom initial tv signal n extra v io h =
+receiver rom initial tv gain noise n extra v io h =
   let beam = screen-at tv n in let cpu = running v in
-  let gain = gains beam signal in let noise = errors beam signal in
   let keys = samples cpu in let c = registers (cpu 5) in
   let d = cold-state initial extra beam in let e = epoch rom keys c d in
   let pre = windows cpu (startup-waits extra) h.2 in
@@ -171,7 +174,7 @@ pub from-report : (rom : List ℕ) (initial : Machine) (tv : Pads) (signal : Str
 from-report rom initial tv signal n extra vector io h =
   let beam = screen-at tv n in let cpu = running vector in
   let d = cold-state initial extra beam in
-  let event = receiver rom initial tv signal n extra vector io h in
+  let event = receiver rom initial tv (gains beam signal) (errors beam signal) n extra vector io h in
   let read : FinishAt initial tv signal n extra vector =
     λ u k q v y marker match seen low top lo hi.
       let row = event.0 u k marker in

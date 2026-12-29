@@ -187,7 +187,7 @@ from Rattle.dragster.crate.proofs.TopPalette use Choice, choices
 from Rattle.dragster.specs.Scope use Border
 from Rattle.dragster.crate.proofs.Spectrum use project
 from Rattle.dragster.crate.proofs.Calibration use Report, adapt, display, retime
-from Rattle.dragster.crate.proofs.FilterMargin use Marked, bounded as permitted
+from Rattle.dragster.crate.proofs.FilterMargin use Marked, Signal, included, bounded as permitted
 from Rattle.dragster.crate.proofs.FilterProbe use result as calibrate
 from Rattle.dragster.crate.proofs.ReceiverEvent use
   Nearby, same as same-event, Touches, covers, displaced, Clear as NoPoint, overlap as dot-overlap
@@ -317,6 +317,14 @@ Exposure rom keys c d j n x lane beam g e =
   (clean : a.out ≡ 0) (over : 0x61 ≤ a.far) →
   let entry = run Machine b (lane.0.0.3 clean over).0 s.0 s.1 in
   Marked beam g e (release entry.1.beam)
+
+at-release : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ)
+  (lane : Lane rom keys c d j n x) (beam : ℕ → Wire) (g e : Stream) →
+  Signal beam g e → Exposure rom keys c d j n x lane beam g e
+at-release rom keys c d j n x lane beam g e signal clean over =
+  let b = bus rom keys in let s = run Machine b j c d in
+  let entry = run Machine b (lane.0.0.3 clean over).0 s.0 s.1 in
+  signal (release entry.1.beam)
 
 pub exposure : (rom : List ℕ) (keys : Inputs) (c : Cpu) (d : Machine) (j n x : ℕ)
   (lane : Lane rom keys c d j n x) (beam : ℕ → Wire) (g e : Stream) →
@@ -4828,7 +4836,7 @@ transmit-from : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
       BallGap rom keys c d (running cpu) × NoVertical rom keys c d (running cpu) ×
       NoTimer rom keys c d (running cpu) × BusMemory rom keys c d (running cpu) ×
       BeforeRows rom keys c d (running cpu) × (epoch rom keys c d ≡ origin) × audit)) →
-  Gates beam → Wires beam (running cpu) → Video beam → Bounds gain noise →
+  Gates beam → Wires beam (running cpu) → Video beam → Signal beam gain noise →
   Catalogue rom keys c d cpu beam gain noise × (epoch rom keys c d ≡ origin) × audit
 transmit-from rom bound lift fastest checks font program hw keys initial raw beam gain noise tick cable raster loaded
     origin audit establish gates wires video limits =
@@ -4881,8 +4889,8 @@ transmit-from rom bound lift fastest checks font program hw keys initial raw bea
   let show : Frames rom keys c d cpu beam gain noise = λ k n le top end.
     let h = finish rom bound lift fastest checks font program hw keys d c start pins k n le top end in
     illuminate k n le top end gain noise
-      (exposure rom keys c d h.0 (h.1 - h.0) 0 h.8.1 beam gain noise limits)
-      (exposure rom keys c d h.0 (h.1 - h.0) 1 h.8.2 beam gain noise limits) in
+      (at-release rom keys c d h.0 (h.1 - h.0) 0 h.8.1 beam gain noise limits)
+      (at-release rom keys c d h.0 (h.1 - h.0) 1 h.8.2 beam gain noise limits) in
   (catalogue rom keys c d cpu beam gain noise bound fastest lift program hw start pins sys actual.2
     actual.5 actual.6 actual.7 actual.8 show
     (λ k n le top end g e both. (illuminate k n le top end g e both.0 both.1,refl)),
@@ -4927,7 +4935,7 @@ transmit rom bound lift fastest checks font program hw keys initial chip tia ext
   let raster = shift-gates source 11 (shift-gates s (suc (suc extra)) (window-gates tia edges)) in
   transmit-from rom bound lift fastest checks font program hw keys initial raw beam gain noise
     (run-clock source clk) cable raster (prior raw,held,tail,release.1,release.2)
-    origin audit establish gates wires video limits
+    origin audit establish gates wires video (included beam gain noise limits)
 
 -- Every bus access is related to the processor's actual input pads
 -- by local instruction and device laws. Neither a horizontal trace
@@ -6677,7 +6685,7 @@ engine-inputs tv die r m net leads line le k =
 
 -- The two launch proofs agree at the cartridge. The row origin is
 -- on the same physical beam, even if the first wait is one cycle earlier.
-pub running-catalogue : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
+pub running-signal : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
   (initial : Machine) (die raw beam r : ℕ → Wire) (extra res-at base : ℕ) (gain noise : Stream) →
   let v = vector-phase raw in let cpu = running v in
@@ -6693,10 +6701,10 @@ pub running-catalogue : (rom : List ℕ) → Bound rom → Lift rom → Fastest 
   EnginePower die res-at → ((i : ℕ) → die i 558 ≡ false) →
   res-at + 36 ≤ base → ((k : ℕ) → v k ≡ die (base + k)) →
   ((i : ℕ) → base < i → die i 1672 ≡ die (res-at + 1) 1672) →
-  EngineContacts cpu → Certified → Bounds gain noise →
+  EngineContacts cpu → Certified → ((b : ℕ → Wire) → Signal b gain noise) →
   Catalogue rom keys c d v beam gain noise ×
   (epoch rom keys c d ≡ elapsed w 67 + 13) × Clearing cpu w
-running-catalogue rom bound lift fastest checks font program hw initial die raw beam r extra res-at base gain noise
+running-signal rom bound lift fastest checks font program hw initial die raw beam r extra res-at base gain noise
     ticks cable raster board ready-start samples-at circuit running-chip enabled active
     span align charge vss after at-chip so entries checked limits =
   let v = vector-phase raw in let cpu = running v in
@@ -6823,9 +6831,36 @@ running-catalogue rom bound lift fastest checks font program hw initial die raw 
           let off = (cold t (omega only (lo,on,low)) (omega only (hi,prefix.5))).1 in
           grind_qf only (off,marker.0,marker.1),
         omega only low,(stores,λ n hi. clear-slots n (omega only hi)))))
-    gates wires video limits
+    gates wires video (limits beam)
 
-pub cold-catalogue : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
+pub running-catalogue : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
+  Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
+  (initial : Machine) (die raw beam r : ℕ → Wire) (extra res-at base : ℕ) (gain noise : Stream) →
+  let v = vector-phase raw in let cpu = running v in
+  let w = startup-waits extra in let keys = samples cpu in
+  let d = cold-state initial extra beam in let c = registers (cpu 5) in
+  let phase = (extra + 46) % 76 in
+  Clock beam → Cable beam cpu → Laws beam → ResetBoard beam cpu →
+  Loaded rom raw beam → VectorClock (λ i. v (3 + i)) → VectorCircuit v →
+  Conduction cpu → Enabled cpu → MemoryPins rom cpu 9 →
+  FromLow r → (EarlyPins cpu →
+    (At (r 0) zero-six true × ((k : ℕ) → skip beam 22 (77 + k) ≡ r (6 * phase + k))) ×
+    Idle r (6 * phase + 5)) →
+  EnginePower die res-at → ((i : ℕ) → die i 558 ≡ false) →
+  res-at + 36 ≤ base → ((k : ℕ) → v k ≡ die (base + k)) →
+  ((i : ℕ) → base < i → die i 1672 ≡ die (res-at + 1) 1672) →
+  EngineContacts cpu → Certified → Bounds gain noise →
+  Catalogue rom keys c d v beam gain noise ×
+  (epoch rom keys c d ≡ elapsed w 67 + 13) × Clearing cpu w
+running-catalogue rom bound lift fastest checks font program hw initial die raw beam r extra res-at base gain noise
+    ticks cable raster board ready-start samples-at circuit running-chip enabled active
+    span align charge vss after at-chip so entries checked limits =
+  running-signal rom bound lift fastest checks font program hw initial die raw beam r extra res-at base gain noise
+    ticks cable raster board ready-start samples-at circuit running-chip enabled active
+    span align charge vss after at-chip so entries checked
+    (λ b. included b gain noise limits)
+
+pub cold-signal : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
   Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
   (initial : Machine) (die tv : ℕ → Wire) (delay : ℕ) (gain noise : Stream) →
   let res-at = earliest-reset tv + delay in
@@ -6840,10 +6875,10 @@ pub cold-catalogue : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167
   Oscillator tv → Wiring tv die → Pulse die res-at → EnginePower die res-at →
   MemoryPins rom die (res-at + 42) →
   (checked : Certified) →
-  TiaChip tv → Bounds gain noise →
+  TiaChip tv → ((b : ℕ → Wire) → Signal b gain noise) →
   Catalogue rom keys c d vector-cpu beam gain noise ×
   (epoch rom keys c d ≡ elapsed w 67 + 13) × Clearing cpu w
-cold-catalogue rom bound lift fastest checks font program hw initial die tv delay gain noise
+cold-signal rom bound lift fastest checks font program hw initial die tv delay gain noise
     oscillator lines pin-drive charge
     socket checked raw-net limits =
   let res-at = earliest-reset tv + delay in
@@ -6925,9 +6960,35 @@ cold-catalogue rom bound lift fastest checks font program hw initial die tv dela
     let le : res-at ≤ i = omega only (after,lt) in
     board-so tv die lines (res-at + 1) i omega (omega only (after,lt))
       (high (res-at + 1 - 1) omega) (high (res-at + 1) omega) (high i le) in
-  running-catalogue rom bound lift fastest checks font program hw initial die raw beam r extra res-at index gain noise
+  running-signal rom bound lift fastest checks font program hw initial die raw beam r extra res-at index gain noise
     ticks pair.1 raster board (prior raw,held,tail,release.1,release.2) clock circuit running-chip enabled active
     span align charge vss after (λ i. ap die omega) so entries checked limits
+
+pub cold-catalogue : (rom : List ℕ) → Bound rom → Lift rom → Fastest 167 →
+  Stages rom × Kernel rom → Font rom → Program rom → Hardware rom →
+  (initial : Machine) (die tv : ℕ → Wire) (delay : ℕ) (gain noise : Stream) →
+  let res-at = earliest-reset tv + delay in
+  let extra = reset-delay tv res-at in
+  let chip = board-cut die (begin tv) in let tia = board-cut tv (begin tv) in
+  let s = window tia tia in let r = cpu-window tia chip in
+  let source = skip s (suc (suc extra)) in let raw = skip r (suc (suc extra)) in
+  let beam = later source in let vector-cpu = vector-phase raw in
+  let cpu = running vector-cpu in let w = startup-waits extra in let keys = samples cpu in
+  let d = cold-state initial extra beam in let c = registers (cpu 5) in
+  let row = (extra + 46) / 76 in let phase = (extra + 46) % 76 in
+  Oscillator tv → Wiring tv die → Pulse die res-at → EnginePower die res-at →
+  MemoryPins rom die (res-at + 42) →
+  (checked : Certified) →
+  TiaChip tv → Bounds gain noise →
+  Catalogue rom keys c d vector-cpu beam gain noise ×
+  (epoch rom keys c d ≡ elapsed w 67 + 13) × Clearing cpu w
+cold-catalogue rom bound lift fastest checks font program hw initial die tv delay gain noise
+    oscillator lines pin-drive charge
+    socket checked raw-net limits =
+  cold-signal rom bound lift fastest checks font program hw initial die tv delay gain noise
+    oscillator lines pin-drive charge
+    socket checked raw-net
+    (λ b. included b gain noise limits)
 
 -- If two marker releases coincide, the writes coincide too. A later
 -- putative write would have to occupy one of the earlier marker's reads.

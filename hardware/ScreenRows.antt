@@ -1,0 +1,84 @@
+-- A row is identified before decoding the picture. Both directions
+-- refer to the actual CPU pins, including the cycles during a wait.
+from RattleGenerated.Prelude use
+  ℕ, true, ◌≡◌, ◌+◌, ◌*◌, ◌%◌, ◌<◌, ◌≤◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.dragster.types use frame-Car as Car
+from Rattle.dragster.specs.Frame use car
+from Rattle.dragster.crate.proofs.Processor use Pads, pin
+from Rattle.dragster.crate.proofs.SocketBus use Ram, memory
+from Rattle.dragster.crate.proofs.StripPins use Marker, setup-at
+from Rattle.dragster.crate.proofs.TimerWrites use reload, FirstAfter
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.ColdRun use ReceiverFor, CalibratedStrip
+from Rattle.dragster.crate.proofs.InputObservations use
+  Visible, reverse, marker, load, timer, setup
+from Rattle.dragster.crate.proofs.InputReadings use choice, state
+from Rattle.dragster.crate.proofs.VoltageSignal use voltage
+from Rattle.dragster.crate.proofs.Filter use output
+
+abbrev pub Source : Pads → Ram → ℕ → ℕ → ℕ → ℕ → Type 0
+Source cpu mem t x u k =
+  Marker cpu u k × FirstAfter cpu (6 * u) t × (memory cpu mem u 42 % 256 ≡ x)
+
+abbrev pub Picture : Stream → Pads → ℕ → ℕ → Car → Type 0
+Picture signal cpu t o f = CalibratedStrip signal cpu (setup-at cpu o) t o f
+
+abbrev pub Rows : Stream → Pads → Ram → Type 0
+Rows signal cpu mem =
+  ((u k : ℕ) → Marker cpu u k →
+   let x = memory cpu mem u 42 % 256 in
+   (t : ℕ) × FirstAfter cpu (6 * u) t ×
+   ((s : ℕ) → FirstAfter cpu (6 * u) s → s ≡ t) × (x < 2) ×
+   (let f = car (memory cpu mem t) x in
+    f.out ≡ 0 → 0x61 ≤ f.far → Picture signal cpu t (u + k) f)) ×
+  ((t x : ℕ) → reload (pin cpu t) ≡ true → x < 2 →
+   let f = car (memory cpu mem t) x in
+   f.out ≡ 0 → 0x61 ≤ f.far →
+   (u : ℕ) × (k : ℕ) × Source cpu mem t x u k ×
+   ((w j : ℕ) → Source cpu mem t x w j → (w ≡ u) × (j ≡ k)) ×
+   Picture signal cpu t (u + k) f)
+
+pub extract : (b p : Pads) (gain noise : Stream) (mem : Ram) (e : ℕ) →
+  ReceiverFor true b p gain noise mem e → Rows (output (voltage b) gain noise) p mem
+extract b p gain noise mem e h =
+  (λ u k found.
+     let row = h.0 u k found in
+     (row.0,row.1,row.2,row.3,λ clean over. (row.4 clean over).4),
+   λ t x hit small clean over.
+     let row = h.1 t x hit small clean over in
+     (row.0,row.1,(row.2,row.3,row.4),λ w j src. row.5 w j src.0 src.1 src.2,row.6.4))
+
+pub source : (p q : Pads) (m : Ram) (t x u k : ℕ) →
+  Visible p q → Source p m t x u k → Source q m t x u k
+source p q m t x u k h a =
+  (marker p q h u k a.0,timer p q h (6 * u) t a.1,sym (choice p q h m u) ∙ a.2)
+
+pub copy : (s : Stream) (p q : Pads) (t o : ℕ) (f : Car) →
+  Visible p q → Picture s p t o f → Picture s q t o f
+copy s p q t o f h a =
+  let level = setup p q h o in
+  (a.0,timer p q h (6 * o + 1 + 3648) t a.1,
+   λ j v touch seen.
+     let row = a.2 j v touch seen in
+     (row.0,omega only (level,row.1),timer p q h j t row.2,row.3),a.3)
+
+pub transfer : (s : Stream) (p q : Pads) (m : Ram) → Visible p q → Rows s p m → Rows s q m
+transfer s p q m h old =
+  let back = reverse p q h in
+  (λ u k marked.
+     let row = old.0 u k (marker q p back u k marked) in
+     let t = row.0 in let x = memory p m u 42 % 256 in
+     let lane = choice p q h m u in
+     let eq = state p q h m t x ∙ ap (car (memory q m t)) lane in
+     let ok = λ (f : Car). f.out ≡ 0 → 0x61 ≤ f.far → Picture s q t (u + k) f in
+     (t,timer p q h (6 * u) t row.1,λ j later. row.2 j (timer q p back (6 * u) j later),
+      omega only (lane,row.3),subst ok eq (λ a b. copy s p q t (u + k) (car (memory p m t) x) h (row.4 a b))),
+   λ t x hit small clean over.
+     let eq = state p q h m t x in
+     let row = old.1 t x (load p q h t ∙ hit) small (ap (λ f. f.out) eq ∙ clean)
+        (grind only (eq,over)) in
+     let o = row.0 + row.1 in
+     (row.0,row.1,source p q m t x row.0 row.1 h row.2,
+      λ w j src. row.3 w j (source q p m t x w j back src),
+      subst (Picture s q t o) eq (copy s p q t o (car (memory p m t) x) h row.4)))

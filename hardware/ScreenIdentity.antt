@@ -1,0 +1,76 @@
+-- Ownership uses only a bus write, its waits, the following
+-- timer reload and the row's time on the screen. It is independent
+-- of the value read from the screen and of either car's status.
+from RattleGenerated.Prelude use
+  ℕ, Some, None, inl, inr, ◌≡◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌≤◌, ◌<◌, ◌⊎◌
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.dragster.types use frame-Car as Car
+from Rattle.dragster.specs.Bound use time, Recorded
+from Rattle.dragster.crate.proofs.Processor use Pads
+from Rattle.dragster.crate.proofs.SocketBus use Ram, memory
+from Rattle.dragster.crate.proofs.StripPins use complete
+from Rattle.dragster.crate.proofs.TimerWrites use FirstAfter
+from Rattle.dragster.crate.proofs.ReceiverLock use Stream
+from Rattle.dragster.crate.proofs.ReceiverEvent use Touches, covers
+from Rattle.dragster.crate.proofs.ColdRun use TimedFinish
+from Rattle.dragster.crate.proofs.Acquisition use frame, Blank, emitted
+from Rattle.dragster.crate.proofs.Calibration use adapt, display
+from Rattle.dragster.crate.proofs.ScreenRows use Source, Picture
+
+abbrev pub event : ℕ → ℕ → ℕ
+event u k = 6 * (u + k) + 1 + 3648
+
+abbrev pub Owner : Pads → Ram → ℕ → ℕ → ℕ → Type 0
+Owner cpu mem q t x =
+  (u : ℕ) × (k : ℕ) × Source cpu mem t x u k × (q ≡ event u k)
+
+pub unique : (cpu : Pads) (mem : Ram) (q t x r y : ℕ) →
+  Owner cpu mem q t x → Owner cpu mem q r y → (t ≡ r) × (x ≡ y)
+unique cpu mem q t x r y a b =
+  let left = complete cpu q a.0 a.1 a.2.0 a.3 in
+  let right = complete cpu q b.0 b.1 b.2.0 b.3 in
+  let eq = sym left.1 ∙ right.1 in
+  let first = a.2.1 in let other = b.2.1 in
+  let le = first.2 r (omega only (eq,other.0)) other.1 in
+  let ge = other.2 t (omega only (eq,first.0)) first.1 in
+  (omega only (le,ge),sym a.2.2 ∙ ap (λ i. memory cpu mem i 42 % 256) eq ∙ b.2.2)
+
+-- An accepted picture overlaps a score strip if even one sample
+-- of its active area falls inside the strip's eight scanlines.
+abbrev pub Overlap : ℕ → ℕ → Type 0
+Overlap start q = (y : ℕ) × (h : ℕ) × (y < 8) × (44 ≤ h) × (h < 412) ×
+  (start ≤ q - 3648 + 456 * y + h) × (q - 3648 + 456 * y + h < start + 3648)
+
+pub near : (start q : ℕ) → 3648 ≤ q → Overlap start q →
+  (q < start + 3648 + 3604) × (start + 3648 < q + 3604)
+near start q clock h =
+  (omega only (clock,h.3,h.6),omega only (clock,h.2,h.4,h.5))
+
+abbrev pub BlankRow : Stream → ℕ → Car → Type 0
+BlankRow s start f =
+  Blank (frame (adapt s) (start + 3648)) × (display s (start + 3648) ≡ None) ×
+  (f.mid ≡ 0xAA) × (Recorded f → ⊥) ×
+  ((q v : ℕ) → Touches start q → display s q ≡ Some v → ⊥)
+
+abbrev pub Number : Stream → ℕ → Car → Type 0
+Number s start f =
+  let q = start + 3648 in let v = time f / 100 in
+  (display s q ≡ Some v) × TimedFinish v f ×
+  ((j z : ℕ) → display s j ≡ Some z → Overlap start j → (j ≡ q) × (z ≡ v))
+
+pub classify : (s : Stream) (cpu : Pads) (t o : ℕ) (f : Car) →
+  Picture s cpu t o f →
+  let start = 6 * o + 1 in BlankRow s start f ⊎ Number s start f
+classify s cpu t o f row =
+  let start = 6 * o + 1 in let q = start + 3648 in let v = time f / 100 in
+  elim row.0 [
+    inl blank ↦ inl (blank.0,blank.1,blank.4,blank.3,
+      λ j z touch seen. blank.3 (row.2 j z touch seen).3.0)
+  | inr shown ↦
+    let clean = (row.2 q v (covers start) shown.7).3 in
+    inr (shown.7,clean,λ j z seen overlap.
+      let read = emitted (adapt s) j z seen in
+      let close = near start j (omega only read.1) overlap in
+      let eq : j ≡ q = grind_qf only (shown.6.2 j close.0 close.1,seen) in
+      let answer = (row.2 j z (subst (Touches start) (sym eq) (covers start)) seen).3 in
+      (eq,answer.2)) ]
