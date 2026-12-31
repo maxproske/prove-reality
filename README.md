@@ -7,3 +7,5 @@ Though mathematically impossible through software, you still have to trust the h
 I'll get back to you on that, my weekly limit just reset. I have since escalated into an attempt to prove much of reality do you have to mathematically prove to settle a disputed video game record. Account for every manufacturing tolerance, temperature variation, supply voltage and oscillator deviation, and even a stray cosmic ray flipping a bit from 0 to 1.
 
 Help me ask some genuinely unhinged mathematical questions.
+
+Turns out there are a few ways to get a 5.51 if you entertain faulty hardware. A single bad bit of RAM can teleport the car down the track, slow the clock down or shave time off a race you've already finished. My favorite formally verified scenario is where you shift into second, release the accelerator, and coast to the finish with 5.51 following a CPU transistor fault.
