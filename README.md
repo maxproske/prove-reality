@@ -9,3 +9,5 @@ I'll get back to you on that, my weekly limit just reset. I have since escalated
 Help me ask some genuinely unhinged mathematical questions.
 
 Turns out there are a few ways to get a 5.51 if you entertain faulty hardware. A single bad bit of RAM can teleport the car down the track, slow the clock down or shave time off a race you've already finished. My favorite formally verified scenario is where you shift into second, release the accelerator, and coast to the finish with 5.51 following a CPU transistor fault.
+
+Also, one flipped bit is enough to make the console run code typed in through the joystick port, so it now plays Bad Apple. See `ace/`.
