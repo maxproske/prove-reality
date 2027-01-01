@@ -7,9 +7,9 @@ const stops = [
     "overview",
     "Overview",
     "The question",
-    "Can anybody beat 5.57?",
-    "The original 2,048 bytes need at least 167 turns for a legitimate finish. The proof now follows the CPU and video chip from reset to the decoded picture. No qualifying reading in that model beats 5.57.",
-    "Rattle checks the steps between those claims. The open question is how closely real chips and TVs follow the model. Pick a part or start with one switch.",
+    "Can an Atari finish in 5.51?",
+    "On the original NTSC cartridge with reliable memory, the fastest legitimate finish in the 6507 model is <b>5.57</b>. Rattle checks a winning run and proves that no choice of controls can beat it.",
+    `So how could a TV show <b>5.51</b>? Catch the car <a href="#photo">before it finishes</a>, change <a href="#fault">one bit of distance</a> or redirect <a href="#optics">the light</a>. Only one of those experiments stops the game clock at 5.51.`,
     "Try the drawing",
     "Click a label. Drag to pan, scroll or pinch to zoom. On the die you can look up any transistor by number.",
     "PROOF.md",
@@ -69,7 +69,7 @@ const stops = [
     "● Proved in the CPU model",
     "Why 167 turns?",
     "I checked the cartridge code against the rules used in the search. For every possible choice of controls, a car that finishes without a disqualification needs at least 167 turns.",
-    "That's half the proof. The other half is one set of inputs that actually does it in 167 turns. Together those two facts give the fastest time.",
+    `Even a driver allowed to swap cars every turn falls 16 units short after 166 turns. One recorded input sequence wins in 167. In game 1 the minimum is <a href='${repo}PROOF.md#how-few-presses-does-557-take'>one gas press and nine pulls left</a>.`,
     "What the clock records",
     "",
     "specs/Bound.antt",
@@ -84,7 +84,7 @@ const stops = [
     "◐ Conditional",
     "What if you change the inputs?",
     "The RIOT chip handles RAM, the timer and inputs. For the lower bound I let the model read arbitrary input bytes. That includes anything either joystick can do.",
-    "The proof tracks RAM writes and the first timer reload after each score row. We still need to check that a physical RIOT drives and releases the data pins within the modeled windows.",
+    "The proof assumes RAM returns the last byte written. A physical RIOT also has to drive and release the data pins on time. The clock skew and memory retention limits still need measurements.",
     "Why the timing matters",
     "A write to WSYNC can hold the CPU until the next scanline. A delay changes which pixels a later write can affect.",
     "hardware/IoSelect.antt",
@@ -99,7 +99,7 @@ const stops = [
     "● Proved in the switch model",
     "Whose time is it?",
     "The TIA draws each line as the beam moves. A write to WSYNC and the lane byte in RAM identify the car before the receiver reads a single digit.",
-    "The proof follows the digits and decimal point to the brightness pins. For a completed, non-disqualified lane, the receiver sees a blank or that car's own time truncated to hundredths.",
+    "At each timer reload, every eligible finisher has a unique score row. A number there traces back to the exact crossing. The direct and filtered receivers agree on the car's time to hundredths, even agreeing when the row is blank.",
     "One step you can check",
     "",
     "hardware/ScreenLane.antt",
@@ -111,20 +111,71 @@ const stops = [
   [
     "tv",
     "TV",
-    "○ Open",
+    "◐ Conditional · CRT",
     "What reaches the glass?",
-    "The proof decodes a sampled signal from the Atari's output pins. The direct decoder and every setting of the filtered receiver agree on each qualifying score row, even when it's blank.",
-    "A real television has to recover the signal and light up its screen. We still need evidence that the physical NTSC path and the TV preserve those readings.",
-    "Where the proof ends",
-    "The 5.57 drawn here illustrates the claim. It isn't a measurement from a TV.",
-    "hardware/FinishScreen.antt",
-    "See the top-level theorem",
-    1002,
-    239,
-    1.51,
+    "The receiver recovers all 320 positions in the 40 × 8 clock, decimal point included. In an example picture tube, the electron gun sends a beam across the screen and magnetic fields steer it to each spot.",
+    `The trip takes 3.600 to 4.777 nanoseconds. Under the specified field, <a href="${repo}hardware/LIGHT.md">phosphor and exposure conditions</a>, the light preserves the reading.`,
+    "What still needs a bench test",
+    "Does a particular console and TV meet those timing and landing tolerances? The drawing is an illustration. The project has yet to measure a production set.",
+    "hardware/BEAM.md",
+    "Follow the electron beam",
+    1002, 239, 1.51,
+  ],
+  [
+    "photo",
+    "Photo",
+    "◐ Conditional · optical replay",
+    "Would a photo settle it?",
+    "Picture 505 shows a perfectly legible 5.51. The car still has 408 units to go. Step forward in the simulated race and watch the last digit change.",
+    `The <a href="${repo}hardware/PHOTO.md">photo reader</a> uses the decimal point and an empty spot beside it to calibrate the image. Even checking all 320 positions against the cartridge font tells you nothing about the finish flag.`,
+    "Choose a picture",
+    "The finish line is at 24,832 units.",
+    "hardware/BRIDGEVIEW.md",
+    "Check the replay readings",
+    1002, 239, 1.51,
+  ],
+  [
+    "fault",
+    "RAM fault",
+    "◐ Conditional · one bit",
+    "Win by exactly zero",
+    "Shift into second, let go of the gas and hold the clutch in. The car coasts to a 14.66 finish. Now replay the same inputs and set bit 6 of RAM byte $BA just after vertical sync 295.",
+    "The car jumps 16,384 units. On turn 165 it needs 60 more and gets exactly 60. The clock counts normally to 5.5110. The next 120 complete pictures in the simulation all show 5.51.",
+    "Same drive, different memory",
+    `<a href="${repo}hardware/WINDOW.md">328 fault timings</a> work on one drive. The odds on a real chip remain unknown. <a href="${repo}BITFLIPS.md">Try other RAM faults</a>.`,
+    "hardware/HUMAN.md",
+    "Compare both runs from reset",
+    1002, 239, 1.51,
+  ],
+  [
+    "optics",
+    "Optics",
+    "◐ Conditional · redirected light",
+    "Can light change a seven?",
+    "The cartridge draws a seven and a one differently at 21 of 64 positions. Redirect light after it leaves the glass and a viewer can see a one where the TV drew a seven.",
+    `With some light loss, a <a href="${repo}hardware/FIBRE.md">passive optical model</a> removes nine ink positions and adds twelve. A real setup still needs tests for light loss and spill into adjacent digits.`,
+    "Choose a viewpoint",
+    "The stored time stays at 5.5778 in both views. The digits above illustrate the readings.",
+    "hardware/GLYPHS.md",
+    "See how the font was checked",
+    1002, 239, 1.51,
+  ],
+  [
+    "space",
+    "Space",
+    "◐ Conditional · thought experiment",
+    "Who can still see 1982?",
+    "Imagine a telescope near Gamma Cephei pointed at a window in Bridgeview, Illinois. In this thought experiment the light from September 1982 arrives in 2027. A recording sent back at light speed reaches Earth in 2072.",
+    `Why a telescope 4,300 astronomical units across? Even on the Moon, a 4 mm pupil has <a href="${repo}hardware/PHOTONS.md">at least a 95% chance of catching zero photons</a> from the modeled score in a year. The <a href="${repo}hardware/replay/BRIDGE.md">seven simulated races</a> include both a passing 5.51 and a stopped one.`,
+    "Would a black hole help?",
+    `<a href="${repo}hardware/RELAY.md">Two clocks in different orbits</a> can make a spectator measure 5.51 seconds. The Atari still shows 5.57.`,
+    "hardware/BRIDGEVIEW.md",
+    "Check the telescope calculation",
+    1002, 239, 1.51,
   ],
 ];
-let rdy = 1,
+let reading = "5.57",
+  rdy = 1,
   selected = 0,
   part = 475,
   table = -1,
@@ -207,7 +258,7 @@ function frame(i) {
   } else if (i === 2) {
     z = Math.min(width / (base * 300), (height - 85) / (base * 290));
     y = 227 + 33 / (base * z);
-  } else if (i === 7) z = Math.min(2.7, width / (base * 370), (height - 10) / (base * 316));
+  } else if (i >= 7) z = Math.min(2.7, width / (base * 370), (height - 10) / (base * 316));
   return { x, y, z };
 }
 function renderPart() {
@@ -278,17 +329,52 @@ function counterExample() {
   });
   check();
 }
+const comparisons = {
+  photo: [
+    ["505", "5.51", "Racing · 24,424 units"],
+    ["506", "5.54", "Racing · 24,677 units"],
+    ["508", "5.57", "Finished · 24,929 units"],
+  ],
+  fault: [
+    ["Intact", "14.66", "Normal finish"],
+    ["Flip bit 6", "5.51", "Finished exactly on the line"],
+  ],
+  optics: [
+    ["At the glass", "5.57", "Original picture"],
+    ["At the eye", "5.51", "21 positions changed"],
+  ],
+};
+function compare(options) {
+  const controls = document.createElement("div");
+  const result = document.createElement("output");
+  result.setAttribute("aria-live", "polite");
+  $("example").firstElementChild.after(controls, result);
+  for (const [label, value, note] of options) {
+    const button = document.createElement("button");
+    button.textContent = label;
+    button.onclick = () => {
+      reading = value;
+      result.textContent = value + " · " + note;
+      for (const other of controls.children)
+        other.setAttribute("aria-pressed", String(other === button));
+      draw();
+    };
+    controls.append(button);
+  }
+  controls.firstElementChild.click();
+}
 function explain(i) {
+  reading = "5.57";
   $("part").value = part;
   const [, , status, title, a, b, sub, detail, file, label] = stops[i];
-  $("tag").textContent = (i ? "0" + i + " / " : "") + status;
+  $("tag").textContent = (i ? String(i).padStart(2, "0") + " / " : "") + status;
   $("title").textContent = title;
   $("story").innerHTML = "<p>" + a + "</p><p>" + b + "</p>";
   $("example").innerHTML = "<b>" + sub + "</b><p>" + detail + "</p>";
   $("source").textContent = label + " ↗";
   $("source").target = "_blank";
   $("source").href = repo + file;
-  $("next").textContent = i === 7 ? "Overview ↗" : i ? "Next →" : "Start the tour →";
+  $("next").textContent = i === stops.length - 1 ? "Overview ↗" : i ? "Next →" : "Start the tour →";
   $("prev").disabled = !i;
   $("inspect").hidden = i !== 1 && i !== 2;
   [...nav.children].forEach((el, j) =>
@@ -296,6 +382,8 @@ function explain(i) {
   );
   if (i === 1 && part !== 475) return renderPart();
   if (i === 6) return counterExample();
+  const options = comparisons[stops[i][0]];
+  if (options) return compare(options);
   if (i === 1 || i === 4) {
     const config = {
       1: [

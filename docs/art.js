@@ -186,16 +186,27 @@ function televisionArt() {
   ctx.shadowColor = "#b4ffad";
   ctx.shadowBlur = 14;
 
-  const five = ["11111", "10000", "10000", "11110", "00001", "00001", "11110"];
-  const seven = ["11111", "00001", "00010", "00100", "01000", "01000", "01000"];
-  [five, five, seven].forEach((glyph, i) =>
-    glyph.forEach((line, y) =>
+  const digits = {
+    1: ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
+    4: ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
+    5: ["11111", "10000", "10000", "11110", "00001", "00001", "11110"],
+    6: ["01111", "10000", "10000", "11110", "10001", "10001", "01110"],
+    7: ["11111", "00001", "00010", "00100", "01000", "01000", "01000"],
+  };
+  let left = 974 - ((reading.length - 1) * 48 + 8) / 2;
+  for (const digit of reading) {
+    if (digit === ".") {
+      box(left, 250, 8, 8, "#d5ffb4");
+      left += 16;
+      continue;
+    }
+    digits[digit].forEach((line, y) =>
       [...line].forEach((v, x) => {
-        if (v === "1") box([897, 961, 1010][i] + x * 8, 202 + y * 8, 8, 8, "#d5ffb4");
+        if (v === "1") box(left + x * 8, 202 + y * 8, 8, 8, "#d5ffb4");
       }),
-    ),
-  );
-  box(943, 250, 8, 8, "#d5ffb4");
+    );
+    left += 48;
+  }
   ctx.shadowBlur = 0;
   for (let i = 0; i < 70; i++) box(860, 134 + i * 3, 224, 1, "#041b2180");
   path("M880 155Q951 142 1055 151L897 183Z", "", 0, "#ecfff415");
@@ -237,7 +248,7 @@ function board() {
   if (camera.z < 1.25 && selected !== 2) {
     badge(162, 50, "6502 DIE", 1);
     badge(565, 22, "CARTRIDGE", 0);
-    badge(1001, 69, "NTSC TELEVISION", 2);
+    badge(1001, 69, "NTSC TELEVISION", 1);
     badge(166, 412, "RDY  /  t475", 1);
     badge(420, 421, "CPU", 0);
     badge(552, 421, "RIOT", 1);
