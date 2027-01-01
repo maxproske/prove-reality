@@ -8,6 +8,8 @@
 //	F  the six INPT lines, bit i set = INPTi high (bit 4 and 5 are the fire buttons, high = released)
 //	B  the console switches (SWCHB input): bit0 reset, bit1 select, bit3 colour, bit6/7 difficulty
 //	X  "X <cycle> <addr> <bit>": turn over one bit of RAM, once
+//	J  "J <cycle> 0": the JSR that starts after this cycle stores its low byte one slot too low (the
+//	   slot it should have used keeps its old value) and leaves S one lower: the t53 experiment's outcome
 //
 // Cycle n is the n-th CPU clock since power-on, counted from 1. A line with cycle n takes effect
 // after cycle n has completed and before cycle n+1 begins.
@@ -173,10 +175,11 @@ func main() {
 	videoFrom := flag.Uint64("video-from", 0, "first cycle of video")
 	videoLines := flag.Int("video-lines", 262, "scanlines per frame written")
 	videoTop := flag.Int("video-top", 0, "first scanline written")
+	ramsName := flag.String("rams", "", "with -video: write the 128 bytes of RAM at the end of every frame written")
 	panelOn := flag.Bool("panel", false, "with -video: frames are 480 wide, the picture doubled and an input panel to its right")
 	audioName := flag.String("audio", "", "write the TIA sound: raw signed 16-bit mono, two samples per scanline (31400 Hz)")
 	frameLog := flag.String("frames", "", "write one line per television frame: cycle at its start and scanline count")
-	noFlip := flag.Bool("noflip", false, "ignore X lines")
+	noFlip := flag.Bool("noflip", false, "ignore X and J lines")
 	collName := flag.String("coll", "", "log every change of the eight TIA collision registers: cycle, register, value")
 	flag.Parse()
 
@@ -223,6 +226,8 @@ func main() {
 	var cyc uint64
 	next := 0
 	flips := 0
+	var jPend int
+	var jS0, jOld uint8
 	var in inputs
 	curA, curF, curB := uint8(0xff), uint8(0x3f), uint8(0xff)
 	heldFrom := uint64(0)
@@ -270,6 +275,12 @@ func main() {
 					ram[ev.v&127] ^= 1 << ev.bit
 					flips++
 				}
+			case 'J':
+				if !*noFlip {
+					jPend, jS0 = 1, v.CPU.SP.Value()
+					jOld = ram[(jS0-1)&127]
+					flips++
+				}
 			default:
 				panic("unknown line in recording")
 			}
@@ -292,6 +303,14 @@ func main() {
 		defer f.Close()
 		video = bufio.NewWriterSize(f, 1<<22)
 		defer video.Flush()
+	}
+	var rams *bufio.Writer
+	if *ramsName != "" {
+		f, e := os.Create(*ramsName)
+		check(e)
+		defer f.Close()
+		rams = bufio.NewWriterSize(f, 1<<20)
+		defer rams.Flush()
 	}
 	if *audioName != "" {
 		f, e := os.Create(*audioName)
@@ -346,6 +365,9 @@ func main() {
 						cv.draw(&in)
 					}
 					video.Write(rgb)
+					if rams != nil {
+						rams.Write(ram)
+					}
 				}
 				for i := range img {
 					img[i] = 0
@@ -365,7 +387,7 @@ func main() {
 		s := tv.GetLastSignal()
 		if c.Scanline >= 0 && c.Scanline < H && c.Clock+68 >= 0 && c.Clock+68 < W {
 			col := uint8(s.Color)
-			if s.VBlank {
+			if s.VBlank || s.Color == signal.ZeroBlack { // ZeroBlack: the blank after an HMOVE
 				col = 0
 			}
 			img[c.Scanline*W+c.Clock+68] = col
@@ -404,6 +426,15 @@ func main() {
 	var rec [24]byte
 	for *cycles == 0 || cyc < *cycles {
 		if v.CPU.RdyFlg && v.CPU.LastResult.Final {
+			if jPend == 1 {
+				jPend = 2 // the JSR runs next
+			} else if jPend == 2 {
+				jPend = 0
+				lo := ram[(jS0-1)&127]
+				ram[(jS0-1)&127] = jOld
+				ram[(jS0-2)&127] = lo
+				v.CPU.SP.Load(jS0 - 3)
+			}
 			pc := v.CPU.PC.Value()
 			h := fnv.New32a()
 			h.Write(ram)

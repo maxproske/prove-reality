@@ -15,13 +15,16 @@ static u8 rom[2048];
 typedef struct {
   u8 ram[128]; u8 a,x,y,s,p; u16 pc; u8 bus; u64 cyc;
   u8 intim,expired,pa7; int ticks,divider;                 // RIOT timer
+  u8 wrapped;                                              // Stella's rule only: the timer passed $FF in this cycle
   u8 mux,swcha_w,swacnt,swchb_raw,swchb_w,swbcnt;          // RIOT ports
   u8 coll[8],line[6],inpt[6],latch;                        // TIA read side
   u8 rdy,jam,rsync,undoc; int phase;
   u32 evi;                                                 // next line of the recording
+  u8 jpend,jold,js0;                                       // the stack-skip fault of a J line, waiting for its JSR to finish
 } M;
 static void (*cyc_hook)(M*)=0;   // called before every cycle; m->cyc cycles have completed
 static void (*port_hook)(M*,int)=0; // called before the CPU reads SWCHA (0), SWCHB (2) or INPTn (8+n); it may set the lines
+static void (*tia_hook)(M*,int,u8)=0;  // called on every CPU write to the TIA, with the register and the byte
 static void drive_inpt(M*m){ for(int i=0;i<6;i++){ u8 d=m->line[i]?0x80:0; if(i>=4&&d==0x80&&m->latch)continue; m->inpt[i]=d; } }
 static void timer_step(M*m,int sig){
   u8 intim=m->intim;
@@ -29,13 +32,23 @@ static void timer_step(M*m,int sig){
   else if(sig==2) m->pa7=0;
   m->ticks--;
   if(m->ticks<=0){ intim--; if(intim==0xff)m->expired=1; m->intim=intim; m->ticks=m->expired?0:m->divider; } }
-static void end_cycle(M*m,int sig){ timer_step(m,sig); m->cyc++; if(m->cyc%76==(u64)m->phase)m->rdy=1; }
+// RIOT=stella in the environment swaps the timer for Stella 7.0c's (emucore/M6532.cxx). The two agree until the program
+// reads INTIM after an underflow: Gopher2600 then counts once more and restarts the prescaler, Stella holds the value and
+// keeps the prescaler's phase. In that mode ticks is Stella's mySubTimer, and the timer moves before each access.
+static int riot_stella=0;
+static void begin_cycle(M*m){
+  if(!riot_stella)return;
+  int old=m->ticks, c=1; m->wrapped=0; m->ticks=(old+1)%m->divider;
+  if(!m->expired){ if((1+old)/m->divider>m->intim){ c=0; m->wrapped=1; m->intim=0xff; m->expired=1; } else { m->intim-=(1+old)/m->divider; c=0; } }
+  if(m->expired){ m->intim-=c; m->wrapped=m->intim==0xff; } }
+static void end_cycle(M*m,int sig){ if(riot_stella){ if(sig==2)m->pa7=0; } else timer_step(m,sig); m->cyc++; if(m->cyc%76==(u64)m->phase)m->rdy=1; }
 static u8 rd(M*m,u16 a){
   if(cyc_hook)cyc_hook(m);
+  begin_cycle(m);
   u8 v; int sig=0;
   if(a&0x1000) v=rom[a&2047];
   else if((a&0x280)==0x280){
-    if(a&4){ if(a&1){v=(m->expired?0x80:0)|(m->pa7?0x40:0);sig=2;} else {v=m->intim;sig=1;} }
+    if(a&4){ if(a&1){v=(m->expired?0x80:0)|(m->pa7?0x40:0);sig=2;} else {v=m->intim;sig=1; if(riot_stella&&!m->wrapped)m->expired=0;} }
     else { if(port_hook&&!(a&1))port_hook(m,a&3); switch(a&3){ case 0:v=m->mux&(m->swcha_w|~m->swacnt);break; case 1:v=m->swacnt;break;
       case 2:v=(~m->swbcnt&m->swchb_raw)|(m->swchb_w&m->swbcnt);break; default:v=m->swbcnt; } } }
   else if(a&0x80) v=m->ram[a&127];
@@ -43,14 +56,17 @@ static u8 rd(M*m,u16 a){
   m->bus=v; end_cycle(m,sig); return v; }
 static void wr(M*m,u16 a,u8 v){
   if(cyc_hook)cyc_hook(m);
+  begin_cycle(m);
   m->bus=v; int wsync=0;
   if(a&0x1000){}
   else if((a&0x280)==0x280){ int r=a&0x17;
     if(r>=0x14){ static const int dv[4]={1,8,64,1024}; m->divider=dv[r&3];
-      m->expired=(m->ticks==0&&m->intim==0xff); m->ticks=0; m->intim=v; }
+      if(riot_stella){ m->intim=v; m->ticks=m->divider-1; if(!m->wrapped)m->expired=0; }
+      else { m->expired=(m->ticks==0&&m->intim==0xff); m->ticks=0; m->intim=v; } }
     else if(r<4) switch(r){ case 0:m->swcha_w=v;break; case 1:m->swacnt=v;break; case 2:m->swchb_w=v;break; default:m->swbcnt=v; } }
   else if(a&0x80) m->ram[a&127]=v;
-  else switch(a&0x3f){ case 1:m->latch=(v&0x40)!=0; drive_inpt(m); break; case 2:wsync=1;break; case 3:m->rsync++; m->phase=(m->cyc+2)%76; break; case 0x2c:memset(m->coll,0,8);break; }
+  else { if(tia_hook)tia_hook(m,a&0x3f,v);
+    switch(a&0x3f){ case 1:m->latch=(v&0x40)!=0; drive_inpt(m); break; case 2:wsync=1;break; case 3:m->rsync++; m->phase=(m->cyc+2)%76; break; case 0x2c:memset(m->coll,0,8);break; } }
   end_cycle(m,0); if(wsync)m->rdy=0; }
 static u16 rd16(M*m,u16 a){ u8 l=rd(m,a); u8 h=rd(m,(a&0xff00)|((a+1)&0xff)); return h<<8|l; }
 static void fl(M*m,int f,int on){ if(on)m->p|=f; else m->p&=~f; }
@@ -79,8 +95,8 @@ static void branch(M*m,int flag,u16 address){
   if(pf){ rd(m,m->pc); if((address&0xff00)==0xff00)m->pc+=0xff00; else m->pc+=0x100; } }
 // one call = one call of Gopher2600's CPU.ExecuteInstruction. Returns 0 when nothing was executed.
 static int step(M*m){
-  if(m->jam){ if(cyc_hook)cyc_hook(m); end_cycle(m,0); return 0; }
-  if(!m->rdy){ if(cyc_hook)cyc_hook(m); end_cycle(m,0); return 0; }
+  if(m->jam){ if(cyc_hook)cyc_hook(m); begin_cycle(m); end_cycle(m,0); return 0; }
+  if(!m->rdy){ if(cyc_hook)cyc_hook(m); begin_cycle(m); end_cycle(m,0); return 0; }
   u8 o=rd(m,m->pc); m->pc++;
   const Def*d=&defs[o]; if(d->undoc)m->undoc=1;
   u16 address=0; u8 value=0;
@@ -163,9 +179,12 @@ static int step(M*m){
   case O_JAM:m->jam=1;break;
   }
   if(d->effect==E_MODIFY) wr(m,address,value);
+  if(m->jpend){ // the JSR's low byte lands one slot lower, the slot it should have used keeps its old value, S ends one lower
+    m->jpend=0; u8 lo=m->ram[(m->js0-1)&0x7f]; m->ram[(m->js0-1)&0x7f]=m->jold; m->ram[(m->js0-2)&0x7f]=lo; m->s=m->js0-3; }
   return 1; }
 static void boot(M*m){ memset(m,0,sizeof*m); m->p=FI; m->s=0xfd; m->pc=rom[0x7fc]|rom[0x7fd]<<8; m->bus=rom[0x7fd];
-  m->divider=1024; m->ticks=1024; m->pa7=1; m->rdy=1; m->phase=WSYNC_PHASE;
+  const char*riot=getenv("RIOT"); riot_stella=riot&&!strcmp(riot,"stella");
+  m->divider=1024; m->ticks=1024; m->pa7=1; if(riot_stella){ m->intim=1; m->ticks=1023; } m->rdy=1; m->phase=WSYNC_PHASE;
   m->mux=0xff; m->swchb_raw=0x3f; m->line[4]=m->line[5]=1; drive_inpt(m); }
 static void load_rom(const char*name){ FILE*f=fopen(name,"rb"); if(!f||fread(rom,1,2048,f)!=2048){fprintf(stderr,"cannot read %s\n",name);exit(2);} fclose(f); }
 static u32 ramhash(const M*m){ u32 h=2166136261u; for(int i=0;i<128;i++){h^=m->ram[i];h*=16777619u;} return h; }
@@ -180,5 +199,7 @@ static void apply_ev(M*m,const Ev*e){ switch(e->kind){
   case 'A':m->mux=e->v;break;
   case 'F':for(int i=0;i<6;i++)m->line[i]=(e->v>>i)&1; drive_inpt(m);break;
   case 'B':m->swchb_raw=0x34|(e->v&0xcb);break;
-  case 'X':if(!noflip)m->ram[e->v&127]^=1<<e->bit;break; } }
+  case 'X':if(!noflip)m->ram[e->v&127]^=1<<e->bit;break;
+  case 'J':if(!noflip){ if(!(m->pc&0x1000)||rom[m->pc&0x7ff]!=0x20){fprintf(stderr,"J line at cycle %llu: no JSR starts here (PC %04X)\n",(unsigned long long)m->cyc,m->pc);exit(2);}
+      m->jpend=1; m->js0=m->s; m->jold=m->ram[(m->s-1)&0x7f]; } break; } }
 static void rec_hook(M*m){ while(m->evi<nev&&evs[m->evi].cycle<=m->cyc)apply_ev(m,&evs[m->evi++]); }

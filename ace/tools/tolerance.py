@@ -1,18 +1,18 @@
-"""Measures how far the flip and the port changes can move before the chain breaks, in Gopher2600.
+"""Measures how far the fault and the port changes can move before the chain breaks, in Gopher2600.
 
   uv run --no-project python tools/tolerance.py RECORDING
 
-RECORDING is what play.sh made (build/play.rec). Only its first 13.3 million cycles are used: the race,
-the flip, the loader and the first 38 fields of video with sound. A variant passes when Gopher2600's hash over every
+RECORDING is what play.sh made (build/play.rec). Only its first 17 million cycles are used: the race,
+the fault, the loader and the first 38 fields of video with sound. A variant passes when Gopher2600's hash over every
 instruction (PC, registers, timer, bus, RAM) up to that cycle is the same as for the unchanged recording,
-apart from the flip sweep, where the RAM differs for a few cycles by construction and the test is instead
+apart from the fault sweep, where the RAM differs for a few cycles by construction and the test is instead
 that the player is entered at the same cycle with the same 128 bytes of RAM and the same hash afterwards."""
 import subprocess, sys, os, re
 from concurrent.futures import ThreadPoolExecutor
 
-END = 13_300_000
+END = 17_000_000
 src = [l.split() for l in open(sys.argv[1]) if int(l.split()[1]) < END]
-flip = next(int(l[1]) for l in src if l[0] == "X")
+kind, flip = next((l[0], int(l[1])) for l in src if l[0] in "XJ")   # the fault: a RAM bit flip or the JSR fault
 os.makedirs("build/tol", exist_ok=True)
 
 def run(name, lines, upto_entry=False):
@@ -43,16 +43,16 @@ with ThreadPoolExecutor(8) as ex:
     ref_entry = run("ref_entry", src, True)
     ref_hash = run("ref", src)
     # every cycle near both ends of the window, every 16th in between
-    ds = sorted(set(range(-440, -418)) | set(range(-418, -8, 16)) | set(range(-8, 12)))
-    res = list(ex.map(lambda d: run(f"x{d}", moved("X", d, False), True), ds))
+    ds = sorted(set(range(-440, -418)) | set(range(-418, -8, 16)) | set(range(-8, 12))) if kind == "X" else list(range(-12, 13))
+    res = list(ex.map(lambda d: run(f"x{d}", moved(kind, d, False), True), ds))
     ok = {d: r == ref_entry for d, r in zip(ds, res)}
     good = [d for d in ds if ok[d]]
     lo, hi = min(good), max(good)
     assert all(ok[d] for d in ds if lo <= d <= hi), "a flip inside the window failed"
-    print(f"flip at cycle {flip}: the player is entered identically for flips from cycle {flip + lo} to {flip + hi} ({hi - lo + 1} cycles, {(hi - lo + 1) / 1.193182:.1f} microseconds)")
-    print(f"  tested: {len(ds)} flip times from {ds[0]:+d} to {ds[-1]:+d}; every one outside that window fails")
-    for label, kinds in (("joystick lines (A)", "A"), ("console switches (B)", "B"), ("both together", "AB")):
-        ds = list(range(-4, 5)) if "A" in kinds else list(range(-30, 31))
+    print(f"fault ({kind}) at cycle {flip}: the player is entered identically for faults from cycle {flip + lo} to {flip + hi} ({hi - lo + 1} cycles, {(hi - lo + 1) / 1.193182:.1f} microseconds)")
+    print(f"  tested: {len(ds)} fault times from {ds[0]:+d} to {ds[-1]:+d}; every one outside that window fails")
+    for label, kinds in (("joystick lines (A)", "A"), ("console switches (B)", "B"), ("both together", "AB")) + ((("fire and paddle lines (F)", "F"),) if kind == "J" else ()):
+        ds = list(range(-4, 5)) if "A" in kinds else list(range(-60, 61)) if kinds == "F" else list(range(-30, 31))
         res = list(ex.map(lambda d: run(f"{kinds}{d}", moved(kinds, d)), ds))
         lo, hi = span({d: r == ref_hash for d, r in zip(ds, res)})
-        print(f"{label} after the flip, all moved together: identical run for shifts of {lo:+d} to {hi:+d} cycles")
+        print(f"{label} after the fault, all moved together: identical run for shifts of {lo:+d} to {hi:+d} cycles")

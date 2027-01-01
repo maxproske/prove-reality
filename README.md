@@ -1,3 +1,7 @@
+[![Dragster taken over through the joystick ports after one transistor fails](docs/visualizer.webp)](https://maxproske.github.io/prove-reality/visualizer.webm)
+
+<sub>Click for the full video with sound. Music: "Sample Me Again!" by Kulor. Chip layout: [Visual6502](https://www.visual6502.org/), [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/).</sub>
+
 In 1982, a liar claimed to have beaten **Dragster** on the Atari 2600 in 5.51 seconds. Experts have independently proved a lower bounds of 5.5778 seconds through **formal verification** of the game's 2048 byte cartidge.
 
 Though mathematically impossible through software, you still have to trust the hardware behaves correctly. So rather than stop at proving the game code, I went on to systematically eliminate those assumptions. I started by proving the behaviour of the CPU, which meant proving the behaviour of the underlying transistors. And in order to trust the TV, we need to follow the composite signal through a period-accurate CRT's electron gun, deflection coils and phosphor excitation, to prove that the correct digits physically illuminate.

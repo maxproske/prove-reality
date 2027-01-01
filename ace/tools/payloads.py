@@ -4,8 +4,8 @@ For each seed: make a random straight-line 6502 program (up to 72 bytes, at $84)
 write the recording, replay the recording in Gopher2600, and check there
   - the 128 bytes of RAM at the loader's first instruction hold the payload byte for byte,
   - the program ran to its final self-jump and left the values an independent interpreter (below) predicts,
-  - the first instruction outside the cartridge's 778 addresses is the flipped return, and
-  - with the flip left out the same inputs never leave those 778 addresses.
+  - the first instruction outside the cartridge's 778 addresses is the faulty return, and
+  - with the fault left out the same inputs never leave those 778 addresses.
 Usage: payloads.py COUNT [FIRST_SEED]
 """
 import random, subprocess, sys, os, concurrent.futures as cf
@@ -92,18 +92,19 @@ def interpret(prog):
         elif op == "sec": c = 1
     return mem
 
+JSR = os.environ.get("ROUTE", "jsr") == "jsr"   # the fault: the transistor fault at a JSR, or (ROUTE=flip) the RAM bit flip
 def run(seed, arm, rts):
     code, prog, end = gen(seed)
     p = os.path.join(B, f"pay{seed}")
     open(p + ".bin", "wb").write(code)
-    r = subprocess.run([os.path.join(B, "boot"), arm, str(rts), p + ".bin", p + ".rec"], capture_output=True, text=True)
+    r = subprocess.run([os.path.join(B, "boot"), arm, str(rts), p + ".bin", p + ".rec"] + ["-jsr"] * JSR, capture_output=True, text=True)
     if r.returncode:
         return seed, False, "fast model: " + r.stderr.strip()
     entry = int(r.stdout.split()[0])
     g = subprocess.run([os.path.join(B, "gref"), "-rec", p + ".rec", "-cycles", str(entry + 5000), "-code", os.path.join(ROOT, "code778.txt"),
                         "-first-pc", "0x2584", "-first-ram", p + ".first", "-stop-pc", hex(end), "-ram", p + ".end"], capture_output=True, text=True)
     out = g.stdout
-    if "first instruction outside the cartridge's code: PC=E167" not in out or f"first instruction at PC=2584 at cycle {entry}" not in out or f"stopped at PC={end:04X}" not in out:
+    if f"first instruction outside the cartridge's code: PC={'6658' if JSR else 'E167'}" not in out or f"first instruction at PC=2584 at cycle {entry}" not in out or f"stopped at PC={end:04X}" not in out:
         return seed, False, "gopher2600: " + out.strip().replace("\n", " | ")
     first, last = open(p + ".first", "rb").read(), open(p + ".end", "rb").read()
     if first[ORG - 0x80:ORG - 0x80 + len(code)] != code or last[ORG - 0x80:ORG - 0x80 + len(code)] != code:
@@ -114,13 +115,15 @@ def run(seed, arm, rts):
         return seed, False, f"results differ: {bad[:4]}"
     n = subprocess.run([os.path.join(B, "gref"), "-rec", p + ".rec", "-cycles", str(entry + 2000000), "-code", os.path.join(ROOT, "code778.txt"), "-noflip"], capture_output=True, text=True)
     if "every instruction started inside the cartridge's code" not in n.stdout:
-        return seed, False, "without the flip: " + n.stdout.strip().replace("\n", " | ")
-    return seed, True, f"{len(code)} bytes exact at cycle {entry}, {len(want)} result cells right, no-flip run stays in the 778"
+        return seed, False, "without the fault: " + n.stdout.strip().replace("\n", " | ")
+    return seed, True, f"{len(code)} bytes exact at cycle {entry}, {len(want)} result cells right, no-fault run stays in the 778"
 
 if __name__ == "__main__":
     count = int(sys.argv[1]); first = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     arm = os.path.join(B, "arm.rec")
     rts = int(subprocess.run([os.path.join(B, "arm"), "159", "621", "2", arm, "90"], capture_output=True, text=True).stdout.split()[2])
+    if JSR:
+        rts = next(int(l.split()[1]) for l in subprocess.run([os.path.join(B, "jsrs"), arm, "6", str(rts)], capture_output=True, text=True).stdout.splitlines() if " F055 " in l)
     ok = 0
     with cf.ThreadPoolExecutor(8) as ex:
         for seed, good, msg in ex.map(lambda s: run(s, arm, rts), range(first, first + count)):
